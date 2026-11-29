@@ -685,26 +685,9 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             / "run"
             / (gate.DEFAULT_PROFILE + ".sock")
         )
-        state_base = None
-        project_tmp = gate.REPO_ROOT / "tmp"
-        for short_name in "abcdefghijklmnopqrstuvwxyz0123456789":
-            candidate_base = project_tmp / short_name
-            try:
-                candidate_base.mkdir(mode=0o700)
-            except FileExistsError:
-                continue
-            if (
-                len(os.fsencode(os.fspath(candidate_base / state_socket_suffix)))
-                < gate.MAX_UNIX_SOCKET_PATH
-            ):
-                candidate_base.chmod(0o700)
-                self.addCleanup(shutil.rmtree, candidate_base)
-                state_base = candidate_base
-                break
-            candidate_base.rmdir()
-        if state_base is None:
-            raise AssertionError("project-local state scratch path is unavailable")
-        self.state_base = state_base
+        self.state_base = make_short_scratch(
+            self, socket_path_suffix=state_socket_suffix
+        )
         protected_root = self.root / "profile-state-protected"
         self.profile_root_patch = patch.object(
             profile_state_module, "_REPOSITORY_ROOT", protected_root
@@ -3569,6 +3552,14 @@ ACTIVE_PROFILE = "n3-luna"
             context.root = self.root
             with patch.object(gate.process_info, "lookup", return_value=None):
                 self.assertIsNone(gate._expected_gate_python_image(context))
+            with patch.object(
+                gate.process_info,
+                "lookup",
+                side_effect=gate.process_info.ProcessInfoUnavailable(
+                    "process_info_unavailable"
+                ),
+            ):
+                self.assertIsNone(gate._expected_gate_python_image(context))
 
     def test_darwin_procargs_environment_compares_only_exact_allowlisted_values(self) -> None:
         expected = {
@@ -3637,6 +3628,7 @@ ACTIVE_PROFILE = "n3-luna"
         context, identities, layout = self._make_l04_companion_context(
             records=records, identities=identities
         )
+        fixture_image = Path(self._gate_python_image())
         expected_environment = gate.companion_environment(layout)
         environment_calls: list[tuple[int, Mapping[str, str]]] = []
 
@@ -3648,6 +3640,10 @@ ACTIVE_PROFILE = "n3-luna"
 
         with patch.object(
             gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
         ), patch.object(
             gate, "_darwin_process_environment_matches", side_effect=exact_environment
         ):
@@ -3681,6 +3677,10 @@ ACTIVE_PROFILE = "n3-luna"
                     gate.platform, "system", return_value="Darwin"
                 ), patch.object(
                     gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
+                ), patch.object(
+                    gate,
                     "_darwin_process_environment_matches",
                     return_value=True,
                 ):
@@ -3702,6 +3702,10 @@ ACTIVE_PROFILE = "n3-luna"
             gate.platform, "system", return_value="Darwin"
         ), patch.object(
             gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate,
             "_darwin_process_environment_matches",
             return_value=True,
         ):
@@ -3718,6 +3722,10 @@ ACTIVE_PROFILE = "n3-luna"
                 failure = []
                 with patch.object(
                     gate.platform, "system", return_value="Darwin"
+                ), patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
                 ), patch.object(
                     gate,
                     "_darwin_process_environment_matches",
@@ -3737,6 +3745,7 @@ ACTIVE_PROFILE = "n3-luna"
         context, identities, layout = self._make_l04_companion_context(
             records=records, identities=identities
         )
+        fixture_image = Path(self._gate_python_image())
         unrelated_python = self.root / "unrelated-python-image"
         unrelated_python.write_text("not the gate interpreter", encoding="ascii")
         original = identities[445]
@@ -3749,6 +3758,10 @@ ACTIVE_PROFILE = "n3-luna"
         )
         with patch.object(
             gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
         ), patch.object(
             gate, "_darwin_process_environment_matches", return_value=True
         ):
@@ -3768,8 +3781,13 @@ ACTIVE_PROFILE = "n3-luna"
         context, identities, layout = self._make_l04_companion_context(
             records=records, identities=self.companion_process_fixture()[1]
         )
+        fixture_image = Path(self._gate_python_image())
         with patch.object(
             gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
         ), patch.object(
             gate, "_darwin_process_environment_matches", return_value=False
         ):
@@ -7063,10 +7081,16 @@ ACTIVE_PROFILE = "n3-luna"
                     return True
                 return original_is_file(path, *args, **kwargs)
 
+            fixture_image = Path(self._gate_python_image())
             with (
                 patch.object(
                     identity_bootstrap, "DefaultCommandRunner",
                     return_value=launchctl_runner,
+                ),
+                patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
                 ),
                 patch.object(
                     identity_bootstrap.process_info,

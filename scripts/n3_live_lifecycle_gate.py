@@ -4670,6 +4670,7 @@ def _expected_gate_python_image(context: RowContext) -> Path | None:
             return None
         return Path(native_image).resolve(strict=True)
     except (
+        process_info.ProcessInfoUnavailable,
         OSError,
         OverflowError,
         RecursionError,
