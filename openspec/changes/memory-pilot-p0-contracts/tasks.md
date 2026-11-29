@@ -2,7 +2,7 @@
 
 ## 1. Refresh the baseline audit
 
-- [ ] 1.1 Refresh `plans/v2-memory-pilot-p0/baseline-audit.md` at code-baseline SHA `ce6fdccde2b5df38cfef94a85e4a1c4d04518189`, using only the existing immutable copies under `tmp/memory-pilot-p0/`; record commands, scope, outputs, copy hashes, privacy treatment, owners, open decisions, and stop points. If a required copy is absent or fails a read-only check, stop without acquiring it from an installed source. Verify: `rg -n -F 'Code-baseline SHA: ce6fdccde2b5df38cfef94a85e4a1c4d04518189' plans/v2-memory-pilot-p0/baseline-audit.md && rg -n -F 'fb11f6089293a4b27aeaedd9680c38afb5f397517a0cd02073d3e87085abd5c5' plans/v2-memory-pilot-p0/baseline-audit.md && rg -n -F 'd8a9184c60151d02b19fa8e2e4b18f615904cd02fbd1d6717ca8ef5db25399f6' plans/v2-memory-pilot-p0/baseline-audit.md`
+- [x] 1.1 Refresh `plans/v2-memory-pilot-p0/baseline-audit.md` at code-baseline SHA `ce6fdccde2b5df38cfef94a85e4a1c4d04518189`, using only the existing immutable copies under `tmp/memory-pilot-p0/`; record commands, scope, outputs, copy hashes, privacy treatment, owners, open decisions, and stop points. If a required copy is absent or fails a read-only check, stop without acquiring it from an installed source. Verify: `rg -n -F 'Code-baseline SHA: ce6fdccde2b5df38cfef94a85e4a1c4d04518189' plans/v2-memory-pilot-p0/baseline-audit.md && rg -n -F 'fb11f6089293a4b27aeaedd9680c38afb5f397517a0cd02073d3e87085abd5c5' plans/v2-memory-pilot-p0/baseline-audit.md && rg -n -F 'd8a9184c60151d02b19fa8e2e4b18f615904cd02fbd1d6717ca8ef5db25399f6' plans/v2-memory-pilot-p0/baseline-audit.md`
 
 ## 2. Define the fixture contract
 
