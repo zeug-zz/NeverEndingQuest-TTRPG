@@ -27,19 +27,30 @@ Gameplay SHALL use the tabletop runtime for parties with one or more PCs, regard
 - **AND** all four PCs remain represented as PCs, distinct from NPCs
 
 ### Requirement: Fresh combat prompt authority SHALL cover one-PC and multi-PC parties
-Fresh combat for every supported party shape SHALL use the compressed tabletop prompt authority and include the applicable PC identity context.
+Fresh combat for every supported party shape SHALL use the compressed tabletop prompt authority regardless of the legacy flag. PC identity SHALL reach the model through combat context and roster messages, not through token substitution in the compressed prompt.
 
 #### Scenario: One-PC party starts fresh combat with the legacy flag false
 - **GIVEN** a one-PC party and a legacy configuration with `MULTIPLAYER_MODE` set to `False`
 - **WHEN** fresh combat history is initialized
-- **THEN** the compressed tabletop combat prompt is used with the one-PC identity substituted
-- **AND** the resulting prompt bytes are treated as the expected unified-runtime output, not as a compatibility-preserving legacy prompt
+- **THEN** the compressed tabletop combat prompt is selected after unification, replacing the standard prompt selected before unification
+- **AND** the PC identity is available through combat context and roster messages without prompt-token substitution
 
-#### Scenario: Four-PC party starts fresh combat
-- **GIVEN** a four-PC party
+#### Scenario: Four-PC party starts fresh combat with the legacy flag false
+- **GIVEN** a four-PC party and a legacy configuration with `MULTIPLAYER_MODE` set to `False`
 - **WHEN** fresh combat history is initialized
-- **THEN** the compressed tabletop combat prompt is used with all four PC identities represented
+- **THEN** the compressed tabletop combat prompt is selected after unification, replacing the standard prompt selected before unification
+- **AND** all four PC identities remain available through combat context and roster messages without prompt-token substitution
 - **AND** existing phase-control instructions remain present
+
+#### Scenario: Default flag preserves one-PC prompt bytes
+- **GIVEN** a one-PC party and the shipped-template default `MULTIPLAYER_MODE=True`
+- **WHEN** pre- and post-unification fresh combat outputs are compared
+- **THEN** the selected first system-message and ordered combat-history message-list bytes are identical
+
+#### Scenario: Default flag preserves four-PC prompt bytes
+- **GIVEN** a four-PC party and the shipped-template default `MULTIPLAYER_MODE=True`
+- **WHEN** pre- and post-unification fresh combat outputs are compared
+- **THEN** the selected first system-message and ordered combat-history message-list bytes are identical
 
 ### Requirement: Combat rosters SHALL preserve PC identity at both regression party sizes
 Encounter initialization SHALL include each applicable party PC exactly once and SHALL preserve PC/NPC role distinctions for one-PC and multi-PC parties.
