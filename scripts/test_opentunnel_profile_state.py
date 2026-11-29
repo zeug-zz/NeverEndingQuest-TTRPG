@@ -12,11 +12,11 @@ import builtins
 import json
 import os
 import stat
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from scripts.short_scratch_support import make_short_scratch
 from web.extensions.opentunnel_sharing import profile_state
 from web.extensions.opentunnel_sharing.profile_state import (
     DEFAULT_PROFILE,
@@ -31,10 +31,7 @@ from web.extensions.opentunnel_sharing.profile_state import (
 
 class OpenTunnelProfileStateTests(unittest.TestCase):
     def setUp(self) -> None:
-        Path("tmp").mkdir(exist_ok=True)
-        self._temporary_directory = tempfile.TemporaryDirectory(dir="tmp")
-        self.addCleanup(self._temporary_directory.cleanup)
-        self.scratch = Path(self._temporary_directory.name)
+        self.scratch = make_short_scratch(self, state_root_relative="s")
         self.fake_repository = self.scratch / "install-root"
         self.fake_repository.mkdir(mode=0o700)
         self.state_root = self.scratch / "s"

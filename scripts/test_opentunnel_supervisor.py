@@ -13,12 +13,12 @@ import io
 import os
 import platform
 import subprocess
-import tempfile
 import unittest
 from pathlib import Path
 from typing import Mapping, Sequence
 from unittest import mock
 
+from scripts.short_scratch_support import make_short_scratch
 from web.extensions.opentunnel_sharing.companion import CompanionResolution
 from web.extensions.opentunnel_sharing import native_process_info as process_info
 from web.extensions.opentunnel_sharing import profile_state
@@ -102,10 +102,7 @@ class FakeFactory:
 
 class OpenTunnelSupervisorTests(unittest.TestCase):
     def setUp(self) -> None:
-        Path("tmp").mkdir(exist_ok=True)
-        temporary_directory = tempfile.TemporaryDirectory(dir="tmp")
-        self.addCleanup(temporary_directory.cleanup)
-        self.scratch = Path(temporary_directory.name)
+        self.scratch = make_short_scratch(self)
         self.install_root = self.scratch / "install-root"
         self.install_root.mkdir(mode=0o700)
         self.binary = (

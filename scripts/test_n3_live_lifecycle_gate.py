@@ -21,7 +21,6 @@ import shutil
 import socket
 import shlex
 import subprocess
-import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -32,6 +31,7 @@ from unittest.mock import patch
 
 import scripts.n3_lifecycle_gate as preflight_gate
 import scripts.n3_live_lifecycle_gate as gate
+from scripts.short_scratch_support import make_short_scratch
 from web.extensions.opentunnel_sharing import identity_bootstrap
 import web.extensions.opentunnel_sharing.profile_state as profile_state_module
 from web.extensions.opentunnel_sharing.cleanup import (
@@ -56,7 +56,6 @@ TEST_RUN_ID = "n3-20261111-test-run"
 TEST_BOOKING = "n3-booking-test"
 TEST_NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
 REAL_SOCKETIO_CLIENT = gate.socketio.Client
-SCRATCH_ROOT = gate.REPO_ROOT / "tmp" / "n3-live-lifecycle-gate-tests"
 RECORDED_ATTEMPT11_STARTUP_TELEMETRY_FIXTURE = (
     Path(__file__).resolve().parent
     / "fixtures"
@@ -670,17 +669,22 @@ def network_process_tripwires():
 
 
 class N3LiveLifecycleGateTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
-
     def setUp(self) -> None:
         self.tripwires = network_process_tripwires()
         self.tripwires.__enter__()
-        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
-        self.root = Path(self.temp.name)
-        self.state_base = self._make_short_state_base()
-        self.addCleanup(self._cleanup_state_base)
+        self.root = make_short_scratch(self)
+        state_socket_suffix = (
+            Path("neq-n3g")
+            / gate._state_root_id8(TEST_RUN_ID)
+            / "neq"
+            / "opentunnel"
+            / gate.DEFAULT_PROFILE
+            / "run"
+            / (gate.DEFAULT_PROFILE + ".sock")
+        )
+        self.state_base = make_short_scratch(
+            self, socket_path_suffix=state_socket_suffix
+        )
         protected_root = self.root / "profile-state-protected"
         self.profile_root_patch = patch.object(
             profile_state_module, "_REPOSITORY_ROOT", protected_root
@@ -735,23 +739,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
-        self.temp.cleanup()
         self.tripwires.__exit__(None, None, None)
-
-    def _make_short_state_base(self) -> Path:
-        scratch = gate.REPO_ROOT / "tmp"
-        for suffix in "0123456789abcdef":
-            candidate = scratch / ("s" + suffix)
-            try:
-                candidate.mkdir(mode=0o700)
-            except FileExistsError:
-                continue
-            return candidate
-        raise AssertionError("could not allocate an isolated short state base")
-
-    def _cleanup_state_base(self) -> None:
-        if self.state_base.exists() and not self.state_base.is_symlink():
-            shutil.rmtree(self.state_base)
 
     def _prepare_python(self) -> None:
         python = self.root / ".venv" / "bin" / "python"

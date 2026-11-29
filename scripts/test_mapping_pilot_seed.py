@@ -173,7 +173,10 @@ class MappingPilotSeedTests(unittest.TestCase):
             str(seed),
         ]
         output = io.StringIO()
-        with _sandbox_globals(seeder, sandbox), contextlib.redirect_stdout(output):
+        test_log = ROOT / self.scratch / "game_errors.log"
+        with patch("debug_config.ERROR_LOG_FILE", str(test_log)), \
+                _sandbox_globals(seeder, sandbox), \
+                contextlib.redirect_stdout(output):
             result = seeder.main(argv)
         self.assertEqual(result, 0)
         self.assertFalse((sandbox / "config.py").exists())

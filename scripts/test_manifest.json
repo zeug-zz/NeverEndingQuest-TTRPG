@@ -1,0 +1,5481 @@
+{
+  "schema_version": 1,
+  "baseline_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+  "tests": [
+    {
+      "path": "scripts/legacy/test_phase3_rest.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_accurate_ingest_backstage_audit.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_accurate_ingest_generator_source_locks.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_accurate_ingest_monster_materialization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_accurate_ingest_numillian_benchmark.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "together"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The replacement-proof workspace lacks builder_blueprint.json.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_accurate_ingest_numillian_end_to_end.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_accurate_ingest_source_graph.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_action_predictor_params_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "urlopen",
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_adaptation_spatial_convergence.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_adv_summary_location_name_fallback.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_analyze_module_spatial_parity.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports scripts.analyze_module_spatial_parity, which is absent from the baseline tree.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_archive_zip_helper.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Without party_tracker.json, archive naming falls back to archive_unknown and breaks the expected filename.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_archive_zip_restore.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_area_connectivity_validator_resolution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_audit_module_gameplay.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_audit_module_publishability.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_audit_module_readiness.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_authoritative_state_packet_foundation.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "State-packet capture returns 0 where the test expects both party and NPC lists (2).",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_authoritative_transition_inventory_runtime_reset.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Fresh-module NIG04-to-NIG05 transition validation returns false.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_benchmark_model_profiles.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_builder_audit_briefing.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_builder_blueprint_fidelity_gate.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_builder_blueprint_generation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_builder_narrative_source_lock.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_calendar_normalization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_capture_area_hydration.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Setup cannot create its scratch directory because tmp/n2 is absent.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_capture_drive.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The Capture_Arena runtime file modules/Capture_Arena/areas/CTR001.json is absent.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_capture_g10.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The Capture_Arena sandbox areas directory is missing.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_capture_g7.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_capture_g9.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_capture_single_runtime_prompt_baseline.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Importing core.combat.multi_pc.manager initializes GameLogger, whose os.makedirs call is blocked by the imported core_chat_test_safety tripwire, producing three test errors.",
+      "first_seen_sha": "bb72224118b8c656cdbb474d7669ae45966e1ddb",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_character_creation_audit.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_character_creation_finalizer.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_character_creation_main_adapter.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "main.py lacks handle_character_creation_response, required by the adapter contract.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_character_creation_prompt_builder.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_character_creation_session_recovery.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_character_creation_shared_contract.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The expected handle_character_creation_response signature marker is absent from main.py.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_character_sheet_edit.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The inspected character-sheet section has no Download PDF button.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_character_sheet_stats_resilience.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_character_state_hygiene.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_character_update_model_params.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The isolated model-parameter import context cannot resolve the config module.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_character_validator_params.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_chat_generate_image_response_format.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_cleanup_stale_recaps_cli.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_batch.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_command.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_commit.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_flags.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_g5a.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The Capture_Arena sandbox areas directory required by the G5A fixture is missing.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_combat_ally_loyalty.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_menu.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_perception.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_ally_prefetch.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_bootstrap.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "socket",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_canonical_validation_facts.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_compression_params.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The compression contract expects openrouter, while the baseline route resolves to openai.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_combat_decisions.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_decomposition_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_encounter_ops_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_enemy_batch_execution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_enemy_narration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_enemy_resolution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_enemy_resolution_schema.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_expanded_deterministic_guards_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_g5_report.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_g5_trace.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The required tmp/router-rollout/g5t trace parent directory is missing.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_combat_g5t_report.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_latency_baseline.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_latency_hot_path.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The clean worktree has no config module when this test imports its provider-free contracts.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_combat_manager_decomposition_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_narration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_narration_consistency_precheck.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_payload_hygiene.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_pc_action_parser.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_persistence_phase_stages.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_phase_integrity_precheck.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_python_combat_voice.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_resume_replay_guards.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "urlopen",
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_retry_hygiene.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_retry_stage.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The clean worktree has no config module when this test imports its retry-stage contracts.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_combat_runtime_prompt_authority.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_save_concentration_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_state_coherence_repair.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "urlopen",
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_structured_ops_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_summary_router_migration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_surrender_exit_flow.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The clean worktree has no config module when this test imports its surrender-flow contracts.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_combat_tactical_brain.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_tactical_cover.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_tactical_g5t.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_tactical_menu.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_tactical_perception.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_tactical_prefetch.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_tactical_schema.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_tactical_self_preservation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_tactical_trace.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_trace_observation_writer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_truth_pack.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_turn_commit.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_combat_validation_routing.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_validation_stage.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The clean worktree has no config module when this test imports its validation-stage contracts.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_companion_memory_parser_hardening.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_compare_single_runtime_prompt_baselines.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The clean CI checkout lacks the untracked FR-16 pre/post prompt baseline reports under tmp/router-rollout/fr16, so both baseline-comparison cases skip instead of exercising the comparison contract.",
+      "first_seen_sha": "bb72224118b8c656cdbb474d7669ae45966e1ddb",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_content_blocks_fallback.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_continuity_cross_ref_enrichment.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports continuity_cross_ref_enrichment as a top-level module, but scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_core_chat_inventory_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_core_chat_request_contracts.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_createencounter_failure_surfacing.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_critical_narrative_evidence.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The narrative evidence fixture cannot resolve its required source_path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_critical_narrative_repair.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_cumulative_summary_transition.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_deterministic_mechanics_precheck.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_dm_note_death_visibility.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_duplicate_return_narration_fix.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test patches web.routes.tabletop_party_routes before importing it; the clean process lacks the preloaded attribute.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_expanded_deterministic_guards_contract.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The expected prompt-validator-expanded-deterministic-guards change fixture is absent at the baseline SHA.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_file_operations_path_safety.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_gameplay_sync.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "socket",
+        "websocket",
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_git_install_runtime_cleanliness.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_git_update_workflow_ready.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The local bare-Git smoke setup fails while pushing HEAD:main; no external provider failure is shown.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_gpt54_chat_params_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_gpt54_mini_chat_params_shim.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_gpt56_luna_direct_openai_contract.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The clean worktree has no config module when the direct-OpenAI contract imports its owners.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_hidden_npc_validation_context.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The validation context emits NONE instead of Father Aldric for the current NIG04 location.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_homebrew_entity_seeding.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_homebrew_ingest_cleanup.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrew_ingest_dev.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test requires the user-local modules/world_registry.json registry, which is absent.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_homebrew_ingest_media_pipeline.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports homebrew_ingest_dev as a top-level module, but scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_homebrew_materialize_monsters.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The clean worktree has no config module when the materialization test imports its owners.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_homebrew_media_final.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports homebrew_media_extract as a top-level module, but scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_homebrew_preflight.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrew_registry_guard.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrew_sidecar_audit.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrew_transform_to_deterministic.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrewery_adventure_writer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrewery_importer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrewery_importer_map_key_locations.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_homebrewery_style_definitions.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Generated Homebrewery style output omits the expected {{pageNumber,auto}} layout token.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_ingest_optimizations.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_ingest_reference_integrity_quarantine.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_initiative_tracker_router_migration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_install_boundary_documentation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_install_root_web_boundary.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The clean run enters run_web.py first-run setup, copies config_template.py, then reaches interactive input instead of the expected child launch.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": true
+    },
+    {
+      "path": "scripts/test_inventory_state_sync.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_jev_decision_spike.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_journal_cadence_hardening.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_journal_diary_ui_mvp.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_legacy_ui_output_safety.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_level_up_xp_invariants.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_levelup_hp_reconciliation.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_levelup_json_web_output.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_live_gate_preflight.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The test receives driver_stop_policy.status=MISSING instead of PASS, with two related evidence errors.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_live_gate_preflight_comparison.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_live_gate_preflight_integration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_live_gate_preflight_profiles.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_live_gate_preflight_run.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_llm_classification.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_llm_router.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "socketio",
+        "openai",
+        "urllib3"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_router_auto_cost_tier.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_router_auto_json_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_router_cleanup.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_router_openrouter_activation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_router_remaining_callsite_contracts.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The remaining-callsite contract expects openai while the baseline route resolves to openrouter.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_llm_runtime_launch_reset.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_llm_runtime_receipt_adapter.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_transport_deadline.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_usage_accounting.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_llm_usage_command.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_lmstudio_capture_defaults.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Requires the optional mitmproxy dependency from requirements-forwarder.txt, which the Python core CI job does not install.",
+      "first_seen_sha": "619e71928c0a7f81ddba0f0375be3f949bde9234",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_location_manager_transition_name_fallback.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_main_location_connectivity_note_fix.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_mapping_pilot_adapter.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_boundaries.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Diff-against-merge-base dependent: fails on any change set outside the Mapping Pilot allowlist and cannot be a stable CI core test; it failed on this branch at b6fc41447fc90b55700edfdfa1b539cfd2dc1d25 and passed at the baseline SHA only because that checkout had no diff.",
+      "first_seen_sha": "b6fc41447fc90b55700edfdfa1b539cfd2dc1d25",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_cartographer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_d1_run.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_d1_selection.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_decision_report.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_evidence.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_execution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_fixtures.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_knowledge.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_launcher.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_layout.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_live_client.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_m1.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_m1_packet.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_projections.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_receipt_subprocess.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_review.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_scoring.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_seams.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_seed.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_socket_lifecycle.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_sp3b_execution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket",
+        "httpx"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mapping_pilot_zone_ledger.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mechanical_followthrough_hardening.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_memory_backfill_portability.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_memory_foundation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_memory_regression_coverage.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_memory_retrieval_plan.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_memory_save_restore_worldlines.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_authoring.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports mise_en_scene as a top-level module, but the package is under scripts/ and scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_evaluation.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports mise_en_scene as a top-level module, but the package is under scripts/ and scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_holdout_draft.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_llm_staging.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports mise_en_scene as a top-level module, but the package is under scripts/ and scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_llm_staging_study2.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports mise_en_scene as a top-level module, but the package is under scripts/ and scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_llm_staging_study3.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai",
+        "anthropic",
+        "cohere",
+        "groq",
+        "together",
+        "litellm",
+        "urllib3"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The fresh guarded Study 3 subprocess is rejected with SizingBlocked.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_projection.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports mise_en_scene as a top-level module, but the package is under scripts/ and scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_study3b_isolation.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The required tmp/router-rollout/mapping-pilot Study 3b evidence directory is missing.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_study3b_parity.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Prior-study baseline metadata cannot be read because the required evidence is absent.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_study3b_path_confinement.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The path-confinement guard detects scandir escaping the granted roots.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_study3b_preflight.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Study 3b preflight raises PRIOR_STUDY_BASELINE_UNAVAILABLE for missing baseline evidence.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_study3b_privacy.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_mise_en_scene_study3b_runner.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "openai",
+        "anthropic"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The Study 3b ledger cannot initialize because historical rate evidence is invalid.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_module_authorized_monster_hydration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_continuity_audit.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_data_git_fix_bootstrap_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_ingest_watch.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The test imports homebrew_preflight as a top-level module, but scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_module_media_generator_report_safe_slug.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_runtime_progression_validation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_semantic_authority.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_semantic_probe_harness.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_module_sidebar_audit_failure_signals.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_module_validation_cli.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_monster_builder_output_directory.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_monster_reference_closure.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_monster_reference_integrity.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Monster-reference apostrophe normalization does not match the expected canonical form.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_multi_pc_combat.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "urlopen",
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_n3_l03_startup_wait_proof.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_n3_lifecycle_gate.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_n3_live_lifecycle_gate.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket",
+        "http.client",
+        "httpx",
+        "websocket",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_n3_sharing_start_probe.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "websocket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_n3_start_game_offline_proof.py",
+      "kind": "unittest",
+      "tier": "slow",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket",
+        "httpx",
+        "socketio",
+        "openai",
+        "urllib3"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_narrative_enrichment_plan_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_narrator_location_exclusivity_guards.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "together"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "Narrator location-exclusivity processing recurses until RecursionError.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_narrator_memory_milestones.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_narrator_prompt_structure.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_narrator_prompt_validation_refactor.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "Prompt-validation tests expect the old _sanitize_narrator_payload signature, which is absent.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_network_companion_installer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_network_package_manifest.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_network_player_assets_distribution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_network_spike_fixture.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_normalized_packet_source_refs.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_npc_arrival_party_exemption.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_npc_arrival_state_sync.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "Module-known NPC recruitment is rejected as absent from the party tracker.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_npc_compendium_canonical_key_remediation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_npc_move_lookup_fallback.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The OpenAI test stub/package does not expose APITimeoutError required by the test import.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_npc_movement_router_migration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_npc_scene_presence_reconcile_first.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_companion.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_identity_bootstrap.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_manifest_loader.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_process_info.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_profile_state.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_start_failure_diagnostics.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_opentunnel_supervisor.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_packet_builder_blueprint_handoff.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The packet handoff produces blueprint_required_not_ready instead of the expected ready handoff.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_parlay_travel_unblock.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_party_create_player_adapter.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_party_finalize_creation_adapter.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_party_member_autoregister_normalization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_party_npc_recruitment_identity_hardening.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_party_retirement_memory.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_pc_image_create_mvp.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The mocked promotion-apply API returns HTTP 500 where the test expects 200.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_player_access.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "socket",
+        "websocket"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The provider-free player-access contract returns 403 where the test expects 200.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_player_active_pc_revision.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_player_bundle_release_workflow.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_bundle_scan.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_capabilities.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The player-capabilities endpoint returns 503 where the test expects 200.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_player_client_assets.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_credential_verifier_store.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_host_publication.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_player_origin_binding.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "websocket"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The player origin-binding request returns 503 where the test expects 200.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_player_origin_generation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_quests_regeneration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_route_inventory.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "socketio",
+        "together"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The player route-inventory request returns 503 where the test expects 200.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_player_runtime_integration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_player_sharing_cleanup.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_concurrency.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_controls.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_gate_override.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_lifecycle.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_production_supervision.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_service.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "http.client"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_sharing_supervisor.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_player_websocket_handshake.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "httpx",
+        "websocket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_players_diary_append_markdown.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_plot_status_normalization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_production_chat_tripwire.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "combat_tactical_test_support",
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_prompt_validator_rest_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_prompt_validator_save_module_contracts.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_provider_attempt_budget.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_provider_empty_response_retry.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_provider_log_safety.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "httpx",
+        "openai",
+        "urllib3"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_publishability_closure.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_remediate_background_feature_placeholders.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_remediate_module_continuity.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_repo_paths.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_request_path_containment.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_rest_action.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "All nine rest-action fuzzy character-name matching cases fail to resolve the expected character.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_restless_dead_module_semantics.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The required user-local modules/world_registry.json registry is absent.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_retrieval_optimizations.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_retry_de_looping.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_run_tests.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_run_web_capture_headless.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_runtime_area_hydration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_runtime_context_hygiene_stabilization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_runtime_inventory_location_recovery.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_runtime_playable_state_recovery.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "State recovery returns a populated default-state object where the test expects an empty object.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_runtime_prompt_authority.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_save_concentration_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_scene_entity_contract.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The expected scene success log is not emitted or found.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_scene_follower_transition_sync.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_scene_location_sync.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_seed_n3_luna_route.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_session_cleanup.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_session_diary_mvp.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_session_diary_rebuild.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_session_diary_remediation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_session_diary_runtime_hooks.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_single_runtime_party_size_gates.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_single_tabletop_runtime_compatibility.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_source_atom_triage_hardening.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_source_extraction_merge.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_source_identity_resolution.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_source_plot_topology.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_source_section_extraction_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_spatial_coordinate_grounding.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_spatial_embedding_solver.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_spatial_repair.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_spell_slot_normalization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_start_game_preflight.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_start_game_reentry_guard.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_starting_location_router_migration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_startup_creation_adapter.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Startup tracker updates do not use the asserted atomic JSON writer.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_startup_module_scan_hygiene.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_startup_multipc_reprompt.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_startup_web_input_contract.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_static_media_strict_cache.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_1_1_smoke.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_1_2_campaign_archive.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_1_3_memory_package.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_2_1_trigger_integration.py",
+      "kind": "script",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The Step 2.1 integration does not create an archive ZIP in modules/TestModule/saved_games.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_step_2_2_payload_integration.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_2_3_essential_preservation.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_3_1_memory_backup.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_3_2_absence_reporting.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_3_3_layout_verification.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_4_1_validation.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_step_4_3_negative_archive_failure.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_story_so_far_pdf_mvp.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_streaming_ux_stabilization.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The streaming UX source lacks the maxPending queue cap expected by the contract.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_structural_blocker_routing.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The packet-builder source lacks the monster_closure_unresolved blocker route.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_supernatural_state_layer.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The rendered supernatural-state template lacks data.creatureTypes.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_task_policy_sampling.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The process tripwire blocks llm_usage_tracker telemetry writing outside the approved tmp root.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_amphail_finalization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_artifacts.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_auditor.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_author.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_author_prompt.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_author_provider_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_author_tripwire.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_authoring.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_authoring_adapter.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "http.client",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_both_inputs_persisted_artifacts.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_both_inputs_transaction.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_builder_context.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_builder_handoff.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_campaign.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_config.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_diagnostic_redaction.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_dossier.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_end_to_end.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_failure_classifier.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_failure_diagnostics.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_failure_packet.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_file_operations.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_gate_composer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_jeremys_magic_shop.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The local Docs Jeremy's Magic Shop source module is absent at the expected path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_jeremys_upload_path.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The local Docs Jeremy's Magic Shop upload fixture is absent at the expected path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_job_reporting.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_markdown_download.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_markdown_quality.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_monster_guardrail.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_monster_guardrail_integration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_monster_revision_route.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_output_boundary_integration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "httpx"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_output_hygiene_sentinels.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_output_safety.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_packet_real_envelope.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_proposals.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_provenance.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_provider_safety.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_publication_convergence.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_publication_convergence_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_publication_order.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_publication_rollback.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_rebuild_directive.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_registry.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_report_agreement.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_revision.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_rights_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "http.client",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_rollback.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_route_eligibility.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "http.client",
+        "httpx",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_route_publication_boundary.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_runtime_envelope.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "http.client",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_runtime_route_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "http.client",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_semantic_authority.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_semantic_failure_runtime.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai",
+        "urllib3"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The semantic-failure runtime records 0 failed attempts where the test expects 1.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_source_context.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_source_fidelity.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_staging.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_stale_artifacts.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_world_context.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_adaptation_world_context_handoff.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_blueprint_enrichment_patches.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_blueprint_seed_writer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_blueprint_v2_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_build_fidelity.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_entity_candidate_triage.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_existing_modules_collapse.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_final_blocker_classifier.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_final_reconciliation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_artifact_manifest.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The artifact fixture lacks source_upload_original_pdf, which the manifest expects to exist.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_cleanup.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The cleanup path raises NameError because shutil is not imported.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_corpus_quality_gate.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The Homebrew corpus quality gate returns failed for its baseline fixture.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_fidelity_review.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_gui_unified_flow.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "together"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The GUI flow does not call _invoke_final_editor_or_fallback inside the accepted branch.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_md_upload_routes.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "All thirteen Markdown-upload route cases fail their expected route contract.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_normalizer.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_packet_builder.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_pdf_adapter.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_readiness_gate.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_rebuild_guard.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_retry_from_finishing.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_homebrew_retry_from_packet.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The retry-from-packet API returns 409 where the test expects 200.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_llm_final_reconciliation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_mmg_authority_contract.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The MMG authority contract assertion for its required binding is false.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_module_build_publication_parity.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The publication-parity test expects return build_result, but the baseline source takes a fallback branch.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_module_summary_finisher_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_module_workflow_ordering.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_normalization_fidelity.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_npc_identity_canonicalization.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_report_agreement.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_step61_well_of_ruin_bogus_atoms.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_attempt_workspace.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "http.client",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_enabled_failure_guards.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The failure guard returns adaptation_build_result_stale instead of text_description_publication_finisher_unavailable.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_integration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_legacy_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_publication.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The text-description publication boundary still references toolkit_homebrew_packet_builder.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_socketio_path.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "socket",
+        "http.client",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai",
+        "urllib3"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The Socket.IO path emits 0 completions where exactly one is expected.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_toolkit_text_description_worker_seam.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "socket",
+        "httpx",
+        "aiohttp",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_upload_adaptation_handoff.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "http.client",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_upload_adaptation_lifecycle.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "http.client",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_toolkit_upload_adaptation_route_handoff.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "urllib",
+        "urlopen",
+        "http.client",
+        "httpx",
+        "socketio",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_transition_router_migration.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_transition_time_failopen.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_travel_fail_soft.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_travel_state_sync_guard.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_turn_time_sync.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_unified_assets_monster_extraction.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_update_character_ops_contract.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_update_encounter_ops_runtime.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "urlopen",
+        "socket",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_update_party_tracker_merge.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_usage_rollups_debug_tab.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "requests",
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_validation_compression_routing.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_validation_loop_clarity.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_validation_payload_hygiene.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "together"
+      ],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The validation prompt is 26646 characters, exceeding the 20000-character budget.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_validation_routing_telemetry.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_validation_skip_routing.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_validator_authority_deconfliction_contract.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The validator authority assertion is false and three related fixture cases error.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_validator_authority_deconfliction_runtime.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_validator_monster_reference_hygiene.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_validator_truth_pack.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_version_checker_fork_update.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_web_boundary.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_web_connect_nonblocking_version_check.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": true,
+      "reason": "The test imports homebrew_preflight as a top-level module, but scripts/ is not on sys.path.",
+      "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
+      "path": "scripts/test_web_creation_route_recovery.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_web_media_path_containment.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_web_output_capture_contract.py",
+      "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_windows_installer_runtime_backup_scope.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_windows_safe_file_operations.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_world_narrative_db_path_containment.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    }
+  ]
+}
