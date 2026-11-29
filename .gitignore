@@ -215,6 +215,8 @@ encounter_file_operations.md
 # Compression test files and outputs
 *compression*.json
 *compression*.md
+# FR-12: tracked Narrator P0 compression inventory
+!plans/v2-narrator-p0/compression-inventory.md
 conversation_analysis.json
 conversation_history_chunked_*.json
 conversation_history_backup*.json
