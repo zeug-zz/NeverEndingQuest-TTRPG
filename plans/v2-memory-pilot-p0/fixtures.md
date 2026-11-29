@@ -468,28 +468,30 @@ turn a failed measurement into a pass.
 
 ### Owner
 
+Fixture owner: Worker B (FR-14 track)
+
 - Fixture contract owner: Memory Pilot P0 consumer-contract track.
 - TITAN owns engine-level acceptance; Memory Pilot owns its substrate fixtures;
   Module Builder owns its MB2 consumer and blueprint-composition cases.
 - The project owner retains threshold ratification, rights/publication
   decisions, and any cross-track reviewer assignments not established by the
   cited plans. No individual reviewer is inferred or assigned here.
-- Additional fixture reviewer: **PENDING OWNER RATIFICATION** where the owning
-  plans do not name one.
+- Additional cross-track fixture reviewers, if required, remain pending.
 
 ### Open decisions
 
 - Ratify each applicable quality/resource threshold and its workload, machine,
   sample population, and measurement method before any candidate run.
-- Name additional cross-track fixture reviewers, if required.
-- Clarify the section 10.3 "scope correction follows" entry and decide
-  separately whether the owner wants the overview changed. Section 10.3 remains
-  unresolved and the overview is outside this task's edit scope.
 - Resolve seed rights/publication status and full-corpus acceptance separately;
   neither is established by the manifest or its hashes.
 - Decide which future consumer boundary (adapter, additive migration, or
   read-only catalogue) owns validation and retrieval; no boundary is selected
   by this fixture document.
+
+### Resolved by ruling neq-w1-fr14-owner-tasks-20261130
+
+- Worker B (FR-14 track) is the fixture owner.
+- The section 10.3 disposition is owner-approved; the overview remains unchanged.
 
 ### Stop points
 

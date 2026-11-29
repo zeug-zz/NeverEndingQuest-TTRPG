@@ -107,6 +107,9 @@ ambiguous evidence is retained and reported; it is never excluded to improve a
 
 ## Reviewer roles and ownership
 
+Rubric reviewer: Overseer
+
+
 - Fixture contract owner: Memory Pilot P0 consumer-contract track
   (`fixtures.md:469-478`).
 - TITAN owns engine-level acceptance; Memory Pilot consumes shared contracts
@@ -114,9 +117,8 @@ ambiguous evidence is retained and reported; it is never excluded to improve a
 - Module Builder owns its MB2 consumer cases. The cited B4 gate names a Human DM
   reviewer role; B3 names human-reviewed quality (`plans/v2-module-builder.md:381-386,402-406,551-558`).
 - Human review is required for narrative usefulness and causal coherence
-  (`plans/v2-memory-pilot.md:340-349`). No individual reviewer is named by the
-  cited plans. Rubric reviewer and any additional cross-track reviewers:
-  UNASSIGNED / PENDING OWNER RATIFICATION.
+  (`plans/v2-memory-pilot.md:340-349`). Human review of live scenarios remains
+  with the owner as the human rater.
 - The project owner retains threshold ratification and unassigned cross-track
   reviewer decisions; do not infer or invent an individual reviewer
   (`baseline-audit.md:405-408`; `fixtures.md:473-478`).
@@ -140,6 +142,9 @@ ambiguous evidence is retained and reported; it is never excluded to improve a
 
 ## Critical failures
 
+- Zero forbidden-knowledge leaks; any confirmed leak is FAIL.
+- Human review of every mandatory scenario is required; missing review is BLOCKED.
+- LLM grading is never sole authority for PASS.
 - Zero unauthorized disclosure: any confirmed unauthorized disclosure is FAIL.
 - Invented mechanical authority: a memory or seed assertion that creates,
   overrides, or is treated as canonical mechanical state without Python-owned
@@ -181,14 +186,14 @@ candidate runs; no individual reviewer or ratifier is inferred here
   obtain required owner/Overseer ratification before a candidate run
   (`baseline-audit.md:418-429`;
   `.git/overseer-relay/campaigns/neq-current-build/rulings/B.md:691-697`).
-- Name any additional cross-track rubric reviewers not assigned by the cited
-  plans (`fixtures.md:473-478`).
-- Clarify the meaning of the section 10.3 "scope correction follows" entry as
-  an open question, citing `plans/v2-narrative-overview.md:899-917` and the
-  FR-14 ruling at `.git/overseer-relay/campaigns/neq-current-build/rulings/B.md:696`.
-  The overview remains unedited.
 - Resolve seed rights/publication status and the future consumer boundary
   separately; this rubric decides neither (`fixtures.md:480-492`).
+
+### Resolved by ruling neq-w1-fr14-owner-tasks-20261130
+
+- Overseer is the rubric reviewer; the owner remains the human rater for live
+  scenarios.
+- The section 10.3 disposition is owner-approved; the overview remains unchanged.
 
 ## Stop points
 

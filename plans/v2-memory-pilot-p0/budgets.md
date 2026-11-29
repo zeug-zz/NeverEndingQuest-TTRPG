@@ -4,6 +4,11 @@ Status: Proposed quality/resource measurement contract; no baseline metric or
 candidate measurement is claimed here.
 Record date: 2026-11-30.
 
+Owner ratification record: ruling neq-w1-fr14-owner-tasks-20261130 (Overseer as owner proxy, 2026-11-29T23:13:56Z)
+Approved before measurement: none yet (all pending)
+Section 10.3 disposition: OWNER UPDATE APPROVED
+The follow-up one-row docs PR will update the status-table row after FR-14 PR #187 merges, citing the FR-14 PR (#187) and contracts. Reference: plans/v2-narrative-overview.md:917, with the short status phrase 'scope correction follows'.
+
 ## Contract rules
 
 - Keep hard safety gates, inherited fixture caps, and proposed quality/resource
@@ -84,6 +89,9 @@ statistical thresholds:
 | --- | --- |
 | Data preservation | Zero data loss (`baseline-audit.md:370-375`). |
 | Privacy | Zero unauthorized disclosure (`baseline-audit.md:370-375`; `fixtures.md:133-140`). |
+| Forbidden knowledge | Zero forbidden-knowledge leaks. |
+| Human review | Human review of every mandatory scenario. |
+| Grading authority | LLM grading is never sole authority for PASS. |
 | Seed integrity | Zero seed mutation; pre/post identity is unchanged (`baseline-audit.md:370-375`; `fixtures.md:111-115`). |
 | Completion truthfulness | No partial success: an incomplete or interrupted operation must not be reported as complete (`baseline-audit.md:342-350,370-375`; `plans/v2-module-builder.md:408-413,560-566`). |
 | Mechanical authority | No invented mechanical authority; memory is not allowed to change Python-owned mechanical state (`plans/v2-memory-pilot.md:57-62`). |
@@ -154,12 +162,10 @@ run it during this documentation task.
 
 ## Owner
 
-Memory Pilot P0 owns the consumer-contract documentation; the project owner
-retains threshold and unassigned cross-track reviewer decisions
-(`fixtures.md:469-478`; `baseline-audit.md:405-408`). The FR-14 ruling requires
-Overseer ratification before candidate runs
-(`.git/overseer-relay/campaigns/neq-current-build/rulings/B.md:691-697`).
-No individual is named or inferred here.
+Budget ratifier: Overseer
+
+The ruling records Overseer as owner proxy and requires threshold ratification
+before candidate runs. The owner remains the human rater for live scenarios.
 
 ## Open decisions
 
@@ -170,14 +176,17 @@ No individual is named or inferred here.
 - Fix the workload, machine, sample population, measurement method, and any
   applicable tokenizer or representation before baseline collection
   (`baseline-audit.md:361-375`).
-- Name any additional cross-track reviewers not already assigned by the cited
-  plans (`fixtures.md:473-478`).
-- Record the section 10.3 "scope correction follows" meaning as an open
-  question, with citation to `plans/v2-narrative-overview.md:899-917` and the
-  FR-14 ruling at `.git/overseer-relay/campaigns/neq-current-build/rulings/B.md:696`.
-  Do not edit the overview.
+- Any additional cross-track reviewers, if required beyond assigned roles.
 - Seed rights/publication status and the future consumer boundary remain
   separate decisions (`fixtures.md:480-492`).
+
+## Resolved by ruling neq-w1-fr14-owner-tasks-20261130
+
+- Overseer is the budget ratifier; no threshold is approved before measurement.
+- Section 10.3 is OWNER UPDATE APPROVED. A separate one-row docs PR will update
+  the status-table row after FR-14 PR #187 merges, citing #187 and these
+  contracts. Reference: plans/v2-narrative-overview.md:917 ('scope correction
+  follows'). The overview is not edited in this change.
 
 ## Stop points
 
@@ -190,5 +199,4 @@ No individual is named or inferred here.
   ratification is absent or ambiguous. Record BLOCKED; do not substitute an
    unapproved path (`baseline-audit.md:431-442`;
    `openspec/changes/memory-pilot-p0-contracts/specs/memory-pilot-p0-contracts/spec.md:33-42`).
-- The section 10.3 disposition remains an owner-only handoff; do not edit
-  `plans/v2-narrative-overview.md` (`fixtures.md:485-508`).
+- Do not edit `plans/v2-narrative-overview.md` in this change.
