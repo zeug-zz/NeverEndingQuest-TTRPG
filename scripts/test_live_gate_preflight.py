@@ -1372,11 +1372,11 @@ class TestPreflightEvidence(unittest.TestCase):
         )
         self.assertEqual(
             report["driver_stop_policy"]["recorded_proof_source_sha"],
-            "58ab23336d7dcc521e5ec9d8774c6dae8a002b25",
+            "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
         )
         self.assertEqual(
             report["driver_stop_policy"]["proof_sha256"],
-            "7253dd8374ac7838341f94125ff5ab5c7d761417136b54af80287bcc44855a64",
+            "3d6065751f16e976ec5068fb79ea519eb9dd0ea31174697b66ebb74f40159588",
         )
         self.assertEqual(report["identity"]["source_sha"], self.source_sha)
         self.assertNotIn(
