@@ -13,13 +13,13 @@ import json
 import os
 import signal
 import stat
-import tempfile
 import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
+from scripts.short_scratch_support import make_short_scratch
 from web.extensions.opentunnel_sharing import native_process_info as process_info
 from web.extensions.opentunnel_sharing import profile_state
 from web.extensions.opentunnel_sharing import service as sharing_service
@@ -275,10 +275,7 @@ class CleanupControllerFixture:
 
 class PlayerSharingCleanupTests(unittest.TestCase):
     def setUp(self) -> None:
-        Path("tmp").mkdir(exist_ok=True)
-        self.tempdir = tempfile.TemporaryDirectory(dir="tmp")
-        self.addCleanup(self.tempdir.cleanup)
-        self.scratch = Path(self.tempdir.name)
+        self.scratch = make_short_scratch(self)
         self.install_root = self.scratch / "install-root"
         self.install_root.mkdir(mode=0o700)
         self.state_root = self.scratch / "state"

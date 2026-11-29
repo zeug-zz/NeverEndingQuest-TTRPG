@@ -246,3 +246,17 @@ One-command all-tier reproduction:
 ```sh
 PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier all --jobs 1 --timeout 300 --run-id fr10-final-all
 ```
+
+## CI portability follow-up at 619e71928c0a7f81ddba0f0375be3f949bde9234
+
+The Python core CI review identified path-sensitive scratch directories, an
+optional dependency, a shallow-checkout dependency, and an incidental logger
+write outside the Mapping Pilot seed test's tripwire-approved scratch root.
+Socket-path-sensitive tests now select project `tmp/` only when their longest
+expected Unix socket path is below the production 104-byte limit, otherwise
+using a private short temporary directory. The Mapping Pilot test confines its
+incidental log output to its scratch root without changing seed assertions, and
+CI fetches full history for its historical `git show` lookup. The test requiring
+`mitmproxy` moved from core to quarantine; the current manifest has 390
+core, 1 slow, 0 manual, and 86 quarantine entries (477 total), so 87 files are
+not selected by a core-only run.

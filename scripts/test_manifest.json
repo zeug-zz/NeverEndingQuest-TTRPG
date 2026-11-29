@@ -1876,11 +1876,15 @@
     {
       "path": "scripts/test_lmstudio_capture_defaults.py",
       "kind": "unittest",
-      "tier": "core",
+      "tier": "quarantine",
       "tripwire_helpers": [],
       "provider_network_markers": [],
       "browser_markers": [],
-      "needs_config": false
+      "needs_config": false,
+      "reason": "Requires the optional mitmproxy dependency from requirements-forwarder.txt, which the Python core CI job does not install.",
+      "first_seen_sha": "619e71928c0a7f81ddba0f0375be3f949bde9234",
+      "owner": "repo-owner",
+      "clean_only": false
     },
     {
       "path": "scripts/test_location_manager_transition_name_fallback.py",
