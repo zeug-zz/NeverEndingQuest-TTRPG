@@ -2831,6 +2831,339 @@ class CaptureDriveScenarioTests(unittest.TestCase):
                 "after": {**copy.deepcopy(after), "observation": {
                     "runtimeTrace": {"status": "captured", "offset_bytes": end}}}}
 
+    @staticmethod
+    def _normal_commit_hp_event(before, after, batch_id, logical_turn, applied_id):
+        before_state, before_names, before_errors = capture_evidence._g5a_snapshot_hp_state(before)
+        after_state, after_names, after_errors = capture_evidence._g5a_snapshot_hp_state(after)
+        if before_errors or after_errors:
+            raise AssertionError("synthetic normal-commit snapshots must be complete")
+        creatures = capture_evidence._selected_encounter(after).get("creatures", [])
+        encounter_types = {
+            " ".join(row["name"].split()).casefold(): (
+                "player" if row.get("type") == "pc" else row.get("type")
+            )
+            for row in creatures if isinstance(row, dict) and isinstance(row.get("name"), str)
+        }
+        rows = []
+        for key in sorted(set(before_state) & set(after_state)):
+            before_hp, after_hp = before_state[key], after_state[key]
+            if before_hp == after_hp:
+                continue
+            name = after_names.get(key) or before_names[key]
+            row = {
+                "domain": key[0],
+                "target": name,
+                "before_hp": before_hp,
+                "after_hp": after_hp,
+            }
+            if key[0] == "encounter":
+                row["entity_type"] = encounter_types[" ".join(name.split()).casefold()]
+            rows.append(row)
+        encounter_id = capture_evidence._selected_encounter(before).get("encounterId")
+        return {
+            "event_type": "combat_observation",
+            "observation": "combat_apply_result",
+            "domain": "turn_commit",
+            "operation": "normal_commit_hp",
+            "target": encounter_id,
+            "applied": True,
+            "failure": None,
+            "logical_turn": logical_turn,
+            "turn_id": "synthetic-normal-commit-turn",
+            "batch_id": batch_id,
+            "applied_id": applied_id,
+            "projection_complete": True,
+            "projection_reason": None,
+            "hp_projections": rows,
+            "synthetic_test_evidence": True,
+        }
+
+    @staticmethod
+    def _normal_commit_hp_check(profile, before, after, steps, events, artifacts=None):
+        checks = capture_evidence.observed_checks(
+            profile, before, after, artifacts or {}, steps, events
+        )
+        return next(row for row in checks if row["id"] == "hp_delta_snapshot_reconciliation")
+
+    def test_normal_commit_hp_reconciliation_fails_closed_for_synthetic_evidence(self):
+        applied_id = "sha256:" + ("a" * 64)
+        for party in (1, 4):
+            with self.subTest(party=party):
+                before = self._hp_snapshot(party=party)
+                after = self._hp_snapshot(acheron=17, party=party)
+                steps = [self._hp_step(1, before, after)]
+                profile = fixtures.build_capture_profile("combat-smoke", party)
+                batch = {
+                    "event_type": "combat_observation",
+                    "observation": "combat_action_batch",
+                    "batch_id": "enemy:r1",
+                    "logical_turn": 1,
+                    "validation_accepted": True,
+                    "_source_byte_start": 10,
+                    "_source_byte_end": 20,
+                }
+                commit = self._normal_commit_hp_event(
+                    before, after, "enemy:r1", 1, applied_id
+                )
+                commit.update({"_source_byte_start": 30, "_source_byte_end": 40})
+                publication = {
+                    "event_type": "combat_observation",
+                    "observation": "combat_turn_success_publication",
+                    "batch_id": "enemy:r1",
+                    "applied_id": applied_id,
+                    "_source_byte_start": 50,
+                    "_source_byte_end": 60,
+                }
+                events = [batch, commit, publication]
+                positive = self._normal_commit_hp_check(
+                    profile, before, after, steps, events
+                )
+                self.assertEqual(positive["status"], "PASS")
+                self.assertEqual(
+                    positive["observed"]["steps"][0]["normal_commit_hp_projections"],
+                    [
+                        {"domain": "character", "entity": "acheron", "delta": -3},
+                        {"domain": "encounter", "entity": "acheron", "delta": -3},
+                    ],
+                )
+
+                unchanged_hp = capture_evidence._canonical_hp_state(before)[0][
+                    ("encounter", "goblin")
+                ]
+                negative_cases = {}
+                negative_cases["missing"] = [batch, publication]
+
+                malformed = copy.deepcopy(events)
+                malformed[1]["operation"] = "unknown_commit_operation"
+                negative_cases["malformed_discriminator"] = malformed
+
+                incomplete = copy.deepcopy(events)
+                incomplete[1]["projection_complete"] = False
+                negative_cases["incomplete_projection"] = incomplete
+
+                mismatch = copy.deepcopy(events)
+                mismatch[1]["hp_projections"][0]["after_hp"] += 1
+                negative_cases["projection_snapshot_mismatch"] = mismatch
+
+                duplicate_event = copy.deepcopy(events)
+                duplicate_row = copy.deepcopy(duplicate_event[1])
+                duplicate_row.update({"_source_byte_start": 41, "_source_byte_end": 49})
+                duplicate_event.append(duplicate_row)
+                negative_cases["duplicate_commit_event"] = duplicate_event
+
+                duplicate_batch = copy.deepcopy(events)
+                duplicate_batch.insert(1, {
+                    **copy.deepcopy(batch),
+                    "_source_byte_start": 21,
+                    "_source_byte_end": 25,
+                })
+                negative_cases["ambiguous_accepted_batch"] = duplicate_batch
+
+                extra_publication = copy.deepcopy(events)
+                extra_publication.append({
+                    **copy.deepcopy(publication),
+                    "applied_id": "sha256:" + ("b" * 64),
+                    "_source_byte_start": 61,
+                    "_source_byte_end": 70,
+                })
+                negative_cases["extra_publication"] = extra_publication
+
+                wrong_turn = copy.deepcopy(events)
+                wrong_turn[1]["logical_turn"] = 2
+                negative_cases["wrong_logical_turn"] = wrong_turn
+
+                wrong_batch = copy.deepcopy(events)
+                wrong_batch[1]["batch_id"] = "enemy:r2"
+                negative_cases["wrong_batch"] = wrong_batch
+
+                wrong_applied_id = copy.deepcopy(events)
+                wrong_applied_id[1]["applied_id"] = "sha256:" + ("c" * 64)
+                negative_cases["wrong_applied_id"] = wrong_applied_id
+
+                out_of_span = copy.deepcopy(events)
+                out_of_span[1].update({"_source_byte_start": 101, "_source_byte_end": 111})
+                negative_cases["out_of_span"] = out_of_span
+
+                unchanged_entity = copy.deepcopy(events)
+                unchanged_entity[1]["hp_projections"].append({
+                    "domain": "encounter",
+                    "target": "Goblin",
+                    "entity_type": "enemy",
+                    "before_hp": unchanged_hp,
+                    "after_hp": unchanged_hp,
+                })
+                negative_cases["unchanged_entity_projection"] = unchanged_entity
+
+                truncated = copy.deepcopy(events)
+                truncated[1]["fields_truncated"] = True
+                negative_cases["truncated_event"] = truncated
+
+                failed_commit = copy.deepcopy(events)
+                failed_commit[1]["applied"] = False
+                failed_commit[1]["failure"] = "write_failed"
+                negative_cases["failed_commit"] = failed_commit
+
+                duplicate_projection = copy.deepcopy(events)
+                duplicate_projection[1]["hp_projections"].append(
+                    copy.deepcopy(duplicate_projection[1]["hp_projections"][0])
+                )
+                negative_cases["duplicate_projection_row"] = duplicate_projection
+
+                for label, negative_events in negative_cases.items():
+                    with self.subTest(party=party, evidence=label):
+                        result = self._normal_commit_hp_check(
+                            profile, before, after, steps, negative_events
+                        )
+                        self.assertIn(result["status"], ("FAIL", "BLOCKED"))
+
+    def test_normal_commit_hp_reconciles_copied_retained_fr16_bundles(self):
+        source_runs = (
+            ROOT / "tmp" / "router-rollout" / "g3" / "fr16-combat-smoke-p1-07",
+            ROOT / "tmp" / "router-rollout" / "g3" / "fr16-combat-smoke-p4-01",
+        )
+        available_sources = [path for path in source_runs if path.is_dir()]
+        if not available_sources:
+            # The synthetic 1-PC/4-PC checker test above is the required fallback.
+            return
+
+        fixture_root = ROOT / "tmp" / "combat-enemy-batch-hp-trace" / "fixtures"
+        fixture_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="fr16-copies-", dir=str(fixture_root)) as scratch:
+            for source in available_sources:
+                with self.subTest(bundle=source.name):
+                    source_trace_hash = hashlib.sha256(
+                        (source / "trace.jsonl").read_bytes()
+                    ).hexdigest()
+                    copied_run = pathlib.Path(scratch) / source.name
+                    shutil.copytree(source, copied_run)
+                    manifest, error = capture_evidence.load_bundle_json(
+                        copied_run, "manifest.json"
+                    )
+                    self.assertIsNone(error)
+                    self.assertIsInstance(manifest, dict)
+                    artifacts = manifest["artifacts"]
+                    before, error = capture_evidence.load_bundle_json(
+                        copied_run, artifacts["before_snapshot"]
+                    )
+                    self.assertIsNone(error)
+                    after, error = capture_evidence.load_bundle_json(
+                        copied_run, artifacts["after_snapshot"]
+                    )
+                    self.assertIsNone(error)
+                    steps, step_errors = capture_evidence.load_step_snapshots(
+                        copied_run, manifest
+                    )
+                    self.assertEqual(step_errors, [])
+                    profile = capture_evidence._expected_profile_contract(
+                        manifest["scenario"]["id"],
+                        manifest["party"]["size"],
+                        manifest["scenario"].get("branch"),
+                        manifest["scenario"].get("phase"),
+                    )
+                    self.assertIsNotNone(profile)
+                    trace_path = copied_run / artifacts["trace"]
+                    trace_offset = manifest.get("trace_span", {}).get(
+                        "offset_before_bytes", 0
+                    )
+
+                    def evaluate_current_trace(current_steps):
+                        positioned, parse_errors = capture_evidence.parse_trace_positions(
+                            trace_path, trace_offset
+                        )
+                        observations, providers = capture_evidence.trace_check_inputs(
+                            positioned
+                        )
+                        current_artifacts = {
+                            "trace_position_errors": parse_errors,
+                            "trace_provider_events": providers,
+                        }
+                        result = self._normal_commit_hp_check(
+                            profile, before, after, current_steps, observations,
+                            current_artifacts,
+                        )
+                        return result, observations, parse_errors
+
+                    baseline, observations, parse_errors = evaluate_current_trace(steps)
+                    self.assertEqual(parse_errors, [])
+                    self.assertEqual(baseline["status"], "FAIL")
+                    linked = capture_evidence.link_trace_events_to_steps(observations, steps)
+                    self.assertEqual(linked["status"], "PASS")
+                    target_rows = [
+                        row for row in baseline["observed"]["steps"]
+                        if {"character:acheron", "encounter:acheron"}.issubset({
+                            "%s:%s" % (change[0], change[1])
+                            for change in row["unexplained_changes"]
+                        })
+                    ]
+                    self.assertEqual(len(target_rows), 1)
+                    target_step_number = target_rows[0]["step"]
+                    pair = steps[target_step_number - 1]
+                    step_events = [
+                        row["event"] for row in linked["events"]
+                        if row["step"] == target_step_number
+                    ]
+                    accepted_batches = [
+                        event for event in step_events
+                        if event.get("observation") == "combat_action_batch"
+                        and event.get("validation_accepted") is True
+                    ]
+                    self.assertEqual(len(accepted_batches), 1)
+                    batch = accepted_batches[0]
+                    publications = [
+                        event for event in step_events
+                        if event.get("observation") == "combat_turn_success_publication"
+                        and event.get("batch_id") == batch.get("batch_id")
+                    ]
+                    self.assertEqual(len(publications), 1)
+                    publication = publications[0]
+                    synthetic_event = self._normal_commit_hp_event(
+                        pair["before"],
+                        pair["after"],
+                        batch["batch_id"],
+                        batch["logical_turn"],
+                        publication["applied_id"],
+                    )
+                    synthetic_event["synthetic_test_evidence"] = True
+                    synthetic_bytes = (
+                        json.dumps(
+                            synthetic_event,
+                            ensure_ascii=True,
+                            separators=(",", ":"),
+                            allow_nan=False,
+                        ).encode("ascii")
+                        + b"\n"
+                    )
+                    trace_bytes = trace_path.read_bytes()
+                    insertion = publication["_source_byte_start"] - trace_offset
+                    self.assertGreaterEqual(insertion, 0)
+                    self.assertLessEqual(insertion, len(trace_bytes))
+                    trace_path.write_bytes(
+                        trace_bytes[:insertion] + synthetic_bytes + trace_bytes[insertion:]
+                    )
+                    inserted_at = publication["_source_byte_start"]
+                    for step_pair in steps:
+                        for edge in ("before", "after"):
+                            position = (
+                                step_pair[edge]["observation"]["runtimeTrace"]["offset_bytes"]
+                            )
+                            if position >= inserted_at:
+                                step_pair[edge]["observation"]["runtimeTrace"]["offset_bytes"] = (
+                                    position + len(synthetic_bytes)
+                                )
+                    reconciled, augmented_observations, augmented_errors = evaluate_current_trace(
+                        steps
+                    )
+                    self.assertEqual(augmented_errors, [])
+                    self.assertTrue(any(
+                        event.get("synthetic_test_evidence") is True
+                        for event in augmented_observations
+                    ))
+                    self.assertEqual(reconciled["status"], "PASS")
+                    self.assertEqual(
+                        hashlib.sha256((source / "trace.jsonl").read_bytes()).hexdigest(),
+                        source_trace_hash,
+                    )
+
     def test_canonical_mirror_same_step_and_delayed_next_step_are_counted_once(self):
         initial = self._hp_snapshot()
         same_after = self._hp_snapshot(blairen=9)
