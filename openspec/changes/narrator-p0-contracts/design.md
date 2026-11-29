@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` for the motivation and scope. The read-only audit baseline is commit `ce6fdccde2b5df38cfef94a85e4a1c4d04518189` on `docs/fr12-narrator-p0`. At inspection time the worktree also contained pre-existing untracked `plans/references/`, `plans/relay-plan.md`, `plans/skill.md`, `scripts/run_overseer_watcher.py`, and `scripts/test_overseer_watcher.py`; this change does not claim ownership of or modify them.
+See `proposal.md` for the motivation and scope. The read-only audit baseline is tree-base commit `ce6fdccde2b5df38cfef94a85e4a1c4d04518189` on `docs/fr12-narrator-p0`, defined as `git merge-base HEAD origin/main`; the change artifacts are committed on top of that base. At inspection time the worktree also contained pre-existing untracked `plans/references/`, `plans/relay-plan.md`, `plans/skill.md`, `scripts/run_overseer_watcher.py`, and `scripts/test_overseer_watcher.py`; this change does not claim ownership of or modify them.
 
 Existing code supplies partial, separately-owned contracts: `turn_commit.py` has turn/applied IDs and receipts; `web/extensions/player/contracts.py` defines a player-protocol envelope, not the Narrator committed-event envelope; `memory_db.py` has entities, aliases, events, and provenance tables. Firelight G0 defines a receipt-to-envelope seam, while ADR-0018, ADR-0033, and ADR-0034 constrain identity lifecycle and authority. These are inputs to the P0 documents, not permission to edit their owners.
 
