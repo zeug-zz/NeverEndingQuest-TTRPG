@@ -20,12 +20,12 @@
 
 ## 5. CI and frontend job
 
-- [ ] 5.1 Add `.github/workflows/python-tests.yml` for `pull_request` and pushes to `main`; create the workspace `.venv`, install with `.venv/bin/python -m pip install -r requirements-lock.txt`, run the core tier without provider keys, copy `config_template.py` to `config.py` only in the workspace if needed, and upload the report even on test failure. Keep the workflow advisory and pin only the proposed actions by full commit SHA with provenance recorded in the PR. Verify triggers, lockfile install, report upload, and full-SHA `uses:` pins by reviewing `rg -n 'pull_request|branches:|requirements-lock|run_tests|upload-artifact|if: always|uses:' .github/workflows/python-tests.yml`.
-- [ ] 5.2 Coordinate the workflow edit with worktree N, then add its Node 22 frontend job using existing scripts only: `npm ci`, `npm run typecheck`, and `npm run test -- --run` from `web/frontend/`. Do not edit frontend source. Verify with `npm ci && npm run typecheck && npm run test -- --run` in `web/frontend/`.
+- [x] 5.1 Add `.github/workflows/python-tests.yml` for `pull_request` and pushes to `main`; create the workspace `.venv`, install with `.venv/bin/python -m pip install -r requirements-lock.txt`, run the core tier without provider keys, copy `config_template.py` to `config.py` only in the workspace if needed, and upload the report even on test failure. Keep the workflow advisory and pin only the proposed actions by full commit SHA with provenance recorded in the PR. Verify triggers, lockfile install, report upload, and full-SHA `uses:` pins by reviewing `rg -n 'pull_request|branches:|requirements-lock|run_tests|upload-artifact|if: always|uses:' .github/workflows/python-tests.yml`.
+- [x] 5.2 Coordinate the workflow edit with worktree N, then add its Node 22 frontend job using existing scripts only: `npm ci`, `npm run typecheck`, and `npm run test -- --run` from `web/frontend/`. Do not edit frontend source. Verify with `npm ci && npm run typecheck && npm run test -- --run` in `web/frontend/`.
 
 ## 6. AGENTS.md command and usage documentation
 
-- [ ] 6.1 Add the minimal runner command to the existing `AGENTS.md` command block as required by FR-03; keep tier/flag details in `scripts/run_tests.py --help` rather than expanding general guidance. Verify with `rg -n 'scripts.run_tests|run_tests.py' AGENTS.md` and `PYTHONPATH=. .venv/bin/python -m scripts.run_tests --help`.
+- [x] 6.1 Add the minimal runner command to the existing `AGENTS.md` command block as required by FR-03; keep tier/flag details in `scripts/run_tests.py --help` rather than expanding general guidance. Verify with `rg -n 'scripts.run_tests|run_tests.py' AGENTS.md` and `PYTHONPATH=. .venv/bin/python -m scripts.run_tests --help`.
 
 ## 7. Final verification
 
