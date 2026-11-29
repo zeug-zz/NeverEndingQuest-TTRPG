@@ -274,3 +274,190 @@ obtaining and recording the owner dispositions.
 | Narrator P1 owner |  | disposition: PENDING |  |
 | Spatial S1 owner |  | disposition: PENDING |  |
 | Firelight G2 owner |  | disposition: PENDING |  |
+
+## Reproduction
+
+Commands below were rerun from the repository root. The merge base is
+`ce6fdccde2b5df38cfef94a85e4a1c4d04518189`, and the tracked identity source
+paths used by these scans match that baseline. Counts refer to this baseline
+source tree. The Task 1.3 whole-file `rg` ran before this section was appended;
+its recorded count is for the identity draft without this reproduction log.
+
+### Character ID census
+
+Command:
+
+```sh
+python3 - <<'PY'
+import json
+from collections import defaultdict
+from pathlib import Path
+files = [p for p in Path('characters').glob('*.json') if 'backup' not in p.name.lower() and not p.name.endswith('_BU.json')]
+ids = defaultdict(list)
+for path in files:
+    data = json.loads(path.read_text())
+    value = data.get('character_id')
+    if isinstance(value, str) and value.strip():
+        ids[value].append(path.as_posix())
+with_id = sum(len(paths) for paths in ids.values())
+duplicates = {key: paths for key, paths in ids.items() if len(paths) > 1}
+print(len(files), with_id, len(files) - with_id, duplicates)
+PY
+```
+
+Recorded output:
+
+```text
+26 6 20 {}
+```
+
+### Cross-module bare-ID search
+
+This reports file occurrences and distinct modules. Backup and `_BU` maps are
+excluded; quest IDs are read from live `module_plot.json` files.
+
+Command:
+
+```sh
+python3 - <<'PY'
+import json
+from collections import defaultdict
+from pathlib import Path
+maps = [p for p in Path('modules').glob('*/map_*.json') if '_BU' not in p.name and 'backup' not in p.name.lower()]
+for label, key in [('room_id', 'H01'), ('map_id', 'MAP_H_3')]:
+    matches = defaultdict(list)
+    for path in maps:
+        data = json.loads(path.read_text())
+        found = data.get('mapId') == key if label == 'map_id' else any(isinstance(row, dict) and row.get('id') == key for row in data.get('rooms', []))
+        if found:
+            matches[path.parent.name].append(path.as_posix())
+    print(f'{label}={key} files={sum(map(len, matches.values()))} modules={len(matches)}')
+    for module, paths in sorted(matches.items()):
+        print(f'  {module}: {len(paths)}; {paths[0]}')
+plots = defaultdict(list)
+for path in Path('modules').glob('*/module_plot.json'):
+    data = json.loads(path.read_text())
+    if any(isinstance(row, dict) and row.get('id') == 'PP001' for row in data.get('plotPoints', [])):
+        plots[path.parent.name].append(path.as_posix())
+print(f'plot_id=PP001 files={sum(map(len, plots.values()))} modules={len(plots)}')
+for module, paths in sorted(plots.items()):
+    print(f'  {module}: {len(paths)}; {paths[0]}')
+PY
+```
+
+Recorded output:
+
+```text
+room_id=H01 files=12 modules=2
+  Murder_at_the_Drowning_Lass: 8; modules/Murder_at_the_Drowning_Lass/map_OKR001.json
+  The_Garden_of_Demons: 4; modules/The_Garden_of_Demons/map_BO002.json
+map_id=MAP_H_3 files=15 modules=3
+  Murder_at_the_Drowning_Lass: 8; modules/Murder_at_the_Drowning_Lass/map_OKR001.json
+  The_Garden_of_Demons: 4; modules/The_Garden_of_Demons/map_BO002.json
+  Xhalruuns_Masquerade: 3; modules/Xhalruuns_Masquerade/map_TSU001.json
+plot_id=PP001 files=14 modules=14
+  A_Pottsfield_Burial: 1; modules/A_Pottsfield_Burial/module_plot.json
+  Capture_Arena: 1; modules/Capture_Arena/module_plot.json
+  Into_the_Deepvault: 1; modules/Into_the_Deepvault/module_plot.json
+  Keep_of_Doom: 1; modules/Keep_of_Doom/module_plot.json
+  Murder_at_the_Drowning_Lass: 1; modules/Murder_at_the_Drowning_Lass/module_plot.json
+  Night_of_the_Restless_Dead: 1; modules/Night_of_the_Restless_Dead/module_plot.json
+  The_Ancients_Lab: 1; modules/The_Ancients_Lab/module_plot.json
+  The_Garden_of_Demons: 1; modules/The_Garden_of_Demons/module_plot.json
+  The_Hidden_City_of_Numillian: 1; modules/The_Hidden_City_of_Numillian/module_plot.json
+  The_Hidden_City_of_Numillian_v1: 1; modules/The_Hidden_City_of_Numillian_v1/module_plot.json
+  The_Pumpkin_Kings_Curse: 1; modules/The_Pumpkin_Kings_Curse/module_plot.json
+  The_Thornwood_Watch: 1; modules/The_Thornwood_Watch/module_plot.json
+  Well_of_Ruin: 1; modules/Well_of_Ruin/module_plot.json
+  Xhalruuns_Masquerade: 1; modules/Xhalruuns_Masquerade/module_plot.json
+```
+
+The character census matches the count already recorded above. The earlier
+collision notes gave example files but no totals; this rerun finds 12 H01 map
+files in 2 modules, 15 MAP_H_3 map files in 3 modules, and PP001 in 14 live
+module plots. The examples cited in the baseline table remain present.
+
+### `entities` and `entity_aliases` schema greps
+
+Commands:
+
+```sh
+rg -n -A12 'CREATE TABLE IF NOT EXISTS entities' core/memory/memory_db.py
+rg -n -A12 'CREATE TABLE IF NOT EXISTS entity_aliases' core/memory/memory_db.py
+```
+
+Recorded output for `entities`:
+
+```text
+138:CREATE TABLE IF NOT EXISTS entities (
+139-    entity_id TEXT PRIMARY KEY,
+140-    display_name TEXT NOT NULL,
+141-    entity_kind TEXT NOT NULL,
+142-    is_retired INTEGER NOT NULL DEFAULT 0,
+143-    created_at TEXT NOT NULL,
+144-    updated_at TEXT NOT NULL,
+145-    metadata_json TEXT
+146-);
+147-
+148-CREATE INDEX IF NOT EXISTS idx_entities_kind_name
+149-    ON entities(entity_kind, display_name);
+150-
+```
+
+Recorded output for `entity_aliases`:
+
+```text
+151:CREATE TABLE IF NOT EXISTS entity_aliases (
+152-    alias_id INTEGER PRIMARY KEY AUTOINCREMENT,
+153-    entity_id TEXT NOT NULL,
+154-    alias_name TEXT NOT NULL,
+155-    alias_type TEXT NOT NULL DEFAULT 'name',
+156-    source TEXT NOT NULL DEFAULT 'system',
+157-    created_at TEXT NOT NULL,
+158-    UNIQUE(entity_id, alias_name),
+159-    FOREIGN KEY(entity_id) REFERENCES entities(entity_id) ON DELETE CASCADE
+160-);
+161-
+162-CREATE INDEX IF NOT EXISTS idx_entity_alias_name
+163-    ON entity_aliases(alias_name);
+```
+
+### Stable character ID call-site grep
+
+Command:
+
+```sh
+rg -n 'ensure_stable_character_id' --glob '*.py' .
+```
+
+Recorded output (6 matches):
+
+```text
+./web/routes/tabletop_party_routes.py:655:                    pc_manager.ensure_stable_character_id(char_data)
+./web/routes/tabletop_party_routes.py:832:            pc_manager.ensure_stable_character_id(preview_data)
+./web/routes/tabletop_party_routes.py:928:            pc_manager.ensure_stable_character_id(updated_data)
+./utils/pc_manager.py:368:def ensure_stable_character_id(character_data: Dict[str, Any]) -> Dict[str, Any]:
+./scripts/test_pc_image_create_mvp.py:2137:        from utils.pc_manager import ensure_stable_character_id, normalize_character_role_fields
+./scripts/test_pc_image_create_mvp.py:2153:        ensure_stable_character_id(updated)
+```
+
+### Task 1.3 required-case grep
+
+Command:
+
+```sh
+rg -n 'character|item|place|quest|condition|rename|promotion|module|Narrator P1|Spatial S1|Firelight G2|disposition' plans/v2-narrator-p0/identity-contract.md
+```
+
+The command returned 88 matching lines in the draft before this Reproduction
+section was appended. The same expression counted those lines with:
+
+```sh
+rg -c 'character|item|place|quest|condition|rename|promotion|module|Narrator P1|Spatial S1|Firelight G2|disposition' plans/v2-narrator-p0/identity-contract.md
+```
+
+Recorded output:
+
+```text
+88
+```
