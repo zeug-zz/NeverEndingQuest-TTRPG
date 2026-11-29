@@ -2378,6 +2378,7 @@ def _unobserved_listener_census(
 ) -> dict[str, Any]:
     command = [
         LSOF_EXECUTABLE,
+        "-w",
         "-nP",
         "-iTCP:%d" % port,
         "-sTCP:LISTEN",
@@ -2912,6 +2913,7 @@ def _listener_census_observation(
         }
     command = [
         LSOF_EXECUTABLE,
+        "-w",
         "-nP",
         "-iTCP:%d" % port,
         "-sTCP:LISTEN",
@@ -2985,6 +2987,7 @@ def _listener_census_observation_is_valid(value: Any, port: int) -> bool:
         return False
     command = [
         LSOF_EXECUTABLE,
+        "-w",
         "-nP",
         "-iTCP:%d" % port,
         "-sTCP:LISTEN",

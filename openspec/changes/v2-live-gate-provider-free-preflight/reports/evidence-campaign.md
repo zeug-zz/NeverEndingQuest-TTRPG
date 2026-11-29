@@ -201,3 +201,9 @@ passed; focused suites 36/152/63/27 passed; ASCII and strict OpenSpec passed.
 This is preflight-only evidence, not a booking ruling or live-gate PASS. The
 documentation commit changes the SHA; a fresh exact-head preflight and CI are
 required.
+
+## PF6 driver proof re-recorded (2026-11-29)
+
+The previous proof pin `7253dd8374ac7838341f94125ff5ab5c7d761417136b54af80287bcc44855a64` was lost on 2026-11-26; the cause is unproven. The provider-free injected driver trace was re-recorded at `tmp/router-rollout/live-gate-preflight/fr11-pf6-driver-proof/preflight/driver-proof.json` with SHA-256 `3d6065751f16e976ec5068fb79ea519eb9dd0ea31174697b66ebb74f40159588`. Its recorded source SHA is `ce6fdccde2b5df38cfef94a85e4a1c4d04518189`, the full base commit SHA: the proof was generated in an uncommitted worktree, and this commit exists and contains the exact bound source files.
+
+The bound source hashes are unchanged: `execution.py` `cb35eb399db48ad39ca94080551fc809a1b04270e27615c86ddca034cd6af62b`, `scoring.py` `dd55de958986f482862bd888744b0ca5504fda8fc8886e6f140e0a111b84b103`, and `row_runner.py` `a8bfcd52689d58ddf79f7c143b92d7c0b37c7351b5d48effaa84d54e5b50f5a6`. The PF6 test-source hash is unchanged at `d2954bf1d304eb2c1122e647ac25c60f12e760d96971ee13f1fc1d117ce31218`. Re-recording follows authority ruling `neq-w1-fr16-core-prereqs-20261129`, item 3.

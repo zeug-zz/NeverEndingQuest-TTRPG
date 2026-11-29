@@ -228,7 +228,8 @@ def load_encounter_and_bind_session(
         )
     session.bind_encounter(encounter_data)
 
-    if dependencies.multi_pc_combat_available and dependencies.is_multi_pc_enabled():
+    # TABLETOP MODE: Import availability is the only optional-manager boundary.
+    if dependencies.multi_pc_combat_available:
         encounter_data, encounter_changed, mirror_payload = dependencies.normalize_phase1_initiative(
             encounter_data, disk_party_tracker
         )
@@ -243,7 +244,8 @@ def load_encounter_and_bind_session(
             dependencies.debug("STATE_SYNC: Updated party tracker combatInitiative mirror", category="combat_events")
 
     multi_pc_manager = session.multi_pc_manager
-    if dependencies.multi_pc_combat_available and dependencies.is_multi_pc_enabled():
+    # TABLETOP MODE: Manager setup is independent of legacy runtime flags.
+    if dependencies.multi_pc_combat_available:
         multi_pc_manager = multi_pc_manager or dependencies.get_combat_manager()
         if not multi_pc_manager:
             dependencies.debug("[COMBAT_MANAGER] Re-initializing MultiPCCombatManager", category="combat_events")
@@ -421,7 +423,9 @@ def initialize_combat_session(
         recovered_pending_turn = recovery.recovered
     is_multipc = None
     if not is_resuming:
-        is_multipc = dependencies.multi_pc_combat_available and dependencies.is_multi_pc_enabled()
+        # TABLETOP MODE: Fresh combat uses the compressed asset for every
+        # supported party size whenever the tabletop manager is importable.
+        is_multipc = dependencies.multi_pc_combat_available
         conversation_history = build_fresh_combat_history(
             encounter_id=inputs.encounter_id,
             encounter_data=encounter_data,

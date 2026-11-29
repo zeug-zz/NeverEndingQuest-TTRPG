@@ -79,6 +79,7 @@
 import json
 import os
 import re
+from typing import Any, Dict
 from utils.module_path_manager import ModulePathManager
 from utils.encoding_utils import safe_json_load
 from utils.plot_formatting import format_plot_for_ai
@@ -88,6 +89,23 @@ from core.ai.atlas_builder import build_atlas_for_module, format_atlas_for_conve
 
 # Set script name for logging
 set_script_name("conversation_utils")
+
+
+def build_active_pc_user_message(
+    content: str, party_tracker_data: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Build a user-history entry with active-PC attribution at any party size."""
+    # TABLETOP MODE: Active-PC attribution is not a party-size runtime gate.
+    message = {"role": "user", "content": content}
+    active_pc = (
+        party_tracker_data.get("active_character")
+        if isinstance(party_tracker_data, dict)
+        else None
+    )
+    if isinstance(active_pc, str) and active_pc:
+        message["active_pc"] = active_pc
+    return message
+
 
 # ============================================================================
 # CAMPAIGN SUMMARY INJECTION

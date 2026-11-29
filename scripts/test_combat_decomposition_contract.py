@@ -369,6 +369,23 @@ class CombatPromptStageTests(unittest.TestCase):
                 self.assertEqual(calls, list(expected_calls))
                 self.assertEqual(writes, [])
                 self.assertEqual(result.encounter_data["preroll_cache"]["rolls"], "SYNTHETIC PREROLLS")
+                self.assertIn(
+                    f"fixture-pc-context:{case['active']}",
+                    result.user_prompt,
+                )
+                expected_roster_pcs = (
+                    "Acheron",
+                    "Merisiel",
+                    "Lidda",
+                    "Vitreol",
+                )[: case["party_size"]]
+                for pc_name in expected_roster_pcs:
+                    with self.subTest(case=case["name"], roster_pc=pc_name):
+                        self.assertIn(
+                            f"- {pc_name} (player)",
+                            result.dynamic_state,
+                        )
+                self.assertNotIn("[PC_LIST]", result.user_prompt)
 
     def test_static_combat_prompt_assets_retain_all_nine_frozen_hashes(self):
         for path, expected_hash in STATIC_PROMPT_HASHES.items():

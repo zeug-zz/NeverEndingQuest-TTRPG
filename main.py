@@ -115,6 +115,7 @@ from updates.update_world_time import update_world_time
 from core.ai.conversation_utils import (
     update_conversation_history,
     update_character_data,
+    build_active_pc_user_message,
 )
 from updates.update_character_info import (
     update_character_info,
@@ -202,6 +203,12 @@ from config import (
     DM_SUMMARIZATION_MODEL,
     DM_VALIDATION_MODEL,
 )
+
+# TABLETOP MODE: Main is shared by the CLI and web entrypoints; report legacy
+# configuration once when this common runtime module initializes.
+from utils.legacy_config_compat import warn_if_legacy_multiplayer_mode_false
+
+warn_if_legacy_multiplayer_mode_false()
 
 # TABLETOP MODE: Main does not use the factory's model-display helper.
 # Initialize AI client using factory (supports OpenAI and OpenRouter)
@@ -2813,23 +2820,12 @@ def validate_ai_response(
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(validation_conversation, f, indent=2, ensure_ascii=False)
 
-            # TABLETOP MODE: Use multi-PC aware compressor when in multi-PC mode
-            # Detect multi-PC mode by checking for active_pc tags in conversation history
-            use_multi_pc_compressor = False
-            try:
-                from config import MULTIPLAYER_MODE
-
-                if MULTIPLAYER_MODE:
-                    # Check if any messages have active_pc tags (indicates multi-PC mode)
-                    has_active_pc_tags = any(
-                        msg.get("active_pc")
-                        for msg in validation_conversation
-                        if isinstance(msg, dict)
-                    )
-                    if has_active_pc_tags:
-                        use_multi_pc_compressor = True
-            except ImportError:
-                use_multi_pc_compressor = False
+            # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+            use_multi_pc_compressor = any(
+                msg.get("active_pc")
+                for msg in validation_conversation
+                if isinstance(msg, dict)
+            )
 
             if use_multi_pc_compressor:
                 # Use multi-PC aware compressor for tabletop mode
@@ -5108,23 +5104,12 @@ def get_ai_response(
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(conversation_history, f, indent=2, ensure_ascii=False)
 
-            # TABLETOP MODE: Use multi-PC aware compressor when in multi-PC mode
-            # Detect multi-PC mode by checking for active_pc tags in conversation history
-            use_multi_pc_compressor = False
-            try:
-                from config import MULTIPLAYER_MODE
-
-                if MULTIPLAYER_MODE:
-                    # Check if any messages have active_pc tags (indicates multi-PC mode)
-                    has_active_pc_tags = any(
-                        msg.get("active_pc")
-                        for msg in conversation_history
-                        if isinstance(msg, dict)
-                    )
-                    if has_active_pc_tags:
-                        use_multi_pc_compressor = True
-            except ImportError:
-                use_multi_pc_compressor = False
+            # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+            use_multi_pc_compressor = any(
+                msg.get("active_pc")
+                for msg in conversation_history
+                if isinstance(msg, dict)
+            )
 
             if use_multi_pc_compressor:
                 # Use multi-PC aware compressor for tabletop mode
@@ -7313,17 +7298,9 @@ def main_game_loop():
             )
 
             # Record deterministic inventory response in history.
-            user_entry = {"role": "user", "content": user_input_text}
-            active_pc = party_tracker_data.get("active_character")
-            party_members = party_tracker_data.get("partyMembers", [])
-            if (
-                isinstance(active_pc, str)
-                and active_pc
-                and isinstance(party_members, list)
-                and len(party_members) > 1
-            ):
-                user_entry["active_pc"] = active_pc
-            conversation_history.append(user_entry)
+            conversation_history.append(
+                build_active_pc_user_message(user_input_text, party_tracker_data)
+            )
             conversation_history.append(
                 {
                     "role": "assistant",
@@ -7940,12 +7917,12 @@ def main_game_loop():
             except Exception as e:
                 debug(f"Could not load hub information: {e}", category="dm_note")
 
-            # TABLETOP MODE: Multi-PC DM Note enhancement
-            # Check if we should use enhanced multi-PC format
+            # TABLETOP MODE: Retain the roster-oriented note layout for groups.
+            # This is formatting-only; it does not select another runtime or prompt.
             party_members_list = party_tracker_data.get("partyMembers", [])
-            use_multi_pc_note = len(party_members_list) > 1
+            use_roster_dm_note_layout = len(party_members_list) > 1
 
-            if use_multi_pc_note:
+            if use_roster_dm_note_layout:
                 # Use enhanced multi-PC DM Note with [>] marker and sections
                 from utils.multi_pc_dm_note import build_multi_pc_dm_note
 
@@ -8016,18 +7993,12 @@ def main_game_loop():
                         f"{threat_guidance}"
                     )
 
-            # Add common instructions (skip for multi-PC mode to reduce prompt bulk)
-            # TABLETOP MODE: Multi-PC path uses leaner prompt without legacy instruction tail
-            is_multi_pc_mode = False
-            try:
-                from config import MULTIPLAYER_MODE
+            # TABLETOP MODE: Retain the compact group DM-note instruction layout.
+            # This does not select another runtime or fresh-combat prompt path.
+            party_members = party_tracker_data.get("partyMembers", [])
+            use_compact_group_prompt_layout = len(party_members) > 1
 
-                party_members = party_tracker_data.get("partyMembers", [])
-                is_multi_pc_mode = MULTIPLAYER_MODE and len(party_members) > 1
-            except ImportError:
-                is_multi_pc_mode = False
-
-            if not is_multi_pc_mode:
+            if not use_compact_group_prompt_layout:
                 dm_note += (
                     "updateCharacterInfo for player and NPC character changes (inventory, stats, abilities), "
                     "updateTime for time passage, "
@@ -8063,39 +8034,10 @@ def main_game_loop():
             in_combat=False,  # Always use general context for main conversation
         )
 
-        # TABLETOP MODE: Tag messages with active PC in multi-PC mode
-        should_tag_messages = False
-        try:
-            from config import MULTIPLAYER_MODE
-
-            should_tag_messages = MULTIPLAYER_MODE
-        except ImportError:
-            should_tag_messages = False
-
-        if should_tag_messages:
-            party_members = party_tracker_data.get("partyMembers", [])
-            if len(party_members) > 1:
-                active_pc = party_tracker_data.get("active_character")
-                if active_pc:
-                    conversation_history.append(
-                        {
-                            "role": "user",
-                            "content": user_input_with_note,
-                            "active_pc": active_pc,
-                        }
-                    )
-                else:
-                    conversation_history.append(
-                        {"role": "user", "content": user_input_with_note}
-                    )
-            else:
-                conversation_history.append(
-                    {"role": "user", "content": user_input_with_note}
-                )
-        else:
-            conversation_history.append(
-                {"role": "user", "content": user_input_with_note}
-            )
+        # TABLETOP MODE: Tag applicable history regardless of party size.
+        conversation_history.append(
+            build_active_pc_user_message(user_input_with_note, party_tracker_data)
+        )
         save_conversation_history(conversation_history)
 
         retry_count = 0

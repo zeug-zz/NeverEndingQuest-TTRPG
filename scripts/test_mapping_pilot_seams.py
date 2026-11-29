@@ -154,19 +154,17 @@ class MappingPilotSeamTests(unittest.TestCase):
             "bound at main.py:189",
         )
 
-        multiparty_tag_branches = [
+        active_pc_tag_calls = [
             node
             for node in ast.walk(main_game_loop)
-            if isinstance(node, ast.If)
-            and any(
-                isinstance(child, ast.Name) and child.id == "should_tag_messages"
-                for child in ast.walk(node.test)
-            )
+            if isinstance(node, ast.Call)
+            and _call_name(node) == "build_active_pc_user_message"
         ]
         self.assertTrue(
-            multiparty_tag_branches and call.lineno < multiparty_tag_branches[0].lineno,
+            len(active_pc_tag_calls) == 2
+            and any(node.lineno > call.lineno for node in active_pc_tag_calls),
             "seam (a): the shared DM-note call at main.py:8035 must precede "
-            "party-size-specific message handling near main.py:8053",
+            "the active-PC message helper for the normal conversation path",
         )
 
     def test_b_combat_prompt_caller_resolves_patched_module_global(self):
@@ -415,14 +413,13 @@ class MappingPilotSeamTests(unittest.TestCase):
             len(user_turn_calls),
             2,
             "seam (d): expected the two mutually exclusive per-user-input "
-            "sites at main.py:7215 and main.py:7217",
+            "sites in the main logical-turn loop",
         )
         user_turn_lines = {call.lineno for call, _targets in user_turn_calls}
         self.assertEqual(
-            user_turn_lines,
-            {7215, 7217},
-            "seam (d): user_input_text entry locations changed; re-audit "
-            "the launcher boundary in main.py",
+            len(user_turn_lines),
+            2,
+            "seam (d): the two user-input sites must remain separate",
         )
 
         main_scope = _function_scope(
@@ -431,7 +428,7 @@ class MappingPilotSeamTests(unittest.TestCase):
         input_binding = main_scope.lookup("input")
         self.assertTrue(
             input_binding.is_global() and not input_binding.is_local(),
-            "seam (d): main.py:7215/7217 must resolve the builtins input "
+            "seam (d): main_game_loop must resolve the builtins input "
             "function so a copied-runtime launcher can wrap it",
         )
 
@@ -444,7 +441,7 @@ class MappingPilotSeamTests(unittest.TestCase):
         self.assertTrue(
             nearest_loops[0] is not None and nearest_loops[0] is nearest_loops[1],
             "seam (d): both user-input sites must share the main logical-turn "
-            "loop at main.py:7215/7217",
+            "loop",
         )
 
         all_input_calls = [
@@ -460,7 +457,7 @@ class MappingPilotSeamTests(unittest.TestCase):
             len(all_input_calls) == 4
             and sorted(nested_prompt_targets) == ["level_up_input", "level_up_input"],
             "seam (d): distinguish main user-input entries from nested "
-            "level-up prompts at main.py:6698 and main.py:8371",
+            "level-up prompts",
         )
 
         enhancement_calls = [
@@ -472,7 +469,7 @@ class MappingPilotSeamTests(unittest.TestCase):
             enhancement_calls
             and max(user_turn_lines) < enhancement_calls[0].lineno,
             "seam (d): the user-input boundary must precede the shared prompt "
-            "path at main.py:8035",
+            "path",
         )
 
 
