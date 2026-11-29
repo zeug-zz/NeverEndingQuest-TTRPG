@@ -23,8 +23,8 @@ from unittest import mock
 
 import scripts.n3_live_lifecycle_gate as gate
 import scripts.n3_sharing_start_probe as probe
+from scripts.short_scratch_support import make_short_scratch
 
-SCRATCH_ROOT = probe.REPO_ROOT / "tmp" / "n3-sharing-start-probe-tests"
 FROZEN_DIGEST = "b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4"
 PLANTED_VALUE = "planted-value-0042-planted-value-0042"
 PLANTED_FORM_VALUE = "planted-form-value-0042-planted-form-value"
@@ -47,28 +47,33 @@ def _process(pid: int, parent: int, command: str) -> gate.ProcessRecord:
 
 
 class ProbeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
-
     def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory(dir=SCRATCH_ROOT)
-        self.addCleanup(self._cleanup_temp)
-        self.contexts: list[probe.FakeContext] = []
-        self.addCleanup(self._close_contexts)
-
-    def _cleanup_temp(self) -> None:
-        self.temp.cleanup()
-
-    def _close_contexts(self) -> None:
-        for context in self.contexts:
-            context.close()
+        self.scratch_root = make_short_scratch(self)
 
     def build(self, **kwargs: object) -> probe.FakeContext:
-        scratch = Path(tempfile.mkdtemp(dir=self.temp.name))
+        scratch = Path(tempfile.mkdtemp(dir=self.scratch_root))
         context = probe.build_fake_dependencies(scratch, **kwargs)
-        self.contexts.append(context)
+        self.addCleanup(context.close)
+        self._move_state_base_to_short_path(context)
         return context
+
+    def _move_state_base_to_short_path(
+        self, context: probe.FakeContext
+    ) -> None:
+        shutil.rmtree(context.state_base)
+        socket_path_suffix = (
+            Path("neq-n3g")
+            / gate._state_root_id8(context.arguments.state_run_id)
+            / "neq"
+            / "opentunnel"
+            / probe.DEFAULT_PROFILE
+            / "run"
+            / (probe.DEFAULT_PROFILE + ".sock")
+        )
+        context.state_base = make_short_scratch(
+            self, socket_path_suffix=socket_path_suffix
+        )
+        context.deps.state_base_provider = lambda: context.state_base
 
     def evidence_dir(self, context: probe.FakeContext) -> Path:
         return context.deps.root / probe.PROBE_BASE / context.arguments.probe_id
@@ -890,7 +895,23 @@ class ProbeTests(unittest.TestCase):
 
     def test_selftest_subcommand_passes_offline(self) -> None:
         buffer = io.StringIO()
-        with contextlib.redirect_stdout(buffer):
+        build_fake_dependencies = probe.build_fake_dependencies
+
+        def build_with_short_state_base(
+            scratch: Path, **kwargs: object
+        ) -> probe.FakeContext:
+            context = build_fake_dependencies(scratch, **kwargs)
+            self._move_state_base_to_short_path(context)
+            return context
+
+        with (
+            mock.patch.object(
+                probe,
+                "build_fake_dependencies",
+                side_effect=build_with_short_state_base,
+            ),
+            contextlib.redirect_stdout(buffer),
+        ):
             code = probe.main(["selftest"])
         self.assertEqual(0, code)
         self.assertIn("[PASS] selftest happy", buffer.getvalue())
