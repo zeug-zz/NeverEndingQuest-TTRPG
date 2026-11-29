@@ -1,0 +1,26 @@
+# Tasks
+
+## 1. Awaiting rulings (owner only; all tasks remain unchecked until ruled)
+
+- [ ] 1.1 Owner only: approve or amend the toolchain proposal (Go 1.23 module directive; Go 1.27.1 compiler and bundled build driver; standard-library-only basis; ADR-0033 build flags) and record the ruling in `design.md`. Verify with `grep -n "^[-] Toolchain ruling: APPROVED" openspec/changes/firelight-g1-offline-spike/design.md` and owner review of the recorded versions and flags.
+- [ ] 1.2 Owner only: name and approve the exact v0.1.0 release download URL, archive/source type, exact asset names, published `SHA256SUMS` source, and matching checksum entries; record them in `design.md` without inferred URL or asset names. Verify with `grep -n "^[-] Release download ruling: APPROVED" openspec/changes/firelight-g1-offline-spike/design.md` and owner review of every required field.
+- [ ] 1.3 Owner only: ratify or amend the G0 stage/total p50 and p95 budgets, at-most-two-calls-per-player-turn limit, sample count, and warm-up procedure before any measurement; record the frozen method in `design.md`. Verify with `grep -n "^[-] G0 latency budget and measurement-method ratification: RATIFIED" openspec/changes/firelight-g1-offline-spike/design.md` and confirm no measurement predates the ruling.
+- [ ] 1.4 Owner only: confirm OD-3 authorization for the eventual G1 run in the main checkout and record it in `design.md`. Verify with `grep -n "^[-] OD-3 main-checkout execution authorization: APPROVED" openspec/changes/firelight-g1-offline-spike/design.md`.
+
+## 2. Checksum-first pinned build (blocked on 1.1-1.4)
+
+- [ ] 2.1 After all rulings, create a unique empty release directory under `tmp/firelight-g1-offline-spike/<run-id>/release/`; download only the owner-approved assets into it and verify the published checksums before extraction or execution. From that directory, verify with `shasum -a 256 -c SHA256SUMS`; record the command result in the run manifest. Any missing checksum entry or mismatch blocks this and all later tasks.
+- [ ] 2.2 Build from the approved pinned source with the ruled Go toolchain and ADR-0033 flags, without installing an unapproved dependency. Verify `go version` reports the approved toolchain and compare the built output SHA-256 with the matching published `SHA256SUMS` entry; record source pin, flags, platform, and result in the run manifest.
+
+## 3. Disposable corpus and G1 evidence (blocked on phase 2 and an owner-approved replay source)
+
+- [ ] 3.1 Create seeded 1-PC and four-PC Capture Arena copies plus the synthetic 10,000-item world under the run's `tmp/` directory; add any fixture route durations only to the disposable copy. Verify with `.venv/bin/python scripts/firelight_g1_offline_spike.py --verify-corpus --run-dir tmp/firelight-g1-offline-spike/<run-id>`; the manifest must identify both party shapes, stress item count, seed/source identity, and paths confined to the run directory.
+- [ ] 3.2 Measure per-call projection, process, canonical writeback/document-write, and end-to-end wall time for each required world shape, and record projected source size in UTF-8 bytes. Verify by running `.venv/bin/python scripts/firelight_g1_offline_spike.py --measure --run-dir tmp/firelight-g1-offline-spike/<run-id> --engine <verified-engine-path>` and confirming the report contains sample counts, p50/p95 by stage and total, host/platform, source sizes, and comparisons against the frozen budget.
+- [ ] 3.3 Owner only: provide or approve the recorded-session source; until supplied, keep it `UNKNOWN` and leave replay incomplete. When available, replay only its inventory/resource changes against the disposable copy. Verify with `.venv/bin/python scripts/firelight_g1_offline_spike.py --replay --run-dir tmp/firelight-g1-offline-spike/<run-id> --session <approved-session-path>` and confirm the report identifies the source and every replayed change.
+- [ ] 3.4 Produce the evidence-backed G0 gap matrix for the 28-day/30-day time mismatch, coin double-count, missing rest scheduler, route durations, derived/stored totals, duplicate effects, and receipt-less retries. Verify with `.venv/bin/python scripts/firelight_g1_offline_spike.py --report --run-dir tmp/firelight-g1-offline-spike/<run-id>` and confirm each gap has evidence paths and an answered, unresolved, or blocked disposition.
+
+## 4. Verification and owner gate (blocked on complete phase 3 evidence)
+
+- [ ] 4.1 Add focused tests for checksum-before-extraction, temp-copy isolation, budget freeze, measurement/report completeness, and replay provenance. Verify with `.venv/bin/python -m unittest scripts.test_firelight_g1_offline_spike` and `python3 scripts/check_ascii_compliance.py --summary-only`.
+- [ ] 4.2 Owner only: review the gap matrix and decide the gate using both required conditions: latency within the ratified budget and owner review of the gap list. Record the verdict and evidence paths in the run report; verify the report preserves the frozen budget and contains the owner's review.
+- [ ] 4.3 Owner/overview owner only: maintain or update the pending G1 row in overview s10.3 after review; this change must not edit or duplicate the overview row. Verify the run report records the owner action and use `grep -n "Firelight G1 offline spike" plans/v2-narrative-overview.md` as a read-only check that the row remains present.
