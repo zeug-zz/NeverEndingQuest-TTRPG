@@ -341,6 +341,19 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_capture_single_runtime_prompt_baseline.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "Importing core.combat.multi_pc.manager initializes GameLogger, whose os.makedirs call is blocked by the imported core_chat_test_safety tripwire, producing three test errors.",
+      "first_seen_sha": "bb72224118b8c656cdbb474d7669ae45966e1ddb",
+      "owner": "repo-owner",
+      "clean_only": false
+    },
+    {
       "path": "scripts/test_character_creation_audit.py",
       "kind": "script",
       "tier": "core",
@@ -1152,6 +1165,19 @@
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
+    },
+    {
+      "path": "scripts/test_compare_single_runtime_prompt_baselines.py",
+      "kind": "unittest",
+      "tier": "quarantine",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false,
+      "reason": "The clean CI checkout lacks the untracked FR-16 pre/post prompt baseline reports under tmp/router-rollout/fr16, so both baseline-comparison cases skip instead of exercising the comparison contract.",
+      "first_seen_sha": "bb72224118b8c656cdbb474d7669ae45966e1ddb",
+      "owner": "repo-owner",
+      "clean_only": true
     },
     {
       "path": "scripts/test_content_blocks_fallback.py",
@@ -3630,6 +3656,26 @@
     },
     {
       "path": "scripts/test_session_diary_runtime_hooks.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_single_runtime_party_size_gates.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socketio"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
+      "path": "scripts/test_single_tabletop_runtime_compatibility.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],

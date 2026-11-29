@@ -257,6 +257,6 @@ expected Unix socket path is below the production 104-byte limit, otherwise
 using a private short temporary directory. The Mapping Pilot test confines its
 incidental log output to its scratch root without changing seed assertions, and
 CI fetches full history for its historical `git show` lookup. The test requiring
-`mitmproxy` moved from core to quarantine; the current manifest has 390
-core, 1 slow, 0 manual, and 86 quarantine entries (477 total), so 87 files are
-not selected by a core-only run.
+`mitmproxy` moved from core to quarantine; after adding the four FR-16 test
+files, the current manifest has 392 core, 1 slow, 0 manual, and 88 quarantine
+entries (481 total), so 89 files are not selected by a core-only run.
