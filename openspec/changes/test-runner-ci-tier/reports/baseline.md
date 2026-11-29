@@ -222,3 +222,27 @@ The list below includes every non-pass candidate. Statuses are recorded as `[cle
 - `tmp/test-runs-tools/inventory.json` and `tmp/test-runs/fr10-baseline-1/inventory.json`.
 - `tmp/test-runs/fr10-baseline-1/clean/results.jsonl`, `tmp/test-runs/fr10-baseline-1/clean/summary.json`.
 - `tmp/test-runs/fr10-baseline-1/populated/results.jsonl`, `tmp/test-runs/fr10-baseline-1/populated/summary.json`.
+
+## Final verification at 7b3727bb7b67ad8de4b9282d56082df36d3904b8
+
+Primary-run evidence was read from `/private/tmp/r10c/tmp/test-runs/fr10-final-core/report.json`, `/private/tmp/r10p/tmp/test-runs/fr10-final-all/report.json`, and the logs `tmp/test-runs/fr10-final-core.log` and `tmp/test-runs/fr10-final-all.log`. Both reports identify source SHA `7b3727bb7b67ad8de4b9282d56082df36d3904b8`; both worktrees had their own `.venv`, no initial `tmp/` directory, and a `config.py` copied from `config_template.py`.
+
+### Core tier
+
+In fresh worktree `/private/tmp/r10c`, the command `PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier core --jobs 1 --timeout 300 --run-id fr10-final-core` exited 0. Totals were 391 pass, 0 fail, 0 error, 0 timeout, and 86 not selected; wall time was 257.538 seconds. The report recorded `provider_calls: 0` and `provider_call_detection: env-keys-absent-and-tripwire-output-markers:core-chat-tripwire,provider-boundary-accessed`.
+
+### All tiers
+
+In fresh worktree `/private/tmp/r10p`, the command `PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier all --jobs 1 --timeout 300 --run-id fr10-final-all` exited 1, as expected when quarantined failures remain visible. Totals were 401 pass, 70 fail, 6 error, and 0 timeout across 477 files; wall time was 396.502 seconds. The report recorded `provider_calls: 1` and the same `provider_call_detection` value as the core report.
+
+### Comparison with the populated baseline
+
+The populated baseline recorded 400 pass, 70 fail, and 6 error across 476 files. The final candidate has 477 files, including the added passing `scripts/test_run_tests.py`. The 6-error file sets are identical, but the failure sets are not: `scripts/test_git_update_workflow_ready.py` failed only in the baseline and passed in the final run; `scripts/test_mapping_pilot_boundaries.py` passed in the baseline and failed in the final all-tier report.
+
+The final all-tier report records `scripts/test_mapping_pilot_boundaries.py` as `fail` (exit code 1, `skip_count: 0`), with `test_production_boundary_diff` failing on out-of-allowlist changes including `.github/workflows/python-tests.yml`, `.gitignore`, `AGENTS.md`, and test-runner OpenSpec files. Thus this report does not support the expected detached-worktree merge-base skip: the test reached its diff assertion. The earlier branch core report also recorded this test failing. Do not describe the final all-tier result as a pass or skip.
+
+One-command all-tier reproduction:
+
+```sh
+PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier all --jobs 1 --timeout 300 --run-id fr10-final-all
+```

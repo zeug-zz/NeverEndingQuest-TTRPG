@@ -29,8 +29,8 @@
 
 ## 7. Final verification
 
-- [ ] 7.1 Run the core tier in a fresh clean checkout of the candidate tree with provider keys absent and no local-only runtime data. The core tier must be green without `config.py`, unless the workflow copies `config_template.py` into that workspace; every missing untracked path must appear in a skip reason. Verify using `PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier core --jobs 1 --timeout <measured-seconds> --report tmp/test-runs/<run-id>/report.json` and inspect the retained report.
-- [ ] 7.2 Run the ASCII scan and strict OpenSpec validation; verify both pass with `python3 scripts/check_ascii_compliance.py --summary-only` and `OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate test-runner-ci-tier --strict`.
+- [x] 7.1 Run the core tier in a fresh clean checkout of the candidate tree with provider keys absent and no local-only runtime data. The core tier must be green without `config.py`, unless the workflow copies `config_template.py` into that workspace; every missing untracked path must appear in a skip reason. Verify using `PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier core --jobs 1 --timeout <measured-seconds> --report tmp/test-runs/<run-id>/report.json` and inspect the retained report.
+- [x] 7.2 Run the ASCII scan and strict OpenSpec validation; verify both pass with `python3 scripts/check_ascii_compliance.py --summary-only` and `OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate test-runner-ci-tier --strict`.
 
 ## Stop Points
 
