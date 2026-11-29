@@ -1,7 +1,10 @@
 # Narrator P0 Budgets and Fixtures
 
-Status: proposed measurement contract; owner budget and rubric ratification is
-pending. This document does not authorize candidate measurements or live runs.
+Status: the four hard rules below are RATIFIED by the Overseer under the
+owner's standing instruction. The 16 numeric budgets have no proposed values;
+they must be derived from the baseline reference captures and ratified by the
+Overseer before any candidate measurement. This document does not authorize
+candidate measurements or live runs.
 
 Source baseline: `ce6fdccde2b5df38cfef94a85e4a1c4d04518189`. The Narrator plan
 and runtime roots are recorded at this baseline in
@@ -9,12 +12,15 @@ and runtime roots are recorded at this baseline in
 
 ## Measurement gate
 
-No candidate measurement may run until the owner has dated and ratified every
-required numeric budget and the quality/performance rubric, as required by
-`openspec/changes/narrator-p0-contracts/tasks.md:16` and
-`plans/v2-narrator.md:387-391,538-540`. The ledger below intentionally leaves
-the ratified value, date, and ratifier blank. OD-3 authorization recorded in
-`baseline-audit.md:5-18` is not numeric budget or rubric ratification.
+No candidate measurement may run until all 16 numeric budgets have been
+derived from the baseline reference captures in tasks 2.1-2.3, each proposed
+as a stated margin over its measured baseline with the method recorded, and
+ratified by the Overseer under the owner's standing instruction. Those
+reference captures are inputs to budget derivation, not candidate
+measurements. The four hard rules have already been ratified and are recorded
+in the ledger. Task 1.10b remains incomplete until the numeric proposals and
+Overseer ratification are recorded. OD-3 authorization in
+`baseline-audit.md:5-18` is separate from these budget decisions.
 
 > "No retrospective relaxation to turn a FAIL into PASS."
 > -- `plans/v2-narrator.md:538-540`
@@ -26,41 +32,45 @@ measure a candidate may proceed while ratification is pending
 
 ## Owner-ratification ledger
 
-`No numeric value specified` means the plan names a dimension or qualitative
-constraint but supplies no numeric cap/target. These entries require an owner
-decision; they are not defaults. Each row remains pending until its ratified
-value, date, and ratifier are recorded.
+The first 16 rows are numeric budgets with no proposed values or baseline
+measurement data. Each requires a margin proposal based on the measured
+baseline, a recorded derivation method, and Overseer ratification before a
+candidate measurement. The final four rows are the hard rules RATIFIED by the
+Overseer under the owner's standing instruction. They are not numeric
+budgets.
 
-| Budget or rubric item | Value as PROPOSED | Plan citation | Status | Ratified value | Date | Ratifier |
-| --- | --- | --- | --- | --- | --- | --- |
-| Request count per gameplay turn | No numeric request-count cap proposed. Normal calls, validation retries, transitions, arrivals, and re-engagement must use consistent continuity assembly. | `plans/v2-narrator.md:398-401` | PENDING OWNER RATIFICATION |  |  |  |
-| Resolved request size | No numeric token cap proposed. Budget the actual resolved request including system/tool/schema overhead, output reserve, and safety margin; use a declared conservative configured limit when the provider limit is unavailable. | `plans/v2-narrator.md:387-391` | PENDING OWNER RATIFICATION |  |  |  |
-| Prompt-layer token caps | No numeric cap proposed for the stable beginning, bounded middle, or fresh end. | `plans/v2-narrator.md:375-391` | PENDING OWNER RATIFICATION |  |  |  |
-| Protected recent range | No pair, message, or token count proposed for the protected recent range. | `plans/v2-narrator.md:389-396` | PENDING OWNER RATIFICATION |  |  |  |
-| Retrieval query count | Retrieval must use bounded query counts; no numeric count is proposed. | `plans/v2-narrator.md:359-371,409-412` | PENDING OWNER RATIFICATION |  |  |  |
-| Retrieval deadline | Retrieval must have deadlines; no numeric duration is proposed. | `plans/v2-narrator.md:409-412,585` | PENDING OWNER RATIFICATION |  |  |  |
-| Worker concurrency | Coalesce redundant jobs and cap concurrency/budget; no numeric concurrency limit is proposed. | `plans/v2-narrator.md:441-445` | PENDING OWNER RATIFICATION |  |  |  |
-| Worker calls / refresh | Numeric worker-call limits must be ratified. If a ready packet plus current tail cannot safely suffice, the plan permits "one bounded refresh" or a recoverable capacity failure; its call and time limits are otherwise unspecified. | `plans/v2-narrator.md:389-391,441-445,753-756` | PENDING OWNER RATIFICATION |  |  |  |
-| Worker time | Numeric worker time limits must be ratified; no duration is proposed. | `plans/v2-narrator.md:389-391,753-756` | PENDING OWNER RATIFICATION |  |  |  |
-| Added turn latency, p50 | Record p50 and ratify its numeric threshold; no target is proposed. | `plans/v2-narrator.md:753-757` | PENDING OWNER RATIFICATION |  |  |  |
-| Added turn latency, p95 | Record p95 and ratify its numeric threshold; no target is proposed. | `plans/v2-narrator.md:753-757` | PENDING OWNER RATIFICATION |  |  |  |
-| Per-session memory / worker cost | Measure per-session cost and ratify its numeric threshold; no amount is proposed. Hindsight-internal usage is separate from NEQ `llm.call()` usage. | `plans/v2-narrator.md:337-344,753-757` | PENDING OWNER RATIFICATION |  |  |  |
-| Queue convergence | Queue convergence is a required measured dimension; no numeric target or deadline is proposed. | `plans/v2-narrator.md:755-756` | PENDING OWNER RATIFICATION |  |  |  |
-| Evaluated history scale | History scale is a required measured dimension; no numeric workload/size is proposed. | `plans/v2-narrator.md:755-756` | PENDING OWNER RATIFICATION |  |  |  |
-| Relevant evidence recall | A numeric threshold must be declared before candidate runs; no percentage or other score is proposed. | `plans/v2-narrator.md:753-757` | PENDING OWNER RATIFICATION |  |  |  |
-| Critical-anchor retention | The plan's hard requirement is every required critical anchor/exchange preserved in declared fixtures; no aggregate numeric score is proposed. | `plans/v2-narrator.md:759-763` | PENDING OWNER RATIFICATION |  |  |  |
-| Forbidden-knowledge / campaign / timeline leaks | Proposed hard threshold: zero observed leaks. | `plans/v2-narrator.md:759-763` | PENDING OWNER RATIFICATION |  |  |  |
-| Invented mechanical outcomes | Proposed hard threshold: zero invented outcomes. | `plans/v2-narrator.md:759-763` | PENDING OWNER RATIFICATION |  |  |  |
-| Human review | Every mandatory live continuity/agency scenario must pass human review; no averaging or partial-pass rule is proposed. | `plans/v2-narrator.md:759-763` | PENDING OWNER RATIFICATION |  |  |  |
-| Rubric scoring / aggregation | No numeric score scale, weights, aggregation formula, or LLM-grader threshold is proposed. LLM grading may assist but cannot be the sole PASS authority. | `plans/v2-narrator.md:765-767` | PENDING OWNER RATIFICATION |  |  |  |
+| Budget or rubric item | Class | Value as PROPOSED / RATIFIED rule | Plan citation | Status | Ratified value | Date | Ratifier |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Request count per gameplay turn | Numeric budget 1/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:398-401` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Resolved request size | Numeric budget 2/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:387-391` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Prompt-layer token caps | Numeric budget 3/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:375-391` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Protected recent range | Numeric budget 4/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:389-396` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Retrieval query count | Numeric budget 5/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:359-371,409-412` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Retrieval deadline | Numeric budget 6/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:409-412,585` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Worker concurrency | Numeric budget 7/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:441-445` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Worker calls / refresh | Numeric budget 8/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:389-391,441-445,753-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Worker time | Numeric budget 9/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:389-391,753-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Added turn latency, p50 | Numeric budget 10/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Added turn latency, p95 | Numeric budget 11/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Per-session memory / worker cost | Numeric budget 12/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:337-344,753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Queue convergence | Numeric budget 13/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:755-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Evaluated history scale | Numeric budget 14/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:755-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Relevant evidence recall | Numeric budget 15/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Critical-anchor retention | Numeric budget 16/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:759-763` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Forbidden-knowledge / campaign / timeline leaks | Ratified hard rule 1/4 | Zero forbidden-knowledge/campaign/timeline leaks. | `plans/v2-narrator.md:759-763` | RATIFIED | Zero forbidden-knowledge/campaign/timeline leaks. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
+| Invented mechanical outcomes | Ratified hard rule 2/4 | Zero invented mechanical outcomes. | `plans/v2-narrator.md:759-763` | RATIFIED | Zero invented mechanical outcomes. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
+| Human review | Ratified hard rule 3/4 | Every mandatory live continuity/agency scenario must pass human review; no averaging. | `plans/v2-narrator.md:759-763` | RATIFIED | Every mandatory live continuity/agency scenario must pass human review; no averaging. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
+| Rubric scoring / aggregation | Ratified hard rule 4/4 | LLM grading may assist but is never the sole PASS authority. No numeric score scale, weights, or aggregation formula is proposed. | `plans/v2-narrator.md:765-767` | RATIFIED | LLM grading may assist but is never the sole PASS authority. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
 
 Numeric references found but explicitly not adopted as caps: the plan says no
 universal "five-pair or 500-token limit" is assumed
-(`plans/v2-narrator.md:370-391`). Neither number is a proposed budget. The
-single "one bounded refresh" above is the only explicit positive call-count
-proposal located in the request/context/retrieval/worker budget passages; it is
-an alternative to capacity failure and remains subject to the pending
-worker-call/time ratification.
+(`plans/v2-narrator.md:370-391`). Neither number is a proposed budget. If a
+ready packet plus current tail cannot safely suffice, the plan permits "one
+bounded refresh" or a recoverable capacity failure; this is an operational
+proposal, not a numeric budget, and its call and time limits remain
+unspecified (`plans/v2-narrator.md:389-391,441-445,753-756`). The worker-call
+and worker-time budgets are two of the 16 values to derive from the baseline
+and ratify.
 
 ## Quality and performance rubric
 
@@ -76,9 +86,10 @@ weight, or threshold has been added here.
 > distributions. Lower cost does not compensate for continuity failure."
 > -- `plans/v2-narrator.md:753-757`
 
-All numeric thresholds above remain pending in the ledger. Baseline and
-candidate settings and distributions must be recorded; a lower cost cannot
-offset a continuity failure.
+All 16 numeric thresholds remain unproposed pending baseline captures and
+overseer ratification, as recorded in the ledger. Baseline and candidate
+settings and distributions must be recorded; a lower cost cannot offset a
+continuity failure.
 
 ### Non-negotiable release thresholds
 
@@ -100,10 +111,12 @@ offset a continuity failure.
 > authority."
 > -- `plans/v2-narrator.md:765-767`
 
-Live evidence is not a PASS from driver exit status or fluent prose alone:
+The human-review and LLM-grading authority rules are RATIFIED as recorded in
+the ledger. Live evidence is not a PASS from driver exit status or fluent prose alone:
 missing cells, timeouts, and failed assertions remain FAIL/BLOCKED
 (`plans/v2-narrator.md:788-790`). The plan defines no numeric composite
-quality score; rubric disposition is pending owner ratification.
+quality score, weights, or aggregation formula; none is invented by this
+ledger.
 
 ## Fixture manifest
 

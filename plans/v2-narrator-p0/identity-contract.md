@@ -1,14 +1,18 @@
 # Narrator P0 Shared Identity Contract
 
-Status: draft recommendation for co-review; not ratified and not a runtime
-schema or implementation authorization.
+Status: accepted by the Overseer as the starting position for Narrator P1,
+Spatial S1, and Firelight G2. This is not a final cross-track signature and is
+not a runtime schema or implementation authorization.
 
 Source baseline: `ce6fdccde2b5df38cfef94a85e4a1c4d04518189`.
 
-The MUST statements below are the proposed contract for the Narrator P1,
-Spatial S1, and Firelight G2 owners to ratify. They describe the recommended
-position in `plans/v2-fable-review.md:330-343`; the reviewer rows at the end
-remain pending.
+The MUST statements below were accepted as the starting position for Narrator
+P1, Spatial S1, and Firelight G2 by the Overseer under the owner's standing
+instruction, recorded in ruling
+`neq-w1-fr16-control-fr12-inputs-20261130` on 2026-11-29T18:14:42Z. They describe
+the recommended position in `plans/v2-fable-review.md:330-343`. This is not a
+final cross-track signature: each track's own change MUST re-confirm or amend
+this contract at its start.
 
 ## 1. Typed identity kinds
 
@@ -264,16 +268,18 @@ PY
     map to module-qualified authored IDs and campaign-qualified runtime IDs.
     A world name or module slug alone is not a campaign identity.
 
-## 7. Required co-review and disposition
+## 7. Starting-position acceptance and required track confirmation
 
-No identity review or signature is claimed by this draft. Task 1.4 owns
-obtaining and recording the owner dispositions.
+The Overseer accepted this contract as the starting position for the three
+tracks under the owner's standing instruction. The tracks do not yet have
+separate owners. This acceptance is not a final cross-track signature; each
+track's own change MUST re-confirm or amend this contract at its start.
 
-| Reviewer role | Reviewer identity | Disposition | Date |
-| --- | --- | --- | --- |
-| Narrator P1 owner |  | disposition: PENDING |  |
-| Spatial S1 owner |  | disposition: PENDING |  |
-| Firelight G2 owner |  | disposition: PENDING |  |
+| Reviewer role | Reviewer identity | Disposition | Date | Required track follow-up |
+| --- | --- | --- | --- | --- |
+| Narrator P1 | reviewer = Overseer (on behalf of the owner; no separate track owner exists yet) | disposition = ACCEPTED as starting position | date = 2026-11-29T18:14:42Z | The Narrator P1 change MUST re-confirm or amend this contract at its start. |
+| Spatial S1 | reviewer = Overseer (on behalf of the owner; no separate track owner exists yet) | disposition = ACCEPTED as starting position | date = 2026-11-29T18:14:42Z | The Spatial S1 change MUST re-confirm or amend this contract at its start. |
+| Firelight G2 | reviewer = Overseer (on behalf of the owner; no separate track owner exists yet) | disposition = ACCEPTED as starting position | date = 2026-11-29T18:14:42Z | The Firelight G2 change MUST re-confirm or amend this contract at its start. |
 
 ## Reproduction
 

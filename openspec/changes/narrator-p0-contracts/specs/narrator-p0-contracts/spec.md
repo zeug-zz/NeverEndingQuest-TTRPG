@@ -27,12 +27,13 @@ The event envelope field map SHALL record each field, existing source, migration
 - **AND** it preserves existing `turn_id` and commit identity where present
 
 ### Requirement: Shared identity SHALL have one co-reviewed contract
-The identity contract SHALL define stable canonical identity, scope, aliases, typed-ID kinds, rename behavior, NPC-to-PC promotion, and module-transition behavior for Narrator P1, Spatial S1, and Firelight G2.
+The identity contract SHALL define stable canonical identity, scope, aliases, typed-ID kinds, rename behavior, NPC-to-PC promotion, and module-transition behavior for Narrator P1, Spatial S1, and Firelight G2. It SHALL record the Overseer's acceptance as the starting position, explicitly not a final cross-track signature, and require each track's own change to re-confirm or amend the contract at its start.
 
-#### Scenario: Review shared identity lifecycle
-- **WHEN** the proposed contract is submitted for ratification
-- **THEN** it requires co-review/sign-off by the Narrator P1, Spatial S1, and Firelight G2 plan owners
-- **AND** it records reviewer identities and dispositions without claiming an absent signature
+#### Scenario: Record the shared identity starting position
+- **WHEN** the P0 identity contract is reviewed
+- **THEN** it records the dated Overseer acceptance as the starting position for Narrator P1, Spatial S1, and Firelight G2, without claiming a final cross-track signature
+- **AND** each track's own change requires re-confirmation or amendment at its start
+- **AND** it records reviewer identity and disposition
 - **AND** it preserves the in-place role lifecycle in ADR-0018 and does not derive identity from display names
 
 ### Requirement: Hotspot ownership and merge order SHALL be explicit
@@ -59,12 +60,13 @@ The persistence inventory SHALL classify every direct `json.dump(` call site in 
 - **AND** the inventory identifies each site by source file and line and links persisted-state findings to FR-24
 
 ### Requirement: Budgets SHALL be ratified before candidate measurement
-The owner SHALL ratify numeric request, context, retrieval, worker, latency, and cost budgets plus the quality/performance rubric before any candidate measurement; a failed result SHALL NOT be converted to PASS by retrospective relaxation.
+The P0 ledger SHALL record the four ratified hard rules and the 16 numeric budgets as unproposed until derived from baseline reference captures in tasks 2.1-2.3, each as a stated margin over its measured baseline with the method recorded, and ratified by the Overseer under the owner's standing instruction. Candidate measurement SHALL remain blocked until task 1.10b is complete; a failed result SHALL NOT be converted to PASS by retrospective relaxation.
 
-#### Scenario: Candidate measurement is proposed
-- **WHEN** a candidate measurement is scheduled
-- **THEN** the P0 record contains the owner's dated budget and rubric disposition before the measurement begins
-- **AND** measurement remains blocked while any required value or rubric item is unratified
+#### Scenario: Derive and ratify budgets before a candidate measurement
+- **WHEN** a candidate measurement is scheduled after the baseline reference captures
+- **THEN** the P0 record contains a stated-margin proposal and recorded derivation method for each of the 16 numeric budgets
+- **AND** the Overseer has ratified every numeric budget before the measurement begins
+- **AND** candidate measurement remains blocked until task 1.10b is complete
 
 ### Requirement: P0 fixtures SHALL state expected outcomes and evidence limits
 The P0 fixture manifest SHALL map the scenarios in section 16 of `plans/v2-narrator.md` to expected outcomes, party shape where applicable, and known baseline results.
@@ -85,8 +87,9 @@ After FR-16 merges, per-block byte counts and cached-token logging SHALL be gate
 The baseline capture phase SHALL include 1-PC and 4-PC reference captures judged by the primary orchestrator under the `neq-capture-arena` rules.
 
 #### Scenario: Run the gated reference captures
-- **WHEN** FR-16 has merged, FR-11 preflight is clean at the exact run SHA, owner budgets are ratified, and a live window is booked
+- **WHEN** FR-16 has merged, FR-11 preflight is clean at the exact run SHA, and a live window is booked
 - **THEN** the primary orchestrator runs and judges both party shapes in an isolated Capture Arena copy and preserves required per-run evidence before teardown
+- **AND** the reference captures supply baseline data for task 1.10b and are not candidate measurements
 - **AND** missing scenarios, timeouts, or failed assertions remain FAIL/BLOCKED rather than being waived
 
 ### Requirement: P2a manifest SHALL reserve empty P2b memory fields
