@@ -66,10 +66,10 @@ _DRIVER_STOP_POLICY_PATH = Path(
     "preflight/driver-proof.json"
 )
 _DRIVER_STOP_POLICY_SHA256 = (
-    "7253dd8374ac7838341f94125ff5ab5c7d761417136b54af80287bcc44855a64"
+    "3d6065751f16e976ec5068fb79ea519eb9dd0ea31174697b66ebb74f40159588"
 )
 _DRIVER_STOP_POLICY_RECORDED_SOURCE_SHA = (
-    "58ab23336d7dcc521e5ec9d8774c6dae8a002b25"
+    "ce6fdccde2b5df38cfef94a85e4a1c4d04518189"
 )
 _DRIVER_STOP_POLICY_RELEVANT_SOURCE_SHA256 = {
     "scripts/mapping_pilot/row_runner.py": (
