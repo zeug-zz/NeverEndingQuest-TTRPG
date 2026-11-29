@@ -82,6 +82,37 @@ class CaptureSingleRuntimePromptBaselineTests(unittest.TestCase):
             self.assertEqual(len(case["ordered_message_list_sha256"]), 64)
             self.assertGreater(case["ordered_message_list_utf8_bytes"], 0)
 
+        self.assertTrue(
+            all(
+                case["selected_prompt_path"]
+                == "prompts/combat/combat_sim_prompt_multipc_compressed.txt"
+                for case in cases.values()
+            )
+        )
+        self.assertTrue(
+            all(
+                not case["prompt_asset_contains_pc_list_placeholder"]
+                and not case["pc_list_substituted"]
+                for case in cases.values()
+            )
+        )
+        self.assertEqual(
+            cases["legacy_false_1pc"]["first_system_message_sha256"],
+            cases["legacy_true_1pc_context"]["first_system_message_sha256"],
+        )
+        self.assertEqual(
+            cases["legacy_false_1pc"]["ordered_message_list_sha256"],
+            cases["legacy_true_1pc_context"]["ordered_message_list_sha256"],
+        )
+        self.assertEqual(
+            cases["legacy_false_4pc"]["first_system_message_sha256"],
+            cases["legacy_true_4pc_context"]["first_system_message_sha256"],
+        )
+        self.assertEqual(
+            cases["legacy_false_4pc"]["ordered_message_list_sha256"],
+            cases["legacy_true_4pc_context"]["ordered_message_list_sha256"],
+        )
+
         self.assertEqual(
             [case["case_id"] for case in report["context_prompt_baselines"]],
             [
@@ -119,17 +150,19 @@ class CaptureSingleRuntimePromptBaselineTests(unittest.TestCase):
             self._without_timestamp(second),
         )
 
-    def test_one_pc_legacy_false_uses_pre_edit_standard_asset(self) -> None:
+    def test_legacy_false_uses_unified_compressed_asset(self) -> None:
         report = capture_prompt_baseline()
         cases = {case["case_id"]: case for case in report["fresh_history_cases"]}
 
-        # PRE-EDIT expectation: task 2.3 flips this selection to the compressed
-        # tabletop asset after this baseline has been reviewed.
         self.assertEqual(
             cases["legacy_false_1pc"]["selected_prompt_path"],
-            "prompts/combat/combat_sim_prompt.txt",
+            "prompts/combat/combat_sim_prompt_multipc_compressed.txt",
         )
-        self.assertFalse(cases["legacy_false_1pc"]["multi_pc"])
+        self.assertTrue(cases["legacy_false_1pc"]["multi_pc"])
+        self.assertTrue(cases["legacy_false_1pc"]["pc_list_substitution_attempted"])
+        self.assertFalse(
+            cases["legacy_false_1pc"]["prompt_asset_contains_pc_list_placeholder"]
+        )
         self.assertFalse(cases["legacy_false_1pc"]["pc_list_substituted"])
 
         four_pc_multi_pc = cases["legacy_true_4pc_context"]

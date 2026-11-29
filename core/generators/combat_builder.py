@@ -160,59 +160,31 @@ def load_or_create_monster(monster_type):
 
     if not monster_data:
         # TABLETOP MODE: Only authored module monsters may be hydrated at runtime.
-        try:
-            from config import MULTIPLAYER_MODE
-            if MULTIPLAYER_MODE:
-                current_dir = os.path.dirname(os.path.abspath(__file__))
-                monster_builder_path = os.path.join(current_dir, "monster_builder.py")
-                resolution_result = materialize_authorized_monster_file(
-                    current_module,
-                    monster_type,
-                    monster_builder_path,
-                )
+        current_dir = os.path.dirname(os.path.abspath(__file__))
+        monster_builder_path = os.path.join(current_dir, "monster_builder.py")
+        resolution_result = materialize_authorized_monster_file(
+            current_module,
+            monster_type,
+            monster_builder_path,
+        )
 
-                if not resolution_result.get("ok"):
-                    error_class = resolution_result.get("error_class", "authorized_monster_hydration_failed")
-                    error_message = resolution_result.get("error_message", "Monster resolution failed.")
-                    print(f"[COMBAT_BUILDER] {error_class}: {error_message}")
-                    if resolution_result.get("builder_error"):
-                        print(f"[COMBAT_BUILDER] Builder error: {resolution_result.get('builder_error')}")
-                    error(f"TABLETOP MODE: {error_message}", category="combat_builder")
-                    return None
+        if not resolution_result.get("ok"):
+            error_class = resolution_result.get("error_class", "authorized_monster_hydration_failed")
+            error_message = resolution_result.get("error_message", "Monster resolution failed.")
+            print(f"[COMBAT_BUILDER] {error_class}: {error_message}")
+            if resolution_result.get("builder_error"):
+                print(f"[COMBAT_BUILDER] Builder error: {resolution_result.get('builder_error')}")
+            error(f"TABLETOP MODE: {error_message}", category="combat_builder")
+            return None
 
-                canonical_monster_type = resolution_result.get("canonical_slug") or canonical_monster_type
-                canonical_name = resolution_result.get("canonical_name") or canonical_name or requested_label
-                resolved_path = resolution_result.get("target_path") or path_manager.get_monster_path(canonical_name)
+        canonical_monster_type = resolution_result.get("canonical_slug") or canonical_monster_type
+        canonical_name = resolution_result.get("canonical_name") or canonical_name or requested_label
+        resolved_path = resolution_result.get("target_path") or path_manager.get_monster_path(canonical_name)
 
-                monster_data = load_json(resolved_path)
-                if not monster_data:
-                    print(colored(f"Error: Failed to load materialized monster data for {requested_label}", "red"))
-                    return None
-            else:
-                raise ImportError
-        except ImportError:
-            # --- Upstream auto-creation path (single-player mode) ---
-            print(f"[COMBAT_BUILDER] Monster file not found, creating: {monster_file}")
-            warning(f"MONSTER_LOADING: Monster loading ({requested_label}) - attempting creation", category="combat_builder")
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            monster_builder_path = os.path.join(current_dir, "monster_builder.py")
-            result = subprocess.run([sys.executable, monster_builder_path, monster_type], capture_output=True, text=True)
-            if result.returncode == 0:
-                print(f"[COMBAT_BUILDER] Monster creation successful: {requested_label}")
-                info(f"SUCCESS: Monster builder ({requested_label}) - PASS", category="combat_builder")
-                if os.path.exists(monster_file):
-                    monster_data = load_json(monster_file)
-                    if not monster_data:
-                        print(colored(f"Error: Failed to load newly created monster data for {requested_label}", "red"))
-                        return None
-                else:
-                    print(colored(f"Error: Monster file {monster_file} was not created", "red"))
-                    return None
-            else:
-                print(f"[COMBAT_BUILDER] Monster creation failed: {requested_label}")
-                print(f"[COMBAT_BUILDER] Error output: {result.stderr}")
-                error(f"FAILURE: Monster builder ({requested_label}) - FAIL", category="combat_builder")
-                return None
+        monster_data = load_json(resolved_path)
+        if not monster_data:
+            print(colored(f"Error: Failed to load materialized monster data for {requested_label}", "red"))
+            return None
     else:
         print(f"[COMBAT_BUILDER] Monster loaded from file: {requested_label}")
 

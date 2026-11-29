@@ -85,9 +85,7 @@ XP_BY_LEVEL = {
 #
 # Architecture: Plugin-based abstraction for character data access
 # 
-# DUAL-CHECK ACTIVATION (TABLETOP MODE Standard):
-#   1. Check config.MULTIPLAYER_MODE (global toggle)
-#   2. Check len(partyMembers) > 1 (runtime activation)
+# TABLETOP MODE: The current abstraction activation retains its party-size check.
 #
 # Current Implementation: JSON file-based with centralized access
 # Future Implementation: Database backend
@@ -112,61 +110,17 @@ _character_access_stats = {
 # Thread lock for stats to prevent race conditions in multi-threaded web server
 _stats_lock = threading.Lock()
 
-# Lock for thread-safe config cache initialization
-_cache_lock = threading.Lock()
-
-# Cache MULTIPLAYER_MODE config to avoid repeated imports
-_MULTIPLAYER_MODE_CACHE: Optional[bool] = None
-
-
-def _is_multiplayer_enabled() -> bool:
-    """
-    Check MULTIPLAYER_MODE from config with caching.
-    
-    Caches the result after first check to avoid repeated imports.
-    Thread-safe implementation using double-checked locking pattern.
-    
-    Returns:
-        True if MULTIPLAYER_MODE is enabled, False otherwise
-    """
-    global _MULTIPLAYER_MODE_CACHE
-    
-    # First check without lock (fast path for cached values)
-    if _MULTIPLAYER_MODE_CACHE is not None:
-        return _MULTIPLAYER_MODE_CACHE
-    
-    # Need to initialize - acquire lock
-    with _cache_lock:
-        # Double-check after acquiring lock (another thread may have set it)
-        if _MULTIPLAYER_MODE_CACHE is None:
-            try:
-                from config import MULTIPLAYER_MODE
-                _MULTIPLAYER_MODE_CACHE = bool(MULTIPLAYER_MODE)
-            except ImportError:
-                _MULTIPLAYER_MODE_CACHE = False
-    
-    return _MULTIPLAYER_MODE_CACHE
-
-
 def should_use_abstraction_layer(party_tracker_data: Optional[Dict[str, Any]] = None) -> bool:
     """
-    DUAL-CHECK: Determine if abstraction layer should be used.
-    
-    TABLETOP MODE Standard Pattern:
-    1. Check MULTIPLAYER_MODE from config.py (global toggle)
-    2. Check party size > 1 (runtime activation)
+    Determine whether the abstraction should be used for the current party size.
     
     Args:
         party_tracker_data: Optional party tracker (loaded if not provided)
         
     Returns:
-        True if both checks pass
+        True if the party has more than one member
     """
-    # Check 1: Global feature toggle (cached)
-    if not _is_multiplayer_enabled():
-        return False
-    
-    # Check 2: Runtime party size
+    # TABLETOP MODE: Preserve the existing size gate until its dedicated task.
     if party_tracker_data is None:
         party_tracker_data = get_party_tracker()
     

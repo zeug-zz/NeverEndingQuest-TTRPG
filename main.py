@@ -203,6 +203,12 @@ from config import (
     DM_VALIDATION_MODEL,
 )
 
+# TABLETOP MODE: Main is shared by the CLI and web entrypoints; report legacy
+# configuration once when this common runtime module initializes.
+from utils.legacy_config_compat import warn_if_legacy_multiplayer_mode_false
+
+warn_if_legacy_multiplayer_mode_false()
+
 # TABLETOP MODE: Main does not use the factory's model-display helper.
 # Initialize AI client using factory (supports OpenAI and OpenRouter)
 from utils.ai_client_factory import (
@@ -2813,23 +2819,12 @@ def validate_ai_response(
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(validation_conversation, f, indent=2, ensure_ascii=False)
 
-            # TABLETOP MODE: Use multi-PC aware compressor when in multi-PC mode
-            # Detect multi-PC mode by checking for active_pc tags in conversation history
-            use_multi_pc_compressor = False
-            try:
-                from config import MULTIPLAYER_MODE
-
-                if MULTIPLAYER_MODE:
-                    # Check if any messages have active_pc tags (indicates multi-PC mode)
-                    has_active_pc_tags = any(
-                        msg.get("active_pc")
-                        for msg in validation_conversation
-                        if isinstance(msg, dict)
-                    )
-                    if has_active_pc_tags:
-                        use_multi_pc_compressor = True
-            except ImportError:
-                use_multi_pc_compressor = False
+            # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+            use_multi_pc_compressor = any(
+                msg.get("active_pc")
+                for msg in validation_conversation
+                if isinstance(msg, dict)
+            )
 
             if use_multi_pc_compressor:
                 # Use multi-PC aware compressor for tabletop mode
@@ -5108,23 +5103,12 @@ def get_ai_response(
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(conversation_history, f, indent=2, ensure_ascii=False)
 
-            # TABLETOP MODE: Use multi-PC aware compressor when in multi-PC mode
-            # Detect multi-PC mode by checking for active_pc tags in conversation history
-            use_multi_pc_compressor = False
-            try:
-                from config import MULTIPLAYER_MODE
-
-                if MULTIPLAYER_MODE:
-                    # Check if any messages have active_pc tags (indicates multi-PC mode)
-                    has_active_pc_tags = any(
-                        msg.get("active_pc")
-                        for msg in conversation_history
-                        if isinstance(msg, dict)
-                    )
-                    if has_active_pc_tags:
-                        use_multi_pc_compressor = True
-            except ImportError:
-                use_multi_pc_compressor = False
+            # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+            use_multi_pc_compressor = any(
+                msg.get("active_pc")
+                for msg in conversation_history
+                if isinstance(msg, dict)
+            )
 
             if use_multi_pc_compressor:
                 # Use multi-PC aware compressor for tabletop mode
@@ -8018,14 +8002,8 @@ def main_game_loop():
 
             # Add common instructions (skip for multi-PC mode to reduce prompt bulk)
             # TABLETOP MODE: Multi-PC path uses leaner prompt without legacy instruction tail
-            is_multi_pc_mode = False
-            try:
-                from config import MULTIPLAYER_MODE
-
-                party_members = party_tracker_data.get("partyMembers", [])
-                is_multi_pc_mode = MULTIPLAYER_MODE and len(party_members) > 1
-            except ImportError:
-                is_multi_pc_mode = False
+            party_members = party_tracker_data.get("partyMembers", [])
+            is_multi_pc_mode = len(party_members) > 1
 
             if not is_multi_pc_mode:
                 dm_note += (
@@ -8063,14 +8041,8 @@ def main_game_loop():
             in_combat=False,  # Always use general context for main conversation
         )
 
-        # TABLETOP MODE: Tag messages with active PC in multi-PC mode
-        should_tag_messages = False
-        try:
-            from config import MULTIPLAYER_MODE
-
-            should_tag_messages = MULTIPLAYER_MODE
-        except ImportError:
-            should_tag_messages = False
+        # TABLETOP MODE: Active-PC tagging is independent of legacy configuration.
+        should_tag_messages = True
 
         if should_tag_messages:
             party_members = party_tracker_data.get("partyMembers", [])

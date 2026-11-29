@@ -52,7 +52,7 @@ def should_use_multi_pc_dm_note(party_tracker_data: Optional[Dict[str, Any]]) ->
         party_tracker_data: The party tracker data dict
         
     Returns:
-        True if MULTIPLAYER_MODE is enabled AND party has more than 1 member
+        True if the party has more than 1 member
     """
     return should_use_abstraction_layer(party_tracker_data)
 

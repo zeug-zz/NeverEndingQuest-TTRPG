@@ -1428,6 +1428,21 @@ class CombatBootstrapTests(unittest.TestCase):
                 self.assertEqual(sum(event[0] == "sync_committed_turn_state" for event in events), 1)
                 self.assertEqual(session.calls.count(("bind_history", result.conversation_history)), 1)
 
+    def test_fresh_history_ignores_false_legacy_mode_accessor(self):
+        inputs, dependencies, events, _saves, _files, _party, _manager, _encounter = (
+            self._initialization_fakes(multipc=False)
+        )
+
+        result = initialize_combat_session(inputs, dependencies)
+
+        self.assertFalse(result.return_early)
+        self.assertTrue(result.is_multipc)
+        self.assertIn(
+            ("read_prompt", "combat/combat_sim_prompt_multipc_compressed.txt"),
+            events,
+        )
+        self.assertNotIn(("multi_pc_enabled",), events)
+
     def test_restart_bootstrap_hands_off_durable_phase_and_round_without_advancing(self):
         (
             inputs,
@@ -1504,8 +1519,10 @@ class CombatBootstrapTests(unittest.TestCase):
         result = initialize_combat_session(inputs, dependencies)
         self.assertTrue(result.return_early)
         self.assertEqual(result.return_value, (None, None))
-        self.assertTrue(result.is_multipc is False)
+        self.assertTrue(result.is_multipc)
         self.assertEqual([path for path, _ in saves], [
+            "modules/encounters/encounter_fixture-encounter.json",
+            "party_tracker.json",
             "modules/conversation_history/second_model_history.json",
             "modules/conversation_history/third_model_history.json",
         ])

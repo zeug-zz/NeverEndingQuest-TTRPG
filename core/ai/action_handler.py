@@ -112,22 +112,17 @@ except ImportError:
     SOCKETIO_AVAILABLE = False
     socketio = None
 
-# Import multi-PC combat manager (plugin-style - only used if MULTIPLAYER_MODE enabled)
+# TABLETOP MODE: Import the shared combat manager when available.
 try:
     from core.combat.multi_pc.manager import (
         create_combat_manager,
         get_combat_manager,
-        is_multi_pc_combat_enabled,
         modify_combat_prompt_for_multi_pc,
     )
 
     MULTI_PC_COMBAT_AVAILABLE = True
 except ImportError:
     MULTI_PC_COMBAT_AVAILABLE = False
-
-    def is_multi_pc_combat_enabled():
-        return False
-
 
 # Set script name for logging
 set_script_name("action_handler")
@@ -1295,7 +1290,8 @@ def get_travel_narration(target_module: str) -> str:
 
 def _is_tabletop_multi_pc_guard_active(party_tracker_data: Dict[str, Any]) -> bool:
     """Return True when tabletop multi-PC combat ownership guard should apply."""
-    if not (MULTI_PC_COMBAT_AVAILABLE and is_multi_pc_combat_enabled()):
+    # TABLETOP MODE: Keep optional import handling; the remaining size gate is separate.
+    if not MULTI_PC_COMBAT_AVAILABLE:
         return False
 
     party_members = (
@@ -1702,9 +1698,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     category="combat_processing",
                 )
 
-                # MULTI-PC COMBAT: Initialize combat manager if multiplayer mode enabled
+                # TABLETOP MODE: Initialize the shared combat manager when available.
                 multi_pc_manager = None
-                if MULTI_PC_COMBAT_AVAILABLE and is_multi_pc_combat_enabled():
+                if MULTI_PC_COMBAT_AVAILABLE:
                     try:
                         multi_pc_manager = create_combat_manager(party_tracker_data)
                         if multi_pc_manager:

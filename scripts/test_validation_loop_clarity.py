@@ -164,7 +164,7 @@ class TestCommonInstructionTailRemoval(unittest.TestCase):
         )
         
         self.assertIn(
-            "is_multi_pc_mode = MULTIPLAYER_MODE and len(party_members) > 1",
+            "is_multi_pc_mode = len(party_members) > 1",
             content,
             "main.py should detect multi-PC mode correctly"
         )

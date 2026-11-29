@@ -39,9 +39,8 @@ class MultiPCConversationCompressor(ParallelConversationCompressor):
     3. Preserve cross-party events (location transitions, combat, plot)
     4. Maintain per-PC storyline continuity
     
-    TABLETOP MODE: This compressor activates when MULTIPLAYER_MODE is enabled
-    and party has more than 1 member. It ensures each PC's narrative arc
-    remains coherent even when rotating between active characters.
+    TABLETOP MODE: This compressor preserves each PC's narrative arc when
+    history contains multiple active characters.
     """
     
     # Message retention settings
@@ -591,17 +590,9 @@ def should_use_multi_pc_compression(party_tracker_data: Optional[Dict[str, Any]]
         party_tracker_data: The party tracker data dict
         
     Returns:
-        True if MULTIPLAYER_MODE is enabled AND party has more than 1 member
+        True if the party has more than 1 member
     """
-    # Check global toggle first
-    try:
-        from config import MULTIPLAYER_MODE
-        if not MULTIPLAYER_MODE:
-            return False
-    except ImportError:
-        return False
-    
-    # Then check party size
+    # TABLETOP MODE: Preserve the existing size gate until its dedicated task.
     if not party_tracker_data:
         return False
     

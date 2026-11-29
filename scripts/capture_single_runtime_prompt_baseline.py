@@ -16,7 +16,6 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
-from unittest.mock import patch
 
 from core.combat.bootstrap import CombatHistoryDependencies, build_fresh_combat_history
 from core.combat.prompts import assemble_combat_context
@@ -62,11 +61,10 @@ def _source_sha() -> str:
     return result.stdout.strip()
 
 
-def _production_multi_pc_value(legacy_flag_value: bool) -> bool:
-    """Call the production flag accessor with its module-level flag patched."""
-    manager_module = importlib.import_module("core.combat.multi_pc.manager")
-    with patch.object(manager_module, "MULTIPLAYER_MODE", legacy_flag_value):
-        return bool(manager_module.is_multi_pc_combat_enabled())
+def _production_tabletop_value() -> bool:
+    """Represent the production import-available tabletop runtime selection."""
+    importlib.import_module("core.combat.multi_pc.manager")
+    return True
 
 
 def _history_dependencies(prompt_reads: Dict[str, bytes]) -> CombatHistoryDependencies:
@@ -107,10 +105,9 @@ def _capture_fresh_history_case(
         if creature.get("type") == "player"
     ]
 
-    # The production caller ANDs manager availability with this exact accessor.
-    # The manager import succeeded above, and the accessor is called under the
-    # requested flag patch without invoking combat startup or persistence.
-    multi_pc = _production_multi_pc_value(legacy_flag_value)
+    # The production caller uses manager import availability, not the legacy
+    # config value, to select the unified fresh-combat history path.
+    multi_pc = _production_tabletop_value()
     prompt_reads: Dict[str, bytes] = {}
     history = build_fresh_combat_history(
         encounter_id=str(encounter_data["encounterId"]),
@@ -223,14 +220,10 @@ def capture_prompt_baseline() -> Dict[str, Any]:
             "bootstrap_caller": "core/combat/bootstrap.py:422-430",
             "production_dependency_binding": "core/combat/combat_manager.py:1555-1560",
             "manager_import_availability": "core/combat/combat_manager.py:302-317",
-            "flag_accessor": "core/combat/multi_pc/manager.py:2400-2402",
-            "selection_expression": (
-                "multi_pc_combat_available and is_multi_pc_enabled()"
-            ),
+            "selection_expression": "multi_pc_combat_available",
             "verification": (
-                "Called the real is_multi_pc_combat_enabled accessor under a "
-                "module-level MULTIPLAYER_MODE patch for each flag value. "
-                "The full combat initializer was not invoked."
+                "The tabletop manager import succeeded, so fresh history uses "
+                "the unified path for every legacy-value fixture."
             ),
             "party_size_affects_selection": False,
         },
