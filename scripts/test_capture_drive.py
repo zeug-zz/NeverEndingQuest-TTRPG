@@ -170,6 +170,9 @@ _test_pure_globals = {
     "glob": __import__("glob"),
     "os": os,
     "re": __import__("re"),
+    "_normalize_character_name": __import__(
+        "utils.character_identity", fromlist=["normalize_character_name"]
+    ).normalize_character_name,
     "Dict": Dict,
     "Any": Any,
     "List": List,
