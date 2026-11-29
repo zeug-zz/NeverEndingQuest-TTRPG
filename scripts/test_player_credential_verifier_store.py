@@ -18,11 +18,11 @@ import pickle
 import stat
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from scripts.short_scratch_support import make_short_scratch
 from web.extensions.opentunnel_sharing import profile_state, verifier_store
 from web.extensions.opentunnel_sharing.profile_state import (
     DEFAULT_PROFILE,
@@ -47,10 +47,7 @@ from web.extensions.player.limits import MAX_PASSWORD_BYTES
 
 class PlayerCredentialVerifierStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        Path("tmp").mkdir(exist_ok=True)
-        self._temporary_directory = tempfile.TemporaryDirectory(dir="tmp")
-        self.addCleanup(self._temporary_directory.cleanup)
-        self.scratch = Path(self._temporary_directory.name)
+        self.scratch = make_short_scratch(self)
         self.fake_install = self.scratch / "install-root"
         self.fake_install.mkdir(mode=0o700)
         self.state_root = self.scratch / "state"

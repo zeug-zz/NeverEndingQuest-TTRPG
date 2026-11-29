@@ -407,6 +407,8 @@ generate_*.py
 process_*.py
 test_*.html
 test_*.json
+# FR-10: tracked test tier manifest
+!scripts/test_manifest.json
 combat_output_*.txt
 outputs_*.txt
 model_performance_results.json

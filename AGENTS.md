@@ -65,6 +65,9 @@ Use `.venv/bin/python` for runtime, rebuild, migration, and dependency-sensitive
 # Focused validation and regression checks
 python3 scripts/check_ascii_compliance.py --summary-only
 OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate --specs
+
+# Provider-free test tiers; see scripts/run_tests.py --help
+PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier core --jobs 1 --timeout 300
 ```
 
 Run the focused tests for the change and report exact commands/results. Diary rebuild, remediation, Story PDF, and diary/runtime-hook checks must also use `.venv/bin/python`.

@@ -12,13 +12,13 @@ import dataclasses
 import json
 import os
 import stat
-import tempfile
 import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import scripts.n3_live_lifecycle_gate as gate
+from scripts.short_scratch_support import make_short_scratch
 from scripts.test_opentunnel_supervisor import FakeFactory, FakeProcess
 from scripts.test_opentunnel_supervisor import OpenTunnelSupervisorTests
 from scripts.test_player_sharing_controls import (
@@ -104,10 +104,8 @@ class RingAndRedactionTests(unittest.TestCase):
 
 class DaemonLogTests(unittest.TestCase):
     def setUp(self) -> None:
-        Path("tmp").mkdir(exist_ok=True)
-        holder = tempfile.TemporaryDirectory(dir="tmp")
-        self.addCleanup(holder.cleanup)
-        self.state = Path(holder.name) / "state"
+        self.scratch = make_short_scratch(self)
+        self.state = self.scratch / "state"
         (self.state / "opentunnel" / "neq").mkdir(parents=True)
         self.log = self.state / "opentunnel" / "neq" / "daemon.log"
 
@@ -383,10 +381,7 @@ class RoutePlayerSurfaceTests(unittest.TestCase):
 
 class GateEvidenceTests(unittest.TestCase):
     def setUp(self) -> None:
-        Path("tmp").mkdir(exist_ok=True)
-        holder = tempfile.TemporaryDirectory(dir="tmp")
-        self.addCleanup(holder.cleanup)
-        self.capture = Path(holder.name)
+        self.capture = make_short_scratch(self)
 
     def _context(self, host_api):
         return types.SimpleNamespace(
