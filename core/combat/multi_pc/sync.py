@@ -21,8 +21,11 @@ from utils.enhanced_logger import debug, warning
 
 
 def _normalize_name(name: Any) -> str:
-    """Normalize combatant names for case-insensitive roster matching."""
-    return str(name or "").split("(")[0].strip().lower()
+    """Normalize roster labels to canonical character identity."""
+    from utils.character_identity import normalize_character_name
+
+    label = str(name or "").split("(")[0].strip()
+    return normalize_character_name(label)
 
 
 def apply_opening_batch_marker(encounter_data: Dict[str, Any], starts_with: str) -> bool:
@@ -43,7 +46,7 @@ def normalize_multi_pc_roster(
             return encounter_data, False
 
         party_members = party_tracker_data.get("partyMembers", [])
-        if len(party_members) <= 1:
+        if not isinstance(party_members, list) or not party_members:
             return encounter_data, False
 
         creatures = encounter_data.get("creatures", [])

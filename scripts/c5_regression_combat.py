@@ -752,7 +752,7 @@ class TestCombatSingleActiveSessionContracts(unittest.TestCase):
 
     def test_action_handler_declares_tabletop_ownership_helpers(self):
         source = self._load_action_handler_source()
-        self.assertIn("def _is_tabletop_multi_pc_guard_active(", source)
+        self.assertIn("def _is_tabletop_ownership_guard_active(", source)
         self.assertIn("def _get_active_combat_owner(", source)
 
     def test_action_handler_blocks_duplicate_createencounter(self):
@@ -762,7 +762,7 @@ class TestCombatSingleActiveSessionContracts(unittest.TestCase):
             "Combat is already active. Continue the current encounter before starting a new one.",
             source,
         )
-        self.assertIn("if _is_tabletop_multi_pc_guard_active(party_tracker_data):", source)
+        self.assertIn("if _is_tabletop_ownership_guard_active():", source)
 
     def test_combat_manager_wraps_simulation_with_session_claim(self):
         source = self._load_combat_manager_source()
@@ -864,16 +864,16 @@ class TestEncounterRosterBackfillContract(unittest.TestCase):
             css_source,
             "Must track existing players in a set for deduplication"
         )
-        # Check for case-insensitive name normalization
+        # Check for canonical character identity normalization
         self.assertIn(
             "def _normalize_name(name: Any) -> str:",
             css_source,
-            "Must normalize names for case-insensitive matching"
+            "Must normalize names for canonical identity matching"
         )
         self.assertIn(
-            '.strip().lower()',
+            "return normalize_character_name(label)",
             css_source,
-            "Must use lowercase comparison for name deduplication"
+            "Must use the canonical character identity normalizer"
         )
         # Check for skip logic when player already exists
         self.assertIn(
@@ -1095,31 +1095,36 @@ class TestCompatibilityAndSinglePlayerContract(unittest.TestCase):
             "Must log pcGroup marker clearing via /init path"
         )
 
-    def test_single_player_no_roster_expansion(self):
-        """Single-player mode must NOT trigger multi-PC roster expansion."""
+    def test_any_party_size_uses_roster_expansion_and_backfill(self):
+        """Roster inclusion and missing-PC backfill must not depend on party size."""
         css_source = self._load_combat_state_sync_source()
         cb_source = self._load_combat_builder_source()
 
-        # Verify backfill only triggers with > 1 party members
+        self.assertNotIn("if len(party_members) <= 1:", css_source)
         self.assertIn(
-            "if len(party_members) <= 1:",
+            "if not isinstance(party_members, list) or not party_members:",
             css_source,
-            "Must skip backfill for single party member"
+            "Empty or malformed rosters remain ineligible for backfill",
         )
-
-        # Verify combat_builder single-party-member guard
+        self.assertIn("for member in party_members:", css_source)
+        self.assertNotIn("if len(party_members) > 1:", cb_source)
+        self.assertIn("for member in party_members:", cb_source)
         self.assertIn(
-            "if len(party_members) > 1:",
+            'triggering_player = encounter_data["player"]',
             cb_source,
-            "combat_builder must check party size > 1 before roster expansion"
+            "The action's triggering PC remains the roster primary",
         )
-
-        # Verify single player keeps existing behavior
         self.assertIn(
-            'player_names = [encounter_data["player"]]',
+            "player_names = [triggering_player]",
             cb_source,
-            "Single-player must use only triggering player, not expand roster"
+            "The triggering PC remains first in the encounter roster",
         )
+        self.assertIn(
+            "normalized_member in seen_players",
+            cb_source,
+            "Canonical identity deduplicates the triggering PC from party roster",
+        )
+        self.assertIn('"type": "player"', cb_source)
 
     def test_legacy_encounter_fail_open_contract(self):
         """Legacy encounters without new fields must work (fail-open compatibility)."""
@@ -1416,9 +1421,20 @@ class TestInterpreterSafeSubprocessContracts(unittest.TestCase):
     def test_combat_builder_nested_launches_use_active_interpreter(self):
         source = self._read_source("core/generators/combat_builder.py")
         self.assertIn("import sys", source)
-        self.assertIn("[sys.executable, monster_builder_path, monster_type]", source)
+        monster_loader = source.split(
+            "def load_or_create_monster(monster_type):", 1
+        )[1].split("def load_or_create_npc(npc_name):", 1)[0]
+        self.assertIn(
+            "materialize_authorized_monster_file(",
+            monster_loader,
+            "Monster hydration must go through module-authorized resolution",
+        )
+        self.assertNotIn(
+            "subprocess.run(",
+            monster_loader,
+            "Monster builder execution is owned by the authorized hydration helper",
+        )
         self.assertIn("[sys.executable, npc_builder_path, formatted_npc_name]", source)
-        self.assertNotIn('["python", monster_builder_path, monster_type]', source)
         self.assertNotIn('["python", npc_builder_path, formatted_npc_name]', source)
 
     def test_adjacent_runtime_subprocesses_use_active_interpreter(self):
