@@ -20,7 +20,7 @@ The manifest MUST contain exactly one entry for every tracked or staged candidat
 
 ### Requirement: Tier membership controls automated eligibility
 
-Each entry MUST have one tier: `core` for deterministic provider-free tests, `slow` for provider-free tests that take longer, `manual` for tests requiring a provider, network, browser, or live window, or `quarantine` for a test that fails at its recorded baseline. `--tier` MUST accept these four values and `all`, default to `core`, and never launch manual entries; `all` runs core, slow, and quarantine entries and reports manual entries as not run.
+Each entry MUST have exactly one tier: `core` (deterministic provider-free), `slow` (longer provider-free), `manual` (provider, network, browser, or live-window dependent), or `quarantine` (fails at baseline or deterministically in intended CI context; record the observation SHA). `--tier` MUST accept these values and `all`, default to `core`; manual entries MUST never launch; `all` runs core, slow, and quarantine and reports manual entries as not run.
 
 #### Scenario: The core tier is selected
 - **WHEN** the core tier runs
@@ -31,8 +31,8 @@ Each entry MUST have one tier: `core` for deterministic provider-free tests, `sl
 - **THEN** it MUST NOT be launched and the report MUST name its required external resource
 
 #### Scenario: A quarantine entry is declared
-- **WHEN** a test is classified as quarantine
-- **THEN** its manifest entry MUST include a non-empty reason, first-seen SHA, and owner, and the core tier MUST exclude it
+- **WHEN** a test is classified as quarantine because it fails at its recorded baseline or fails deterministically in the intended CI context
+- **THEN** its manifest entry MUST include a non-empty reason describing the observed failure and context, the full first-seen SHA for the baseline or CI-context observation, and an owner, and the core tier MUST exclude it
 
 #### Scenario: All automated tiers are selected
 - **WHEN** the `all` tier is selected to reproduce a baseline

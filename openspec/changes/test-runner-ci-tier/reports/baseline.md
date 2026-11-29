@@ -67,6 +67,19 @@ python3 tmp/test-runs-tools/make_manifest.py
 - manual: 0
 - quarantine: 84
 
+## Core-tier verification in a CI-like checkout
+
+The follow-up candidate-tree checks used a fresh clean worktree at `b6fc41447fc90b55700edfdfa1b539cfd2dc1d25`, with provider keys absent and the Python environment available. The first run started without `tmp/` or `config.py`; the second copied only the tracked, credential-free `config_template.py` to `config.py`, matching the proposed CI setup.
+
+| Checkout setup | Pass | Fail | Error | Report |
+| --- | ---: | ---: | ---: | --- |
+| No `tmp/` or `config.py` | 360 | 29 | 3 | `/private/tmp/r10c/tmp/test-runs/fr10-core-clean/report.json` |
+| Template-derived `config.py` | 391 | 1 | 0 | `/private/tmp/r10c/tmp/test-runs/fr10-core-clean-cfg/report.json` |
+
+The first run's 360 pass total includes three files with skipped unittest cases. The missing-config import errors are recorded in the report; other failures include four `test_live_gate_preflight_profiles.py` assertions, the Mapping Pilot diff-boundary assertion, failures in mechanical-followthrough and safe-slug reporting, and missing `core.generators.module_stitcher` attributes in the campaign and registry adaptation tests. With the template-derived config, the other reported failures cleared; `scripts/test_mapping_pilot_boundaries.py` remained the sole failure because it compares the branch diff against the Mapping Pilot allowlist.
+
+The Mapping Pilot boundary test passes at the baseline SHA only because that checkout has no branch diff. In the CI-like candidate checkout it deterministically failed on out-of-allowlist changes, so it is quarantined with the observation SHA above rather than treated as a stable core test.
+
 ## Manual-tier stop point
 
 No provider-key-, external-network-, browser-, or live-window-only pass requirement was identified, so the manual tier is empty. The static inventory has zero browser markers; provider/network marker hits are not treated as proof of external-resource dependence. The direct network call sites found in test sources are guarded/tripwire targets or local/in-process test fixtures. The failed baseline outputs did not show a test failing solely because a provider key or live service was absent. No secret-dependent test was silently assigned.
@@ -202,7 +215,7 @@ The list below includes every non-pass candidate. Statuses are recorded as `[cle
 - Task 2.1 is checked: the populated disposable worktree run records all 476 outcomes with provider secrets absent; the cached harness replay regenerated matching totals (400 pass, 70 fail, 6 error). The replay verified report aggregation, not a second execution of the 476 files.
 - Task 2.2 records the required clean-start run and exact outcomes, but its skip acceptance is not met: the clean summary has 0 skips, and several missing-data/tmp cases fail or error instead of skipping with a named missing path. It also becomes config-populated mid-run as described above. Leave Task 2.2 unchecked for planner review.
 - Task 3.1 is checked after the exact candidate-tree set and quarantine-metadata verification passed.
-- Quarantine uses any non-pass outcome in either baseline; each entry records this SHA as first observation and owner `repo-owner`. `clean_only` is true only for the eight clean-only entries.
+- At the recorded baseline, quarantine uses any non-pass outcome in either populated or clean run; those entries record the baseline SHA and owner `repo-owner`. `clean_only` is true only for the eight clean-only entries. The deterministic CI-context exception for `scripts/test_mapping_pilot_boundaries.py` records its separate observation SHA in the section above.
 
 ## Retained evidence
 
