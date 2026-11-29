@@ -1,0 +1,45 @@
+# Tasks
+
+## 1. Owner Approval and Pre-Edit Baselines
+
+- [ ] 1.1 Record owner approval for the proposed legacy-false policy (ignore `MULTIPLAYER_MODE=False`, warn once at startup), the site-by-site disposition of ADR-0032 party-size gates, acceptance of the intentional one-PC prompt-byte change after baseline review, and the proposed two-run live minimum (`combat-smoke` at 1-PC and 4-PC with the legacy flag false). If any choice is not approved, stop and revise the proposal/spec/design before product edits; verify by recording the ruling in the change artifacts.
+- [ ] 1.2 Before any product-code edit, run `PYTHONPATH=. .venv/bin/python scripts/test_combat_bootstrap.py` and `PYTHONPATH=. .venv/bin/python scripts/test_combat_decomposition_contract.py`; add `scripts/capture_single_runtime_prompt_baseline.py` using injected `build_fresh_combat_history` dependencies and run it for legacy-false 1-PC and 4-PC starts. Preserve the JSON report under `tmp/router-rollout/fr16/<baseline-id>/`; verify both existing suites pass and the report records source prompt paths, `[PC_LIST]` substitutions, system-prompt and ordered-message-list hashes/byte lengths, reviewed context-prompt hashes, and that the pre-edit 1-PC false case selects `combat_sim_prompt.txt`.
+
+## 2. Core Runtime and Party Roster Unification
+
+- [ ] 2.1 Remove runtime-mode selection from the combat manager/bootstrap, character-access abstraction, conversation compression dispatch, monster hydration, and `config_template.py`; add provider-free coverage in `scripts/test_single_tabletop_runtime_compatibility.py` proving legacy `False` is ignored with one warning, `True` does not warn, and a missing legacy key is harmless. Verify with `PYTHONPATH=. .venv/bin/python scripts/test_combat_bootstrap.py`, `PYTHONPATH=. .venv/bin/python scripts/test_combat_manager_decomposition_contract.py`, and `PYTHONPATH=. .venv/bin/python scripts/test_single_tabletop_runtime_compatibility.py`.
+- [ ] 2.2 Apply the party-size inventory decisions: allow one-PC roster iteration and missing-PC backfill, preserve PC/NPC identity and deduplication, retain only the documented semantic multi-PC guards/formatters and the existing six-PC cap, and use authored-only monster hydration regardless of the legacy flag. Update the associated behavioral/source-contract tests. Verify with `PYTHONPATH=. .venv/bin/python scripts/c5_regression_combat.py`, `PYTHONPATH=. .venv/bin/python scripts/test_module_authorized_monster_hydration.py`, and `PYTHONPATH=. .venv/bin/python scripts/step_5_3_smoke_validation.py`.
+- [ ] 2.3 Update fresh-combat prompt selection and provider-free golden tests so both 1-PC and 4-PC cases use the compressed tabletop asset, while preserving 4-PC phase control and existing reviewed context-prompt bytes. Verify with `PYTHONPATH=. .venv/bin/python scripts/test_combat_bootstrap.py` and `PYTHONPATH=. .venv/bin/python scripts/test_combat_decomposition_contract.py`; compare post-change outputs with Task 1.2 and record the intentional 1-PC delta.
+
+## 3. Coordinated Host-Web Unification
+
+- [ ] 3.1 Before editing host web, confirm N2 is merged into the FR-16 base and obtain explicit coordination/release from the N owner; then remove the config-backed template context, make tabletop CSS/JavaScript/edit controls available without the flag, and retain only the multi-tab and one-PC-recovery UI conditions. Update the web recovery contract tests in the same task. Verify the handoff against `git worktree list` and run `PYTHONPATH=. .venv/bin/python scripts/test_character_sheet_edit.py`.
+
+## 4. Integrated Verification and Primary Live Gate
+
+- [ ] 4.1 Run the integrated focused provider-free suite after core and web work; verify every command passes, the final runtime search has no flag-based gate outside the single documented compatibility read, and retained party-size checks match the design inventory.
+
+  ```sh
+  PYTHONPATH=. .venv/bin/python scripts/test_combat_bootstrap.py
+  PYTHONPATH=. .venv/bin/python scripts/test_combat_decomposition_contract.py
+  PYTHONPATH=. .venv/bin/python scripts/test_combat_manager_decomposition_contract.py
+  PYTHONPATH=. .venv/bin/python scripts/c5_regression_combat.py
+  PYTHONPATH=. .venv/bin/python scripts/test_module_authorized_monster_hydration.py
+  PYTHONPATH=. .venv/bin/python scripts/test_character_sheet_edit.py
+  PYTHONPATH=. .venv/bin/python scripts/test_validation_loop_clarity.py
+  PYTHONPATH=. .venv/bin/python scripts/test_git_install_runtime_cleanliness.py
+  PYTHONPATH=. .venv/bin/python scripts/test_git_update_workflow_ready.py
+  PYTHONPATH=. .venv/bin/python scripts/test_capture_drive.py
+  PYTHONPATH=. .venv/bin/python scripts/test_n3_start_game_offline_proof.py
+  python3 scripts/check_ascii_compliance.py --summary-only
+  OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate tt-single-runtime-unification --strict
+  ```
+
+  Also run `.venv/bin/python -m py_compile` with every changed Python source path; verify all touched Python files compile.
+- [ ] 4.2 After focused tests pass, the primary orchestrator obtains a provider-free preflight at the exact candidate SHA with zero provider requests and zero infrastructure failures, obtains live-window authorization, and runs the approved 1-PC and 4-PC `combat-smoke` captures with the legacy flag false through `neq-capture-arena`. Preserve the complete per-run evidence bundle and primary PASS/FAIL/BLOCKED ruling under `tmp/router-rollout/<gate>/<run-id>/`; verify expected roster, active-PC identity, deterministic state/phase assertions, prompt identity, clean teardown, and no missing evidence. A FAIL or BLOCKED verdict stops the change and keeps FR-12 baseline capture and worktree R closed.
+
+## Workflow Follow-Up
+
+- Do not begin FR-12 baseline capture until FR-16 has independently passed, its required live verdict is PASS, and the change has landed.
+- Do not open worktree R until after FR-16 has landed.
+- If rollback is required, use the reviewed FR-16-only inverse patch or an owner-approved isolated revert; never reset the worktree or discard unrelated changes.
