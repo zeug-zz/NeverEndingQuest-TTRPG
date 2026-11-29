@@ -2095,12 +2095,22 @@ def _validate_teardown_listener_census(
         "listener_pids",
         "failure_code",
     }
-    command = [
-        runner.LSOF_EXECUTABLE,
-        "-nP",
-        "-iTCP:%d" % port,
-        "-sTCP:LISTEN",
-    ]
+    command = value.get("command") if isinstance(value, Mapping) else None
+    valid_commands = (
+        [
+            runner.LSOF_EXECUTABLE,
+            "-w",
+            "-nP",
+            "-iTCP:%d" % port,
+            "-sTCP:LISTEN",
+        ],
+        [
+            runner.LSOF_EXECUTABLE,
+            "-nP",
+            "-iTCP:%d" % port,
+            "-sTCP:LISTEN",
+        ],
+    )
     identity = {
         "observer": "lsof",
         "census_method": "tcp-listen",
@@ -2130,7 +2140,7 @@ def _validate_teardown_listener_census(
         or value.get("port") != port
         or value.get("observer") != "lsof"
         or value.get("census_method") != "tcp-listen"
-        or value.get("command") != command
+        or command not in valid_commands
         or type(value.get("returncode")) is not int
         or value.get("returncode") not in (0, 1)
         or type(value.get("stdout_byte_count")) is not int

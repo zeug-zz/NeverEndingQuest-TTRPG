@@ -1553,6 +1553,7 @@ def _build_combat_initialization_dependencies() -> CombatInitializationDependenc
         emit=print,
         remove=os.remove,
     )
+    # TABLETOP MODE: Bind the optional import's unconditional runtime accessor.
     return CombatInitializationDependencies(
         module_path_manager_factory=ModulePathManager,
         safe_json_load=safe_json_load,

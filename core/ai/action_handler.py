@@ -112,22 +112,17 @@ except ImportError:
     SOCKETIO_AVAILABLE = False
     socketio = None
 
-# Import multi-PC combat manager (plugin-style - only used if MULTIPLAYER_MODE enabled)
+# TABLETOP MODE: Import the shared combat manager when available.
 try:
     from core.combat.multi_pc.manager import (
         create_combat_manager,
         get_combat_manager,
-        is_multi_pc_combat_enabled,
         modify_combat_prompt_for_multi_pc,
     )
 
     MULTI_PC_COMBAT_AVAILABLE = True
 except ImportError:
     MULTI_PC_COMBAT_AVAILABLE = False
-
-    def is_multi_pc_combat_enabled():
-        return False
-
 
 # Set script name for logging
 set_script_name("action_handler")
@@ -1293,17 +1288,43 @@ def get_travel_narration(target_module: str) -> str:
         return f"The party travels to the {target_module} region, where new adventures await."
 
 
-def _is_tabletop_multi_pc_guard_active(party_tracker_data: Dict[str, Any]) -> bool:
-    """Return True when tabletop multi-PC combat ownership guard should apply."""
-    if not (MULTI_PC_COMBAT_AVAILABLE and is_multi_pc_combat_enabled()):
-        return False
+def _is_tabletop_ownership_guard_active() -> bool:
+    """Return True when tabletop combat ownership checks are available."""
+    # TABLETOP MODE: Optional combat-manager import availability is independent
+    # of party size; ownership applies to every supported party.
+    return MULTI_PC_COMBAT_AVAILABLE
 
-    party_members = (
-        party_tracker_data.get("partyMembers", [])
-        if isinstance(party_tracker_data, dict)
-        else []
-    )
-    return len(party_members) > 1
+
+def _normalize_party_character_identity(value: Any) -> str:
+    """Normalize PC/NPC labels to the canonical character filename identity."""
+    if isinstance(value, dict):
+        value = value.get("name", "")
+    from utils.character_identity import normalize_character_name
+
+    return normalize_character_name(str(value or ""))
+
+
+def _filter_party_members_from_npc_roster(
+    npc_roster: Any, party_members: Any
+) -> tuple[list, list]:
+    """Remove canonical party-PC identities from an AI-generated NPC roster."""
+    party_identities = {
+        identity
+        for identity in (
+            _normalize_party_character_identity(member)
+            for member in (party_members or [])
+        )
+        if identity
+    }
+    filtered_npcs = []
+    removed_party_members = []
+    for npc in npc_roster or []:
+        identity = _normalize_party_character_identity(npc)
+        if identity and identity in party_identities:
+            removed_party_members.append(npc)
+        else:
+            filtered_npcs.append(npc)
+    return filtered_npcs, removed_party_members
 
 
 def _get_active_combat_owner(party_tracker_data: Dict[str, Any]) -> str:
@@ -1414,8 +1435,8 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         print(f"[DEBUG ACTION_HANDLER] Action received: {action}")
         debug("INITIALIZATION: Creating combat encounter", category="combat_processing")
 
-        # TABLETOP MODE: Filter party members from NPCs list
-        # Party members should be treated as players, not NPCs
+        # TABLETOP MODE: Filter canonical party-PC identities from the NPC roster.
+        # Party members remain players for every supported party size.
         try:
             # TABLETOP MODE: Use centralized party data access when available
             import utils.pc_manager as pc_manager
@@ -1427,27 +1448,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             npcs_list = parameters.get("npcs", [])
 
             if party_members and npcs_list:
-                # Filter out any party members from the npcs list
-                filtered_npcs = []
-                removed_party_members = []
-
-                for npc_name in npcs_list:
-                    # Check if this NPC is actually a party member
-                    is_party_member = any(
-                        pm.lower() == npc_name.lower()
-                        or pm.lower().replace(" ", "_")
-                        == npc_name.lower().replace(" ", "_")
-                        for pm in party_members
-                    )
-
-                    if is_party_member:
-                        removed_party_members.append(npc_name)
-                        debug(
-                            f"TABLETOP MODE: Removed party member '{npc_name}' from NPCs list (treating as player)",
-                            category="combat_processing",
-                        )
-                    else:
-                        filtered_npcs.append(npc_name)
+                filtered_npcs, removed_party_members = (
+                    _filter_party_members_from_npc_roster(npcs_list, party_members)
+                )
 
                 if removed_party_members:
                     parameters["npcs"] = filtered_npcs
@@ -1546,7 +1549,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         # TABLETOP MODE: Single active encounter ownership guard.
         # Prevent duplicate createEncounter startups while another unresolved
         # encounter already owns facilitator combat input.
-        if _is_tabletop_multi_pc_guard_active(party_tracker_data):
+        if _is_tabletop_ownership_guard_active():
             active_owner = _get_active_combat_owner(party_tracker_data)
             if active_owner:
                 warning(
@@ -1702,9 +1705,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     category="combat_processing",
                 )
 
-                # MULTI-PC COMBAT: Initialize combat manager if multiplayer mode enabled
+                # TABLETOP MODE: Initialize the shared combat manager when available.
                 multi_pc_manager = None
-                if MULTI_PC_COMBAT_AVAILABLE and is_multi_pc_combat_enabled():
+                if MULTI_PC_COMBAT_AVAILABLE:
                     try:
                         multi_pc_manager = create_combat_manager(party_tracker_data)
                         if multi_pc_manager:

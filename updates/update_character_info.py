@@ -121,6 +121,7 @@ from utils.module_path_manager import ModulePathManager
 from utils.pc_manager import update_party_tracker
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.encoding_utils import safe_json_load
+from utils.character_identity import normalize_character_name as _normalize_character_name
 from core.validation.character_validator import AICharacterValidator
 from core.validation.character_effects_validator import AICharacterEffectsValidator
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
@@ -243,27 +244,7 @@ def load_conversation_history():
 
 def normalize_character_name(character_name):
     """Convert character name to safe filename format"""
-    import re
-    
-    # Convert to lowercase and replace problematic characters
-    name = character_name.strip().lower()
-    
-    # Replace spaces with underscores
-    name = name.replace(" ", "_")
-    
-    # Replace apostrophes with underscores (handles names like "Mac'Davier")
-    name = name.replace("'", "_")
-    
-    # Replace any other non-alphanumeric characters with underscores
-    name = re.sub(r'[^a-z0-9_]', '_', name)
-    
-    # Remove multiple consecutive underscores
-    name = re.sub(r'_+', '_', name)
-    
-    # Remove leading/trailing underscores
-    name = name.strip('_')
-    
-    return name
+    return _normalize_character_name(character_name)
 
 
 def _dedupe_party_member_names(party_members):
