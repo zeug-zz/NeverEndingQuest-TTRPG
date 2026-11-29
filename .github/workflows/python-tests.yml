@@ -1,0 +1,91 @@
+name: Python tests
+
+# Advisory only; owner asked to make this required only after ten consecutive green runs on main.
+# Action provenance (git ls-remote --tags, 2026-11-29):
+# actions/checkout v6.1.0 -> d23441a48e516b6c34aea4fa41551a30e30af803
+# actions/setup-python v6.3.0 -> ece7cb06caefa5fff74198d8649806c4678c61a1
+# actions/setup-node v7.1.0 -> 949feb2413d6458794dcd2491c4babbbce0c15c1
+# actions/upload-artifact v7.0.2 -> cf430e030ddbb5b0abf93d22962f4752f3646cd9
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python-core:
+    name: Python core
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: '3.13'
+
+      - name: Create virtual environment
+        run: python -m venv .venv
+
+      - name: Install locked dependencies
+        run: .venv/bin/python -m pip install -r requirements-lock.txt
+
+      # The tracked template is credential-free; config.py is gitignored.
+      - name: Prepare template config
+        run: cp config_template.py config.py
+
+      - name: Run Python core tier
+        run: >-
+          .venv/bin/python -m scripts.run_tests
+          --tier core
+          --jobs 1
+          --timeout 300
+          --run-id ci-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-test-reports
+          path: tmp/test-runs/**
+          if-no-files-found: error
+          retention-days: 14
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: web/frontend
+        run: npm ci
+
+      - name: Typecheck frontend
+        working-directory: web/frontend
+        run: npm run typecheck
+
+      - name: Test frontend
+        working-directory: web/frontend
+        run: npm run test -- --run
