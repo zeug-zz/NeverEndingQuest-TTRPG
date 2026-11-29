@@ -141,12 +141,13 @@ class TestPreValidateTransitionBehavior(unittest.TestCase):
         )
 
 
-class TestCommonInstructionTailRemoval(unittest.TestCase):
-    """Test that common instruction tail is not appended in multi-PC mode."""
+class TestCompactGroupPromptLayout(unittest.TestCase):
+    """Test that the retained group layout stays a formatting-only distinction."""
 
-    def test_dm_note_skips_common_instructions_in_multi_pc(self):
+    def test_dm_note_uses_compact_group_layout_without_runtime_selection(self):
         """
-        Test 5: main.py conditionally skips common instructions in multi-PC mode.
+        A multi-PC party may omit the common instruction tail to keep the
+        group DM-note compact; it does not select another runtime or asset.
         """
         main_py_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -156,23 +157,22 @@ class TestCommonInstructionTailRemoval(unittest.TestCase):
         with open(main_py_path, 'r') as f:
             content = f.read()
         
-        # Check for the multi-PC mode detection we added
         self.assertIn(
-            "TABLETOP MODE: Multi-PC path uses leaner prompt",
+            "TABLETOP MODE: Retain the compact group DM-note instruction layout.",
             content,
-            "main.py should contain multi-PC mode detection for prompt simplification"
+            "main.py should document the retained compact group layout",
         )
         
         self.assertIn(
-            "is_multi_pc_mode = len(party_members) > 1",
+            "use_compact_group_prompt_layout = len(party_members) > 1",
             content,
-            "main.py should detect multi-PC mode correctly"
+            "The size distinction should select only the compact note layout",
         )
         
         self.assertIn(
-            "if not is_multi_pc_mode:",
+            "if not use_compact_group_prompt_layout:",
             content,
-            "main.py should conditionally skip common instructions in multi-PC mode"
+            "The one-PC note retains the common instruction tail",
         )
 
 

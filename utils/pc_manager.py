@@ -85,7 +85,7 @@ XP_BY_LEVEL = {
 #
 # Architecture: Plugin-based abstraction for character data access
 # 
-# TABLETOP MODE: The current abstraction activation retains its party-size check.
+# TABLETOP MODE: Every non-empty party uses the canonical access abstraction.
 #
 # Current Implementation: JSON file-based with centralized access
 # Future Implementation: Database backend
@@ -112,20 +112,21 @@ _stats_lock = threading.Lock()
 
 def should_use_abstraction_layer(party_tracker_data: Optional[Dict[str, Any]] = None) -> bool:
     """
-    Determine whether the abstraction should be used for the current party size.
+    Determine whether canonical party access is available for the current party.
     
     Args:
         party_tracker_data: Optional party tracker (loaded if not provided)
         
     Returns:
-        True if the party has more than one member
+        True for a non-empty party; empty parties remain invalid for gameplay.
     """
-    # TABLETOP MODE: Preserve the existing size gate until its dedicated task.
     if party_tracker_data is None:
         party_tracker_data = get_party_tracker()
-    
+
+    if not isinstance(party_tracker_data, dict):
+        return False
     party_members = party_tracker_data.get('partyMembers', [])
-    return len(party_members) > 1
+    return isinstance(party_members, list) and bool(party_members)
 
 
 def _get_character_path(character_name: str) -> str:

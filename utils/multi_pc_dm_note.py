@@ -44,7 +44,7 @@ def _normalize_display_location_name(location_name: str) -> str:
 
 def should_use_multi_pc_dm_note(party_tracker_data: Optional[Dict[str, Any]]) -> bool:
     """
-    Determine if multi-PC DM Note format should be used.
+    Determine whether a non-empty party can use the roster-oriented note helper.
     
     Delegates to centralized abstraction layer check for consistency.
     
@@ -52,7 +52,7 @@ def should_use_multi_pc_dm_note(party_tracker_data: Optional[Dict[str, Any]]) ->
         party_tracker_data: The party tracker data dict
         
     Returns:
-        True if the party has more than 1 member
+        True for every non-empty party, including a one-PC party.
     """
     return should_use_abstraction_layer(party_tracker_data)
 

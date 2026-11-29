@@ -582,7 +582,7 @@ def compress_conversation_history_multi_pc(conversation_file: str,
 
 def should_use_multi_pc_compression(party_tracker_data: Optional[Dict[str, Any]]) -> bool:
     """
-    Determine if multi-PC compression should be used.
+    Determine whether the shared tabletop compressor is eligible.
     
     Mirrors the logic in multi_pc_dm_note.py for consistency.
     
@@ -590,14 +590,14 @@ def should_use_multi_pc_compression(party_tracker_data: Optional[Dict[str, Any]]
         party_tracker_data: The party tracker data dict
         
     Returns:
-        True if the party has more than 1 member
+        True for every non-empty party, including a one-PC party
     """
-    # TABLETOP MODE: Preserve the existing size gate until its dedicated task.
-    if not party_tracker_data:
+    # TABLETOP MODE: Use one compressor eligibility rule for all valid parties.
+    if not isinstance(party_tracker_data, dict):
         return False
-    
+
     party_members = party_tracker_data.get('partyMembers', [])
-    return len(party_members) > 1
+    return isinstance(party_members, list) and bool(party_members)
 
 
 if __name__ == "__main__":

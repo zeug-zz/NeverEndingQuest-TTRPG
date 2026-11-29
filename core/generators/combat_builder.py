@@ -43,7 +43,8 @@ def clear_combat_history_files():
         clear_json_file(file)
 
 def format_type_name(name):
-    from updates.update_character_info import normalize_character_name
+    from utils.character_identity import normalize_character_name
+
     return normalize_character_name(name)
 
 def load_json(file_name):
@@ -312,19 +313,24 @@ def generate_encounter(encounter_data):
     except:
         path_manager = ModulePathManager()  # Fallback to reading from file
 
-    # TABLETOP MODE: Section 2.1 - In Multi-PC mode include all party members.
-    # Keep the triggering player first for compatibility.
-    player_names = [encounter_data["player"]]
+    # TABLETOP MODE: Hydrate the canonical roster at every party size.
+    # Keep the triggering player first for compatibility and deduplicate it.
+    from utils.character_identity import normalize_character_name
+
+    triggering_player = encounter_data["player"]
+    player_names = [triggering_player]
+    seen_players = {
+        normalize_character_name(str(triggering_player or ""))
+    }
     party_members = party_tracker.get("partyMembers", []) if isinstance(party_tracker, dict) else []
-    if len(party_members) > 1:
-        seen_players = {str(encounter_data["player"]).strip().lower()}
-        for member in party_members:
-            member_name = member.get("name", "") if isinstance(member, dict) else str(member)
-            normalized_member = str(member_name).strip().lower()
-            if not normalized_member or normalized_member in seen_players:
-                continue
-            seen_players.add(normalized_member)
-            player_names.append(member_name)
+    for member in party_members:
+        member_name = member.get("name", "") if isinstance(member, dict) else str(member)
+        member_name = str(member_name or "").strip()
+        normalized_member = normalize_character_name(member_name)
+        if not normalized_member or normalized_member in seen_players:
+            continue
+        seen_players.add(normalized_member)
+        player_names.append(member_name)
 
     for index, player_name in enumerate(player_names):
         player_file = path_manager.get_character_path(player_name)

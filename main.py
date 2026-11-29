@@ -115,6 +115,7 @@ from updates.update_world_time import update_world_time
 from core.ai.conversation_utils import (
     update_conversation_history,
     update_character_data,
+    build_active_pc_user_message,
 )
 from updates.update_character_info import (
     update_character_info,
@@ -7297,17 +7298,9 @@ def main_game_loop():
             )
 
             # Record deterministic inventory response in history.
-            user_entry = {"role": "user", "content": user_input_text}
-            active_pc = party_tracker_data.get("active_character")
-            party_members = party_tracker_data.get("partyMembers", [])
-            if (
-                isinstance(active_pc, str)
-                and active_pc
-                and isinstance(party_members, list)
-                and len(party_members) > 1
-            ):
-                user_entry["active_pc"] = active_pc
-            conversation_history.append(user_entry)
+            conversation_history.append(
+                build_active_pc_user_message(user_input_text, party_tracker_data)
+            )
             conversation_history.append(
                 {
                     "role": "assistant",
@@ -7924,12 +7917,12 @@ def main_game_loop():
             except Exception as e:
                 debug(f"Could not load hub information: {e}", category="dm_note")
 
-            # TABLETOP MODE: Multi-PC DM Note enhancement
-            # Check if we should use enhanced multi-PC format
+            # TABLETOP MODE: Retain the roster-oriented note layout for groups.
+            # This is formatting-only; it does not select another runtime or prompt.
             party_members_list = party_tracker_data.get("partyMembers", [])
-            use_multi_pc_note = len(party_members_list) > 1
+            use_roster_dm_note_layout = len(party_members_list) > 1
 
-            if use_multi_pc_note:
+            if use_roster_dm_note_layout:
                 # Use enhanced multi-PC DM Note with [>] marker and sections
                 from utils.multi_pc_dm_note import build_multi_pc_dm_note
 
@@ -8000,12 +7993,12 @@ def main_game_loop():
                         f"{threat_guidance}"
                     )
 
-            # Add common instructions (skip for multi-PC mode to reduce prompt bulk)
-            # TABLETOP MODE: Multi-PC path uses leaner prompt without legacy instruction tail
+            # TABLETOP MODE: Retain the compact group DM-note instruction layout.
+            # This does not select another runtime or fresh-combat prompt path.
             party_members = party_tracker_data.get("partyMembers", [])
-            is_multi_pc_mode = len(party_members) > 1
+            use_compact_group_prompt_layout = len(party_members) > 1
 
-            if not is_multi_pc_mode:
+            if not use_compact_group_prompt_layout:
                 dm_note += (
                     "updateCharacterInfo for player and NPC character changes (inventory, stats, abilities), "
                     "updateTime for time passage, "
@@ -8041,33 +8034,10 @@ def main_game_loop():
             in_combat=False,  # Always use general context for main conversation
         )
 
-        # TABLETOP MODE: Active-PC tagging is independent of legacy configuration.
-        should_tag_messages = True
-
-        if should_tag_messages:
-            party_members = party_tracker_data.get("partyMembers", [])
-            if len(party_members) > 1:
-                active_pc = party_tracker_data.get("active_character")
-                if active_pc:
-                    conversation_history.append(
-                        {
-                            "role": "user",
-                            "content": user_input_with_note,
-                            "active_pc": active_pc,
-                        }
-                    )
-                else:
-                    conversation_history.append(
-                        {"role": "user", "content": user_input_with_note}
-                    )
-            else:
-                conversation_history.append(
-                    {"role": "user", "content": user_input_with_note}
-                )
-        else:
-            conversation_history.append(
-                {"role": "user", "content": user_input_with_note}
-            )
+        # TABLETOP MODE: Tag applicable history regardless of party size.
+        conversation_history.append(
+            build_active_pc_user_message(user_input_with_note, party_tracker_data)
+        )
         save_conversation_history(conversation_history)
 
         retry_count = 0

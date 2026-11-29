@@ -77,25 +77,30 @@ class SingleTabletopRuntimeCompatibilityTests(unittest.TestCase):
                 self.assertTrue(manager.MultiPCCombatManager.is_enabled())
                 self.assertTrue(manager.is_multi_pc_combat_enabled())
 
-    def test_character_access_and_compression_ignore_legacy_value(self) -> None:
+    def test_character_access_and_compression_use_shared_paths_for_nonempty_parties(self) -> None:
         pc_manager = importlib.import_module("utils.pc_manager")
         compressor = importlib.import_module(
             "utils.compression.multi_pc_conversation_compressor"
         )
         multi_pc_party = {"partyMembers": ["Acheron", "Merisiel"]}
         one_pc_party = {"partyMembers": ["Acheron"]}
+        empty_party = {"partyMembers": []}
 
         for value in (False, True):
             with self.subTest(legacy_value=value), patch.dict(
                 sys.modules, {"config": self._config_module(value)}
             ):
                 self.assertTrue(pc_manager.should_use_abstraction_layer(multi_pc_party))
-                self.assertFalse(pc_manager.should_use_abstraction_layer(one_pc_party))
+                self.assertTrue(pc_manager.should_use_abstraction_layer(one_pc_party))
+                self.assertFalse(pc_manager.should_use_abstraction_layer(empty_party))
                 self.assertTrue(
                     compressor.should_use_multi_pc_compression(multi_pc_party)
                 )
-                self.assertFalse(
+                self.assertTrue(
                     compressor.should_use_multi_pc_compression(one_pc_party)
+                )
+                self.assertFalse(
+                    compressor.should_use_multi_pc_compression(empty_party)
                 )
 
     def test_missing_monster_uses_authorized_hydration_for_either_value(self) -> None:
