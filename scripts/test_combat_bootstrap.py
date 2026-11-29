@@ -16,14 +16,16 @@ See LICENSE file for full terms.
 """
 
 import builtins
+import hashlib
 import io
 import inspect
 import json
-import socket
 import os
+import socket
 import unittest
 import uuid
 from dataclasses import replace as dataclass_replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -192,7 +194,7 @@ class CombatBootstrapTests(unittest.TestCase):
             exists=lambda path: path in self.files,
             getsize=lambda path: 101,
             load_json=lambda path: self.files[path],
-            read_prompt=lambda path: self.events.append(("prompt", path)) or "system prompt [PC_LIST]",
+            read_prompt=lambda path: self.events.append(("prompt", path)) or "system prompt without placeholder",
             save_json=lambda path, value: self.events.append(("save", path, value)),
             format_character=lambda info, **kwargs: f"PC:{info['name']}",
             format_npc=lambda info, role: f"NPC:{info['name']}:{role}",
@@ -221,7 +223,7 @@ class CombatBootstrapTests(unittest.TestCase):
         self.assertFalse(stale.is_resuming)
         self.assertEqual(stale.history, [])
 
-    def test_fresh_prompt_uses_compressed_multipc_asset_and_pc_list(self):
+    def test_fresh_prompt_uses_compressed_multipc_asset_without_placeholder(self):
         history = build_fresh_combat_history(
             encounter_id="e-1",
             encounter_data={"creatures": [{"type": "player", "name": "A"}]},
@@ -230,9 +232,74 @@ class CombatBootstrapTests(unittest.TestCase):
             dependencies=self.dependencies,
         )
         self.assertIn(("prompt", "combat/combat_sim_prompt_multipc_compressed.txt"), self.events)
-        self.assertEqual(history[0]["content"], "system prompt A")
+        self.assertEqual(history[0]["content"], "system prompt without placeholder")
         self.assertEqual(history[1]["content"], "Current Combat Encounter: e-1")
         self.assertEqual([message["content"] for message in history[2:]], ["", "", ""])
+
+    def test_fresh_combat_uses_real_compressed_asset_for_all_legacy_flag_values(self):
+        asset_path = Path(
+            "prompts/combat/combat_sim_prompt_multipc_compressed.txt"
+        )
+        asset_bytes = asset_path.read_bytes()
+        asset_text = asset_bytes.decode("utf-8")
+        self.assertNotIn(b"[PC_LIST]", asset_bytes)
+        self.assertEqual(
+            hashlib.sha256(asset_bytes).hexdigest(),
+            "b31ad6960e340d8b05eb76849f983533044f503eb88cf82714beb6526412647e",
+        )
+
+        party_shapes = (
+            ("Acheron",),
+            ("Acheron", "Merisiel", "Lidda", "Vitreol"),
+        )
+        for pc_names in party_shapes:
+            for legacy_flag in (False, True, None):
+                flag_label = "absent" if legacy_flag is None else str(legacy_flag)
+                with self.subTest(party_size=len(pc_names), legacy_flag=flag_label):
+                    (
+                        inputs,
+                        dependencies,
+                        events,
+                        _saves,
+                        _files,
+                        _party_tracker,
+                        _manager,
+                        _encounter,
+                    ) = self._initialization_fakes(
+                        pc_names,
+                        multipc=legacy_flag is True,
+                    )
+
+                    def read_real_asset(prompt_path):
+                        events.append(("read_prompt", prompt_path))
+                        return asset_text
+
+                    history_dependencies = dataclass_replace(
+                        dependencies.history_dependencies,
+                        read_prompt=read_real_asset,
+                    )
+                    dependencies = dataclass_replace(
+                        dependencies,
+                        history_dependencies=history_dependencies,
+                    )
+                    result = initialize_combat_session(inputs, dependencies)
+
+                    self.assertTrue(result.is_multipc)
+                    self.assertIn(
+                        (
+                            "read_prompt",
+                            "combat/combat_sim_prompt_multipc_compressed.txt",
+                        ),
+                        events,
+                    )
+                    self.assertNotIn(
+                        ("read_prompt", "combat/combat_sim_prompt.txt"), events
+                    )
+                    self.assertNotIn(("multi_pc_enabled",), events)
+                    self.assertEqual(
+                        result.conversation_history[0]["content"].encode("utf-8"),
+                        asset_bytes,
+                    )
 
     def test_fresh_payload_order_and_cache_then_history_writes(self):
         session = _Session()
@@ -697,7 +764,7 @@ class CombatBootstrapTests(unittest.TestCase):
             exists=lambda path: events.append(("history_exists", path)) or False,
             getsize=lambda path: events.append(("history_size", path)) or 0,
             load_json=lambda path: events.append(("history_read", path)) or cached_history["history"],
-            read_prompt=lambda path: events.append(("read_prompt", path)) or "fresh system prompt [PC_LIST]",
+            read_prompt=lambda path: events.append(("read_prompt", path)) or "fresh system prompt without placeholder",
             save_json=save,
             format_character=lambda info, **kwargs: f"PC:{info['name']}",
             format_npc=lambda info, role: f"NPC:{info['name']}:{role}",

@@ -72,15 +72,32 @@ class CaptureSingleRuntimePromptBaselineTests(unittest.TestCase):
         for case in cases.values():
             self.assertTrue(case["selected_prompt_path"].startswith("prompts/combat/"))
             self.assertIsInstance(case["pc_list_substitution_attempted"], bool)
+            self.assertEqual(case["placeholder_status"], "placeholder_absent")
             self.assertIsInstance(
                 case["prompt_asset_contains_pc_list_placeholder"], bool
             )
+            self.assertFalse(case["prompt_asset_contains_pc_list_placeholder"])
             self.assertIsInstance(case["pc_list_substituted"], bool)
+            self.assertFalse(case["pc_list_substituted"])
+            self.assertTrue(case["first_system_message_identical_to_asset"])
             self.assertTrue(case["pc_names"])
             self.assertEqual(len(case["first_system_message_sha256"]), 64)
             self.assertGreater(case["first_system_message_utf8_bytes"], 0)
             self.assertEqual(len(case["ordered_message_list_sha256"]), 64)
             self.assertGreater(case["ordered_message_list_utf8_bytes"], 0)
+
+        static_assets = {
+            asset["path"]: asset for asset in report["static_prompt_assets"]
+        }
+        for case in cases.values():
+            selected_asset = static_assets[case["selected_prompt_path"]]
+            self.assertEqual(
+                case["first_system_message_sha256"], selected_asset["sha256"]
+            )
+            self.assertEqual(
+                case["first_system_message_utf8_bytes"],
+                selected_asset["byte_length"],
+            )
 
         self.assertTrue(
             all(

@@ -122,6 +122,7 @@ def _capture_fresh_history_case(
     prompt_argument, prompt_bytes = next(iter(prompt_reads.items()))
     selected_prompt_path = f"prompts/{prompt_argument}"
     raw_prompt = prompt_bytes.decode("utf-8")
+    placeholder_present = "[PC_LIST]" in raw_prompt
     first_system_bytes = history[0]["content"].encode("utf-8")
     ordered_message_bytes = json.dumps(
         history,
@@ -139,8 +140,12 @@ def _capture_fresh_history_case(
         "bootstrap_prompt_argument": prompt_argument,
         "selected_prompt_path": selected_prompt_path,
         "pc_list_substitution_attempted": multi_pc,
-        "prompt_asset_contains_pc_list_placeholder": "[PC_LIST]" in raw_prompt,
-        "pc_list_substituted": bool(multi_pc and "[PC_LIST]" in raw_prompt),
+        "placeholder_status": (
+            "placeholder_present" if placeholder_present else "placeholder_absent"
+        ),
+        "prompt_asset_contains_pc_list_placeholder": placeholder_present,
+        "pc_list_substituted": bool(multi_pc and placeholder_present),
+        "first_system_message_identical_to_asset": first_system_bytes == prompt_bytes,
         "pc_names": pc_names,
         "first_system_message_sha256": _sha256(first_system_bytes),
         "first_system_message_utf8_bytes": len(first_system_bytes),
@@ -264,8 +269,10 @@ def _summary(report: Dict[str, Any], report_path: Path) -> Dict[str, Any]:
                     "multi_pc",
                     "selected_prompt_path",
                     "pc_list_substitution_attempted",
+                    "placeholder_status",
                     "prompt_asset_contains_pc_list_placeholder",
                     "pc_list_substituted",
+                    "first_system_message_identical_to_asset",
                     "pc_names",
                     "first_system_message_sha256",
                     "first_system_message_utf8_bytes",
