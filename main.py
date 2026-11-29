@@ -5256,6 +5256,21 @@ def get_ai_response(
         api_log_before_tracker=USE_GPT5_MODELS,
     )
 
+    # TABLETOP MODE: Measure the exact final narrator payload only when its
+    # dedicated debug category is enabled; this must not alter model messages.
+    prompt_byte_snapshot = None
+    log_narrator_prompt_usage = None
+    try:
+        from core.ai.prompt_block_metrics import (
+            log_narrator_prompt_bytes,
+            log_narrator_prompt_usage,
+        )
+
+        prompt_byte_snapshot = log_narrator_prompt_bytes(messages_to_send)
+    except Exception:
+        # TABLETOP MODE: Optional diagnostics must never block the provider call.
+        pass
+
     def observe_main_attempt(receipt, raw_response):
         if getattr(receipt, "kind", None) == "response":
             observed_receipts.append(
@@ -5267,6 +5282,12 @@ def get_ai_response(
                     "cost_complete": getattr(receipt, "cost_complete", None),
                 }
             )
+        if log_narrator_prompt_usage is not None:
+            try:
+                log_narrator_prompt_usage(prompt_byte_snapshot, receipt)
+            except Exception:
+                # TABLETOP MODE: Metrics cannot interfere with usage accounting.
+                pass
         legacy_observer(receipt, raw_response)
 
     # This approved tier hint replaces the competing legacy raw-model override.
