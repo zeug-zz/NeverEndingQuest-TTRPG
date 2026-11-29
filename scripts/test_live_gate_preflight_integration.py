@@ -250,18 +250,19 @@ class TestPreflightRowIntegration(unittest.TestCase):
         }
 
     @staticmethod
-    def _synthetic_empty_listener_census(port: int) -> dict[str, Any]:
+    def _synthetic_empty_listener_census(
+        port: int, *, legacy_lsof_command: bool = False
+    ) -> dict[str, Any]:
         output = b""
+        command = [profile_runner.LSOF_EXECUTABLE]
+        if not legacy_lsof_command:
+            command.append("-w")
+        command.extend(["-nP", "-iTCP:%d" % port, "-sTCP:LISTEN"])
         identity = {
             "observer": "lsof",
             "census_method": "tcp-listen",
             "port": port,
-            "command": [
-                profile_runner.LSOF_EXECUTABLE,
-                "-nP",
-                "-iTCP:%d" % port,
-                "-sTCP:LISTEN",
-            ],
+            "command": command,
             "returncode": 1,
             "stdout_byte_count": 0,
             "stdout_sha256": hashlib.sha256(output).hexdigest(),
@@ -362,6 +363,7 @@ class TestPreflightRowIntegration(unittest.TestCase):
         server_returned: bool = True,
         late_guarded_child: bool = False,
         teardown_schema_version: int = 1,
+        legacy_lsof_command: bool = False,
     ) -> tuple[dict[str, Any], str, str]:
         comparison_identity = getattr(args, "comparison_identity_json", None)
         command = profile_runner._host_command(
@@ -927,7 +929,9 @@ class TestPreflightRowIntegration(unittest.TestCase):
                 "started_monotonic_ns": 0,
                 "completed_monotonic_ns": 0,
                 "listener_census": {
-                    str(port): self._synthetic_empty_listener_census(port)
+                    str(port): self._synthetic_empty_listener_census(
+                        port, legacy_lsof_command=legacy_lsof_command
+                    )
                     for port in (8360, 8370)
                 },
                 "port_observations": {
@@ -1161,6 +1165,7 @@ class TestPreflightRowIntegration(unittest.TestCase):
         comparison_identity: dict[str, Any] | None = None,
         late_guarded_child: bool = False,
         teardown_schema_version: int = 1,
+        legacy_lsof_command: bool = False,
     ) -> tuple[controller.PreflightRowPlan, str, dict[str, Any], dict[str, Any]]:
         rows, _reserves = _load_frozen_row_ids(None)
         profiles, _coverage = _load_profiles([row["row_id"] for row in rows])
@@ -1188,6 +1193,7 @@ class TestPreflightRowIntegration(unittest.TestCase):
             server_returned=server_returned,
             late_guarded_child=late_guarded_child,
             teardown_schema_version=teardown_schema_version,
+            legacy_lsof_command=legacy_lsof_command,
         )
         intended_identity = planned_worker_identity(
             plan,
@@ -3088,6 +3094,30 @@ class TestPreflightRowIntegration(unittest.TestCase):
         with self.assertRaisesRegex(retained.RetainedEvidenceError, "line hash differs"):
             self._validate_retained_case(plan, row_run_id, identity, result)
 
+    def test_retained_v2_bundle_accepts_historical_lsof_command(self) -> None:
+        plan, row_run_id, identity, result = self._retained_case(
+            teardown_schema_version=2,
+            legacy_lsof_command=True,
+        )
+        sidecar_path = PROJECT_ROOT / result["evidence"]["teardown_evidence"]["path"]
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        censuses = sidecar["teardown_wait"]["final"]["listener_census"]
+        for port, census in censuses.items():
+            self.assertEqual(
+                census["command"],
+                [
+                    profile_runner.LSOF_EXECUTABLE,
+                    "-nP",
+                    "-iTCP:%s" % port,
+                    "-sTCP:LISTEN",
+                ],
+            )
+
+        summary = self._validate_retained_case(plan, row_run_id, identity, result)
+        self.assertTrue(
+            summary["worker_teardown"]["shared_live_window_lock_released"]
+        )
+
     def test_retained_v2_wait_proof_is_strict_and_legacy_v1_still_validates(
         self,
     ) -> None:
@@ -3204,6 +3234,7 @@ class TestPreflightRowIntegration(unittest.TestCase):
             "port": 8360,
             "command": [
                 profile_runner.LSOF_EXECUTABLE,
+                "-w",
                 "-nP",
                 "-iTCP:8360",
                 "-sTCP:LISTEN",
