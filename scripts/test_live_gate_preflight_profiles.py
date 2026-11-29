@@ -4699,6 +4699,7 @@ class TestProfileCharacterizationRunner(unittest.TestCase):
             "port": port,
             "command": [
                 profile_runner.LSOF_EXECUTABLE,
+                "-w",
                 "-nP",
                 "-iTCP:%d" % port,
                 "-sTCP:LISTEN",
@@ -5729,6 +5730,38 @@ class TestProfileCharacterizationRunner(unittest.TestCase):
             active = profile_runner._listener_census_observation(8360)
         self.assertTrue(active["observed"])
         self.assertEqual(active["listener_pids"], [123])
+
+    def test_listener_census_remains_unobserved_when_lsof_writes_stderr(self) -> None:
+        commands: list[list[str]] = []
+
+        def observer(command: list[str], **_kwargs: object) -> object:
+            commands.append(command)
+            return types.SimpleNamespace(
+                returncode=1,
+                stdout=b"",
+                stderr=b"WARNING: incomplete filesystem scan\n",
+            )
+
+        with mock.patch(
+            "scripts.live_gate_preflight_safety.run_guarded_subprocess",
+            side_effect=observer,
+        ):
+            census = profile_runner._listener_census_observation(8360)
+
+        self.assertEqual(
+            commands,
+            [
+                [
+                    profile_runner.LSOF_EXECUTABLE,
+                    "-w",
+                    "-nP",
+                    "-iTCP:8360",
+                    "-sTCP:LISTEN",
+                ]
+            ],
+        )
+        self.assertFalse(census["observed"])
+        self.assertEqual(census["failure_code"], "listener_census_unavailable")
 
     def test_teardown_wait_fails_closed_on_listener_malformed_census_and_bind_error(
         self,
