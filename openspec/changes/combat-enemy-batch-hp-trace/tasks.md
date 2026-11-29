@@ -2,7 +2,8 @@
 
 ## 1. Baseline
 
-- [ ] 1.1 Before implementation, run and record the provider-free baseline results for `PYTHONPATH=. .venv/bin/python scripts/test_combat_turn_commit.py`, `PYTHONPATH=. .venv/bin/python scripts/test_combat_manager_decomposition_contract.py`, `PYTHONPATH=. .venv/bin/python scripts/test_combat_trace_observation_writer.py`, and `PYTHONPATH=. .venv/bin/python scripts/test_capture_drive.py`; do not change the retained FR-16 bundles.
+- [x] 1.1 Before implementation, run and record the provider-free baseline results for `PYTHONPATH=. .venv/bin/python scripts/test_combat_turn_commit.py`, `PYTHONPATH=. .venv/bin/python scripts/test_combat_manager_decomposition_contract.py`, `PYTHONPATH=. .venv/bin/python scripts/test_combat_trace_observation_writer.py`, and `PYTHONPATH=. .venv/bin/python scripts/test_capture_drive.py`; do not change the retained FR-16 bundles.
+  Evidence: Baseline before implementation on 2026-11-30: `PYTHONPATH=. .venv/bin/python scripts/test_combat_turn_commit.py` passed 26 tests; `PYTHONPATH=. .venv/bin/python scripts/test_combat_manager_decomposition_contract.py` passed 36 tests; `PYTHONPATH=. .venv/bin/python scripts/test_combat_trace_observation_writer.py` passed 8 tests; `PYTHONPATH=. .venv/bin/python scripts/test_capture_drive.py` passed 94 tests. All four commands exited 0 with no failures, errors, or skips; no unrelated baseline failures were present. The retained FR-16 bundles were not modified.
 
 ## 2. Normal commit trace
 

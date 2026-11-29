@@ -77,6 +77,7 @@ from core.combat.enemy_resolution import (
 from core.combat.validation import CombatValidationDependencies, validate_combat_response
 from scripts.combat_latency_fixtures import build_capture_character_payload
 from utils.file_operations import safe_read_json, safe_write_json
+from utils import combat_latency_trace
 import model_config
 
 
@@ -363,7 +364,7 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
             effects.append(TurnCharacterEffect(name, path, stage))
         return encounter_path, encounter, state, paths, events, failing_path, effects, read_json, write_json
 
-    def _commit(self, fixture, *, effects=None):
+    def _commit(self, fixture, *, effects=None, post_commit_observer=None):
         encounter_path, encounter, _state, _paths, _events, _fail, default_effects, read_json, write_json = fixture
         return commit_combat_turn(
             FIXED_ENCOUNTER_ID,
@@ -374,6 +375,7 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
             read_json=read_json,
             write_json=write_json,
             validate_character=lambda _name, _payload: True,
+            post_commit_observer=post_commit_observer,
         )
 
     def test_one_and_four_pc_commits_write_sorted_characters_then_one_encounter(self):
@@ -500,6 +502,262 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
                     self.assertEqual(
                         read_character_applied_id(state[path]), result.applied_id
                     )
+
+    def test_normal_commit_trace_is_gated_bounded_and_byte_inert(self):
+        combat_manager = _load_combat_manager_for_unit_tests()
+
+        def run_commit(trace_on, *, trace_failure=False):
+            fixture = self._fixture(["Acheron"])
+            encounter_path, encounter, state, paths = fixture[:4]
+            write_events = []
+            write_bytes = []
+            observations = []
+            observer_receipt_states = []
+
+            class PathManager:
+                def get_character_path(self, name):
+                    return paths[name]
+
+                def get_encounter_path_from_id(self, _encounter_id):
+                    return encounter_path
+
+            def read_json(path):
+                return copy.deepcopy(state.get(path))
+
+            def write_json(path, payload):
+                write_events.append(path)
+                write_bytes.append((
+                    path,
+                    json.dumps(
+                        payload, ensure_ascii=True, separators=(",", ":")
+                    ).encode("ascii"),
+                ))
+                state[path] = copy.deepcopy(payload)
+                return True
+
+            def stage_character(
+                _name, _entries, current, _update_character_info, *, log_error=None
+            ):
+                updated = copy.deepcopy(current)
+                updated["hitPoints"] -= 1
+                return updated
+
+            def trace_observation(observation, **fields):
+                observations.append((observation, copy.deepcopy(fields)))
+                observer_receipt_states.append(
+                    bool(state[encounter_path].get("turn_receipts"))
+                )
+                if trace_failure:
+                    raise OSError("trace writer unavailable")
+                return True
+
+            projection_builder = combat_manager._normal_commit_hp_projection
+            with (
+                patch.object(model_config, "ENABLE_COMBAT_TURN_TRACE", trace_on),
+                patch.object(combat_manager, "safe_json_load", side_effect=read_json),
+                patch.object(combat_manager, "safe_write_json", side_effect=write_json),
+                patch.object(
+                    combat_manager, "stage_final_character_update",
+                    side_effect=stage_character,
+                ),
+                patch(
+                    "core.combat.turn_commit._utc_commit_timestamp",
+                    return_value=FIXED_TIMESTAMP,
+                ),
+                patch.object(
+                    combat_manager, "trace_combat_observation",
+                    side_effect=trace_observation,
+                ),
+                patch.object(
+                    combat_manager, "_normal_commit_hp_projection",
+                    wraps=projection_builder,
+                ) as projection_spy,
+            ):
+                result = combat_manager._commit_normal_combat_turn(
+                    FIXED_ENCOUNTER_ID,
+                    FIXED_TURN_ID,
+                    encounter,
+                    {"Acheron": [{"changes": "fixture HP change", "ops": None}]},
+                    PathManager(),
+                    validate_character=lambda _name, _payload: True,
+                    logical_turn=7,
+                )
+
+            return {
+                "result": result,
+                "state": state,
+                "write_events": write_events,
+                "write_bytes": write_bytes,
+                "observations": observations,
+                "observer_receipt_states": observer_receipt_states,
+                "projection_calls": projection_spy.call_count,
+                "encounter_path": encounter_path,
+            }
+
+        traced = run_commit(True)
+        untraced = run_commit(False)
+        trace_failed = run_commit(True, trace_failure=True)
+
+        for result in (traced, untraced, trace_failed):
+            self.assertFalse(result["result"].replayed)
+            self.assertEqual(result["state"], traced["state"])
+            self.assertEqual(result["write_bytes"], traced["write_bytes"])
+            self.assertEqual(result["write_events"], [
+                "characters/acheron.json",
+                "modules/encounters/encounter_fixture.json",
+            ])
+
+        self.assertEqual(traced["projection_calls"], 1)
+        self.assertEqual(untraced["projection_calls"], 0)
+        self.assertEqual(trace_failed["projection_calls"], 1)
+        self.assertEqual(len(traced["observations"]), 1)
+        self.assertEqual(untraced["observations"], [])
+        self.assertEqual(len(trace_failed["observations"]), 1)
+        self.assertEqual(traced["observer_receipt_states"], [True])
+        self.assertEqual(untraced["observer_receipt_states"], [])
+        self.assertEqual(trace_failed["observer_receipt_states"], [True])
+
+        observation, fields = traced["observations"][0]
+        self.assertEqual(observation, "combat_apply_result")
+        self.assertEqual(fields["domain"], "turn_commit")
+        self.assertEqual(fields["operation"], "normal_commit_hp")
+        self.assertEqual(fields["target"], FIXED_ENCOUNTER_ID)
+        self.assertTrue(fields["applied"])
+        self.assertEqual(fields["logical_turn"], 7)
+        self.assertEqual(fields["turn_id"], FIXED_TURN_ID)
+        self.assertEqual(fields["applied_id"], traced["result"].applied_id)
+        self.assertTrue(fields["projection_complete"])
+        self.assertEqual(fields["projection_reason"], None)
+        self.assertEqual(fields["hp_projections"], [
+            {
+                "domain": "character",
+                "target": "Acheron",
+                "before_hp": 20,
+                "after_hp": 19,
+            },
+            {
+                "domain": "encounter",
+                "target": "Acheron",
+                "entity_type": "player",
+                "before_hp": 20,
+                "after_hp": 19,
+            },
+        ])
+
+    def test_post_commit_observer_is_receipt_gated_and_fail_open(self):
+        fixture = self._fixture(["Acheron"])
+        observations = []
+
+        def observer(**fields):
+            observations.append(fields)
+
+        result = self._commit(fixture, post_commit_observer=observer)
+        self.assertEqual(len(observations), 1)
+        observed = observations[0]
+        self.assertEqual(fixture[4][-1], fixture[0])
+        self.assertTrue(fixture[2][fixture[0]]["turn_receipts"])
+        self.assertEqual(observed["durable_encounter"]["creatures"][0]["currentHitPoints"], 20)
+        self.assertEqual(observed["original_payloads"]["acheron"]["hitPoints"], 20)
+        self.assertEqual(observed["staged_payloads"]["acheron"]["hitPoints"], 19)
+        self.assertEqual(observed["final_projection"]["turn_receipts"][0], result.receipt)
+        self.assertEqual(observed["receipt"], result.receipt)
+        self.assertEqual(observed["applied_id"], result.applied_id)
+
+        observations.clear()
+        replay = self._commit(fixture, post_commit_observer=observer)
+        self.assertTrue(replay.replayed)
+        self.assertEqual(observations, [])
+
+        failed_fixture = self._fixture(["Acheron"])
+        failed_fixture[5]["value"] = failed_fixture[0]
+        with self.assertRaises(TurnCommitError):
+            self._commit(failed_fixture, post_commit_observer=observer)
+        self.assertEqual(observations, [])
+
+        fail_open_fixture = self._fixture(["Acheron"])
+        result = self._commit(
+            fail_open_fixture,
+            post_commit_observer=lambda **_fields: (_ for _ in ()).throw(
+                OSError("trace unavailable")
+            ),
+        )
+        self.assertFalse(result.replayed)
+        self.assertEqual(len(fail_open_fixture[2][fail_open_fixture[0]]["turn_receipts"]), 1)
+
+    def test_normal_commit_hp_trace_writer_marks_over_bound_projection_incomplete(self):
+        combat_manager = _load_combat_manager_for_unit_tests()
+        with tempfile.TemporaryDirectory(
+            prefix="normal-commit-hp-bound-", dir=str(REPO_ROOT / "tmp")
+        ) as directory:
+            root = Path(directory)
+            encounter_id = "normal-commit-hp-bound"
+            encounter_path = "modules/encounters/%s.json" % encounter_id
+            before = {
+                "encounterId": encounter_id,
+                "combat_round": 1,
+                "creatures": [
+                    {
+                        "name": "Enemy %02d" % index,
+                        "type": "enemy",
+                        "currentHitPoints": 10,
+                    }
+                    for index in range(33)
+                ],
+            }
+            after = copy.deepcopy(before)
+            for creature in after["creatures"]:
+                creature["currentHitPoints"] -= 1
+            state = {encounter_path: copy.deepcopy(before)}
+
+            class PathManager:
+                def get_encounter_path_from_id(self, _encounter_id):
+                    return encounter_path
+
+            def read_json(path):
+                return copy.deepcopy(state.get(path))
+
+            def write_json(path, payload):
+                state[path] = copy.deepcopy(payload)
+                return True
+
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with (
+                    patch.object(model_config, "ENABLE_COMBAT_TURN_TRACE", True),
+                    patch.object(combat_manager, "safe_json_load", side_effect=read_json),
+                    patch.object(combat_manager, "safe_write_json", side_effect=write_json),
+                    patch(
+                        "core.combat.turn_commit._utc_commit_timestamp",
+                        return_value=FIXED_TIMESTAMP,
+                    ),
+                    patch.object(combat_latency_trace, "_TRACE_CONTEXT", {}),
+                ):
+                    result = combat_manager._commit_normal_combat_turn(
+                        encounter_id,
+                        FIXED_TURN_ID,
+                        after,
+                        {},
+                        PathManager(),
+                        validate_character=lambda _name, _payload: True,
+                        logical_turn=1,
+                    )
+                trace_path = root / combat_latency_trace.DEFAULT_TRACE_PATH
+                lines = trace_path.read_bytes().splitlines()
+                records = [json.loads(line.decode("ascii")) for line in lines]
+            finally:
+                os.chdir(previous_cwd)
+
+        self.assertFalse(result.replayed)
+        self.assertEqual(len(lines), 1)
+        self.assertLessEqual(len(lines[0]), combat_latency_trace.MAX_RECORD_BYTES)
+        self.assertNotIn("fields_truncated", records[0])
+        self.assertEqual(records[0]["observation"], "combat_apply_result")
+        self.assertEqual(records[0]["operation"], "normal_commit_hp")
+        self.assertTrue(records[0]["applied"])
+        self.assertFalse(records[0]["projection_complete"])
+        self.assertEqual(records[0]["projection_reason"], "projection_row_limit")
+        self.assertEqual(records[0]["hp_projections"], [])
 
     def test_normal_turn_staging_skips_rejected_ops_for_one_and_four_pc(self):
         combat_manager = _load_combat_manager_for_unit_tests()
