@@ -3465,6 +3465,15 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_run_tests.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_run_web_capture_headless.py",
       "kind": "unittest",
       "tier": "core",
