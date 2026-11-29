@@ -7,7 +7,7 @@
 # ARCHITECTURE ROLE: Plugin-style module for multi-PC combat support
 #
 # This module isolates all multi-PC combat logic to enable easy upstream merging.
-# It is activated when MULTIPLAYER_MODE = True in config.py.
+# This module supplies the tabletop combat runtime when it is importable.
 #
 # KEY RESPONSIBILITIES:
 # - Track which PCs have acted in the current combat round
@@ -21,7 +21,7 @@
 # DESIGN PRINCIPLES:
 # - Plugin architecture: minimal changes to existing files
 # - All multi-PC logic contained in this module
-# - Feature flag: MULTIPLAYER_MODE controls activation
+# - The tabletop combat runtime is unconditional when this module is available
 # - LLM combat agency: enemies target via LLM decision
 # ============================================================================
 
@@ -50,12 +50,6 @@ import os
 import sys
 import threading
 import types
-
-# Import config to check MULTIPLAYER_MODE
-try:
-    from config import MULTIPLAYER_MODE
-except ImportError:
-    MULTIPLAYER_MODE = False
 
 try:
     from model_config import COMBAT_FAST_DETERMINISTIC_NARRATION
@@ -343,8 +337,9 @@ class MultiPCCombatManager:
 
     @classmethod
     def is_enabled(cls) -> bool:
-        """Check if multi-PC combat is enabled."""
-        return MULTIPLAYER_MODE
+        """Report that the tabletop combat runtime is enabled."""
+        # TABLETOP MODE: Runtime availability is independent of legacy config.
+        return True
 
     # ========================================================================
     # PHASE 1 OPTIMIZATION: Explicit Phase Tracking
@@ -2398,8 +2393,9 @@ def cleanup_combat_manager() -> None:
 
 
 def is_multi_pc_combat_enabled() -> bool:
-    """Check if multi-PC combat mode is enabled."""
-    return MULTIPLAYER_MODE
+    """Report that tabletop combat is enabled whenever this module is importable."""
+    # TABLETOP MODE: Keep this public accessor without a config-backed gate.
+    return True
 
 
 # ============================================================================

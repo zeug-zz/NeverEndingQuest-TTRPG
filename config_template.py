@@ -83,7 +83,6 @@ ENABLE_LIVE_EXCHANGE_RATE = False  # Disabled by default for safety
 # Note: All model configurations are now imported from model_config.py above
 
 # --- Web Interface Configuration ---
-MULTIPLAYER_MODE = True                                 # Enable tabletop/multi-PC UI even with 1 character
 WEB_PORT = 8357                                         # Port for the web interface (changed from 5000 for security)
 # TABLETOP MODE: Safe local default. Set WEB_HOST and the explicit origin list
 # together only when deliberately serving the game to another device.
