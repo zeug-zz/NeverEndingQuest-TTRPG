@@ -6,16 +6,20 @@ Defines the approval and evidence contract for an offline Firelight G1 spike bef
 
 ## ADDED Requirements
 
-### Requirement: Owner rulings precede download and execution
-The G1 spike SHALL remain blocked until the owner has ruled on the toolchain, exact release download, latency budget, and OD-3 authorization for the later run in the main checkout. No download, build-tool execution, engine execution, or measurement SHALL occur before these rulings are recorded.
+### Requirement: Owner rulings gate source verification and G1 execution
+The G1 spike MAY perform only the source/build verification authorized by the recorded toolchain, source/checksum, and latency-budget rulings. OD-3 authorization for the main-checkout run SHALL remain a hard prerequisite for Firelight execution, corpus preparation, replay, and measurement.
 
 #### Scenario: One or more required rulings are missing
-- **WHEN** any required toolchain, exact release download, latency-budget, or OD-3 execution-location ruling is absent
-- **THEN** the spike remains in the awaiting-rulings phase and no download, build, engine execution, or measurement occurs
+- **WHEN** any required toolchain, source/checksum (release download), or latency-budget ruling is absent
+- **THEN** no download or build in the narrow source/build verification set occurs, and no Firelight binary or engine execution, corpus preparation, replay, or measurement occurs
 
-#### Scenario: All required rulings are recorded
-- **WHEN** the owner has approved the toolchain, exact release download, pre-measurement budget, and OD-3 execution location
-- **THEN** the later spike tasks may proceed only within those approved values and boundaries
+#### Scenario: Verification rulings are recorded but OD-3 is pending
+- **WHEN** the toolchain, source/checksum (release download), and latency-budget rulings are recorded, but OD-3 authorization is pending
+- **THEN** only the authorized Go go1.27.1 archive download and SHA-256 verification before extraction, v0.1.0 `SHA256SUMS` asset download, pinned-source git-fetch, and source build under project-local `tmp/` for comparison with matching checksum entries may occur; neither Firelight binary is executed
+
+#### Scenario: OD-3 authorization is recorded
+- **WHEN** OD-3 authorization for the main-checkout run is recorded
+- **THEN** Firelight binary or engine execution, corpus preparation, replay, and measurement may proceed only within the recorded rulings and other applicable prerequisites
 
 ### Requirement: Release archive is isolated and verified before execution
 Any approved release archive SHALL be treated as untrusted, stored in its own empty directory under `tmp/`, and checked against the published `SHA256SUMS` before extraction or execution.
