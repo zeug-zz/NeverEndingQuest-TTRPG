@@ -75,7 +75,11 @@ from core.combat.enemy_resolution import (
     EnemyResolutionLedger,
 )
 from core.combat.validation import CombatValidationDependencies, validate_combat_response
-from scripts.combat_latency_fixtures import build_capture_character_payload
+from scripts.combat_latency_fixtures import (
+    PC_INITIATIVES,
+    PC_NAMES,
+    build_capture_character_payload,
+)
 from utils.file_operations import safe_read_json, safe_write_json
 from utils import combat_latency_trace
 import model_config
@@ -503,6 +507,407 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
                         read_character_applied_id(state[path]), result.applied_id
                     )
 
+    def _run_normal_commit_trace_fixture(
+        self,
+        names,
+        phase,
+        hp_deltas,
+        *,
+        trace_on,
+        logical_turn,
+        publish_output=True,
+    ):
+        combat_manager = _load_combat_manager_for_unit_tests()
+        import utils.ai_client_factory as client_factory
+
+        fixture = self._fixture(names)
+        encounter_id = "normal-trace-p%d-%s" % (len(names), phase.lower())
+        turn_id = FIXED_TURN_ID
+        fixture_root_context = tempfile.TemporaryDirectory(
+            prefix="normal-commit-trace-", dir=str(REPO_ROOT / "tmp")
+        )
+        try:
+            root = Path(fixture_root_context.name).resolve()
+            encounter_path = (
+                root / "modules" / "encounters"
+                / ("encounter_%s.json" % encounter_id)
+            )
+            history_path = root / "modules" / "conversation_history" / (
+                "combat_%s.json" % encounter_id
+            )
+            character_paths = {
+                name: root / fixture[3][name] for name in names
+            }
+            for path in (
+                encounter_path,
+                history_path,
+                *character_paths.values(),
+            ):
+                path.parent.mkdir(parents=True, exist_ok=True)
+
+            before_hp = {
+                name: 20 + index for index, name in enumerate(names)
+            }
+            encounter = copy.deepcopy(fixture[1])
+            encounter.update({
+                "encounterId": encounter_id,
+                "combat_round": 1,
+                "combat_phase": phase,
+                "openingEnemyBatchPending": False,
+            })
+            encounter["creatures"] = [
+                {
+                    "name": name,
+                    "type": "player",
+                    "currentHitPoints": before_hp[name],
+                    "maxHitPoints": 30,
+                    "status": "alive",
+                }
+                for name in names
+            ] + [{
+                "name": "Training Goblin",
+                "type": "enemy",
+                "currentHitPoints": 25,
+                "maxHitPoints": 25,
+                "status": "alive",
+            }]
+            for name in names:
+                safe_write_json(
+                    str(character_paths[name]),
+                    build_capture_character_payload(
+                        name,
+                        PC_INITIATIVES[name],
+                        overrides={
+                            "hitPoints": before_hp[name],
+                            "maxHitPoints": 30,
+                        },
+                    ),
+                    create_backup=False,
+                )
+            safe_write_json(str(encounter_path), encounter, create_backup=False)
+
+            input_text = (
+                "Acheron restores the party."
+                if phase == "PC_PHASE"
+                else "Enemies turn."
+            )
+            history = [
+                {
+                    "role": "system",
+                    "content": "Current Combat Encounter: " + encounter_id,
+                },
+                build_accepted_input_record(input_text, turn_id=turn_id),
+            ]
+            safe_write_json(str(history_path), history, create_backup=False)
+
+            encounter_label = "modules/encounters/encounter_%s.json" % encounter_id
+            history_label = (
+                "modules/conversation_history/combat_%s.json" % encounter_id
+            )
+            canonical_paths = {
+                "characters/%s.json" % name.casefold(): path
+                for name, path in character_paths.items()
+            }
+            canonical_paths[encounter_label] = encounter_path
+            canonical_paths[history_label] = history_path
+            path_labels = {
+                path.resolve(): label for label, path in canonical_paths.items()
+            }
+            write_order = []
+            provider_calls = []
+            narration = "Fixture narration for %s." % phase
+
+            class PathManager:
+                def get_character_path(self, name):
+                    return str(character_paths[name])
+
+                def get_encounter_path_from_id(self, _encounter_id):
+                    return str(encounter_path)
+
+            def read_json(path):
+                return safe_read_json(str(path))
+
+            def write_json(path, payload):
+                resolved = Path(path).resolve()
+                label = path_labels.get(resolved)
+                if label is None:
+                    raise AssertionError("unexpected canonical write: %s" % path)
+                write_order.append(label)
+                return safe_write_json(
+                    str(resolved), payload, create_backup=False
+                )
+
+            def stage_character(
+                _name, entries, current, _update_character_info, *, log_error=None
+            ):
+                updated = copy.deepcopy(dict(current))
+                updated["hitPoints"] += entries[0]["fixture_hp_delta"]
+                return updated
+
+            def forbid_provider_call(*_args, **_kwargs):
+                provider_calls.append("provider")
+                raise AssertionError("normal commit fixture must not call a provider")
+
+            updates = {
+                name: [{
+                    "changes": "%s queued HP effect" % phase,
+                    "ops": None,
+                    "fixture_hp_delta": hp_deltas[name],
+                }]
+                for name in names
+                if name in hp_deltas
+            }
+            outputs = []
+            flushes = []
+            previous_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                with (
+                    patch.object(model_config, "ENABLE_COMBAT_TURN_TRACE", trace_on),
+                    patch.object(combat_manager, "safe_json_load", side_effect=read_json),
+                    patch.object(combat_manager, "safe_write_json", side_effect=write_json),
+                    patch.object(
+                        combat_manager,
+                        "stage_final_character_update",
+                        side_effect=stage_character,
+                    ),
+                    patch(
+                        "core.combat.turn_commit._utc_commit_timestamp",
+                        return_value=FIXED_TIMESTAMP,
+                    ),
+                    patch.object(combat_latency_trace, "_TRACE_CONTEXT", {}),
+                    patch.object(
+                        combat_manager,
+                        "trace_provider_call",
+                        side_effect=forbid_provider_call,
+                    ),
+                    patch.object(
+                        client_factory,
+                        "create_chat_client",
+                        side_effect=forbid_provider_call,
+                    ),
+                ):
+                    result = combat_manager._commit_normal_combat_turn(
+                        encounter_id,
+                        turn_id,
+                        encounter,
+                        updates,
+                        PathManager(),
+                        conversation_history=history,
+                        conversation_history_file=str(history_path),
+                        narration=narration,
+                        validate_character=lambda _name, _payload: True,
+                        logical_turn=logical_turn,
+                    )
+                    if publish_output:
+                        publish_combat_narration(
+                            narration,
+                            applied_id=result.applied_id,
+                            emit=outputs.append,
+                            flush=lambda: flushes.append("flush"),
+                        )
+                trace_path = root / combat_latency_trace.DEFAULT_TRACE_PATH
+                trace_records = (
+                    [
+                        json.loads(line.decode("ascii"))
+                        for line in trace_path.read_bytes().splitlines()
+                    ]
+                    if trace_path.exists()
+                    else []
+                )
+                canonical_bytes = {
+                    label: path.read_bytes()
+                    for label, path in canonical_paths.items()
+                }
+                persisted = {
+                    label: json.loads(data.decode("utf-8"))
+                    for label, data in canonical_bytes.items()
+                }
+            finally:
+                os.chdir(previous_cwd)
+
+            return {
+                "result": result,
+                "canonical_bytes": canonical_bytes,
+                "persisted": persisted,
+                "write_order": write_order,
+                "trace_records": trace_records,
+                "trace_file_present": trace_path.exists(),
+                "output_bytes": [value.encode("utf-8") for value in outputs],
+                "flushes": flushes,
+                "provider_calls": provider_calls,
+                "before_hp": before_hp,
+                "encounter_label": encounter_label,
+                "history_label": history_label,
+                "party_names": list(names),
+            }
+        finally:
+            fixture_root_context.cleanup()
+
+    def test_pc_and_enemy_phase_normal_commits_are_trace_inert_for_one_and_four_pcs(self):
+        party_shapes = (
+            (1, ["Acheron"]),
+            (4, list(PC_NAMES)),
+        )
+        for party_size, names in party_shapes:
+            for phase, logical_turn in (
+                ("PC_PHASE", 71),
+                ("ENEMY_PHASE", 72),
+            ):
+                if phase == "PC_PHASE":
+                    hp_deltas = (
+                        {"Acheron": 2}
+                        if party_size == 1
+                        else {"Acheron": 2, "Merisiel": 1}
+                    )
+                else:
+                    hp_deltas = (
+                        {"Acheron": -2}
+                        if party_size == 1
+                        else {"Kira": -3, "Vitreol": -2}
+                    )
+                with self.subTest(party_size=party_size, phase=phase):
+                    untraced = self._run_normal_commit_trace_fixture(
+                        names,
+                        phase,
+                        hp_deltas,
+                        trace_on=False,
+                        logical_turn=logical_turn,
+                    )
+                    traced = self._run_normal_commit_trace_fixture(
+                        names,
+                        phase,
+                        hp_deltas,
+                        trace_on=True,
+                        logical_turn=logical_turn,
+                    )
+
+                    self.assertEqual(
+                        traced["canonical_bytes"], untraced["canonical_bytes"]
+                    )
+                    self.assertEqual(traced["output_bytes"], untraced["output_bytes"])
+                    self.assertEqual(traced["flushes"], untraced["flushes"])
+                    self.assertEqual(traced["result"], untraced["result"])
+                    self.assertEqual(
+                        traced["write_order"], untraced["write_order"]
+                    )
+                    self.assertEqual(
+                        untraced["trace_records"], []
+                    )
+                    self.assertFalse(untraced["trace_file_present"])
+                    self.assertEqual(traced["provider_calls"], [])
+                    self.assertEqual(untraced["provider_calls"], [])
+
+                    expected_rows = []
+                    for name in sorted(hp_deltas, key=str.casefold):
+                        before = traced["before_hp"][name]
+                        after = before + hp_deltas[name]
+                        expected_rows.extend([
+                            {
+                                "domain": "character",
+                                "target": name,
+                                "before_hp": before,
+                                "after_hp": after,
+                            },
+                            {
+                                "domain": "encounter",
+                                "target": name,
+                                "entity_type": "player",
+                                "before_hp": before,
+                                "after_hp": after,
+                            },
+                        ])
+                    apply_events = [
+                        event for event in traced["trace_records"]
+                        if event.get("observation") == "combat_apply_result"
+                        and event.get("domain") == "turn_commit"
+                        and event.get("operation") == "normal_commit_hp"
+                    ]
+                    self.assertEqual(len(apply_events), 1)
+                    event = apply_events[0]
+                    self.assertEqual(event["target"], traced["result"].receipt["encounter_id"])
+                    self.assertTrue(event["applied"])
+                    self.assertEqual(event["failure"], None)
+                    self.assertEqual(event["logical_turn"], logical_turn)
+                    self.assertEqual(event["turn_id"], FIXED_TURN_ID)
+                    self.assertEqual(event["applied_id"], traced["result"].applied_id)
+                    self.assertTrue(event["projection_complete"])
+                    self.assertIsNone(event["projection_reason"])
+                    self.assertEqual(event["hp_projections"], expected_rows)
+
+                    expected_projection_pairs = {
+                        (name, domain)
+                        for name in hp_deltas
+                        for domain in ("character", "encounter")
+                    }
+                    actual_projection_pairs = [
+                        (row["target"], row["domain"])
+                        for row in event["hp_projections"]
+                    ]
+                    self.assertEqual(
+                        len(actual_projection_pairs),
+                        len(set(actual_projection_pairs)),
+                    )
+                    self.assertEqual(
+                        set(actual_projection_pairs), expected_projection_pairs
+                    )
+                    self.assertEqual(
+                        traced["write_order"],
+                        [traced["history_label"]]
+                        + [
+                            "characters/%s.json" % name.casefold()
+                            for name in sorted(hp_deltas, key=str.casefold)
+                        ]
+                        + [traced["encounter_label"]],
+                    )
+                    self.assertEqual(
+                        [event.get("observation") for event in traced["trace_records"]]
+                        .index("combat_apply_result")
+                        < [
+                            event.get("observation")
+                            for event in traced["trace_records"]
+                        ].index("combat_turn_success_publication"),
+                        True,
+                    )
+                    self.assertEqual(
+                        traced["persisted"][traced["history_label"]][1]["turn_id"],
+                        FIXED_TURN_ID,
+                    )
+                    for name in traced["party_names"]:
+                        expected_hp = (
+                            traced["before_hp"][name] + hp_deltas[name]
+                            if name in hp_deltas else traced["before_hp"][name]
+                        )
+                        character_label = "characters/%s.json" % name.casefold()
+                        character_payload = traced["persisted"][character_label]
+                        self.assertEqual(character_payload["hitPoints"], expected_hp)
+                        encounter_creature = next(
+                            row
+                            for row in traced["persisted"][
+                                traced["encounter_label"]
+                            ]["creatures"]
+                            if row["name"] == name
+                        )
+                        self.assertEqual(
+                            encounter_creature["currentHitPoints"], expected_hp
+                        )
+        PROCESS_TRIPWIRES.assert_untouched(self)
+
+    def test_normal_commit_without_hp_change_emits_no_hp_observation(self):
+        result = self._run_normal_commit_trace_fixture(
+            ["Acheron"],
+            "PC_PHASE",
+            {"Acheron": 0},
+            trace_on=True,
+            logical_turn=73,
+            publish_output=False,
+        )
+        self.assertFalse(result["result"].replayed)
+        self.assertEqual(result["trace_records"], [])
+        self.assertFalse(result["trace_file_present"])
+        self.assertEqual(result["provider_calls"], [])
+        PROCESS_TRIPWIRES.assert_untouched(self)
+
     def test_normal_commit_trace_is_gated_bounded_and_byte_inert(self):
         combat_manager = _load_combat_manager_for_unit_tests()
 
@@ -674,14 +1079,22 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
             self._commit(failed_fixture, post_commit_observer=observer)
         self.assertEqual(observations, [])
 
+        baseline_fixture = self._fixture(["Acheron"])
         fail_open_fixture = self._fixture(["Acheron"])
-        result = self._commit(
-            fail_open_fixture,
-            post_commit_observer=lambda **_fields: (_ for _ in ()).throw(
-                OSError("trace unavailable")
-            ),
-        )
+        with patch(
+            "core.combat.turn_commit._utc_commit_timestamp",
+            return_value=FIXED_TIMESTAMP,
+        ):
+            baseline_result = self._commit(baseline_fixture)
+            result = self._commit(
+                fail_open_fixture,
+                post_commit_observer=lambda **_fields: (_ for _ in ()).throw(
+                    OSError("trace unavailable")
+                ),
+            )
         self.assertFalse(result.replayed)
+        self.assertEqual(result, baseline_result)
+        self.assertEqual(fail_open_fixture[2], baseline_fixture[2])
         self.assertEqual(len(fail_open_fixture[2][fail_open_fixture[0]]["turn_receipts"]), 1)
 
     def test_normal_commit_hp_trace_writer_marks_over_bound_projection_incomplete(self):
