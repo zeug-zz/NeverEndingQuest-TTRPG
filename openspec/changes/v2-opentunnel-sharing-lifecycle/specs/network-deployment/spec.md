@@ -161,3 +161,27 @@ The later N3 lifecycle gate SHALL be run and judged by the primary orchestrator 
 #### Scenario: N3 preflight or required evidence is incomplete
 - **WHEN** the preflight has an infrastructure failure, a required scenario or cleanup assertion is missing, or a cap is exceeded
 - **THEN** the gate is not PASS, no later live attempt is automatically retried, and the primary records FAIL or BLOCKED with the exact evidence path
+
+### Requirement: The managed host SHALL shut down gracefully on SIGTERM and SIGHUP
+
+The managed web host SHALL route SIGTERM and SIGHUP through its existing cleanup path and distinguish successful graceful shutdown from forced shutdown. SIGINT behavior SHALL remain unchanged.
+
+#### Scenario: SIGTERM or SIGHUP completes owned host cleanup
+- **WHEN** the managed host receives SIGTERM or SIGHUP while its server loop is running
+- **THEN** its normal cleanup path stops the player listener and sharing service, removes only its matching companion owner record and route, frees the listeners, and exits with code 91 before the shutdown deadline
+
+#### Scenario: Host cleanup exceeds its deadline or receives a second signal
+- **WHEN** host cleanup does not finish before its bounded deadline or another SIGTERM/SIGHUP arrives during cleanup
+- **THEN** the host exits immediately with non-zero code 92 and does not claim successful graceful shutdown
+
+#### Scenario: Shutdown sees a foreign owner record
+- **WHEN** the host has no matching owned companion handle and its profile contains a valid owner record for another process
+- **THEN** shutdown leaves that record untouched and fails closed rather than clearing foreign ownership
+
+### Requirement: The launcher SHALL forward termination to its server child
+
+The launcher SHALL forward SIGTERM when it receives SIGTERM or SIGHUP, wait for its server child within a bounded deadline, and SHALL NOT restart after receiving either signal.
+
+#### Scenario: Launcher receives SIGTERM or SIGHUP
+- **WHEN** the launcher receives SIGTERM or SIGHUP while its server child is running
+- **THEN** it forwards SIGTERM to that child, waits within its bounded deadline, exits non-zero, and does not restart the server

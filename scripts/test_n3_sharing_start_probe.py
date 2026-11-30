@@ -14,6 +14,8 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -917,10 +919,31 @@ class ProbeTests(unittest.TestCase):
         self.assertIn("[PASS] selftest happy", buffer.getvalue())
 
     def test_probe_module_does_not_import_provider_clients(self) -> None:
-        import sys
+        script = r"""
+import sys
+from scripts.n3_sharing_start_probe import PROVIDER_MODULE_ROOTS
 
-        for name in sys.modules:
-            self.assertNotIn(name.split(".", 1)[0], probe.PROVIDER_MODULE_ROOTS)
+loaded = sorted(
+    name for name in sys.modules
+    if name.split(".", 1)[0] in PROVIDER_MODULE_ROOTS
+)
+if loaded:
+    raise SystemExit("provider_modules_imported: " + ",".join(loaded))
+"""
+        checked = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            env={
+                **os.environ,
+                "PYTHONPATH": str(Path(__file__).resolve().parents[1]),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=30,
+            check=False,
+        )
+        self.assertEqual(checked.returncode, 0, checked.stderr.decode("utf-8"))
 
 
 if __name__ == "__main__":
