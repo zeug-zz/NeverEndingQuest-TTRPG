@@ -4,15 +4,15 @@
 
 """Provider-free byte-identity proof for final narrator prompt assembly."""
 
-import ast
-import builtins
 import copy
+import io
 import json
 import sys
+import types
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict
+from typing import Dict
 from unittest import mock
 
 
@@ -28,74 +28,56 @@ import debug_config
 from core.ai import prompt_block_metrics
 
 
-def _functions(relative_path: str) -> Dict[str, ast.FunctionDef]:
-    tree = ast.parse((REPO_ROOT / relative_path).read_text(encoding="utf-8"))
-    return {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef)
+def _make_config_stub():
+    config = types.ModuleType("config")
+    config.OPENAI_API_KEY = ""
+    config.OPENROUTER_API_KEY = ""
+    config.DM_MAIN_MODEL = "fixture-main"
+    config.DM_SUMMARIZATION_MODEL = "fixture-summary"
+    config.DM_VALIDATION_MODEL = "fixture-validation"
+    config.MULTIPLAYER_MODE = True
+
+    def fallback_config_value(name):
+        return "" if name.endswith("_API_KEY") else False
+
+    config.__getattr__ = fallback_config_value
+    return config
+
+
+def _import_main_owner():
+    config_stub = _make_config_stub()
+    combat_stub = types.ModuleType("core.managers.combat_manager")
+    combat_stub.run_combat_simulation = lambda *_args, **_kwargs: None
+    action_stub = types.ModuleType("core.ai.action_handler")
+    web_stub = types.ModuleType("web.web_interface")
+    web_stub.__getattr__ = lambda _name: None
+
+    stubs = {
+        "config": config_stub,
+        "core.managers.combat_manager": combat_stub,
+        "core.ai.action_handler": action_stub,
+        "web.web_interface": web_stub,
     }
+    with mock.patch.dict(sys.modules, stubs):
+        import utils.ai_client_factory as ai_client_factory
+
+        with mock.patch.object(
+            ai_client_factory, "create_chat_client", return_value=None
+        ):
+            import main
+
+    return main
 
 
-def _call_name(node: ast.AST) -> str:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        parent = _call_name(node.value)
-        return parent + "." + node.attr if parent else node.attr
-    return ""
+main = _import_main_owner()
+
+import model_config
+import utils.ai_client_factory as ai_client_factory
+import utils.llm_router as llm_router
+import utils.llm_runtime as llm_runtime
 
 
-def _contains_call(node: ast.AST, expected_name: str) -> bool:
-    return any(
-        isinstance(candidate, ast.Call)
-        and _call_name(candidate.func) == expected_name
-        for candidate in ast.walk(node)
-    )
-
-
-def _assigned_names(node: ast.AST) -> set[str]:
-    if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-        return set()
-    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-    return {
-        candidate.id
-        for target in targets
-        for candidate in ast.walk(target)
-        if isinstance(candidate, ast.Name)
-    }
-
-
-def _execute_nodes(nodes, namespace: Dict[str, Any]) -> None:
-    module = ast.Module(body=copy.deepcopy(list(nodes)), type_ignores=[])
-    exec(compile(ast.fix_missing_locations(module), "<narrator-prompt-owner>", "exec"), namespace)
-
-
-def _production_helpers() -> Dict[str, Any]:
-    """Compile the real pure prompt helpers without importing the app runtime."""
-    main_functions = _functions("main.py")
-    conversation_functions = _functions("core/ai/conversation_utils.py")
-    names = (
-        "_is_historical_location_context_message",
-        "_is_full_module_world_atlas_message",
-        "_compact_plot_status_for_narrator",
-        "_sanitize_narrator_payload",
-        "dedupe_main_system_prompt_messages",
-    )
-    namespace: Dict[str, Any] = {
-        "Any": Any,
-        "Dict": Dict,
-        "debug": lambda *_args, **_kwargs: None,
-        "is_derived_location_context_message": lambda _message: False,
-        "derived_context_matches_scene": lambda *_args: False,
-    }
-    selected = [main_functions[name] for name in names]
-    selected.append(conversation_functions["build_active_pc_user_message"])
-    _execute_nodes(selected, namespace)
-    return namespace
-
-
-def _fixture(party_size: int, helpers: Dict[str, Any]):
+def _fixture(party_size: int):
     party_names = (
         ["Acheron"]
         if party_size == 1
@@ -129,7 +111,7 @@ def _fixture(party_size: int, helpers: Dict[str, Any]):
                 {"role": "assistant", "content": "The scene continues."}
             )
         history.append(
-            helpers["build_active_pc_user_message"](
+            main.build_active_pc_user_message(
                 "%s asks about the cafe\u00e9. EXACT_PRIVATE_USER_BLOCK" % name,
                 {"active_character": name},
             )
@@ -144,70 +126,105 @@ def _fixture(party_size: int, helpers: Dict[str, Any]):
     return history, party_tracker
 
 
-def _assembly_nodes(function: ast.FunctionDef):
-    body = function.body
-    sanitize_index = next(
-        index
-        for index, node in enumerate(body)
-        if _contains_call(node, "_sanitize_narrator_payload")
-    )
-    location_index = max(
-        index
-        for index, node in enumerate(body[:sanitize_index])
-        if "current_location_id" in _assigned_names(node)
-    )
-    module_index = max(
-        index
-        for index, node in enumerate(body[:location_index])
-        if "current_module_name" in _assigned_names(node)
-    )
-    export_index = next(
-        index
-        for index, node in enumerate(body)
-        if any(
-            isinstance(candidate, ast.Constant)
-            and candidate.value == "main_conversation_messages_to_api.json"
-            for candidate in ast.walk(node)
-        )
-    )
-    return body[module_index:export_index]
-
-
 def _serialized_model_messages(messages) -> bytes:
     return json.dumps(
         messages, ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
 
 
+class _CapturedFile:
+    def __init__(self, path: str, mode: str, files: Dict[str, str]) -> None:
+        self.path = path
+        self.mode = mode
+        self.files = files
+        initial = files.get(path, "") if "a" in mode else ""
+        self.buffer = io.StringIO(initial)
+        self.buffer.seek(0, io.SEEK_END)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _exc_type, _exc_value, _traceback):
+        if "w" in self.mode or "a" in self.mode:
+            self.files[self.path] = self.buffer.getvalue()
+
+    def read(self) -> str:
+        return self.buffer.read()
+
+    def write(self, value: str) -> int:
+        return self.buffer.write(value)
+
+
+class _FakeRouter:
+    def __init__(self, receipt) -> None:
+        self.receipt = receipt
+        self.calls = []
+
+    def call(self, **kwargs):
+        self.calls.append(copy.deepcopy(kwargs))
+        kwargs["observer"](self.receipt, None)
+        return '{"narration":"fixture response"}'
+
+
+def _runtime_config_stub():
+    config = _make_config_stub()
+    config.ENABLE_INTELLIGENT_ROUTING = False
+    config.DM_MINI_MODEL = "fixture-mini"
+    config.DM_FULL_MODEL = "fixture-full"
+    config.MAX_VALIDATION_RETRIES = 2
+    config.USE_GPT5_MODELS = False
+    config.GPT5_MINI_MODEL = "fixture-gpt-mini"
+    config.GPT5_FULL_MODEL = "fixture-gpt-full"
+    return config
+
+
+def _action_predictor_stub():
+    predictor = types.ModuleType("utils.action_predictor")
+    predictor.predict_actions_required = lambda _user_input: {
+        "requires_actions": False,
+        "reason": "fixture",
+    }
+    predictor.extract_actual_actions = lambda _content: []
+    predictor.log_prediction_accuracy = lambda *_args, **_kwargs: None
+    return predictor
+
+
 def _run_owner_request(
     party_size: int, enabled: bool, emitted_metrics, fail_metric_sink: bool = False
 ):
-    helpers = _production_helpers()
-    history, party_tracker = _fixture(party_size, helpers)
+    history, party_tracker = _fixture(party_size)
     original_history = copy.deepcopy(history)
     original_party_tracker = copy.deepcopy(party_tracker)
     working_history = copy.deepcopy(history)
     working_history_before = copy.deepcopy(working_history)
     working_party_tracker = copy.deepcopy(party_tracker)
     working_party_tracker_before = copy.deepcopy(working_party_tracker)
-    function = _functions("main.py")["get_ai_response"]
-    namespace = dict(helpers)
-    namespace.update(
-        {
-            "open": builtins.open,
-            "party_tracker_data": working_party_tracker,
-            "messages_to_send": working_history,
-            "validation_retry_count": 0,
-            "transient_correction": None,
-            "_resolve_party_entity_ids": lambda _tracker: [],
-            "debug": lambda *_args, **_kwargs: None,
-            "warning": lambda *_args, **_kwargs: None,
-            "observed_receipts": [],
-            "legacy_observer": lambda *_args, **_kwargs: None,
-            "call_options": {},
-            "model_tier": "complex",
-        }
+    files: Dict[str, str] = {}
+    canonical_prompt = (
+        REPO_ROOT / "prompts" / "system_prompt_compressed.txt"
+    ).read_text(encoding="utf-8")
+    config_stub = _runtime_config_stub()
+    action_predictor_stub = _action_predictor_stub()
+    receipt = SimpleNamespace(
+        kind="response",
+        requested_model="fixture-model",
+        resolved_model="fixture-model",
+        cost_usd=None,
+        cost_provenance="unpriced",
+        cost_complete=False,
+        prompt_tokens=37,
+        cached_tokens=11,
+        attempt_number=1,
     )
+    router = _FakeRouter(receipt)
+
+    def fake_open(file_path, mode="r", **_kwargs):
+        path = str(file_path)
+        if path == "prompts/system_prompt_compressed.txt" and "r" in mode:
+            return io.StringIO(canonical_prompt)
+        if "w" in mode or "a" in mode:
+            return _CapturedFile(path, mode, files)
+        raise AssertionError("unexpected file read: %s" % path)
 
     original_category = debug_config.DEBUG_CATEGORIES.get(
         "narrator_prompt_metrics"
@@ -219,63 +236,43 @@ def _run_owner_request(
                 raise RuntimeError("fixture metrics sink failure")
             emitted_metrics.append(copy.deepcopy(payload))
 
-        with mock.patch.object(
-            prompt_block_metrics,
-            "_emit_metrics",
-            side_effect=emit_metric,
+        with (
+            mock.patch.dict(
+                sys.modules,
+                {
+                    "config": config_stub,
+                    "utils.action_predictor": action_predictor_stub,
+                },
+            ),
+            mock.patch.object(
+                main, "load_json_file", return_value=working_party_tracker
+            ),
+            mock.patch.object(main, "status_processing_ai"),
+            mock.patch.object(main, "_resolve_party_entity_ids", return_value=[]),
+            mock.patch.object(main, "debug"),
+            mock.patch.object(main, "warning"),
+            mock.patch.object(
+                main, "os", SimpleNamespace(makedirs=lambda *_args, **_kwargs: None)
+            ),
+            mock.patch.object(main, "open", side_effect=fake_open, create=True),
+            mock.patch.object(
+                ai_client_factory, "get_fallback_notification", return_value=None
+            ),
+            mock.patch.object(llm_router, "llm", router),
+            mock.patch.object(
+                llm_runtime,
+                "make_legacy_receipt_observer",
+                return_value=lambda *_args, **_kwargs: None,
+            ),
+            mock.patch.object(model_config, "COMPRESSION_ENABLED", False, create=True),
+            mock.patch("builtins.print"),
+            mock.patch.object(
+                prompt_block_metrics,
+                "_emit_metrics",
+                side_effect=emit_metric,
+            ),
         ):
-            _execute_nodes(_assembly_nodes(function), namespace)
-
-            metric_setup = next(
-                node
-                for node in function.body
-                if isinstance(node, ast.Try)
-                and _contains_call(node, "log_narrator_prompt_bytes")
-            )
-            _execute_nodes([metric_setup], namespace)
-
-            observer_function = next(
-                node
-                for node in ast.walk(function)
-                if isinstance(node, ast.FunctionDef)
-                and node.name == "observe_main_attempt"
-            )
-            _execute_nodes([observer_function], namespace)
-
-            receipt = SimpleNamespace(
-                kind="response",
-                requested_model="fixture-model",
-                resolved_model="fixture-model",
-                cost_usd=None,
-                cost_provenance="unpriced",
-                cost_complete=False,
-                prompt_tokens=37,
-                cached_tokens=11,
-                attempt_number=1,
-            )
-            captured = []
-
-            def fake_router_call(**kwargs):
-                captured.append(copy.deepcopy(kwargs["messages"]))
-                kwargs["observer"](receipt, None)
-                return '{"narration":"fixture response"}'
-
-            namespace["llm"] = SimpleNamespace(call=fake_router_call)
-            call_expression = next(
-                candidate
-                for candidate in ast.walk(function)
-                if isinstance(candidate, ast.Call)
-                and _call_name(candidate.func) == "llm.call"
-            )
-            expression = ast.Expression(body=copy.deepcopy(call_expression))
-            request_result = eval(
-                compile(
-                    ast.fix_missing_locations(expression),
-                    "<narrator-provider-boundary>",
-                    "eval",
-                ),
-                namespace,
-            )
+            request_result = main.get_ai_response(working_history)
     finally:
         if original_category is None:
             debug_config.DEBUG_CATEGORIES.pop("narrator_prompt_metrics", None)
@@ -283,7 +280,7 @@ def _run_owner_request(
             debug_config.DEBUG_CATEGORIES["narrator_prompt_metrics"] = original_category
 
     _TRIPWIRES.assert_untouched(unittest.TestCase())
-    if len(captured) != 1:
+    if len(router.calls) != 1:
         raise AssertionError("narrator owner did not make exactly one fake request")
     if request_result != '{"narration":"fixture response"}':
         raise AssertionError("unexpected fake router result")
@@ -294,7 +291,11 @@ def _run_owner_request(
         or working_party_tracker != working_party_tracker_before
     ):
         raise AssertionError("prompt diagnostics mutated fixture state")
-    return captured[0], original_history, emitted_metrics
+    messages = router.calls[0]["messages"]
+    persisted_payload = files.get("main_conversation_messages_to_api.json")
+    if persisted_payload is None:
+        raise AssertionError("narrator owner did not persist its final payload")
+    return messages, original_history, emitted_metrics, persisted_payload
 
 
 class NarratorPromptByteIdentityTests(unittest.TestCase):
@@ -313,12 +314,18 @@ class NarratorPromptByteIdentityTests(unittest.TestCase):
             with self.subTest(party_size=party_size):
                 disabled_logs = []
                 enabled_logs = []
-                disabled_messages, original_history, _ = _run_owner_request(
-                    party_size, False, disabled_logs
-                )
-                enabled_messages, enabled_history, _ = _run_owner_request(
-                    party_size, True, enabled_logs
-                )
+                (
+                    disabled_messages,
+                    original_history,
+                    _,
+                    disabled_payload_file,
+                ) = _run_owner_request(party_size, False, disabled_logs)
+                (
+                    enabled_messages,
+                    enabled_history,
+                    _,
+                    enabled_payload_file,
+                ) = _run_owner_request(party_size, True, enabled_logs)
 
                 self.assertEqual(disabled_logs, [])
                 self.assertEqual(disabled_messages, enabled_messages)
@@ -326,6 +333,14 @@ class NarratorPromptByteIdentityTests(unittest.TestCase):
                     _serialized_model_messages(disabled_messages),
                     _serialized_model_messages(enabled_messages),
                 )
+                self.assertEqual(
+                    disabled_payload_file.encode("utf-8"),
+                    enabled_payload_file.encode("utf-8"),
+                )
+                self.assertEqual(
+                    json.loads(disabled_payload_file), disabled_messages
+                )
+                self.assertEqual(json.loads(enabled_payload_file), enabled_messages)
                 self.assertEqual(original_history, enabled_history)
                 self.assertEqual(
                     sum(message.get("role") == "user" for message in enabled_messages),
@@ -378,11 +393,12 @@ class NarratorPromptByteIdentityTests(unittest.TestCase):
 
     def test_metrics_sink_failure_does_not_block_model_request(self):
         emitted_metrics = []
-        messages, _, _ = _run_owner_request(
+        messages, _, _, persisted_payload = _run_owner_request(
             1, True, emitted_metrics, fail_metric_sink=True
         )
 
         self.assertTrue(messages)
+        self.assertEqual(json.loads(persisted_payload), messages)
         self.assertEqual(emitted_metrics, [])
 
 
