@@ -1,0 +1,964 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root.
+
+"""Provider-free safety tests for the Firelight G1 disposable corpus helper."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any, Callable
+from unittest import mock
+
+from scripts import firelight_g1_offline_spike as spike
+
+
+def _hash_tree(root: Path) -> dict[str, str]:
+    return {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+class FirelightG1OfflineSpikeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        spike.SPIKE_ROOT.mkdir(parents=True, exist_ok=True)
+        cls.test_root = Path(tempfile.mkdtemp(prefix="test-g1-", dir=str(spike.SPIKE_ROOT)))
+        cls.corpus_root = cls.test_root / "corpus"
+        cls.module_before = _hash_tree(spike.CAPTURE_ARENA_SOURCE)
+        cls.p1_before = _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[1])
+        cls.p4_before = _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[4])
+        cls.manifest = spike.prepare_corpus(cls.corpus_root)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        resolved = spike._contained_path(cls.test_root, spike.SPIKE_ROOT)
+        shutil.rmtree(resolved)
+
+    def test_corpus_records_party_shapes_stress_count_and_local_paths(self) -> None:
+        manifest = spike.verify_corpus(self.corpus_root)
+        self.assertEqual([row["party_size"] for row in manifest["party_shapes"]], [1, 4])
+        self.assertEqual(manifest["stress_world"]["item_count"], 10000)
+        self.assertEqual(manifest["seed_source"]["seed_profile_id"], "g4/narrator-dialogue-travel")
+        self.assertEqual(
+            [row["source_id"] for row in manifest["baseline_sources"]],
+            ["fr12-narr-p1-06", "fr12-narr-p4-06"],
+        )
+        for relative_path in manifest["artifact_sha256"]:
+            path = spike._manifest_path(self.corpus_root, relative_path)
+            self.assertTrue(path.is_file())
+            self.assertIn(self.corpus_root.resolve(), path.parents)
+
+    def test_fixture_route_durations_are_only_in_disposable_worlds(self) -> None:
+        for shape in self.manifest["party_shapes"]:
+            source_path = spike._manifest_path(self.corpus_root, shape["world_source"])
+            source = source_path.read_text(encoding="utf-8")
+            route_ticks = spike._ROUTE_TICKS_PATTERN.findall(source)
+            self.assertEqual(len(route_ticks), 3)
+            self.assertTrue(all(int(value) == spike.FIXTURE_ROUTE_TICKS for value in route_ticks))
+        authored_map = spike.CAPTURE_ARENA_SOURCE / "map_CTR001.json"
+        self.assertNotIn('"ticks"', authored_map.read_text(encoding="utf-8"))
+
+    def test_preparation_does_not_mutate_capture_or_baseline_inputs(self) -> None:
+        self.assertEqual(_hash_tree(spike.CAPTURE_ARENA_SOURCE), self.module_before)
+        self.assertEqual(
+            _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[1]),
+            self.p1_before,
+        )
+        self.assertEqual(
+            _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[4]),
+            self.p4_before,
+        )
+
+    def test_corpus_artifact_checksum_mismatch_is_rejected(self) -> None:
+        world_path = spike._manifest_path(
+            self.corpus_root, self.manifest["party_shapes"][0]["world_source"]
+        )
+        original = world_path.read_bytes()
+        world_path.write_bytes(original + b"# tampered\n")
+        try:
+            with self.assertRaisesRegex(ValueError, "artifact checksum mismatch"):
+                spike.verify_corpus(self.corpus_root)
+        finally:
+            world_path.write_bytes(original)
+
+    def test_measurement_method_remains_unfrozen_and_future_paths_are_stubs(self) -> None:
+        manifest = spike.verify_corpus(self.corpus_root)
+        self.assertEqual(manifest["measurement_status"], "NOT_STARTED")
+        self.assertEqual(manifest["sampling_method"]["status"], "NOT_FIXED_BY_RULING")
+        self.assertIsNone(manifest["sampling_method"]["sample_count"])
+        self.assertIsNone(manifest["sampling_method"]["warmup_count"])
+        with self.assertRaisesRegex(ValueError, "frozen-method.json"):
+            spike.verify_corpus_for_measurement(self.corpus_root)
+        with self.assertRaisesRegex(ValueError, "frozen-method.json"):
+            spike.measure_corpus(self.corpus_root, self.corpus_root / "missing-engine")
+        with self.assertRaisesRegex(ValueError, "outside its approved root"):
+            spike.replay_session(self.corpus_root, self.corpus_root)
+
+    def _fake_gap_engine_info(self) -> dict[str, Any]:
+        build_root = spike.FIRELIGHT_SOURCE_ROOT / "g1-20261130-01"
+        return {
+            "engine_name": "firelight-apply-darwin-arm64",
+            "engine_path": build_root / "build" / "firelight-apply-darwin-arm64",
+            "engine_sha256": "a" * 64,
+            "release_sha256sums_sha256": "b" * 64,
+            "source_commit": spike.FIRELIGHT_COMMIT,
+            "platform": spike._host_platform(),
+            "build_root": build_root,
+        }
+
+    @staticmethod
+    def _completed_gap_probe(response: dict[str, Any]) -> Any:
+        return spike.subprocess.CompletedProcess(
+            ["verified-firelight-apply"],
+            0,
+            stdout=json.dumps(response, separators=(",", ":")),
+            stderr="",
+        )
+
+    def test_gap_report_cli_records_evidence_probe_states_and_is_write_once(
+        self,
+    ) -> None:
+        run_root = self._copy_run("gap-report-success")
+        for party_size in (1, 4):
+            spike.replay_session(
+                run_root,
+                spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[party_size],
+            )
+        engine_info = self._fake_gap_engine_info()
+        responses = [
+            {"ok": True, "phase": "ready", "checkpoint": {"revision": 0}},
+            {
+                "ok": True,
+                "phase": "ready",
+                "map": [{
+                    "clock": {"unit": "second", "tick": 32400},
+                    "destinations": [{
+                        "to": {"id": "loc:capture_arena/CA02"},
+                        "ticks": 300,
+                    }],
+                }],
+            },
+            {
+                "ok": False,
+                "phase": "compile",
+                "diagnostics": [{
+                    "code": "E_PARSE",
+                    "actual": "rest",
+                }],
+            },
+            {
+                "ok": True,
+                "phase": "ready",
+                "explain": [{
+                    "stat": "proficiency",
+                    "base": 0,
+                    "effective": 2,
+                    "recipe": {"base": 0, "terms": []},
+                }],
+            },
+            {
+                "ok": True,
+                "phase": "executed",
+                "receipt": {"events": []},
+                "live_state": {
+                    "clock": {"unit": "second", "tick": 32401},
+                    "requests": [{"id": "g0-clock-probe"}],
+                },
+            },
+            {
+                "ok": True,
+                "phase": "executed",
+                "historical": True,
+                "live_state": {"clock": {"unit": "second", "tick": 32401}},
+            },
+            {
+                "ok": True,
+                "phase": "executed",
+                "receipt": {"events": []},
+                "live_state": {"requests": []},
+            },
+            {
+                "ok": False,
+                "phase": "compile",
+                "diagnostics": [{"code": "E_DUPLICATE"}],
+            },
+        ]
+        completed = [
+            self._completed_gap_probe(response) for response in responses
+        ]
+        relative_run = run_root.relative_to(spike.PROJECT_ROOT).as_posix()
+        output = io.StringIO()
+        with (
+            mock.patch.object(
+                spike, "_verified_smoke_engine", return_value=(engine_info, None)
+            ),
+            mock.patch.object(
+                spike.subprocess, "run", side_effect=completed
+            ) as run_engine,
+            contextlib.redirect_stdout(output),
+        ):
+            status = spike.main(["--report", "--run-dir", relative_run])
+
+        report_path = run_root / "gap-report.json"
+        report_bytes = report_path.read_bytes()
+        report = json.loads(report_bytes)
+        self.assertEqual(status, 0)
+        self.assertIn("[REPORT] G0 gap matrix written", output.getvalue())
+        self.assertEqual(report["gate_status"], "PENDING")
+        self.assertEqual(
+            {gap["id"] for gap in report["gaps"]},
+            set(spike._G0_GAP_IDS),
+        )
+        self.assertTrue(all(
+            gap["disposition"] in spike._G0_GAP_DISPOSITIONS
+            and gap["evidence"]
+            and all(
+                spike._project_file(item["path"]).is_file()
+                and len(item["sha256"]) == 64
+                for item in gap["evidence"]
+            )
+            for gap in report["gaps"]
+        ))
+        self.assertEqual(report["replay_basis"]["paired_step_snapshots"], 10)
+        self.assertEqual(report["replay_basis"]["observed_change_count"], 0)
+        self.assertEqual(report["replay_basis"]["replayed_change_count"], 0)
+        self.assertEqual(report["measurement_status"]["status"], "NOT_STARTED")
+        self.assertFalse(report["frozen_method_status"]["frozen"])
+        self.assertEqual(
+            report["frozen_method_status"]["status"], "NOT_FIXED_BY_RULING"
+        )
+        self.assertEqual(report["owner_review_status"]["status"], "PENDING")
+        self.assertFalse(report["owner_review_status"]["reviewed"])
+        self.assertEqual(
+            report["probes"]["fixture_route_duration"]["observation"]["ticks"],
+            300,
+        )
+        self.assertEqual(
+            report["probes"]["generic_rest_action"]["status"], "passed"
+        )
+        self.assertEqual(
+            report["probes"]["clock_live_state_retry"]["observation"][
+                "retry_receipt_present"
+            ],
+            False,
+        )
+        self.assertEqual(
+            report["probes"]["item_only_live_state_retry"]["observation"][
+                "retry_diagnostic_code"
+            ],
+            "E_DUPLICATE",
+        )
+        self.assertEqual(report["probe_failures"], [])
+        self.assertEqual(run_engine.call_count, 8)
+        self.assertEqual(
+            set(run_engine.call_args.kwargs["env"]),
+            {"HOME", "TMPDIR", "LANG", "LC_ALL"},
+        )
+        self.assertEqual(
+            run_engine.call_args.kwargs["cwd"], str(run_root.resolve())
+        )
+        verified = spike.verify_corpus(run_root)
+        self.assertEqual(
+            verified["gap_report"]["sha256"],
+            hashlib.sha256(report_bytes).hexdigest(),
+        )
+        with self.assertRaisesRegex(FileExistsError, "overwrite"):
+            spike.report_gaps(run_root)
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        self.assertEqual(run_engine.call_count, 8)
+
+    def test_gap_report_records_mocked_probe_failures_conservatively(self) -> None:
+        run_root = self._copy_run("gap-report-probe-failure")
+        engine_info = self._fake_gap_engine_info()
+        with (
+            mock.patch.object(
+                spike, "_verified_smoke_engine", return_value=(engine_info, None)
+            ),
+            mock.patch.object(
+                spike.subprocess,
+                "run",
+                side_effect=OSError("simulated offline probe failure"),
+            ) as run_engine,
+        ):
+            report = spike.report_gaps(run_root)
+
+        self.assertEqual(run_engine.call_count, 6)
+        self.assertEqual(len(report["probe_failures"]), 6)
+        self.assertTrue(all(
+            probe["status"] == "failed"
+            for probe in report["probes"].values()
+        ))
+        self.assertTrue(all(
+            failure["error_type"] == "OSError"
+            and "simulated offline probe failure" in failure["error"]
+            for failure in report["probe_failures"]
+        ))
+        self.assertEqual(
+            next(
+                gap["disposition"] for gap in report["gaps"]
+                if gap["id"] == "missing_rest_scheduler"
+            ),
+            "unresolved",
+        )
+        self.assertEqual(
+            report["owner_review_status"],
+            {
+                "status": "PENDING",
+                "reviewed": False,
+                "verdict": None,
+                "owner_only_task": "4.2",
+            },
+        )
+        self.assertEqual(spike.verify_corpus(run_root)["gap_report"]["status"], "PENDING")
+
+    def _copy_run(self, run_id: str) -> Path:
+        run_root = self.test_root / run_id
+        shutil.copytree(self.corpus_root, run_root)
+        manifest_path = run_root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["run_id"] = run_id
+        spike._write_json(manifest_path, manifest)
+        return run_root
+
+    def _make_synthetic_replay_baseline(self, run_root: Path) -> Path:
+        source_id = spike.BASELINE_IDS[1]
+        source_root = self.test_root / "synthetic-baselines" / source_id
+        source_root.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(spike.BASELINE_SOURCE_ROOT / source_id, source_root)
+
+        source_manifest_path = source_root / "manifest.json"
+        source_manifest = json.loads(source_manifest_path.read_text(encoding="utf-8"))
+        artifacts = source_manifest["artifacts"]
+        step_paths = artifacts["step_snapshots"]
+        self.assertGreaterEqual(len(step_paths), 4)
+        before_snapshot = json.loads(
+            (source_root / step_paths[0]).read_text(encoding="utf-8")
+        )
+        party_name = before_snapshot["records"]["party_tracker.json"]["partyMembers"][0]
+        character_path = "characters/%s.json" % party_name.lower().replace(" ", "_")
+        item_row = {
+            "item_id": "item:synthetic-replay/coin-purse",
+            "item_name": "Recorded Coin Purse",
+            "quantity": 1,
+        }
+
+        def apply_observed_change(relative_path: str) -> None:
+            snapshot_path = source_root / relative_path
+            snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+            record = snapshot["records"][character_path]
+            projected = snapshot["mechanical_projection"]["characters"][character_path]
+            record["currency"]["gold"] = 1
+            projected["currency"]["gold"] = 1
+            record["experience_points"] = 10
+            projected["experience_points"] = 10
+            record["inventory"] = [dict(item_row)]
+            spike._write_json(snapshot_path, snapshot)
+
+        # The first action changes inventory, gold, and XP; later snapshots preserve it.
+        for relative_path in step_paths[1:]:
+            apply_observed_change(relative_path)
+        apply_observed_change(artifacts["after_snapshot"])
+
+        source_manifest["artifact_sha256"] = spike._file_hashes(source_root)
+        spike._write_json(source_manifest_path, source_manifest)
+
+        corpus_manifest_path = run_root / "manifest.json"
+        corpus_manifest = json.loads(
+            corpus_manifest_path.read_text(encoding="utf-8")
+        )
+        baseline_entry = next(
+            entry for entry in corpus_manifest["baseline_sources"]
+            if entry["source_id"] == source_id
+        )
+        copy_root = spike._manifest_path(run_root, baseline_entry["copy_root"])
+        shutil.rmtree(copy_root)
+        shutil.copytree(source_root, copy_root)
+        copied_manifest_path = copy_root / "manifest.json"
+        baseline_entry["manifest_sha256"] = spike._sha256(copied_manifest_path)
+        baseline_entry["artifact_sha256"] = source_manifest["artifact_sha256"]
+        corpus_manifest["artifact_sha256"] = spike._file_hashes(run_root)
+        spike._write_json(corpus_manifest_path, corpus_manifest)
+        spike.verify_corpus(run_root)
+        return source_root
+
+    def test_replay_no_changes_records_real_bundle_provenance_and_is_write_once(
+        self,
+    ) -> None:
+        run_root = self._copy_run("replay-no-changes")
+        session_paths = [
+            spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[1],
+            spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[4],
+        ]
+        relative_run = run_root.relative_to(spike.PROJECT_ROOT).as_posix()
+        relative_sessions = [
+            path.relative_to(spike.PROJECT_ROOT).as_posix()
+            for path in session_paths
+        ]
+        output = io.StringIO()
+        with (
+            contextlib.redirect_stdout(output),
+            mock.patch.object(spike.subprocess, "run") as run_engine,
+        ):
+            status = spike.main([
+                "--replay",
+                "--run-dir",
+                relative_run,
+                "--session",
+                relative_sessions[0],
+                "--session",
+                relative_sessions[1],
+            ])
+        self.assertEqual(status, 0)
+        self.assertEqual(output.getvalue().count("[PASS] replay source="), 2)
+        run_engine.assert_not_called()
+
+        total_step_pairs = 0
+        for session_path in session_paths:
+            source_id = session_path.name
+            report_path = run_root / "replay_reports" / ("%s.json" % source_id)
+            report_bytes = report_path.read_bytes()
+            report = json.loads(report_bytes)
+            source_manifest = json.loads(
+                (session_path / "manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(report["status"], "NO_REPLAYABLE_CHANGES")
+            self.assertEqual(report["message"], spike._NO_REPLAYABLE_CHANGES)
+            self.assertEqual(report["observed_change_count"], 0)
+            self.assertEqual(report["replayed_change_count"], 0)
+            self.assertEqual(
+                report["source_manifest_sha256"],
+                spike._sha256(session_path / "manifest.json"),
+            )
+            self.assertEqual(
+                report["source_artifact_sha256"],
+                source_manifest["artifact_sha256"],
+            )
+            self.assertIn(
+                report["snapshot_paths"][0],
+                report["read_artifact_sha256"],
+            )
+            self.assertTrue(report["source_artifact_sha256"])
+            total_step_pairs += (len(report["snapshot_paths"]) - 2) // 2
+
+            repeated = spike.replay_session(run_root, session_path)
+            self.assertEqual(repeated, report)
+            self.assertEqual(report_path.read_bytes(), report_bytes)
+
+        self.assertEqual(total_step_pairs, 10)
+        verified = spike.verify_corpus(run_root)
+        self.assertEqual(
+            set(verified["replay_reports"]),
+            {path.name for path in session_paths},
+        )
+
+    def test_replay_rejects_unapproved_and_symlink_session_paths(self) -> None:
+        run_root = self._copy_run("replay-path-safety")
+        outside_session = self.test_root / "not-an-approved-baseline"
+        with self.assertRaisesRegex(ValueError, "outside its approved root"):
+            spike.replay_session(run_root, outside_session)
+
+        temporary_source_root = self.test_root / "temporary-source-root"
+        temporary_source_root.mkdir()
+        linked_session = temporary_source_root / spike.BASELINE_IDS[1]
+        linked_session.symlink_to(
+            spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[1],
+            target_is_directory=True,
+        )
+        with mock.patch.object(
+            spike, "BASELINE_SOURCE_ROOT", temporary_source_root
+        ):
+            with self.assertRaisesRegex(ValueError, "symlinked path"):
+                spike.replay_session(run_root, linked_session)
+
+    def test_replay_applies_synthetic_inventory_and_coin_changes_with_mock_engine(
+        self,
+    ) -> None:
+        run_root = self._copy_run("replay-synthetic")
+        source_root = self._make_synthetic_replay_baseline(run_root)
+        engine_path, sums_hash = self._fake_engine_bundle(matching=True)
+        fake_response = json.dumps({
+            "ok": True,
+            "phase": "executed",
+            "revision": 1,
+            "checkpoint": {"revision": 1},
+            "receipt": {
+                "events": [
+                    {"operation": 0, "kind": "resource_healed"},
+                    {"operation": 1, "kind": "resource_healed"},
+                    {"operation": 2, "kind": "item_created"},
+                ],
+            },
+        })
+        completed = spike.subprocess.CompletedProcess(
+            [str(engine_path)], 0, stdout=fake_response, stderr=""
+        )
+        with (
+            mock.patch.object(spike, "BASELINE_SOURCE_ROOT", source_root.parent),
+            mock.patch.object(
+                spike, "FIRELIGHT_SOURCE_ROOT", engine_path.parents[2]
+            ),
+            mock.patch.object(spike, "RELEASE_SHA256SUMS_SHA256", sums_hash),
+            mock.patch.object(
+                spike.subprocess, "run", return_value=completed
+            ) as run_engine,
+        ):
+            report = spike.replay_session(run_root, source_root, engine_path)
+            report_path = (
+                run_root / "replay_reports" / ("%s.json" % source_root.name)
+            )
+            written_report_bytes = report_path.read_bytes()
+            repeated_report = spike.replay_session(
+                run_root, source_root, engine_path
+            )
+
+        self.assertEqual(report["status"], "COMPLETE")
+        self.assertEqual(report["observed_change_count"], 3)
+        self.assertEqual(report["replayed_change_count"], 3)
+        self.assertEqual(
+            {change["kind"] for change in report["replayed_changes"]},
+            {"inventory", "resource"},
+        )
+        self.assertEqual(report["source_artifact_sha256"], json.loads(
+            (source_root / "manifest.json").read_text(encoding="utf-8")
+        )["artifact_sha256"])
+        self.assertEqual(repeated_report, report)
+        self.assertEqual(report_path.read_bytes(), written_report_bytes)
+        self.assertEqual(run_engine.call_count, 1)
+        request = json.loads(run_engine.call_args.kwargs["input"])
+        self.assertIn("create item", request["actions"])
+        self.assertIn("heal", request["actions"])
+        self.assertEqual(run_engine.call_args.kwargs["cwd"], str(run_root.resolve()))
+        self.assertEqual(
+            set(run_engine.call_args.kwargs["env"]),
+            {"HOME", "TMPDIR", "LANG", "LC_ALL"},
+        )
+
+    def test_freeze_method_is_atomic_write_once_and_measurement_ready(self) -> None:
+        run_root = self._copy_run("frozen-method")
+        manifest = spike.freeze_method(run_root, sample_count=5, warmup_count=1)
+        method_path = run_root / "frozen-method.json"
+        frozen_bytes = method_path.read_bytes()
+        method = json.loads(frozen_bytes)
+
+        self.assertEqual(method["sample_count"], 5)
+        self.assertEqual(method["warmup_count"], 1)
+        self.assertEqual(method["budget_ms_p50_p95"], spike._LATENCY_BUDGET_MS_P50_P95)
+        self.assertTrue(method["method_sha256"])
+        self.assertTrue(method["frozen_at_utc"].endswith("Z"))
+        self.assertEqual(
+            manifest["frozen_method"]["sha256"],
+            hashlib.sha256(frozen_bytes).hexdigest(),
+        )
+        ready_manifest = spike.verify_corpus_for_measurement(run_root)
+        self.assertEqual(ready_manifest["sampling_method"]["sample_count"], 5)
+
+        with self.assertRaisesRegex(FileExistsError, "overwrite"):
+            spike.freeze_method(run_root, sample_count=9, warmup_count=2)
+        self.assertEqual(method_path.read_bytes(), frozen_bytes)
+        self.assertEqual(
+            spike.verify_corpus(run_root)["sampling_method"]["sample_count"], 5
+        )
+
+    def test_freeze_and_verify_measurement_cli_actions(self) -> None:
+        run_root = self._copy_run("cli-method")
+        relative_run = run_root.relative_to(spike.PROJECT_ROOT).as_posix()
+        with contextlib.redirect_stdout(io.StringIO()):
+            freeze_status = spike.main([
+                "--freeze-method",
+                "--samples",
+                "5",
+                "--warmup",
+                "1",
+                "--run-dir",
+                relative_run,
+            ])
+            verify_status = spike.main([
+                "--verify-corpus-for-measurement",
+                "--run-dir",
+                relative_run,
+            ])
+        self.assertEqual(freeze_status, 0)
+        self.assertEqual(verify_status, 0)
+        self.assertEqual(
+            json.loads((run_root / "frozen-method.json").read_text())["sample_count"],
+            5,
+        )
+
+    def test_modified_frozen_method_is_rejected_before_measurement(self) -> None:
+        run_root = self._copy_run("modified-method")
+        spike.freeze_method(run_root, sample_count=2, warmup_count=0)
+        method_path = run_root / "frozen-method.json"
+        method_path.write_bytes(method_path.read_bytes() + b" ")
+
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            spike.verify_corpus_for_measurement(run_root)
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            spike.measure_corpus(run_root, run_root / "missing-engine")
+
+    def test_nearest_rank_percentiles_and_exact_budget_comparison(self) -> None:
+        self.assertEqual(spike._percentile_nearest_rank([50, 10, 40, 20, 30], 50), 30)
+        self.assertEqual(spike._percentile_nearest_rank([50, 10, 40, 20, 30], 95), 50)
+        self.assertEqual(spike._percentile_nearest_rank([10, 20, 30, 40], 50), 20)
+        rounded_boundary_miss = spike._summarize_stage(
+            "projection", [20_000_400], [20, 60]
+        )
+        self.assertEqual(rounded_boundary_miss["p50_ms"], 20.0)
+        self.assertFalse(rounded_boundary_miss["within_budget"])
+        self.assertEqual(rounded_boundary_miss["disposition"], "BUDGET_MISS")
+
+    def test_measured_call_accounts_stages_and_scrubs_environment(self) -> None:
+        run_root = self.test_root / "timed-call"
+        run_root.mkdir()
+        response = json.dumps({
+            "ok": True,
+            "phase": "ready",
+            "revision": 0,
+            "checkpoint": {"state": 1},
+        })
+        completed = spike.subprocess.CompletedProcess(
+            ["fake-engine"], 0, stdout=response, stderr=""
+        )
+        timer = mock.Mock()
+        timer.perf_counter_ns.side_effect = iter([0, 5, 10, 30, 35, 45, 50])
+        with (
+            mock.patch.dict(
+                os.environ,
+                {
+                    "PATH": "inherited-test-path",
+                    "OPENAI_API_KEY": "test-placeholder",
+                    "OPENROUTER_API_KEY": "test-placeholder",
+                },
+            ),
+            mock.patch.object(
+                spike.subprocess, "run", return_value=completed
+            ) as run_engine,
+            mock.patch.object(spike, "_write_json") as write_json,
+            mock.patch.object(spike, "_write_text") as write_text,
+            mock.patch.object(spike, "time", timer),
+        ):
+            observation = spike._run_measured_call(
+                run_root,
+                {"engine_path": run_root / "fake-engine"},
+                "world.nql",
+                lambda: ("world \u03c0\n", 1),
+            )
+
+        self.assertEqual(
+            observation["timings_ns"],
+            {
+                "projection": 5,
+                "process_call": 20,
+                "writeback_document": 10,
+                "total": 50,
+            },
+        )
+        self.assertEqual(
+            observation["world_source_size_utf8_bytes"],
+            len("world \u03c0\n".encode("utf-8")),
+        )
+        self.assertEqual(observation["item_count"], 1)
+        call_kwargs = run_engine.call_args.kwargs
+        self.assertEqual(call_kwargs["cwd"], str(run_root))
+        self.assertEqual(set(call_kwargs["env"]), {"HOME", "TMPDIR", "LANG", "LC_ALL"})
+        self.assertNotIn("PATH", call_kwargs["env"])
+        self.assertNotIn("OPENAI_API_KEY", call_kwargs["env"])
+        self.assertNotIn("OPENROUTER_API_KEY", call_kwargs["env"])
+        write_json.assert_called_once()
+        write_text.assert_called_once()
+        self.assertEqual(timer.perf_counter_ns.call_count, 7)
+
+    def test_measurement_report_covers_all_worlds_and_preserves_budget_miss(self) -> None:
+        run_root = self._copy_run("mocked-measurement")
+        spike.freeze_method(run_root, sample_count=2, warmup_count=1)
+        engine_path = (
+            spike.FIRELIGHT_SOURCE_ROOT
+            / "g1-test"
+            / "build"
+            / "firelight-apply-darwin-arm64"
+        )
+        engine_info = {
+            "engine_name": engine_path.name,
+            "engine_path": engine_path,
+            "engine_sha256": "a" * 64,
+            "release_sha256sums_sha256": "b" * 64,
+            "source_commit": spike.FIRELIGHT_COMMIT,
+            "platform": spike._host_platform(),
+        }
+
+        def measured_observation(
+            root: Path,
+            _engine_info: dict[str, Any],
+            _world_name: str,
+            project_world: Callable[[], tuple[str, int]],
+        ) -> dict[str, Any]:
+            world_source, item_count = project_world()
+            world_source_bytes = world_source.encode("utf-8")
+            return {
+                "timings_ns": {
+                    "projection": 21_000_000,
+                    "process_call": 1_000_000,
+                    "writeback_document": 1_000_000,
+                    "total": 110_000_000,
+                },
+                "item_count": item_count,
+                "world_source_size_utf8_bytes": len(world_source_bytes),
+                "world_source_sha256": hashlib.sha256(world_source_bytes).hexdigest(),
+            }
+
+        with (
+            mock.patch.object(spike, "_verified_engine", return_value=engine_info),
+            mock.patch.object(
+                spike, "_run_measured_call", side_effect=measured_observation
+            ) as run_measurement,
+        ):
+            report = spike.measure_corpus(run_root, engine_path)
+
+        self.assertEqual(report["status"], "BUDGET_MISS")
+        self.assertEqual(report["frozen_method"]["sample_count"], 2)
+        self.assertEqual(report["frozen_method"]["warmup_count"], 1)
+        self.assertEqual(report["host"]["platform"], spike._host_platform())
+        self.assertTrue(report["environment_scrubbed"])
+        self.assertEqual(
+            [world["shape"] for world in report["worlds"]],
+            ["party-1", "party-4", "stress-10000"],
+        )
+        for world in report["worlds"]:
+            self.assertEqual(world["sample_count"], 2)
+            self.assertEqual(world["warmup_count"], 1)
+            self.assertEqual(world["engine_call_count"], 3)
+            self.assertEqual(world["turn_call_check"]["status"], "PASS")
+            self.assertEqual(world["turn_call_check"]["calls_per_turn"], 1)
+            self.assertEqual(world["turn_call_check"]["maximum_calls_per_turn"], 2)
+            self.assertGreater(world["projected_source_size_utf8_bytes"], 0)
+            self.assertEqual(len(world["sample_timings_ns"]), 2)
+            self.assertEqual(world["latency_ms"]["projection"]["p50_ms"], 21.0)
+            self.assertFalse(world["latency_ms"]["projection"]["within_budget"])
+            self.assertEqual(world["latency_ms"]["total"]["p95_ms"], 110.0)
+            self.assertFalse(world["within_budget"])
+        self.assertFalse(report["budget_comparison"]["within_budget"])
+        self.assertEqual(report["budget_comparison"]["status"], "BUDGET_MISS")
+        self.assertEqual(len(report["budget_comparison"]["misses"]), 6)
+        self.assertEqual(run_measurement.call_count, 9)
+        verified = spike.verify_corpus(run_root)
+        self.assertEqual(verified["measurement_status"], "BUDGET_MISS")
+        self.assertEqual(verified["measurement_report"], "measurement-report.json")
+
+    def test_manifest_traversal_path_is_rejected(self) -> None:
+        def add_traversal(manifest: dict[str, Any]) -> None:
+            manifest["artifact_sha256"]["../outside.json"] = "0" * 64
+
+        self._assert_manifest_mutation_rejected(
+            add_traversal, "safe run-relative path"
+        )
+
+    def _assert_manifest_mutation_rejected(
+        self, mutate: Callable[[dict[str, Any]], None], message: str
+    ) -> None:
+        manifest_path = self.corpus_root / "manifest.json"
+        original = manifest_path.read_bytes()
+        manifest = json.loads(original)
+        mutate(manifest)
+        try:
+            spike._write_json(manifest_path, manifest)
+            with self.assertRaisesRegex(ValueError, message):
+                spike.verify_corpus(self.corpus_root)
+        finally:
+            manifest_path.write_bytes(original)
+
+    def test_run_and_manifest_symlink_paths_are_rejected(self) -> None:
+        outside_run = spike.SPIKE_ROOT.parent / "outside-run"
+        with self.assertRaisesRegex(ValueError, "outside its approved root"):
+            spike.verify_corpus(outside_run)
+
+        link = spike.SPIKE_ROOT / "test-corpus-link"
+        link.symlink_to(self.corpus_root, target_is_directory=True)
+        try:
+            with self.assertRaisesRegex(ValueError, "symlinked path"):
+                spike.verify_corpus(link)
+        finally:
+            link.unlink()
+
+        source_relative = self.manifest["party_shapes"][0]["world_source"]
+        artifact_path = spike._manifest_path(self.corpus_root, source_relative)
+        original = artifact_path.read_bytes()
+        outside_path = self.test_root / "outside.nql"
+        outside_path.write_bytes(original)
+        artifact_path.unlink()
+        artifact_path.symlink_to(outside_path)
+        try:
+            with self.assertRaisesRegex(ValueError, "symlinked path"):
+                spike.verify_corpus(self.corpus_root)
+        finally:
+            artifact_path.unlink()
+            artifact_path.write_bytes(original)
+
+    def test_ratified_budget_and_unfrozen_method_reject_manifest_changes(self) -> None:
+        self.assertEqual(
+            self.manifest["latency_budget_ms_p50_p95"],
+            spike._LATENCY_BUDGET_MS_P50_P95,
+        )
+        cases = (
+            (
+                lambda manifest: manifest["latency_budget_ms_p50_p95"][
+                    "projection"
+                ].__setitem__(0, 999),
+                "ratified values",
+            ),
+            (
+                lambda manifest: manifest.__setitem__("measurement_status", "MEASURED"),
+                "measurement status requires a report",
+            ),
+            (
+                lambda manifest: manifest["sampling_method"].__setitem__(
+                    "sample_count", 200
+                ),
+                "invalid frozen status",
+            ),
+            (
+                lambda manifest: manifest["sampling_method"].__setitem__(
+                    "frozen", True
+                ),
+                "invalid frozen status",
+            ),
+        )
+        for mutate, message in cases:
+            with self.subTest(message=message):
+                self._assert_manifest_mutation_rejected(mutate, message)
+
+    def test_manifest_rejects_boolean_party_size_and_bad_schema_version(self) -> None:
+        def boolean_party_size(manifest: dict[str, Any]) -> None:
+            manifest["party_shapes"][0]["party_size"] = True
+
+        self._assert_manifest_mutation_rejected(
+            boolean_party_size, "unique 1-PC and 4-PC shapes"
+        )
+
+        def boolean_schema_version(manifest: dict[str, Any]) -> None:
+            manifest["schema_version"] = True
+
+        self._assert_manifest_mutation_rejected(
+            boolean_schema_version, "unsupported Firelight G1 corpus manifest"
+        )
+
+    def test_manifest_rejects_unapproved_baseline_source(self) -> None:
+        def replace_baseline(manifest: dict[str, Any]) -> None:
+            manifest["baseline_sources"][0]["source_id"] = "unapproved-session"
+
+        self._assert_manifest_mutation_rejected(
+            replace_baseline, "unapproved FR-12 baseline"
+        )
+
+    def _fake_engine_bundle(self, *, matching: bool) -> tuple[Path, str]:
+        engine_root = self.test_root / "fake-firelight-src"
+        build_root = engine_root / "g1-test"
+        build_dir = build_root / "build"
+        release_dir = build_root / "release"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        release_dir.mkdir(parents=True, exist_ok=True)
+        engine_path = build_dir / "firelight-apply-darwin-arm64"
+        engine_bytes = b"provider-free-test-binary-placeholder"
+        engine_path.write_bytes(engine_bytes)
+        actual_hash = hashlib.sha256(engine_bytes).hexdigest()
+        expected_hash = actual_hash if matching else "0" * 64
+        sums_path = release_dir / "SHA256SUMS"
+        sums_path.write_text(
+            "%s  %s\n" % (expected_hash, engine_path.name), encoding="ascii"
+        )
+        sums_hash = hashlib.sha256(sums_path.read_bytes()).hexdigest()
+        build_record = {
+            "platform": spike._host_platform(),
+            "source_commit": spike.FIRELIGHT_COMMIT,
+            "outputs": [{
+                "name": engine_path.name,
+                "expected_sha256": expected_hash,
+                "actual_sha256": actual_hash if matching else expected_hash,
+                "comparison": "MATCH",
+            }],
+        }
+        (build_dir / "build-record.json").write_text(
+            json.dumps(build_record), encoding="utf-8"
+        )
+        return engine_path, sums_hash
+
+    def test_checksum_mismatch_blocks_smoke_before_engine_execution(self) -> None:
+        engine_path, sums_hash = self._fake_engine_bundle(matching=False)
+        with (
+            mock.patch.object(spike, "FIRELIGHT_SOURCE_ROOT", engine_path.parents[2]),
+            mock.patch.object(spike, "RELEASE_SHA256SUMS_SHA256", sums_hash),
+            mock.patch.object(spike.subprocess, "run") as run_engine,
+        ):
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                spike.smoke_corpus(self.corpus_root, engine_path)
+        run_engine.assert_not_called()
+
+    def test_checksum_mismatch_blocks_measurement_before_engine_execution(self) -> None:
+        run_root = self._copy_run("checksum-measurement")
+        spike.freeze_method(run_root, sample_count=1, warmup_count=0)
+        engine_path, sums_hash = self._fake_engine_bundle(matching=False)
+        with (
+            mock.patch.object(spike, "FIRELIGHT_SOURCE_ROOT", engine_path.parents[2]),
+            mock.patch.object(spike, "RELEASE_SHA256SUMS_SHA256", sums_hash),
+            mock.patch.object(spike, "_run_measured_call") as run_measurement,
+        ):
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                spike.measure_corpus(run_root, engine_path)
+        run_measurement.assert_not_called()
+
+    def test_smoke_reverifies_build_and_scrubs_environment(self) -> None:
+        engine_path, sums_hash = self._fake_engine_bundle(matching=True)
+        fake_response = json.dumps({
+            "ok": True,
+            "phase": "ready",
+            "revision": 0,
+            "checkpoint": {},
+        })
+        completed = spike.subprocess.CompletedProcess(
+            [str(engine_path)], 0, stdout=fake_response, stderr=""
+        )
+        with (
+            mock.patch.object(spike, "FIRELIGHT_SOURCE_ROOT", engine_path.parents[2]),
+            mock.patch.object(spike, "RELEASE_SHA256SUMS_SHA256", sums_hash),
+            mock.patch.dict(
+                os.environ,
+                {
+                    "PATH": "inherited-test-path",
+                    "OPENAI_API_KEY": "test-placeholder",
+                    "OPENROUTER_API_KEY": "test-placeholder",
+                    "GEMINI_API_KEY": "test-placeholder",
+                },
+            ),
+            mock.patch.object(spike.subprocess, "run", return_value=completed) as run_engine,
+        ):
+            report = spike.smoke_corpus(self.corpus_root, engine_path)
+
+        self.assertEqual(report["status"], "passed")
+        self.assertEqual(len(report["calls"]), 3)
+        for call in run_engine.call_args_list:
+            kwargs = call.kwargs
+            self.assertEqual(kwargs["cwd"], str(self.corpus_root.resolve()))
+            self.assertEqual(
+                set(kwargs["env"]), {"HOME", "TMPDIR", "LANG", "LC_ALL"}
+            )
+            self.assertEqual(kwargs["env"]["HOME"], str(self.corpus_root.resolve()))
+            self.assertEqual(kwargs["env"]["TMPDIR"], str(self.corpus_root.resolve()))
+            self.assertNotIn("PATH", kwargs["env"])
+            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+            self.assertNotIn("OPENROUTER_API_KEY", kwargs["env"])
+            self.assertNotIn("GEMINI_API_KEY", kwargs["env"])
+        verified = spike.verify_corpus(self.corpus_root)
+        self.assertEqual(verified["smoke_report"], "smoke-report.json")
+
+
+if __name__ == "__main__":
+    unittest.main()

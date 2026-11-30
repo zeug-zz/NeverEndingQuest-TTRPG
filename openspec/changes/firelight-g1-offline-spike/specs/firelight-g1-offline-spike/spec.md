@@ -2,24 +2,20 @@
 
 ## Purpose
 
-Defines the approval and evidence contract for an offline Firelight G1 spike before any release download, build, engine execution, or measurement.
+Defines the approval and evidence contract for the approved offline Firelight G1 spike, including the bounded party-shape phase 3 run and the remaining measurement-method and owner-review gates.
 
 ## ADDED Requirements
 
 ### Requirement: Owner rulings gate source verification and G1 execution
-The G1 spike MAY perform only the source/build verification authorized by the recorded toolchain, source/checksum, and latency-budget rulings. OD-3 authorization for the main-checkout run SHALL remain a hard prerequisite for Firelight execution, corpus preparation, replay, and measurement.
+The G1 spike SHALL follow recorded rulings. Engine execution SHALL use only the checksum-verified pinned build from project-local `tmp/`, offline and without an installed binary. Measurement SHALL wait for an immutable sampling method in the run manifest. Replay SHALL use the approved FR-12 baselines `fr12-narr-p1-06` and `fr12-narr-p4-06`.
 
-#### Scenario: One or more required rulings are missing
-- **WHEN** any required toolchain, source/checksum (release download), or latency-budget ruling is absent
-- **THEN** no download or build in the narrow source/build verification set occurs, and no Firelight binary or engine execution, corpus preparation, replay, or measurement occurs
+#### Scenario: A required authorization is missing
+- **WHEN** an action lacks its applicable toolchain, source/checksum, latency-budget, or OD-3 authorization
+- **THEN** that action does not occur; no activity exceeds the scope of the rulings that are recorded
 
-#### Scenario: Verification rulings are recorded but OD-3 is pending
-- **WHEN** the toolchain, source/checksum (release download), and latency-budget rulings are recorded, but OD-3 authorization is pending
-- **THEN** only the authorized Go go1.27.1 archive download and SHA-256 verification before extraction, v0.1.0 `SHA256SUMS` asset download, pinned-source git-fetch, and source build under project-local `tmp/` for comparison with matching checksum entries may occur; neither Firelight binary is executed
-
-#### Scenario: OD-3 authorization is recorded
-- **WHEN** OD-3 authorization for the main-checkout run is recorded
-- **THEN** Firelight binary or engine execution, corpus preparation, replay, and measurement may proceed only within the recorded rulings and other applicable prerequisites
+#### Scenario: Approved party baselines are used
+- **WHEN** phase 3 uses FR-12 baselines `fr12-narr-p1-06` and `fr12-narr-p4-06` and the verified pinned build under the approved OD-3 ruling
+- **THEN** the engine may execute offline from project-local `tmp/`, with no network and no installed binary, while measurement waits for a frozen sampling method
 
 ### Requirement: Release archive is isolated and verified before execution
 Any approved release archive SHALL be treated as untrusted, stored in its own empty directory under `tmp/`, and checked against the published `SHA256SUMS` before extraction or execution.
@@ -33,7 +29,7 @@ Any approved release archive SHALL be treated as untrusted, stored in its own em
 - **THEN** extraction and execution stop and the spike records a blocked result
 
 ### Requirement: Latency budget is ratified before measurement
-The owner SHALL ratify or amend the proposed G0 latency budget before any candidate measurement, and the ratified budget SHALL NOT be relaxed retrospectively to change a failing result into a passing result.
+The owner-ratified G0 latency budget SHALL NOT be relaxed retrospectively to change a failing result into a passing result. Before measurement, the run manifest SHALL freeze the sample count and warm-up method, and that record SHALL remain immutable.
 
 #### Scenario: Measurement is requested before budget ratification
 - **WHEN** no owner-ratified budget is recorded
@@ -66,15 +62,11 @@ G1 world projection and replay SHALL use disposable seeded Capture Arena copies 
 - **THEN** that step is rejected and the spike remains blocked until it uses a disposable copy
 
 ### Requirement: Recorded-session replay uses a named source
-G1 SHALL replay one recorded session's inventory and resource changes and SHALL identify the source by a repository path or recorded-session identifier; when no source is identified, the source SHALL be reported as `UNKNOWN` and replay SHALL remain incomplete until an owner-approved source is supplied.
+G1 SHALL identify the replay source by a repository path or recorded-session identifier. The approved sources are FR-12 baseline captures `fr12-narr-p1-06` and `fr12-narr-p4-06`. No source may be invented or substituted.
 
-#### Scenario: A recorded-session source is identified
-- **WHEN** an owner-approved recorded-session source is available
+#### Scenario: Approved recorded-session sources are used
+- **WHEN** the owner-authorized FR-12 1-PC and 4-PC baselines are used
 - **THEN** its inventory and resource changes are replayed and each observed result is retained as evidence
-
-#### Scenario: No recorded-session source is identified
-- **WHEN** the repository contains no identified source for the required replay
-- **THEN** the report marks the source `UNKNOWN`, does not invent or synthesize a recording, and leaves replay incomplete
 
 ### Requirement: G0 gaps receive evidence and owner review
 The G1 report SHALL answer each G0 gap with evidence, and the G1 gate SHALL pass only when latency fits the ratified budget and the owner has reviewed the gap list.
