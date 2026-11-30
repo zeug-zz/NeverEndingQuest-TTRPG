@@ -3144,6 +3144,426 @@ def _g5a_trace_session(directory, socket_client, turn_timeout=0.6):
     return session, trace_path
 
 
+class CaptureEvidencePromptInventoryTests(unittest.TestCase):
+    _DEFAULT_PROMPT_IDENTITY = object()
+    _REQUIRED_SOURCE_PATHS = (
+        "core/combat/combat_manager.py",
+        "core/managers/combat_manager.py",
+        "core/managers/multi_pc_combat.py",
+        "core/managers/combat_state_sync.py",
+        "main.py",
+        "core/ai/action_handler.py",
+        "utils/combat_latency_trace.py",
+        "utils/ai_client_factory.py",
+        "model_config.py",
+    )
+    # SHA-256 of canonical serialized evaluate_evidence results from
+    # origin/main at fa793885, before the G3/G4 compatibility corrections.
+    _PRECHANGE_FULL_SHA256 = {
+        "g3_combat_smoke": "a7d2c73aaa4023473c988788310b758bb3e4bf51315066317a8a289b27e554ec",
+        "g3_enemy_hit": "73d9d2ac5ae28bf850c57db248149cc3a1c4f74bc59902600248350d03842a8d",
+        "g4_combat_p1": "aec61fcb4fc7ba0e7c9390b8fa5bb094a0fde81110bb81a9cb8b801d131b68a9",
+        "g4_combat_p4": "a7d2c73aaa4023473c988788310b758bb3e4bf51315066317a8a289b27e554ec",
+        "g4_narrator_p1": "691a2f2101a43b48e2ee7fba72527f9ed44530de327adfb77bbdfcdcf9ed1998",
+        "g4_narrator_p4": "66bbe7a6b68352adb54ae40fc9fd5e5d4d2f959784cf511cf2af9e40469297b2",
+        "g4_narrator_p4_route_blocked": "f0955ad3e11eca32a123674576edd7d0fa6726324b69b008044d006bb4bb001e",
+    }
+    _PRECHANGE_NONPROMPT_SHA256 = {
+        "g3_combat_smoke": "b5a8e3ed988bd981d95985780bbd799f29dfe3d962c0120ddbc6270ba20223e3",
+        "g3_enemy_hit": "d827c57933e6279b5329d4f6794540aba138249c9d2d04853eb432976e658e63",
+        "g4_combat_p1": "858980a8b394c40d1d652727cd3d7c8088b73414adf7e9b74130c169f42838f4",
+        "g4_combat_p4": "b5a8e3ed988bd981d95985780bbd799f29dfe3d962c0120ddbc6270ba20223e3",
+        "g4_narrator_p1": "f7758b55e99a2941468725f183c9ecf0e1177f5322c1449caf2c34f3df8c144d",
+        "g4_narrator_p4": "d0c54d0aae480982848c76739ef03d19b573f50178ec7e8bbec0175d26267d31",
+        "g4_narrator_p4_route_blocked": "a101f078db891a5129a1d82dba251ae8bae6e5155598d7632c0ca8d985562f9b",
+    }
+    _PRECHANGE_NON_TARGET_SHA256 = {
+        "g5": "d2be988f867e88d9542e1dea7c87ce6e32e5cca19f3371882d5c55ad3c06d9eb",
+        "g7": "37e2e03280ab92df9f8bf8d3314e501fffef246e26d4ca4e22cb184b57a0dd3b",
+        "g9": "d9b0afab2bad5b5990b564db903a07f724fc0626ac238a8c2cebb2a0a0665fee",
+        "g10": "86e7b04d13f9d15c16fff58b9a1e817d23986f28842d11f95e9cd20ecc4ecd57",
+    }
+    _PRECHANGE_BUNDLE_NON_TARGET_SHA256 = {
+        "g7": "f451c5ae38d7251170a4050d87bfb6f512c52bae6bb04ec224abfaed88b90280",
+        "g9": "bf47b86f9ed7f400fc96aa84949a8013019bed56e69ae071e121b9b5a1dc1689",
+        "g10": "5308b8e21fdba0bec719692012400d9c69c24d3ae0168cf0e4beca439f83aabb",
+    }
+
+    @staticmethod
+    def _serialized_sha256(result):
+        serialized = json.dumps(
+            result, ensure_ascii=True, sort_keys=True, separators=(",", ":")
+        ).encode("ascii")
+        return hashlib.sha256(serialized).hexdigest()
+
+    @staticmethod
+    def _nonprompt_projection(result, *, narrator=False):
+        projected = copy.deepcopy(result)
+        projected.pop("automated_status", None)
+        allowed_problems = {"prompt_identity_missing"}
+        if narrator:
+            allowed_problems.update({
+                "malformed_counts_or_bounds",
+                "wrong_or_missing_per_run_matrix_key",
+            })
+        projected["problems"] = [
+            problem for problem in projected["problems"]
+            if problem not in allowed_problems
+        ]
+        return projected
+
+    def _evaluate_complete_profile(
+        self, gate, scenario, party_size, *, prompt_identity=_DEFAULT_PROMPT_IDENTITY,
+        omit_prompt_identity=False, matrix_keys=None, omit_matrix_keys=False,
+        blocked_check_id=None, counts_overrides=None, bounds_overrides=None,
+        remove_count=None, remove_bound=None, profile_overrides=None,
+        profile_base=None, return_case=False,
+    ):
+        profile = (
+            copy.deepcopy(profile_base) if profile_base is not None
+            else fixtures.build_gate_profile(gate, scenario, party_size)
+        )
+        profile.update(profile_overrides or {})
+        prompt_hashes = (
+            copy.deepcopy(capture_evidence._prompt_identity())
+            if prompt_identity is self._DEFAULT_PROMPT_IDENTITY
+            else copy.deepcopy(prompt_identity)
+        )
+        counts = {
+            name: 0 for name in (
+                "step_attempts", "steps_sent", "backend_output_count",
+                "control_request_attempts", "control_request_calls",
+                "control_request_failures", "control_requests_sent",
+                "active_switch_attempts", "active_switch_requests_sent",
+                "blocked_step_attempts", "blocked_control_attempts", "timeouts",
+                "step_caps_reached", "idle_settle_caps_reached",
+                "active_switch_failures", "health_read_attempts",
+                "exit_health_read_attempts",
+            )
+        }
+        bounds = {
+            "max_steps": profile["max_steps"],
+            "max_requests": profile["max_requests"],
+            "max_health_reads": profile["max_health_reads"],
+            "max_active_switches": profile["max_active_switches"],
+            "turn_timeout_seconds": profile.get("turn_timeout_seconds", 150),
+            "start_timeout_seconds": 180,
+            "turn_quiet_seconds": 1.5,
+        }
+        counts.update(counts_overrides or {})
+        bounds.update(bounds_overrides or {})
+        source_hash = "a" * 64
+        source_hashes = {
+            path: source_hash for path in self._REQUIRED_SOURCE_PATHS
+        }
+        dirty_source_hashes = {}
+        source = {
+            "head": "b" * 40,
+            "relevant_source_sha256": source_hashes,
+            "relevant_dirty_source_sha256": dirty_source_hashes,
+            "relevant_dirty_sha256": hashlib.sha256(
+                json.dumps(dirty_source_hashes, sort_keys=True).encode("utf-8")
+            ).hexdigest(),
+        }
+        manifest = {
+            "gate": gate,
+            "evidence_kind": "capture",
+            "live_eligible": True,
+            "scenario": {"id": scenario},
+            "party": {"size": party_size},
+            "counts": counts,
+            "bounds": bounds,
+            "source": source,
+            "sandbox_runtime": {"trace_gate": {"status": "ok", "enabled": True}},
+            "transport": {"client_source": "socketio.Client"},
+            "prompt_identity_sha256": prompt_hashes,
+        }
+        if omit_prompt_identity:
+            del manifest["prompt_identity_sha256"]
+        if remove_count:
+            del manifest["counts"][remove_count]
+        if remove_bound:
+            del manifest["bounds"][remove_bound]
+        checks = [
+            {"id": check_id, "required": True, "status": "PASS"}
+            for check_id in sorted(capture_evidence._required_check_ids(profile))
+        ]
+        if scenario == "narrator-dialogue-travel":
+            checks.extend(
+                {"id": check_id, "required": True, "status": "PASS"}
+                for check_id in (
+                    "g4_narrator_route_and_actor_observations",
+                    "g4_narrator_mira_backend_response",
+                )
+            )
+        if blocked_check_id:
+            check = next(
+                row for row in checks if row.get("id") == blocked_check_id
+            )
+            check["status"] = "BLOCKED"
+        artifacts = {
+            "matrix_keys": [capture_evidence.matrix_key(scenario, party_size)],
+            "required_evidence_status": "ok",
+        }
+        if matrix_keys is not None:
+            artifacts["matrix_keys"] = matrix_keys
+        if omit_matrix_keys:
+            del artifacts["matrix_keys"]
+        if return_case:
+            return profile, manifest, checks, artifacts
+        return capture_evidence.evaluate_evidence(
+            manifest,
+            checks,
+            artifacts,
+            run_dir=ROOT / "tmp" / "prompt-inventory-evaluator-test",
+            integrity={"failures": []},
+            profile=profile,
+        )
+
+    def test_complete_g3_g4_prompt_inventory_profiles_are_ready(self):
+        profiles = (
+            ("g3", "combat-smoke-enemy-hit", 4),
+            ("g3", "combat-smoke", 4),
+            ("g4", "combat-smoke", 1),
+            ("g4", "combat-smoke", 4),
+            ("g4", "narrator-dialogue-travel", 1),
+            ("g4", "narrator-dialogue-travel", 4),
+        )
+        for gate, scenario, party_size in profiles:
+            with self.subTest(gate=gate, scenario=scenario, party_size=party_size):
+                result = self._evaluate_complete_profile(gate, scenario, party_size)
+                self.assertEqual(result["automated_status"], "READY_FOR_PRIMARY_REVIEW")
+                self.assertEqual(result["primary_verdict"], "PENDING")
+                self.assertNotIn("prompt_identity_missing", result["problems"])
+
+    def test_blocked_g4_narrator_p4_route_observation_stays_blocked(self):
+        result = self._evaluate_complete_profile(
+            "g4",
+            "narrator-dialogue-travel",
+            4,
+            blocked_check_id="g4_narrator_route_and_actor_observations",
+        )
+        self.assertEqual(result["automated_status"], "BLOCKED")
+        self.assertEqual(result["primary_verdict"], "PENDING")
+        self.assertIn(
+            "g4_narrator_route_and_actor_observations",
+            {row.get("id") for row in result["blocked_required_checks"]},
+        )
+
+    def test_missing_or_invalid_g3_g4_prompt_identity_stays_blocked(self):
+        complete = capture_evidence._prompt_identity()
+        missing_one = dict(complete)
+        missing_one.pop(next(iter(missing_one)))
+        wrong_key = dict(complete)
+        wrong_value = wrong_key.pop(next(iter(wrong_key)))
+        wrong_key["prompts/combat/not-in-current-inventory.txt"] = wrong_value
+        malformed = dict(complete)
+        malformed[next(iter(malformed))] = "not-a-sha256"
+        invalid_cases = (
+            ("missing_field", None, True),
+            ("empty", {}, False),
+            ("incomplete", missing_one, False),
+            ("wrong_key", wrong_key, False),
+            ("malformed_value", malformed, False),
+        )
+        profiles = (
+            ("g3", "combat-smoke", 4),
+            ("g4", "combat-smoke", 4),
+            ("g4", "narrator-dialogue-travel", 1),
+        )
+        for gate, scenario, party_size in profiles:
+            for label, identity, omit_field in invalid_cases:
+                with self.subTest(
+                    gate=gate, scenario=scenario, case=label
+                ):
+                    result = self._evaluate_complete_profile(
+                        gate,
+                        scenario,
+                        party_size,
+                        prompt_identity=identity,
+                        omit_prompt_identity=omit_field,
+                    )
+                    self.assertEqual(result["automated_status"], "BLOCKED")
+                    self.assertIn("prompt_identity_missing", result["problems"])
+
+    def test_g4_narrator_matrix_key_and_required_counts_bounds_fail_closed(self):
+        invalid_keys = (
+            ("wrong", {"matrix_keys": ["narrator-dialogue-travel:p4"]}),
+            ("absent", {"omit_matrix_keys": True}),
+        )
+        for label, options in invalid_keys:
+            with self.subTest(matrix_key=label):
+                result = self._evaluate_complete_profile(
+                    "g4", "narrator-dialogue-travel", 1, **options
+                )
+                self.assertEqual(result["automated_status"], "BLOCKED")
+                self.assertIn(
+                    "wrong_or_missing_per_run_matrix_key", result["problems"]
+                )
+
+        invalid_values = (
+            ("missing_count", {"remove_count": "step_attempts"}),
+            ("malformed_count", {"counts_overrides": {"timeouts": float("nan")}}),
+            ("missing_bound", {"remove_bound": "max_steps"}),
+            ("malformed_bound", {"bounds_overrides": {"max_requests": float("inf")}}),
+        )
+        for label, options in invalid_values:
+            with self.subTest(required_value=label):
+                result = self._evaluate_complete_profile(
+                    "g4", "narrator-dialogue-travel", 1, **options
+                )
+                self.assertEqual(result["automated_status"], "BLOCKED")
+                self.assertIn("malformed_counts_or_bounds", result["problems"])
+
+        bad_timeout = self._evaluate_complete_profile(
+            "g4",
+            "narrator-dialogue-travel",
+            1,
+            profile_overrides={"turn_timeout_seconds": 301},
+            bounds_overrides={"turn_timeout_seconds": 301},
+        )
+        self.assertEqual(bad_timeout["automated_status"], "BLOCKED")
+        self.assertIn("malformed_counts_or_bounds", bad_timeout["problems"])
+
+        boolean_party = self._evaluate_complete_profile(
+            "g4", "narrator-dialogue-travel", True
+        )
+        self.assertEqual(boolean_party["automated_status"], "BLOCKED")
+        self.assertIn(
+            "wrong_or_missing_per_run_matrix_key", boolean_party["problems"]
+        )
+
+    def test_complete_g3_g4_outputs_match_prechange_nonprompt_baselines(self):
+        cases = (
+            ("g3", "combat-smoke-enemy-hit", 4, "g3_enemy_hit", True, None),
+            ("g3", "combat-smoke", 4, "g3_combat_smoke", True, None),
+            ("g4", "combat-smoke", 1, "g4_combat_p1", True, None),
+            ("g4", "combat-smoke", 4, "g4_combat_p4", True, None),
+            ("g4", "narrator-dialogue-travel", 1, "g4_narrator_p1", True, None),
+            ("g4", "narrator-dialogue-travel", 4, "g4_narrator_p4", True, None),
+            (
+                "g4", "narrator-dialogue-travel", 4,
+                "g4_narrator_p4_route_blocked", False,
+                "g4_narrator_route_and_actor_observations",
+            ),
+        )
+        for gate, scenario, party_size, baseline_key, ready, blocked_check in cases:
+            with self.subTest(gate=gate, scenario=scenario,
+                              party_size=party_size, blocked=blocked_check):
+                result = self._evaluate_complete_profile(
+                    gate, scenario, party_size, blocked_check_id=blocked_check
+                )
+                self.assertEqual(
+                    self._serialized_sha256(self._nonprompt_projection(
+                        result, narrator=scenario == "narrator-dialogue-travel"
+                    )),
+                    self._PRECHANGE_NONPROMPT_SHA256[baseline_key],
+                )
+                self.assertEqual(
+                    result["automated_status"],
+                    "READY_FOR_PRIMARY_REVIEW" if ready else "BLOCKED",
+                )
+                self.assertEqual(result["primary_verdict"], "PENDING")
+                if blocked_check:
+                    self.assertIn(
+                        blocked_check,
+                        {row.get("id") for row in result["blocked_required_checks"]},
+                    )
+
+    def test_invalid_identity_outputs_match_prechange_serialized_baselines(self):
+        complete = capture_evidence._prompt_identity()
+        incomplete = dict(complete)
+        incomplete.pop(next(iter(incomplete)))
+        wrong_key = dict(complete)
+        wrong_value = wrong_key.pop(next(iter(wrong_key)))
+        wrong_key["prompts/combat/not-in-current-inventory.txt"] = wrong_value
+        malformed = dict(complete)
+        malformed[next(iter(malformed))] = "not-a-sha256"
+        invalid_cases = (
+            ("missing_field", None, True),
+            ("empty", {}, False),
+            ("incomplete", incomplete, False),
+            ("wrong_key", wrong_key, False),
+            ("malformed", malformed, False),
+        )
+        profiles = (
+            ("g3", "combat-smoke", 4, "g3_combat_smoke", False),
+            ("g4", "combat-smoke", 4, "g4_combat_p4", False),
+            ("g4", "narrator-dialogue-travel", 1, "g4_narrator_p1", True),
+        )
+        for gate, scenario, party_size, baseline_key, narrator in profiles:
+            for label, identity, omit_field in invalid_cases:
+                with self.subTest(gate=gate, scenario=scenario, case=label):
+                    result = self._evaluate_complete_profile(
+                        gate,
+                        scenario,
+                        party_size,
+                        prompt_identity=identity,
+                        omit_prompt_identity=omit_field,
+                    )
+                    self.assertEqual(result["automated_status"], "BLOCKED")
+                    self.assertEqual(result["primary_verdict"], "PENDING")
+                    self.assertIn("prompt_identity_missing", result["problems"])
+                    if narrator:
+                        serialized = self._nonprompt_projection(result, narrator=True)
+                        expected = self._PRECHANGE_NONPROMPT_SHA256[baseline_key]
+                    else:
+                        serialized = result
+                        expected = self._PRECHANGE_FULL_SHA256[baseline_key]
+                    self.assertEqual(self._serialized_sha256(serialized), expected)
+
+    def test_g5_g7_g9_g10_evaluator_outputs_match_prechange_serialized_baselines(self):
+        prompts = capture_evidence._prompt_identity()
+        nine_entry_identity = dict(list(prompts.items())[:9])
+        cases = (
+            ("g5", "combat-smoke", 1, {"prompt_identity": nine_entry_identity}),
+            (
+                "g7", "turn-commit", 1,
+                {
+                    "prompt_identity": nine_entry_identity,
+                    "profile_base": fixtures.build_gate_profile(
+                        "g7", "turn-commit", 1, path="normal",
+                        phase="complete", boundary="none",
+                    ),
+                },
+            ),
+            ("g9", "narrator-auto", 1, {}),
+            (
+                "g10", "full-session", 1,
+                {
+                    "prompt_identity": nine_entry_identity,
+                    "profile_base": fixtures.build_gate_profile(
+                        "g10", "full-session", 1, phase="complete"
+                    ),
+                },
+            ),
+        )
+        for gate, scenario, party_size, options in cases:
+            with self.subTest(gate=gate):
+                result = self._evaluate_complete_profile(
+                    gate, scenario, party_size, **options
+                )
+                self.assertEqual(
+                    self._serialized_sha256(result),
+                    self._PRECHANGE_NON_TARGET_SHA256[gate],
+                )
+
+    def test_g7_g9_g10_bundle_evaluator_outputs_match_prechange_baselines(self):
+        run_dir = ROOT / "tmp" / "g4-evaluator-compat-baseline-missing"
+        self.assertFalse(run_dir.exists())
+        results = {
+            "g7": capture_evidence.evaluate_g7_bundle({}, {}, run_dir),
+            "g9": capture_evidence.evaluate_g9_bundle({}, {}, run_dir),
+            "g10": capture_evidence.evaluate_g10_bundle({}, {}, run_dir),
+        }
+        for gate, result in results.items():
+            with self.subTest(gate=gate):
+                self.assertEqual(
+                    self._serialized_sha256(result),
+                    self._PRECHANGE_BUNDLE_NON_TARGET_SHA256[gate],
+                )
+
+
 class CaptureDriveScenarioTests(unittest.TestCase):
     def test_g5t_zero_issued_squad_batch_is_not_applicable(self):
         profile = fixtures.build_gate_profile("g5t", "g5t-commander-p1", 1)

@@ -1731,88 +1731,16 @@ def validate_ai_response(
         # Load all module NPC names for comprehensive known NPC detection
         module_npc_names = load_module_npc_names(module_name)
 
-        # TABLETOP MODE: Detect travel intent from user input
-        # Travel turns should fail-soft on NPC mentions without explicit arrival verbs
-        # Requires directional keywords AND destination; excludes inquiry-only inputs
-        is_travel_intent = False
-        if user_input:
-            input_lower = user_input.lower()
+        # TABLETOP MODE: Classify only movement-led commands; place mentions in
+        # questions, descriptions, and dialogue are not travel intent.
+        from utils.travel_intent_cues import classify_travel_intent
 
-            # PHASE 1: Check for directional movement verbs (required)
-            directional_verbs = [
-                "go",
-                "travel",
-                "head",
-                "move",
-                "walk",
-                "run",
-                "proceed",
-                "enter",
-                "leave",
-                "exit",
-                "return",
-                "follow",
-                "climb",
-                "descend",
-            ]
-            has_directional_verb = any(
-                re.search(r"\b" + verb + r"\b", input_lower)
-                for verb in directional_verbs
-            )
-
-            # PHASE 2: Check for destination indicators (required)
-            # Includes: cardinal directions, location references, "there", module names
-            destination_indicators = [
-                # Cardinal directions
-                "north",
-                "south",
-                "east",
-                "west",
-                "up",
-                "down",
-                "left",
-                "right",
-                "forward",
-                "backward",
-                "back",
-                # Generic destination markers
-                "there",
-                "here",
-                "to the",
-                "toward",
-                "towards",
-            ]
-            # Add current module location names as valid destinations
-            if location_data and "locations" in location_data:
-                for loc in location_data["locations"]:
-                    loc_name = loc.get("name", "").lower()
-                    if loc_name:
-                        destination_indicators.append(loc_name)
-
-            has_destination = any(
-                re.search(r"\b" + re.escape(indicator) + r"\b", input_lower)
-                for indicator in destination_indicators
-            )
-
-            # PHASE 3: Detect inquiry-only inputs (must NOT be inquiry-only)
-            # Inquiry-only = wondering/thinking/asking WITHOUT directional movement
-            # Having wondering words + movement verbs = NOT inquiry-only (travel intent)
-            inquiry_patterns = [
-                r"^\s*(?:i\s+)?wonder\s+(?:about|if|whether)",
-                r"^\s*(?:i\s+)?think\s+(?:about|of)",
-                r"^\s*what\s+do\s+(?:i|we)\s+know",
-                r"^\s*tell\s+(?:me|us)\s+about",
-                r"^\s*ask\s+(?:about|regarding)",
-            ]
-            # Only check inquiry patterns if NO directional verb present
-            is_inquiry_only = not has_directional_verb and any(
-                re.search(pattern, input_lower) for pattern in inquiry_patterns
-            )
-
-            # Travel intent = directional verb AND destination AND NOT inquiry-only
-            is_travel_intent = (
-                has_directional_verb and has_destination and not is_inquiry_only
-            )
+        intent_location_names = packet_topology.get("known_location_names", [])
+        if not isinstance(intent_location_names, list):
+            intent_location_names = []
+        is_travel_intent = classify_travel_intent(
+            user_input or "", known_location_names=intent_location_names
+        )
 
         # TABLETOP MODE: Travel reconcile-first state sync guard
         # Prefer deterministic reconciliation for legal travel-intent narration

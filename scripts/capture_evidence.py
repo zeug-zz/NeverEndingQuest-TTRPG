@@ -11714,11 +11714,23 @@ def evaluate_evidence(manifest: Dict[str, Any], checks: Iterable[Dict[str, Any]]
                      scenario_id == "g5a-ally-p%d" % party_size)
     g9_named_key = (manifest.get("gate") == "g9" and profile is not None and
                     local_key in required_g9_row_keys())
+    g4_narrator_profile = (
+        manifest.get("gate") == "g4" and scenario_id == "narrator-dialogue-travel" and
+        profile is not None and profile.get("gate") == "g4" and
+        profile.get("scenario_id") == "narrator-dialogue-travel" and
+        type(party_size) is int and party_size in (1, 4) and
+        type(profile.get("party_size")) is int and profile.get("party_size") == party_size and
+        profile.get("branch") is None and profile.get("phase") is None and
+        manifest.get("scenario", {}).get("branch") in (None, "") and
+        manifest.get("scenario", {}).get("phase") in (None, "") and
+        profile.get("turn_timeout_seconds") == 300
+    )
     enemy_hit_named_key = _is_enemy_hit_named_candidate(manifest, profile)
     local_key_error = (artifacts.get("matrix_keys") != [local_key] or
                        (local_key not in REQUIRED_KEYS and not g5t_named_key and
                         not g5a_named_key and not g9_named_key and
-                        not enemy_hit_named_key))
+                        not enemy_hit_named_key and
+                        not (g4_narrator_profile and local_key in G4_REQUIRED_KEYS)))
     missing_artifacts = integrity.get("failures", [])
     degraded = artifacts.get("required_evidence_status") not in ("ok", "non_applicable")
     counts = manifest.get("counts", {})
@@ -11759,9 +11771,10 @@ def evaluate_evidence(manifest: Dict[str, Any], checks: Iterable[Dict[str, Any]]
         party_identity.get("size") == profile.get("party_size") and
         profile.get("turn_timeout_seconds") == 300
     )
+    g4_narrator_timeout_profile = g4_narrator_profile
     timeout_policy_allowed = (
         bounds.get("turn_timeout_seconds") == profile.get("turn_timeout_seconds")
-        if g9_narrator_timeout_profile else
+        if g9_narrator_timeout_profile or g4_narrator_timeout_profile else
         fixture_module.capture_turn_timeout_allowed(
             timeout_scenario, party_identity.get("size"),
             scenario_identity.get("branch"), bounds.get("turn_timeout_seconds"),
@@ -11810,13 +11823,23 @@ def evaluate_evidence(manifest: Dict[str, Any], checks: Iterable[Dict[str, Any]]
     trace_gate_invalid = (sandbox_runtime.get("trace_gate", {}).get("status") != "ok" or
                           sandbox_runtime.get("trace_gate", {}).get("enabled") is not True)
     prompt_hashes = manifest.get("prompt_identity_sha256", {})
-    expected_prompt_count = (
-        len(_prompt_identity()) if manifest.get("gate") in ("g9", "g5a") else 9
+    prompt_hashes_well_formed = (
+        isinstance(prompt_hashes, dict) and bool(prompt_hashes) and
+        all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in prompt_hashes.values())
     )
-    prompt_missing = (not isinstance(prompt_hashes, dict) or not prompt_hashes or
-                      len(prompt_hashes) != expected_prompt_count or any(not isinstance(value, str) or
-                     not re.fullmatch(r"[0-9a-f]{64}", value) for value in prompt_hashes.values())
-                      )
+    if manifest.get("gate") in ("g3", "g4"):
+        prompt_missing = (
+            not prompt_hashes_well_formed or
+            set(prompt_hashes) != set(_prompt_identity())
+        )
+    else:
+        expected_prompt_count = (
+            len(_prompt_identity()) if manifest.get("gate") in ("g9", "g5a") else 9
+        )
+        prompt_missing = (
+            not prompt_hashes_well_formed or len(prompt_hashes) != expected_prompt_count
+        )
     is_synthetic = (manifest.get("evidence_kind") == "synthetic" or
                     manifest.get("live_eligible") is not True or
                     manifest.get("transport", {}).get("client_source") != "socketio.Client")
