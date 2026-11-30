@@ -2,16 +2,20 @@
 
 ## 1. Provider-Free Fixture Reproduction
 
-- [ ] 1.1 Add a provider-free unit test that copies authored Capture_Arena BU inputs into an isolated `tmp/` fixture, materializes live variants, applies the G4 narrator transform, and asserts zero contradictory cues in the scoped area/plot/context fields, intact CA01-to-CA02-to-CA03 connectivity, Warden Mira presence, complete per-file SHA-256 output, and unchanged source bytes; update the transform to satisfy it. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive.FixedGatePreparationTests.test_g4_narrator_fixture_copy_consistency`.
-- [ ] 1.2 Add a negative provider-free test for `combat-smoke` and a non-G4 Capture_Arena scenario, proving the G4 transform is not invoked and authored fixture cues and hashes remain unchanged. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive.FixedGatePreparationTests.test_non_narrator_fixture_cues_unchanged`.
+- [x] 1.1 Add a provider-free unit test that copies authored Capture_Arena BU inputs into an isolated `tmp/` fixture, materializes live variants, applies the G4 narrator transform, and asserts zero contradictory cues in the scoped area/plot/context fields, intact CA01-to-CA02-to-CA03 connectivity, Warden Mira presence, complete per-file SHA-256 output, and unchanged source bytes; update the transform to satisfy it. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive.FixedGatePreparationTests.test_g4_narrator_fixture_copy_consistency`.
+  Evidence: Targeted provider-free test passed; area/plot schema checks, route and Mira preservation, cue-free validator input, source immutability, hashes, and idempotence verified.
+- [x] 1.2 Add a negative provider-free test for `combat-smoke` and a non-G4 Capture_Arena scenario, proving the G4 transform is not invoked and authored fixture cues and hashes remain unchanged. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive.FixedGatePreparationTests.test_non_narrator_fixture_cues_unchanged`.
+  Evidence: Targeted negative test passed for G4 `combat-smoke` and G9 `narrator-auto`; transform was not invoked and authored fixture bytes/cues remained unchanged.
 
 ## 2. Hash-Recorded Preparation Output
 
-- [ ] 2.1 Retain the transformed sandbox-relative path-to-SHA-256 map in the G4 seeder preparation output without adding a separate manifest or changing the scenario gate. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive.FixedGatePreparationTests.test_g4_seed_records_fixture_hashes` and rerun tests 1.1-1.2.
+- [x] 2.1 Retain the transformed sandbox-relative path-to-SHA-256 map in the G4 seeder preparation output without adding a separate manifest or changing the scenario gate. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive.FixedGatePreparationTests.test_g4_seed_records_fixture_hashes` and rerun tests 1.1-1.2.
+  Evidence: Preparation test passed; all five transformed sandbox-relative paths were printed with SHA-256 values matching their fixture bytes.
 
 ## 3. Provider-Free Integration Verification
 
-- [ ] 3.1 Run the focused capture regression suite, strict change validation, ASCII check, and whitespace check; confirm all pass before requesting live booking. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive`; `OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate narrator-g4-fixture-consistency --strict`; `python3 scripts/check_ascii_compliance.py --summary-only`; `git diff --check`.
+- [x] 3.1 Run the focused capture regression suite, strict change validation, ASCII check, and whitespace check; confirm all pass before requesting live booking. Verify: `.venv/bin/python -m unittest -q scripts.test_capture_drive`; `OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate narrator-g4-fixture-consistency --strict`; `python3 scripts/check_ascii_compliance.py --summary-only`; `git diff --check`.
+  Evidence: Capture suite (99), N3 route suite (3), test-runner suite (12), strict validation, py_compile, direct ASCII scan, and whitespace check passed.
 
 ## 4. Primary-Owned Live Re-Run
 
