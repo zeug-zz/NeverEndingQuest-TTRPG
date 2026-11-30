@@ -51,3 +51,9 @@ Each numbered task is assigned to one builder at a time. Task 1.1 records the re
 
 - Do not run the live N3 lifecycle gate as part of artifact creation, implementation by a builder, or provider-free verification.
 - Keep installers, prebuilt asset delivery, update/rollback tooling, N4 scenarios, and release claims in their separately approved changes.
+
+## 7. Host SIGTERM graceful shutdown (attempt-21 L08 finding)
+
+- [x] 7.1 Install main-thread-only SIGTERM/SIGHUP handling in the host run path, unwind through the existing listener/sharing cleanup, preserve SIGINT and `user_exit`, enforce the bounded 91/92 exit contract, and make the launcher forward termination to its child without restarting.
+- [x] 7.2 Add the L08-only graceful-stop path: signal the verified server PID first, require launcher exit 91 and free ports for graceful success, use owned-group fallback otherwise, preserve executor verdicts, and report the closed `graceful`/`forced` observation.
+- [x] 7.3 Add provider-free subprocess signal/watchdog/owner-record/launcher tests, L08 graceful and forced ownership tests, foreign-record safety coverage, and confirm 1-PC/4-PC host startup regressions. Verify focused new tests, gate/probe suites, affected sharing/cleanup suites, ASCII compliance, strict OpenSpec validation, and `git diff --check`; do not run a live gate.
