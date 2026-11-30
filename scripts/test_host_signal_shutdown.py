@@ -633,5 +633,136 @@ finally:
         self.assertEqual(HOST_SIGNAL_SHUTDOWN_DEADLINE_SECONDS, 6.0)
 
 
+class ManagedHostLauncherReturnCodeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp_root = ROOT / "tmp"
+        tmp_root.mkdir(parents=True, exist_ok=True)
+        self.scratch = Path(tempfile.mkdtemp(prefix="n3-launcher-", dir=tmp_root))
+        self.addCleanup(shutil.rmtree, self.scratch, True)
+        self.local_tmp = self.scratch / "tmp"
+        self.local_tmp.mkdir()
+
+    def test_managed_host_launcher_propagates_exit_codes_to_graceful_classifier(
+        self,
+    ) -> None:
+        from scripts import n3_live_lifecycle_gate as gate
+
+        launcher_argv = gate._managed_host_argv(sys.executable)
+        self.assertEqual(
+            launcher_argv,
+            [
+                sys.executable,
+                "-c",
+                "import sys, run_web; sys.exit(run_web.main())",
+            ],
+        )
+
+        class _FreePortInspector:
+            def inspect(self, port: int):
+                return gate.preflight_gate.PortObservation(port, "free")
+
+        def run_case(
+            label: str, exit_codes: tuple[int, ...]
+        ) -> tuple[int, bool, list[str]]:
+            install_root = self.scratch / ("launcher-" + label)
+            install_root.mkdir()
+            shutil.copyfile(ROOT / "run_web.py", install_root / "run_web.py")
+            (install_root / "config.py").write_text(
+                "WEB_PORT = 8360\n", encoding="ascii"
+            )
+            utils_dir = install_root / "utils"
+            utils_dir.mkdir()
+            (utils_dir / "__init__.py").write_text("", encoding="ascii")
+            (utils_dir / "repo_paths.py").write_text(
+                "from pathlib import Path\n"
+                "_ROOT = Path(__file__).resolve().parents[1]\n"
+                "def repository_root():\n"
+                "    return _ROOT\n"
+                "def resolve_repository_path(path, root=None):\n"
+                "    return (Path(root) if root is not None else _ROOT) / path\n",
+                encoding="ascii",
+            )
+            web_dir = install_root / "web"
+            web_dir.mkdir()
+            launch_count = self.scratch / (label + "-launch-count")
+            (web_dir / "web_interface.py").write_text(
+                "import os\n"
+                "from pathlib import Path\n"
+                "counter = Path(os.environ['NEQ_TEST_LAUNCH_COUNT'])\n"
+                "with counter.open('a', encoding='ascii') as stream:\n"
+                "    stream.write('start\\n')\n"
+                "codes = [int(value) for value in "
+                "os.environ['NEQ_TEST_EXIT_CODES'].split(',')]\n"
+                "index = len(counter.read_text(encoding='ascii').splitlines()) - 1\n"
+                "raise SystemExit(codes[min(index, len(codes) - 1)])\n",
+                encoding="ascii",
+            )
+            harness = gate.ManagedHostHarness(
+                ROOT,
+                install_root,
+                self.scratch / (label + "-state"),
+                "n3-launch-" + label,
+                port_inspector=_FreePortInspector(),
+                poll_interval=0.02,
+            )
+            environment = os.environ.copy()
+            environment.update(
+                {
+                    "PYTHONPATH": str(install_root),
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "NEQ_OPEN_BROWSER": "0",
+                    "NEQ_TEST_LAUNCH_COUNT": str(launch_count),
+                    "NEQ_TEST_EXIT_CODES": ",".join(
+                        str(code) for code in exit_codes
+                    ),
+                    "TMPDIR": str(self.local_tmp),
+                }
+            )
+            process = subprocess.Popen(
+                launcher_argv,
+                cwd=str(install_root),
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                shell=False,
+                start_new_session=True,
+            )
+            harness.process = process
+            try:
+                graceful = harness._wait_for_graceful_exit(6.0)
+                _stdout, stderr = process.communicate(timeout=1.0)
+                self.assertEqual(
+                    process.returncode,
+                    exit_codes[-1],
+                    stderr.decode("utf-8"),
+                )
+            except BaseException:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.communicate(timeout=2.0)
+                raise
+            starts = launch_count.read_text(encoding="ascii").splitlines()
+            return int(process.returncode), graceful, starts
+
+        code_91, graceful_91, starts_91 = run_case("exit-91", (91,))
+        self.assertEqual(code_91, 91)
+        self.assertTrue(graceful_91)
+        self.assertEqual(starts_91, ["start"])
+
+        code_92, graceful_92, starts_92 = run_case("exit-92", (92,))
+        self.assertEqual(code_92, 92)
+        self.assertFalse(graceful_92)
+        self.assertEqual(starts_92, ["start"])
+
+        code_0, graceful_0, starts_0 = run_case("exit-0", (0, 92))
+        self.assertEqual(code_0, 92)
+        self.assertFalse(graceful_0)
+        self.assertEqual(starts_0, ["start", "start"])
+
+
 if __name__ == "__main__":
     unittest.main()

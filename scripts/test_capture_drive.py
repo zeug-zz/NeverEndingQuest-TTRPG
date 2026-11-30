@@ -309,6 +309,45 @@ def _capture_arena_area_source_path():
 class FixedGatePreparationTests(unittest.TestCase):
     """Provider-free fixed gate and sandbox-only narrator preparation contracts."""
 
+    def _same_module_transition_result(
+        self,
+        module_dir,
+        origin: str,
+        destination: str,
+    ):
+        from utils import authoritative_transition_validator as transition_validator
+
+        class FixturePathManager:
+            def __init__(self, _module_name):
+                self.module_dir = module_dir
+
+            def get_area_ids(self):
+                return ["CTR001"]
+
+            def get_area_path(self, area_id):
+                return str(self.module_dir / "areas" / (area_id + ".json"))
+
+        with (
+            patch.object(
+                transition_validator,
+                "ModulePathManager",
+                FixturePathManager,
+            ),
+            patch.object(
+                transition_validator,
+                "safe_read_json",
+                side_effect=lambda path: json.loads(
+                    pathlib.Path(path).read_text(encoding="utf-8")
+                ),
+            ),
+        ):
+            return transition_validator.validate_same_module_transition_authority(
+                "Capture_Arena",
+                origin,
+                destination,
+                "CTR001",
+            )
+
     def _g4_authored_source_bytes(self):
         source_module = ROOT / "modules" / seed_combat_capture.MODULE_DIR_NAME
         relative_paths = (
@@ -322,7 +361,9 @@ class FixedGatePreparationTests(unittest.TestCase):
             for relative_path in relative_paths
         }
 
-    def _materialize_g4_fixture_copy(self, module_dir, include_live_plot=True):
+    def _materialize_g4_fixture_copy(
+        self, module_dir, include_live_plot=True, include_map=False
+    ):
         source_module = ROOT / "modules" / seed_combat_capture.MODULE_DIR_NAME
         source_bytes = self._g4_authored_source_bytes()
         materialized = {
@@ -332,6 +373,11 @@ class FixedGatePreparationTests(unittest.TestCase):
             "module_context_BU.json": source_bytes["module_context_BU.json"],
             "module_context.json": source_bytes["module_context_BU.json"],
         }
+        if include_map:
+            source_bytes["map_CTR001.json"] = (
+                source_module / "map_CTR001.json"
+            ).read_bytes()
+            materialized["map_CTR001.json"] = source_bytes["map_CTR001.json"]
         if include_live_plot:
             materialized["module_plot.json"] = source_bytes["module_plot_BU.json"]
         for relative_path, raw in materialized.items():
@@ -342,7 +388,9 @@ class FixedGatePreparationTests(unittest.TestCase):
             self.assertEqual((source_module / relative_path).read_bytes(), raw)
         return source_bytes, materialized
 
-    def _prepare_g4_fixture_profile(self, scenario_id, gate):
+    def _prepare_g4_fixture_profile(
+        self, scenario_id, gate, *, model_route=None, include_map=False
+    ):
         scratch = tempfile.TemporaryDirectory(
             prefix="g4-fixture-prepare-", dir=str(ROOT / "tmp")
         )
@@ -351,7 +399,7 @@ class FixedGatePreparationTests(unittest.TestCase):
         sandbox_root = project_root / "tmp" / "combat_capture"
         sandbox_module = sandbox_root / "modules" / seed_combat_capture.MODULE_DIR_NAME
         source_bytes, materialized = self._materialize_g4_fixture_copy(
-            sandbox_module, include_live_plot=False
+            sandbox_module, include_live_plot=False, include_map=include_map
         )
 
         def seed_party(_reference, _party_names, _party_size, _profile):
@@ -373,7 +421,9 @@ class FixedGatePreparationTests(unittest.TestCase):
             ))
             def copy_fixture():
                 self._materialize_g4_fixture_copy(
-                    sandbox_module, include_live_plot=False
+                    sandbox_module,
+                    include_live_plot=False,
+                    include_map=include_map,
                 )
                 return 1
 
@@ -406,7 +456,11 @@ class FixedGatePreparationTests(unittest.TestCase):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 status = seed_combat_capture.prepare(
-                    1, scenario_id=scenario_id, gate=gate, run_dir=run_dir
+                    1,
+                    scenario_id=scenario_id,
+                    gate=gate,
+                    run_dir=run_dir,
+                    model_route=model_route,
                 )
         self.assertEqual(status, 0)
         return sandbox_root, source_bytes, materialized, output.getvalue()
@@ -547,10 +601,18 @@ class FixedGatePreparationTests(unittest.TestCase):
                     "transform_g4_narrator_area_fixture",
                     wraps=seed_combat_capture.transform_g4_narrator_area_fixture,
                 ) as transform:
-                    sandbox_root, source_bytes, materialized, output = (
-                        self._prepare_g4_fixture_profile(scenario_id, gate)
-                    )
+                    with patch.object(
+                        seed_combat_capture,
+                        "transform_n3_start_location_exitless",
+                        wraps=seed_combat_capture.transform_n3_start_location_exitless,
+                    ) as n3_transform:
+                        sandbox_root, source_bytes, materialized, output = (
+                            self._prepare_g4_fixture_profile(
+                                scenario_id, gate, include_map=True
+                            )
+                        )
                 transform.assert_not_called()
+                n3_transform.assert_not_called()
                 self.assertNotIn("[FIXTURE]", output)
                 for relative_path, raw in materialized.items():
                     self.assertEqual(
@@ -588,6 +650,109 @@ class FixedGatePreparationTests(unittest.TestCase):
             self.assertEqual(
                 digest,
                 hashlib.sha256((sandbox_root / relative_path).read_bytes()).hexdigest(),
+            )
+
+    def test_n3_luna_seed_start_location_is_exitless_in_sandbox_only(self):
+        sandbox_root, source_bytes, materialized, output = (
+            self._prepare_g4_fixture_profile(
+                "narrator-dialogue-travel",
+                "g4",
+                model_route="n3-luna",
+                include_map=True,
+            )
+        )
+        module_dir = sandbox_root / "modules" / "Capture_Arena"
+        transition = self._same_module_transition_result(
+            module_dir, "CA01", "CA02"
+        )
+        self.assertTrue(transition["applies"])
+        self.assertFalse(transition["valid"])
+        self.assertEqual(transition["path"], [])
+        for filename in ("CTR001_BU.json", "CTR001.json"):
+            area = json.loads(
+                (module_dir / "areas" / filename).read_text(encoding="utf-8")
+            )
+            by_id = {
+                location["locationId"]: location
+                for location in area["locations"]
+            }
+            self.assertEqual(by_id["CA01"]["connectivity"], [])
+            self.assertEqual(by_id["CA01"]["areaConnectivity"], [])
+            self.assertEqual(by_id["CA01"]["areaConnectivityId"], [])
+            for location in area["locations"]:
+                if location["locationId"] != "CA01":
+                    self.assertNotIn("CA01", location["connectivity"])
+                    self.assertNotIn("CA01", location["areaConnectivityId"])
+                    self.assertNotIn("Waystone Gate", location["areaConnectivity"])
+
+        map_payload = json.loads(
+            (module_dir / "map_CTR001.json").read_text(encoding="utf-8")
+        )
+        rooms = {room["id"]: room for room in map_payload["rooms"]}
+        self.assertEqual(map_payload["startRoom"], "CA01")
+        self.assertEqual(rooms["CA01"]["connections"], [])
+        self.assertEqual(rooms["CA01"]["directions"], {})
+        self.assertNotIn("CA01", rooms["CA02"]["connections"])
+        self.assertNotIn("CA01", rooms["CA02"]["directions"].values())
+
+        recorded = {
+            match.group(1): match.group(2)
+            for match in re.finditer(
+                r"^\[FIXTURE\] (\S+) sha256=([0-9a-f]{64})$",
+                output,
+                flags=re.MULTILINE,
+            )
+        }
+        expected = {
+            "modules/Capture_Arena/" + relative_path
+            for relative_path in materialized
+        }
+        self.assertEqual(set(recorded), expected)
+        for relative_path, digest in recorded.items():
+            self.assertEqual(
+                digest,
+                hashlib.sha256((sandbox_root / relative_path).read_bytes()).hexdigest(),
+            )
+        for relative_path, original in source_bytes.items():
+            self.assertEqual(
+                (ROOT / "modules" / "Capture_Arena" / relative_path).read_bytes(),
+                original,
+            )
+
+    def test_non_n3_narrator_seed_keeps_start_location_exits(self):
+        with patch.object(
+            seed_combat_capture,
+            "transform_n3_start_location_exitless",
+            wraps=seed_combat_capture.transform_n3_start_location_exitless,
+        ) as n3_transform:
+            sandbox_root, source_bytes, _materialized, _output = (
+                self._prepare_g4_fixture_profile(
+                    "narrator-dialogue-travel", "g4", include_map=True
+                )
+            )
+        n3_transform.assert_not_called()
+        module_dir = sandbox_root / "modules" / "Capture_Arena"
+        transition = self._same_module_transition_result(
+            module_dir, "CA01", "CA02"
+        )
+        self.assertTrue(transition["valid"])
+        self.assertEqual(transition["path"], ["CA01", "CA02"])
+        for filename in ("CTR001_BU.json", "CTR001.json"):
+            area = json.loads(
+                (module_dir / "areas" / filename).read_text(encoding="utf-8")
+            )
+            start = next(
+                location
+                for location in area["locations"]
+                if location["locationId"] == "CA01"
+            )
+            self.assertEqual(start["connectivity"], ["CA02"])
+        map_path = module_dir / "map_CTR001.json"
+        self.assertEqual(map_path.read_bytes(), source_bytes["map_CTR001.json"])
+        for relative_path, original in source_bytes.items():
+            self.assertEqual(
+                (ROOT / "modules" / "Capture_Arena" / relative_path).read_bytes(),
+                original,
             )
 
     def test_tooling_imports_and_help_are_clean_in_fresh_guarded_process(self):
