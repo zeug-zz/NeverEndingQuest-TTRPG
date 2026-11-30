@@ -35,6 +35,7 @@ import io
 import json
 import os
 import pathlib
+import random
 import re
 import socket
 import sys
@@ -226,7 +227,8 @@ with patch.dict(sys.modules, {
         MultiPCCombatManager,
     )
     from core.combat.multi_pc.state import PCCombatState, PCStatus
-    from core.generators.generate_prerolls import get_npc_attacks
+    from core.combat import preroll_determinism
+    from core.generators.generate_prerolls import generate_prerolls, get_npc_attacks
     from core.ai.build_npc_context import extract_npcs_from_area
     from utils.runtime_hydration import hydrate_missing_live_area_files_from_bu
     from utils.character_state_hygiene import get_supernatural_state_summary
@@ -1227,6 +1229,40 @@ print("IMPORT_GUARDS_CLEAR")
                     self.assertEqual(tactical_identity["status"], "ok")
                     self.assertIs(tactical_identity["enabled"], expected_tactical)
                 self.assertEqual(source.read_bytes(), installed_before)
+        finally:
+            if not root_was_present:
+                try:
+                    root.rmdir()
+                except OSError:
+                    pass
+
+    def test_enemy_hit_seed_enables_fault_flag_only_in_sandbox(self):
+        root = capture_evidence.G5R_RUN_ROOT
+        root_was_present = root.exists()
+        root.mkdir(parents=True, exist_ok=True)
+        try:
+            source = seed_combat_capture.PROJECT_ROOT / "model_config.py"
+            installed_before = source.read_bytes()
+            with tempfile.TemporaryDirectory(prefix="enemy-hit-seeder-", dir=str(root)) as scratch:
+                for scenario_id, expected_enabled in (
+                    ("combat-smoke", False),
+                    (fixtures.CAPTURE_ENEMY_HIT_SCENARIO, True),
+                ):
+                    sandbox = pathlib.Path(scratch) / (scenario_id or "base-smoke")
+                    sandbox.mkdir()
+                    sandbox_model_config = sandbox / "model_config.py"
+                    sandbox_model_config.write_bytes(installed_before)
+                    with patch.object(seed_combat_capture, "SANDBOX_ROOT", sandbox):
+                        seed_combat_capture._patch_sandbox_model_config(
+                            "g3", scenario_id=scenario_id
+                        )
+                    text = sandbox_model_config.read_text(encoding="utf-8")
+                    expected_literal = (
+                        "COMBAT_TURN_COMMIT_FAULT_INJECTION_ENABLED = %s"
+                        % ("True" if expected_enabled else "False")
+                    )
+                    self.assertIn(expected_literal, text)
+            self.assertEqual(source.read_bytes(), installed_before)
         finally:
             if not root_was_present:
                 try:
@@ -4757,6 +4793,415 @@ class CaptureDriveScenarioTests(unittest.TestCase):
             if scenario == "resume-replay":
                 self.assertNotIn("captureCompletedTurn", payload)
 
+    def test_existing_smoke_profiles_steps_and_required_matrix_remain_unchanged(self):
+        def digest(value):
+            encoded = json.dumps(
+                value,
+                ensure_ascii=True,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("ascii")
+            return hashlib.sha256(encoded).hexdigest()
+
+        # Frozen against the pre-variant profiles and the existing G3 driver steps.
+        expected_profile_digests = {
+            ("combat-smoke", 1):
+                "7475cef4dd777daa0dbc0483cd211e4fd175c90e2abb3b58c693d639c330a521",
+            ("combat-smoke", 4):
+                "de6aa67e6b901d26d8ee7a1fe436877e6000ec0782a0becf88a3e7ae441237af",
+            ("combat-smoke-allied-inactive", 1):
+                "46675d60f3ed46ab8c08613e2e459fa24d198a9a3d4ebea333b09e255e0ed743",
+            ("combat-smoke-allied-inactive", 4):
+                "08a42a3c711585f9833d20d992a2d9cda1e02735f4db471f198635dbdf204c48",
+        }
+        for (scenario_id, party_size), expected_digest in expected_profile_digests.items():
+            with self.subTest(scenario_id=scenario_id, party_size=party_size):
+                self.assertEqual(
+                    digest(fixtures.build_capture_profile(scenario_id, party_size)),
+                    expected_digest,
+                )
+
+        p1_steps = [step.__dict__ for step in capture_drive.build_one_pc_steps()]
+        p4_steps = [
+            step.__dict__
+            for round_number in (1, 2, 3)
+            for step in capture_drive.build_mp_round_steps(round_number)
+        ]
+        self.assertEqual(len(p1_steps), 3)
+        self.assertEqual(len(p4_steps), 18)
+        self.assertEqual(
+            digest(p1_steps),
+            "6dda531654ae99a0494503246fd5db8c1b5b36a083fc9d2bdda7b251c7eea10f",
+        )
+        self.assertEqual(
+            digest(p4_steps),
+            "32159669d1868b8890a919e67a1409c3484635e5024deb83ecbefedfd41795d9",
+        )
+
+        expected_required_keys = (
+            "combat-smoke:p1", "combat-smoke:p4",
+            "combat-smoke-allied-inactive:p1", "combat-smoke-allied-inactive:p4",
+            "initiative-pc:p1", "initiative-pc:p4",
+            "initiative-dm-tie:p1", "initiative-dm-tie:p4",
+            "death-save:p1", "death-save:p4",
+            "surrender-exit:surrender:p1", "surrender-exit:surrender:p4",
+            "surrender-exit:explicit-exit:p1", "surrender-exit:explicit-exit:p4",
+            "resume-replay:complete:p1", "resume-replay:complete:p4",
+            "resume-replay:replay:p1", "resume-replay:replay:p4",
+        )
+        self.assertEqual(capture_evidence.REQUIRED_KEYS, expected_required_keys)
+        self.assertEqual(len(capture_evidence.REQUIRED_KEYS), 18)
+        self.assertNotIn("combat-smoke-enemy-hit:p1", capture_evidence.REQUIRED_KEYS)
+        self.assertNotIn("combat-smoke-enemy-hit:p4", capture_evidence.REQUIRED_KEYS)
+
+    def test_enemy_hit_variant_is_selectable_and_reuses_smoke_script(self):
+        scenario = fixtures.CAPTURE_ENEMY_HIT_SCENARIO
+        self.assertIn(scenario, capture_drive.CAPTURE_GATE_SCENARIOS)
+        self.assertEqual(fixtures.infer_capture_gate(scenario), "g3")
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                args = capture_drive.build_parser().parse_args([
+                    "--party", str(party_size), "--scenario", scenario
+                ])
+                self.assertEqual((args.gate, args.scenario), ("g3", scenario))
+                candidate_profile = fixtures.build_gate_profile("g3", scenario, party_size)
+                smoke_profile = fixtures.build_gate_profile("g3", "combat-smoke", party_size)
+                self.assertEqual(candidate_profile["scenario_id"], scenario)
+                self.assertTrue(fixtures.capture_turn_timeout_allowed(
+                    scenario, party_size, None, 300
+                ))
+                for field in ("max_steps", "max_requests", "max_active_switches"):
+                    self.assertEqual(candidate_profile[field], smoke_profile[field], field)
+                expected_contract = capture_evidence._expected_profile_contract(
+                    scenario, party_size, None, None
+                )
+                self.assertEqual(expected_contract, {
+                    key: candidate_profile.get(key) for key in
+                    ("scenario_id", "party_size", "branch", "phase", "seed", "applicability")
+                })
+                profile_hash = hashlib.sha256(
+                    json.dumps(expected_contract, sort_keys=True).encode("utf-8")
+                ).hexdigest()
+                bundle_manifest = {
+                    "gate": "g3",
+                    "scenario": {
+                        "id": scenario, "branch": None, "phase": None,
+                        "profile_contract": expected_contract, "sha256": profile_hash,
+                    },
+                    "party": {"size": party_size},
+                    "bounds": capture_evidence._expected_profile_bounds(expected_contract),
+                    "seed": {},
+                    "artifacts": {},
+                }
+                integrity_stub = {
+                    "loaded": {
+                        "checks": {"checks": []}, "observations": [],
+                        "report": {"status": "ok"},
+                    },
+                    "failures": [],
+                }
+                with patch.object(capture_evidence, "load_bundle_json",
+                                  return_value=(bundle_manifest, None)), \
+                     patch.object(capture_evidence, "_artifact_integrity",
+                                  return_value=copy.deepcopy(integrity_stub)), \
+                     patch.object(capture_evidence, "load_step_snapshots",
+                                  return_value=([], [])), \
+                     patch.object(capture_evidence, "evaluate_evidence",
+                                  return_value={"automated_status": "BLOCKED"}):
+                    checked = capture_evidence._load_run_evidence(
+                        ROOT / "tmp" / "enemy-hit-checker-selection"
+                    )
+                self.assertNotEqual(checked.get("error"), "unknown_matrix_key")
+                self.assertEqual(checked.get("matrix_key"),
+                                 capture_evidence.matrix_key(scenario, party_size))
+
+                manifest = {
+                    "gate": "g3", "scenario": {"id": scenario},
+                    "party": {"size": party_size},
+                }
+                evaluation = capture_evidence.evaluate_evidence(
+                    manifest, [],
+                    {"matrix_keys": [capture_evidence.matrix_key(scenario, party_size)],
+                     "required_evidence_status": "ok"},
+                    run_dir=ROOT / "tmp" / "enemy-hit-selector-test",
+                    integrity={"failures": []}, profile=candidate_profile,
+                )
+                self.assertNotIn("wrong_or_missing_per_run_matrix_key", evaluation["problems"])
+                self.assertNotEqual(evaluation["automated_status"], "READY_FOR_PRIMARY_REVIEW")
+                wrong_gate = dict(manifest, gate="g4")
+                rejected = capture_evidence.evaluate_evidence(
+                    wrong_gate, [],
+                    {"matrix_keys": [capture_evidence.matrix_key(scenario, party_size)],
+                     "required_evidence_status": "ok"},
+                    run_dir=ROOT / "tmp" / "enemy-hit-wrong-gate-test",
+                    integrity={"failures": []}, profile=candidate_profile,
+                )
+                self.assertIn("wrong_or_missing_per_run_matrix_key", rejected["problems"])
+
+                smoke_inputs, *_ = self._run_fake("combat-smoke", party_size)
+                candidate_inputs, *_ = self._run_fake(scenario, party_size)
+                self.assertEqual(candidate_inputs, smoke_inputs)
+
+    def test_enemy_hit_checks_match_combat_smoke_required_contract(self):
+        expected_check_ids = {
+            "party_roster_identity",
+            "selected_encounter_available",
+            "required_trace",
+            "mechanical_apply_outcomes",
+            "hp_delta_snapshot_reconciliation",
+            "complete_unique_pc_roster",
+            "living_non_pc_roster",
+            "active_pc_identity_per_step",
+            "phase_round_progression_observed",
+            "deterministic_damage_exact_per_command",
+            "causal_trace_linkage",
+            "final_response_validation_truth",
+            "accepted_logical_batch_once",
+        }
+        expected_matrix = (
+            "combat-smoke:p1", "combat-smoke:p4",
+            "combat-smoke-allied-inactive:p1", "combat-smoke-allied-inactive:p4",
+            "initiative-pc:p1", "initiative-pc:p4",
+            "initiative-dm-tie:p1", "initiative-dm-tie:p4",
+            "death-save:p1", "death-save:p4",
+            "surrender-exit:surrender:p1", "surrender-exit:surrender:p4",
+            "surrender-exit:explicit-exit:p1", "surrender-exit:explicit-exit:p4",
+            "resume-replay:complete:p1", "resume-replay:complete:p4",
+            "resume-replay:replay:p1", "resume-replay:replay:p4",
+        )
+        self.assertEqual(len(expected_check_ids), 13)
+        self.assertEqual(capture_evidence.REQUIRED_KEYS, expected_matrix)
+        self.assertEqual(len(capture_evidence.REQUIRED_KEYS), 18)
+        self.assertNotIn("combat-smoke-enemy-hit:p1", capture_evidence.REQUIRED_KEYS)
+        self.assertNotIn("combat-smoke-enemy-hit:p4", capture_evidence.REQUIRED_KEYS)
+
+        parent = ROOT / "tmp"
+        parent_existed = parent.exists()
+        parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with tempfile.TemporaryDirectory(
+                prefix="enemy-hit-check-contract-", dir=str(parent)
+            ) as scratch:
+                for party_size in (1, 4):
+                    with self.subTest(party_size=party_size):
+                        party_names = (
+                            [fixtures.ONE_PC_NAME]
+                            if party_size == 1 else list(fixtures.PC_NAMES)
+                        )
+                        enemies = (
+                            [fixtures.ONE_PC_ENEMY_NAME]
+                            if party_size == 1 else list(fixtures.ENEMY_NAMES)
+                        )
+                        creatures = [
+                            {
+                                "name": name,
+                                "type": "player",
+                                "status": "alive",
+                                "currentHitPoints": 20,
+                            }
+                            for name in party_names
+                        ] + [
+                            {
+                                "name": name,
+                                "type": "enemy",
+                                "status": "alive",
+                                "currentHitPoints": 7,
+                            }
+                            for name in enemies
+                        ]
+                        before = {
+                            "records": {
+                                "party_tracker.json": {
+                                    "status": "ok",
+                                    "partyMembers": party_names,
+                                    "active_character": party_names[0],
+                                },
+                                "selected_encounter": {
+                                    "status": "ok",
+                                    "encounterId": (
+                                        "capture_one_pc" if party_size == 1 else "capture_mp"
+                                    ),
+                                    "creatures": creatures,
+                                },
+                                **{
+                                    "characters/%s.json" % name.casefold(): {
+                                        "name": name,
+                                        "hitPoints": 20,
+                                        "read_status": "ok",
+                                    }
+                                    for name in party_names
+                                },
+                            }
+                        }
+                        after = copy.deepcopy(before)
+                        documents = {}
+                        for scenario in ("combat-smoke", fixtures.CAPTURE_ENEMY_HIT_SCENARIO):
+                            profile = fixtures.build_gate_profile(
+                                "g3", scenario, party_size
+                            )
+                            self.assertEqual(
+                                capture_evidence._required_check_ids(profile),
+                                expected_check_ids,
+                            )
+                            checks, _observations = capture_drive._build_capture_time_checks(
+                                profile,
+                                before,
+                                after,
+                                {"required_evidence_status": "ok"},
+                                [],
+                                [],
+                                [],
+                            )
+                            run_dir = pathlib.Path(scratch) / scenario / ("p%d" % party_size)
+                            run_dir.mkdir(parents=True)
+                            checks_path = run_dir / "checks.json"
+                            checks_path.write_text(
+                                json.dumps(
+                                    {"checks": checks, "primary_verdict": "PENDING"},
+                                    ensure_ascii=True,
+                                    sort_keys=True,
+                                ),
+                                encoding="ascii",
+                            )
+                            documents[scenario] = json.loads(
+                                checks_path.read_text(encoding="ascii")
+                            )
+
+                        smoke_checks = documents["combat-smoke"]["checks"]
+                        candidate_checks = documents[
+                            fixtures.CAPTURE_ENEMY_HIT_SCENARIO
+                        ]["checks"]
+                        smoke_required = [
+                            row for row in smoke_checks if row.get("required") is True
+                        ]
+                        candidate_required = [
+                            row for row in candidate_checks if row.get("required") is True
+                        ]
+                        self.assertEqual(
+                            [row.get("id") for row in candidate_required],
+                            [row.get("id") for row in smoke_required],
+                        )
+                        self.assertEqual(
+                            {row.get("id") for row in smoke_required},
+                            expected_check_ids,
+                        )
+                        self.assertEqual(
+                            {row.get("id") for row in candidate_required},
+                            expected_check_ids,
+                        )
+                        for rows in (smoke_required, candidate_required):
+                            self.assertEqual(len(rows), 13)
+                            hp_check = next(
+                                row for row in rows
+                                if row.get("id") == "hp_delta_snapshot_reconciliation"
+                            )
+                            self.assertIs(hp_check.get("required"), True)
+                            self.assertIsInstance(hp_check.get("observed"), dict)
+                        self.assertEqual(
+                            documents["combat-smoke"]["primary_verdict"], "PENDING"
+                        )
+                        self.assertEqual(
+                            documents[fixtures.CAPTURE_ENEMY_HIT_SCENARIO][
+                                "primary_verdict"
+                            ],
+                            "PENDING",
+                        )
+        finally:
+            if not parent_existed:
+                try:
+                    parent.rmdir()
+                except OSError:
+                    pass
+
+    def test_enemy_hit_profile_preserves_smoke_shape_and_seeds_round_one_attacks(self):
+        goblin_path = ROOT / "modules" / "Capture_Arena" / "monsters" / "goblin.json"
+        goblin_template = json.loads(goblin_path.read_text(encoding="utf-8"))
+        scimitar = next(
+            action for action in goblin_template["actions"]
+            if action.get("name") == "Scimitar"
+        )
+        self.assertEqual(scimitar["attackBonus"], 4)
+        self.assertEqual(
+            fixtures.infer_capture_gate(fixtures.CAPTURE_ENEMY_HIT_SCENARIO), "g3"
+        )
+
+        expected = {
+            1: {
+                "seed": 39,
+                "party_names": [fixtures.ONE_PC_NAME],
+                "goblins": [fixtures.ONE_PC_ENEMY_NAME],
+            },
+            4: {
+                "seed": 852,
+                "party_names": list(fixtures.PC_NAMES),
+                "goblins": list(fixtures.ENEMY_NAMES),
+            },
+        }
+        for party_size, contract in expected.items():
+            with self.subTest(party_size=party_size):
+                profile = fixtures.build_capture_profile(
+                    fixtures.CAPTURE_ENEMY_HIT_SCENARIO, party_size
+                )
+                smoke_profile = fixtures.build_capture_profile("combat-smoke", party_size)
+                self.assertEqual(profile["scenario_id"], fixtures.CAPTURE_ENEMY_HIT_SCENARIO)
+                self.assertEqual(profile["seed"]["preroll_seed"], contract["seed"])
+                self.assertEqual(profile["max_steps"], smoke_profile["max_steps"])
+                self.assertEqual(profile["max_requests"], smoke_profile["max_requests"])
+                self.assertEqual(
+                    profile["max_active_switches"], smoke_profile["max_active_switches"]
+                )
+                expected_seed = copy.deepcopy(smoke_profile["seed"])
+                expected_seed["preroll_seed"] = contract["seed"]
+                self.assertEqual(profile["seed"], expected_seed)
+
+                encounter, _encounter_id = seed_combat_capture._build_encounter(
+                    contract["party_names"], party_size, profile
+                )
+                pc_armor_classes = {
+                    creature["name"]: creature["armorClass"]
+                    for creature in encounter["creatures"]
+                    if creature.get("type") == "player"
+                }
+                self.assertEqual(
+                    pc_armor_classes,
+                    {name: 14 for name in contract["party_names"]},
+                )
+                attack_names = [
+                    creature["name"]
+                    for creature in encounter["creatures"]
+                    if creature.get("type") == "enemy"
+                    and creature.get("monsterType") == "Goblin"
+                ]
+                self.assertEqual(attack_names, contract["goblins"])
+
+                with patch.object(
+                    model_config, "COMBAT_TURN_COMMIT_FAULT_INJECTION_ENABLED", True
+                ), patch.dict(
+                    os.environ,
+                    {preroll_determinism.PREROLL_SEED_ENV: str(contract["seed"])},
+                ), patch.object(
+                    preroll_determinism.turn_fault_injection,
+                    "_resolved_runtime_root",
+                    return_value=ROOT / "tmp" / "combat_capture",
+                ):
+                    seeded_generate, _seeded_randint = (
+                        preroll_determinism.build_preroll_dependencies(
+                            generate_prerolls, random.randint
+                        )
+                    )
+                    prerolls = seeded_generate(encounter, round_num=1)
+
+                self.assertIn("DM Note: COMBAT ROUND 1", prerolls)
+                attack_rows = [
+                    line for line in prerolls.splitlines()
+                    if line.startswith(tuple(name + ": Attack[" for name in contract["goblins"]))
+                ]
+                self.assertEqual(
+                    [line.split(":", 1)[0] for line in attack_rows], contract["goblins"]
+                )
+                self.assertTrue(all("Attack[20]" in line for line in attack_rows))
+                self.assertTrue(all("Scimitar" in line for line in attack_rows))
+
     def test_seed_writer_persists_merged_pc_death_state_and_npc_projection_in_fake_fs(self):
         scratch = tempfile.TemporaryDirectory(prefix="capture-seed-fs-", dir="tmp")
         self.addCleanup(scratch.cleanup)
@@ -4993,7 +5438,10 @@ class CaptureDriveScenarioTests(unittest.TestCase):
                             self.assertEqual(tracker["partyMembers"], party_names)
                             projected = filter_encounter_for_system_prompt(encounter)
                             roster = {row["name"] for row in projected["creatures"]}
-                            if scenario in ("combat-smoke", "combat-smoke-allied-inactive"):
+                            if scenario in (
+                                "combat-smoke", "combat-smoke-allied-inactive",
+                                fixtures.CAPTURE_ENEMY_HIT_SCENARIO,
+                            ):
                                 context = fixtures.build_capture_combat_context(
                                     party, include_allied_inactive=(
                                         scenario == "combat-smoke-allied-inactive"
