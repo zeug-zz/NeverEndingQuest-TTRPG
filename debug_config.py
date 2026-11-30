@@ -60,6 +60,7 @@ DEBUG_CATEGORIES = {
     "storage_manager_debug": False,  # 
     "tabletop_mode": True,  # TT-specific combat and UI debugging
     "tabletop_verbose": True,  # Full method call tracing
+    "narrator_prompt_metrics": False,  # Prompt byte and provider usage diagnostics
 }
 
 # Log file settings
