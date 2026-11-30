@@ -20,6 +20,7 @@ import signal
 import shutil
 import socket
 import shlex
+import ssl
 import struct
 import subprocess
 import sys
@@ -3469,6 +3470,94 @@ ACTIVE_PROFILE = "n3-luna"
             "neq_player_session=" + session.cookie,
         )
 
+    def test_public_https_transport_failures_project_closed_classes(self) -> None:
+        cases = (
+            (ConnectionRefusedError("refused-host-secret"), "connection_refused"),
+            (ConnectionResetError("reset-message-secret"), "connection_reset"),
+            (BrokenPipeError("broken-pipe-secret"), "connection_reset"),
+            (ConnectionAbortedError("aborted-message-secret"), "connection_reset"),
+            (
+                http.client.RemoteDisconnected("remote-host-secret"),
+                "remote_disconnected",
+            ),
+            (ssl.SSLEOFError("tls-message-secret"), "tls_eof_or_ssl_error"),
+            (
+                ssl.SSLZeroReturnError("tls-zero-secret"),
+                "tls_eof_or_ssl_error",
+            ),
+            (
+                socket.gaierror("dns-host-secret", "dns-message-secret"),
+                "dns_failure",
+            ),
+            (TimeoutError("timeout-message-secret"), "timeout"),
+            (OSError("generic-os-error-secret"), "other"),
+            (ValueError("invalid-value-secret"), "other"),
+        )
+
+        class RaisingConnection:
+            def __init__(self, exception: BaseException) -> None:
+                self.exception = exception
+
+            def request(self, *_args: object, **_kwargs: object) -> None:
+                raise self.exception
+
+            def close(self) -> None:
+                return None
+
+        service = FakePublicService()
+        for underlying, expected_class in cases:
+            with self.subTest(exception_class=type(underlying).__name__):
+                connection = RaisingConnection(underlying)
+                client = gate.PublicUrlClient(
+                    connection_factory=lambda *_args, **_kwargs: connection,
+                    timeout_seconds=0.1,
+                )
+                client.bind_invitation(service.accepted_origin)
+                with self.assertRaises(gate.PublicClientError) as raised:
+                    client.request("GET", "/")
+
+                self.assertEqual(
+                    raised.exception.reason, "public_transport_unavailable"
+                )
+                self.assertEqual(raised.exception.transport_class, expected_class)
+                self.assertIsNone(raised.exception._original_exception_class)
+                self.assertEqual(
+                    raised.exception.args, ("public_transport_unavailable",)
+                )
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertIsNone(raised.exception.__context__)
+                safe_error = repr(raised.exception)
+                self.assertNotIn(str(underlying), safe_error)
+                self.assertNotIn(repr(underlying.args), safe_error)
+                for argument in underlying.args:
+                    if isinstance(argument, str):
+                        self.assertNotIn(argument, safe_error)
+
+        self.assertIsNone(
+            gate.PublicClientError(
+                "public_transport_unavailable",
+                transport_class="secret-hostname",
+            ).transport_class
+        )
+        nested = TypeError("outer-secret")
+        nested.__cause__ = ValueError("middle-secret")
+        nested.__cause__.__cause__ = ConnectionRefusedError("inner-secret")
+        self.assertEqual(
+            gate._public_transport_class(nested), "connection_refused"
+        )
+        too_deep = ConnectionRefusedError("too-deep-secret")
+        for exception_type in (
+            ValueError,
+            TypeError,
+            ValueError,
+            TypeError,
+            ValueError,
+        ):
+            outer = exception_type("outer-secret")
+            outer.__cause__ = too_deep
+            too_deep = outer
+        self.assertEqual(gate._public_transport_class(too_deep), "other")
+
     def test_public_host_namespace_probe_requires_session_and_explicit_refusal(
         self,
     ) -> None:
@@ -4226,14 +4315,96 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(failed.verdict, "FAIL")
         self.assertEqual(failed.reason, "old_session_accepted_after_rotation")
 
+    def _install_l07_fixture_clock(
+        self, context: gate.RowContext
+    ) -> list[float]:
+        clock = [1000.0]
+        context.monotonic = lambda: clock[0]
+        context.sleep = lambda seconds: clock.__setitem__(
+            0, clock[0] + seconds
+        )
+        context.row_deadline_at = clock[0] + 600.0
+        return clock
+
+    def _prepare_l07_context(
+        self,
+    ) -> tuple[gate.RowContext, LifecycleFakeApi, FakePublicService, list[float]]:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        api.post("start", {})
+        self.prepare_public_client(context, service)
+        clock = self._install_l07_fixture_clock(context)
+        return context, api, service, clock
+
+    def _set_l07_observations(
+        self,
+        context: gate.RowContext,
+        service: FakePublicService,
+        root_observations: list[object],
+        *,
+        session_observation: object | None = None,
+    ) -> list[float]:
+        original_requester = context.public_client._requester
+        remaining_root_observations = iter(root_observations)
+        root_observation_times: list[float] = []
+
+        def deliver(value: object) -> gate.PublicHttpResponse:
+            if isinstance(value, BaseException):
+                raise value
+            if not isinstance(value, gate.PublicHttpResponse):
+                raise AssertionError("invalid L07 public response fixture")
+            return value
+
+        def requester(
+            hostname: str,
+            port: int,
+            method: str,
+            path: str,
+            headers: Mapping[str, str],
+            body: bytes | None,
+            timeout: float,
+        ) -> gate.PublicHttpResponse:
+            if not service.route_reachable:
+                if method == "GET" and path == "/":
+                    root_observation_times.append(context.monotonic())
+                    try:
+                        selected = next(remaining_root_observations)
+                    except StopIteration:
+                        pass
+                    else:
+                        return deliver(selected)
+                elif (
+                    method == "GET"
+                    and path == "/api/player/snapshot"
+                    and session_observation is not None
+                ):
+                    return deliver(session_observation)
+            return original_requester(
+                hostname, port, method, path, headers, body, timeout
+            )
+
+        context.public_client._requester = requester
+        return root_observation_times
+
     def test_l07_stop_checks_public_listener_session_and_host(self) -> None:
         service = FakePublicService()
         context, api, _ports, _table = self.make_owned_lifecycle_context(service)
         api.post("start", {})
         self.prepare_public_client(context, service)
+        clock = self._install_l07_fixture_clock(context)
+        observed_at = self._set_l07_observations(context, service, [])
         stopped = gate.L07StopSharingExecutor().execute(context)
         self.assertEqual(stopped.verdict, "PASS")
         self.assertTrue(stopped.observed["host_healthy"])
+        self.assertEqual(stopped.observed["public_unreachable_observations"], 2)
+        self.assertEqual(
+            stopped.observed["public_unreachable_classes"],
+            ["http_404_not_found", "http_404_not_found"],
+        )
+        self.assertEqual(stopped.observed["public_status"], 404)
+        self.assertEqual(len(observed_at), 2)
+        self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+        self.assertGreaterEqual(clock[0], 1003.0)
 
         failed_service = FakePublicService()
         failed_context, failed_api, _ports, _table = (
@@ -4241,6 +4412,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         failed_api.post("start", {})
         self.prepare_public_client(failed_context, failed_service)
+        self._install_l07_fixture_clock(failed_context)
 
         def stop_without_withdrawing_route(
             _payload: Mapping[str, object],
@@ -4262,6 +4434,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         blocked_api.post("start", {})
         self.prepare_public_client(blocked_context, blocked_service)
+        self._install_l07_fixture_clock(blocked_context)
         stop_handler = blocked_api.post_handlers["stop"]
 
         def stop_with_unknown_player_port(
@@ -4275,6 +4448,226 @@ ACTIVE_PROFILE = "n3-luna"
         blocked = gate.L07StopSharingExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "player_listener_observation_unavailable")
+
+    def test_l07_accepts_two_closed_transport_unreachable_observations(self) -> None:
+        for transport_class in sorted(
+            gate._PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+        ):
+            with self.subTest(transport_class=transport_class):
+                context, _api, service, _clock = self._prepare_l07_context()
+                transport_failure = gate.PublicClientError(
+                    "public_transport_unavailable",
+                    transport_class=transport_class,
+                )
+                observed_at = self._set_l07_observations(
+                    context,
+                    service,
+                    [transport_failure, transport_failure],
+                )
+
+                result = gate.L07StopSharingExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "PASS")
+                self.assertTrue(result.observed["public_player_unreachable"])
+                self.assertEqual(
+                    result.observed["public_unreachable_observations"], 2
+                )
+                self.assertEqual(
+                    result.observed["public_unreachable_classes"],
+                    [transport_class, transport_class],
+                )
+                self.assertNotIn("public_status", result.observed)
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+                observed_text = repr(result.observed)
+                self.assertNotIn(service.accepted_origin, observed_text)
+                self.assertNotIn("secret-host-sentinel", observed_text)
+                self.assertNotIn("secret-message-sentinel", observed_text)
+                for secret in context.secrets:
+                    self.assertNotIn(secret, observed_text)
+
+    def test_l07_accepts_mixed_404_and_transport_unreachable_observations(self) -> None:
+        context, _api, service, _clock = self._prepare_l07_context()
+        not_found = FakePublicService._json(404, {"error": "not_found"})
+        transport_failure = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        observed_at = self._set_l07_observations(
+            context, service, [not_found, transport_failure]
+        )
+
+        result = gate.L07StopSharingExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "PASS")
+        self.assertEqual(
+            result.observed["public_unreachable_classes"],
+            ["http_404_not_found", "remote_disconnected"],
+        )
+        self.assertEqual(result.observed["public_status"], 404)
+        self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+
+    def test_l07_reachable_response_wins_over_transport_observation(self) -> None:
+        reachable = gate.PublicHttpResponse(
+            200,
+            (("content-type", "text/html"),),
+            b"<html>player shell</html>",
+        )
+        transport_failure = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="connection_reset",
+        )
+        for observations in (
+            [transport_failure, reachable],
+            [reachable, transport_failure],
+        ):
+            with self.subTest(first_type=type(observations[0]).__name__):
+                context, _api, service, _clock = self._prepare_l07_context()
+                observed_at = self._set_l07_observations(
+                    context, service, observations
+                )
+                result = gate.L07StopSharingExecutor().execute(context)
+                self.assertEqual(result.verdict, "FAIL")
+                self.assertEqual(
+                    result.reason, "public_player_reachable_after_stop"
+                )
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+
+    def test_l07_blocks_unknown_or_mixed_transport_observations(self) -> None:
+        not_found = FakePublicService._json(404, {"error": "not_found"})
+        accepted = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="connection_refused",
+        )
+        blocked_cases = (
+            (
+                "timeout",
+                [
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="timeout",
+                    ),
+                    not_found,
+                ],
+            ),
+            (
+                "other",
+                [
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="other",
+                    ),
+                    not_found,
+                ],
+            ),
+            (
+                "other_public_error",
+                [
+                    gate.PublicClientError(
+                        "public_socket_observation_unavailable"
+                    ),
+                    not_found,
+                ],
+            ),
+            (
+                "accepted_then_timeout",
+                [
+                    accepted,
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="timeout",
+                    ),
+                ],
+            ),
+        )
+        for case_name, observations in blocked_cases:
+            with self.subTest(case=case_name):
+                context, _api, service, _clock = self._prepare_l07_context()
+                observed_at = self._set_l07_observations(
+                    context, service, observations
+                )
+                result = gate.L07StopSharingExecutor().execute(context)
+                self.assertEqual(result.verdict, "BLOCKED")
+                self.assertEqual(
+                    result.reason, "public_stop_observation_unavailable"
+                )
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+
+    def test_l07_old_session_transport_and_http_outcomes(self) -> None:
+        accepted_transport = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        context, _api, service, _clock = self._prepare_l07_context()
+        observed_at = self._set_l07_observations(
+            context,
+            service,
+            [accepted_transport, accepted_transport],
+            session_observation=accepted_transport,
+        )
+        result = gate.L07StopSharingExecutor().execute(context)
+        self.assertEqual(result.verdict, "PASS")
+        self.assertEqual(len(observed_at), 2)
+
+        reachable_context, _api, reachable_service, _clock = (
+            self._prepare_l07_context()
+        )
+        reachable_snapshot = gate.PublicHttpResponse(
+            200, (("content-type", "application/json"),), b'{"player":true}'
+        )
+        self._set_l07_observations(
+            reachable_context,
+            reachable_service,
+            [
+                FakePublicService._json(404, {"error": "not_found"}),
+                FakePublicService._json(404, {"error": "not_found"}),
+            ],
+            session_observation=reachable_snapshot,
+        )
+        reachable = gate.L07StopSharingExecutor().execute(reachable_context)
+        self.assertEqual(reachable.verdict, "FAIL")
+        self.assertEqual(reachable.reason, "session_remains_valid_after_stop")
+
+        blocked_context, _api, blocked_service, _clock = (
+            self._prepare_l07_context()
+        )
+        session_timeout = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="timeout",
+        )
+        self._set_l07_observations(
+            blocked_context,
+            blocked_service,
+            [accepted_transport, accepted_transport],
+            session_observation=session_timeout,
+        )
+        blocked = gate.L07StopSharingExecutor().execute(blocked_context)
+        self.assertEqual(blocked.verdict, "BLOCKED")
+        self.assertEqual(
+            blocked.reason, "public_stop_observation_unavailable"
+        )
+
+    def test_l07_session_transport_requires_two_transport_root_observations(
+        self,
+    ) -> None:
+        context, _api, service, _clock = self._prepare_l07_context()
+        transport = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        self._set_l07_observations(
+            context,
+            service,
+            [FakePublicService._json(404, {"error": "not_found"}), transport],
+            session_observation=transport,
+        )
+
+        result = gate.L07StopSharingExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "BLOCKED")
+        self.assertEqual(result.reason, "public_stop_observation_unavailable")
 
     def test_l08_host_exit_restart_reconciles_without_autostart(self) -> None:
         service = FakePublicService()
@@ -4454,6 +4847,7 @@ ACTIVE_PROFILE = "n3-luna"
         started = api.post("start", {})
         self.assertEqual(started.payload["status"]["state"], "ready")
         self.prepare_public_client(context, service, connect_socket=True)
+        self._install_l07_fixture_clock(context)
 
         results = [
             gate.L06CredentialRotationExecutor().execute(context),
