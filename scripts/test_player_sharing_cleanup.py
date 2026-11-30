@@ -442,6 +442,27 @@ class PlayerSharingCleanupTests(unittest.TestCase):
         self.assertEqual(fixture.session_revocations, 1)
         self.assertEqual(fixture.controller.start().reason, "shutting_down")
 
+    def test_shutdown_without_owned_companion_preserves_foreign_owner_record(
+        self,
+    ) -> None:
+        fixture = CleanupControllerFixture(self)
+        foreign_record = self.make_record(
+            fixture.layout,
+            fixture.binary,
+            pid=os.getpid() + 10000,
+            creation_token="foreign-process-token",
+        )
+        owner_path = fixture.layout.state_home / OWNER_RECORD_FILENAME
+        self.assertTrue(write_owner_record(fixture.layout, foreign_record))
+        before = owner_path.read_bytes()
+
+        result = fixture.controller.shutdown()
+
+        self.assertEqual(result.state, SharingState.OFF)
+        self.assertEqual(load_owner_record(fixture.layout).record, foreign_record)
+        self.assertEqual(owner_path.read_bytes(), before)
+        self.assertEqual(fixture.signals, [])
+
     def test_failed_startup_removes_record_route_and_started_process(self) -> None:
         fixture = CleanupControllerFixture(self)
         fixture.route_failure = True

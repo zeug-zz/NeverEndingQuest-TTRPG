@@ -43,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from types import MappingProxyType
-from typing import Callable, Mapping, Protocol, Sequence
+from typing import Callable, Literal, Mapping, Protocol, Sequence
 
 import engineio
 import socketio
@@ -174,6 +174,8 @@ MAX_HOST_OUTPUT_BYTES_PER_STREAM = 65_536
 HOST_START_TIMEOUT_SECONDS = 30.0
 HOST_STOP_TIMEOUT_SECONDS = 8.0
 HOST_POLL_INTERVAL_SECONDS = 0.2
+# TABLETOP MODE: The web host watchdog uses a strictly shorter 6-second bound.
+HOST_GRACEFUL_STOP_TIMEOUT_SECONDS = 7.5
 HOST_API_TIMEOUT_SECONDS = 5.0
 HOST_RUNTIME_STARTUP_TIMEOUT_SECONDS = 120.0
 HOST_RUNTIME_STARTUP_POLL_SECONDS = 0.25
@@ -288,6 +290,9 @@ _L08_STEPS = frozenset(
         "restarted_owner_record",
     }
 )
+_L08_STOP_MODES = frozenset({"graceful", "forced"})
+
+ManagedHostStopMode = Literal["graceful", "forced"]
 _DIAGNOSTIC_REASON_CODES = frozenset(
     {
         "already_initialized",
@@ -4150,16 +4155,23 @@ class L07StopSharingExecutor:
 class L08HostExitRestartExecutor:
     def execute(self, context: RowContext) -> RowExecutionResult:
         step = ["pre_stop"]
-        result = self._execute(context, step)
+        stop_mode: list[str | None] = [None]
+        result = self._execute(context, step, stop_mode)
+        observed = _with_l08_step(step[0], result.observed)
+        if stop_mode[0] in _L08_STOP_MODES:
+            observed["host_stop_mode"] = stop_mode[0]
         return RowExecutionResult(
             result.verdict,
             result.reason,
-            _with_l08_step(step[0], result.observed),
+            observed,
             result.recovery_attempts,
         )
 
     def _execute(
-        self, context: RowContext, step: list[str]
+        self,
+        context: RowContext,
+        step: list[str],
+        stop_mode: list[str | None],
     ) -> RowExecutionResult:
         client = context.public_client
         try:
@@ -4250,8 +4262,15 @@ class L08HostExitRestartExecutor:
                 return _failed("active_session_not_valid_before_host_exit")
 
             step[0] = "stop"
-            if context.host.stop() is not True:
+            graceful_stop = getattr(context.host, "stop_graceful", None)
+            if not callable(graceful_stop):
                 return _blocked("owned_host_stop_unconfirmed")
+            selected_stop_mode = graceful_stop()
+            if selected_stop_mode not in _L08_STOP_MODES:
+                return _blocked("owned_host_stop_unconfirmed")
+            stop_mode[0] = selected_stop_mode
+            if selected_stop_mode != "graceful":
+                return _failed("host_did_not_exit_gracefully")
             step[0] = "ports_after_exit"
             if not _ports_are_free_for_context(context):
                 port_state = _ports_state_for_context(context)
@@ -6604,6 +6623,7 @@ class ManagedHostHarness:
         port_inspector: preflight_gate.PortInspector | None = None,
         readiness_probe: Callable[[], bool] | None = None,
         signal_group: Callable[[int, int], None] | None = None,
+        signal_process: Callable[[int, int], None] | None = None,
         getpgid: Callable[[int], int] | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
@@ -6620,6 +6640,7 @@ class ManagedHostHarness:
         self._port_inspector = port_inspector or preflight_gate.SystemPortInspector()
         self._readiness_probe = readiness_probe or self._http_readiness_probe
         self._signal_group = signal_group or os.killpg
+        self._signal_process = signal_process or os.kill
         self._getpgid = getpgid or os.getpgid
         self._monotonic = monotonic
         self._sleep = sleep
@@ -6753,6 +6774,144 @@ class ManagedHostHarness:
             self._pgid = None
             self._server_pid = None
         return ports_free and not self._stop_signal_error
+
+    def stop_graceful(self) -> ManagedHostStopMode:
+        """Signal only the verified server PID before bounded group fallback.
+
+        ``graceful`` is returned only when the launcher observes the server's
+        intentional exit code 91 and both managed ports are free. Any other
+        outcome is ``forced`` even if the owned group fallback cleans it up.
+        """
+        child = self.process
+        owner_pid = self._server_pid
+        pgid = self._pgid
+        if (
+            child is None
+            or owner_pid is None
+            or type(owner_pid) is not int
+            or owner_pid <= 0
+            or pgid is None
+            or child.pid != pgid
+            or not self._verified_server_listener(owner_pid, pgid)
+        ):
+            self._stop_gracefully_with_group_fallback()
+            return "forced"
+
+        try:
+            self._signal_process(owner_pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            self._stop_gracefully_with_group_fallback()
+            return "forced"
+
+        graceful_timeout = min(
+            HOST_GRACEFUL_STOP_TIMEOUT_SECONDS, self._stop_timeout
+        )
+        if self._wait_for_graceful_exit(graceful_timeout):
+            if self._reap_stopped_child():
+                return "graceful"
+
+        self._stop_gracefully_with_group_fallback()
+        return "forced"
+
+    def _verified_server_listener(self, owner_pid: int, pgid: int) -> bool:
+        """Recheck the exact listener PID and its managed process group."""
+        try:
+            observation = self._port_inspector.inspect(HOST_PORT)
+            if (
+                observation.state != "occupied"
+                or _single_listener_pid(observation, HOST_PORT) != owner_pid
+                or self._getpgid(owner_pid) != pgid
+            ):
+                return False
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return False
+        return True
+
+    def _wait_for_graceful_exit(self, timeout: float) -> bool:
+        deadline = self._monotonic() + timeout
+        max_polls = max(1, int(timeout / self._poll_interval) + 2)
+        for _attempt in range(max_polls):
+            child = self.process
+            if child is None:
+                return False
+            return_code = child.poll()
+            if return_code is not None:
+                return (
+                    return_code == 91
+                    and _ports_are_free(self._port_inspector)
+                )
+            if self._monotonic() >= deadline:
+                return False
+            self._sleep(self._poll_interval)
+        return False
+
+    def _stop_gracefully_with_group_fallback(self) -> None:
+        child = self.process
+        pgid = self._pgid
+        if child is None or pgid is None or child.pid != pgid:
+            return
+        if self._signal_verified_owned_group(signal.SIGTERM):
+            stopped = self._wait_for_exit_and_free(self._stop_timeout)
+        else:
+            stopped = child.poll() is not None and _ports_are_free(
+                self._port_inspector
+            )
+        if not stopped:
+            if self._signal_verified_owned_group(signal.SIGKILL):
+                stopped = self._wait_for_exit_and_free(self._stop_timeout)
+        if stopped:
+            self._reap_stopped_child()
+
+    def _signal_verified_owned_group(self, selected_signal: int) -> bool:
+        child = self.process
+        pgid = self._pgid
+        if child is None or pgid is None or child.pid != pgid:
+            return False
+
+        group_verified = False
+        if child.poll() is None:
+            try:
+                group_verified = self._getpgid(child.pid) == pgid
+            except (OSError, RuntimeError, TypeError, ValueError):
+                group_verified = False
+        owner_pid = self._server_pid
+        if (
+            not group_verified
+            and type(owner_pid) is int
+            and owner_pid > 0
+            and self._verified_server_listener(owner_pid, pgid)
+        ):
+            group_verified = True
+        if not group_verified:
+            return False
+        try:
+            self._signal_group(pgid, selected_signal)
+            return True
+        except ProcessLookupError:
+            return True
+        except OSError:
+            return False
+
+    def _reap_stopped_child(self) -> bool:
+        child = self.process
+        if child is None or child.poll() is None:
+            return False
+        try:
+            child.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        for drainer in self._drainers:
+            drainer.join(timeout=1.0)
+        if any(thread.is_alive() for thread in self._drainers):
+            return False
+        ports_free = _ports_are_free(self._port_inspector)
+        if ports_free:
+            self.process = None
+            self._pgid = None
+            self._server_pid = None
+        return ports_free
 
     def _signal_owned_group(self, selected_signal: int) -> bool:
         if self.process is None or self._pgid != self.process.pid:

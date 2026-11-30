@@ -69,6 +69,10 @@ This lifecycle gate does not establish installer/update readiness, N4 external g
 
 The frozen primary-owned live-gate contract, including manifest `n3-live-lifecycle-v4`, its rows, caps, lock protocol, platform verdicts, state-root policy, and evidence rules, is specified in [`reports/n3-live-gate-contract.md`](reports/n3-live-gate-contract.md). L03 starts the local runtime exactly once through host-side Socket.IO polling and permits only one attempt each for the exact ordered tasks `action_prediction` then `dm_main`, both on `n3-luna` without fallback. Both complete, priced receipts must be in-window and their combined cost must stay within the unchanged USD 0.05 per-run cap; cumulative `dm_main` narration cost remains capped at USD 1.00. Seed/profile validation is fail-closed and occurs before host side effects. The recovery-attempt override is sandbox-only; production defaults and backoff delays remain unchanged outside the isolated gate host.
 
+### 6. Unwind managed host signals through existing cleanup
+
+The host installs SIGTERM/SIGHUP handlers only in its main-thread `__main__` run path. The first signal raises a lightweight shutdown request out of `socketio.run`, allowing the existing `finally` cleanup to stop the optional listeners and sharing service; successful cleanup exits 91 so the launcher cannot mistake it for a restart. A daemon watchdog enforces a 6-second host deadline and a repeated signal forces exit 92. The launcher separately forwards its own termination signal to its direct child and waits within a 7-second bound. L08 signals only the verified server PID first, accepts graceful completion only when the launcher observes exit 91 and ports are free, and records any group-fallback cleanup as a failure rather than a PASS. Owner-record deletion remains controller-handle-bound.
+
 ## Risks / Trade-offs
 
 - [A stale or reused PID could target an unrelated process] -> Require positive executable/profile/ownership evidence; fail closed and leave uncertain resources untouched.

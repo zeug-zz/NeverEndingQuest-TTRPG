@@ -6805,7 +6805,9 @@ def observed_checks(profile: Dict[str, Any], before: Optional[Dict[str, Any]],
     causal_linkage = link_trace_events_to_steps(events, step_rows)
     linked_events = causal_linkage.get("events", [])
     event_step = {id(row["event"]): row["step"] for row in linked_events}
-    smoke_case = scenario in ("combat-smoke", "combat-smoke-allied-inactive")
+    smoke_case = scenario in (
+        "combat-smoke", "combat-smoke-allied-inactive", "combat-smoke-enemy-hit"
+    )
     hp_ledger = _hp_causal_ledger(before, step_rows, after, events) if smoke_case else None
     apply_events = [event for event in events if event.get("observation") == "combat_apply_result"]
     apply_failures = [event for event in apply_events if event.get("applied") is not True]
@@ -6832,12 +6834,16 @@ def observed_checks(profile: Dict[str, Any], before: Optional[Dict[str, Any]],
     g5a_unpositioned_hp_operation = False
     g5a_invalid_hp_operation = False
     g5a_case = scenario in ("g5a-ally-p1", "g5a-ally-p4")
-    if scenario in ("combat-smoke", "combat-smoke-allied-inactive") and causal_linkage.get("status") != "PASS":
+    if scenario in (
+        "combat-smoke", "combat-smoke-allied-inactive", "combat-smoke-enemy-hit"
+    ) and causal_linkage.get("status") != "PASS":
         hp_operations = {}
     for event in apply_events:
         if event.get("applied") is not True:
             continue
-        if scenario in ("combat-smoke", "combat-smoke-allied-inactive") and id(event) not in event_step:
+        if scenario in (
+            "combat-smoke", "combat-smoke-allied-inactive", "combat-smoke-enemy-hit"
+        ) and id(event) not in event_step:
             continue
         raw_operations = event.get("ops")
         if g5a_case and raw_operations is not None and not isinstance(raw_operations, list):
@@ -6983,7 +6989,7 @@ def observed_checks(profile: Dict[str, Any], before: Optional[Dict[str, Any]],
         and event.get("decision_outcome") == "resolver_supported"
     ]
     requires_response = (scenario in ("combat-smoke", "combat-smoke-allied-inactive",
-                                      "initiative-dm-tie") or
+                                      "combat-smoke-enemy-hit", "initiative-dm-tie") or
                          (scenario == "surrender-exit" and profile.get("branch") == "surrender"))
     if resolver_decisions:
         resolver_rows = []
@@ -7182,7 +7188,9 @@ def observed_checks(profile: Dict[str, Any], before: Optional[Dict[str, Any]],
                            "status": "BLOCKED" if not batch_completion_rows or missing_batch_observation else "PASS",
                            "evidence": "logical_turn identity in runtime trace events"})
 
-    if scenario in ("combat-smoke", "combat-smoke-allied-inactive"):
+    if scenario in (
+        "combat-smoke", "combat-smoke-allied-inactive", "combat-smoke-enemy-hit"
+    ):
         creatures = selected_after.get("creatures")
         pc_rows = [row for row in creatures if row.get("type") == "player"] if isinstance(creatures, list) else []
         pc_names = [row.get("name") for row in pc_rows]
@@ -8505,11 +8513,27 @@ def _transcript_has_user_input(transcript: str, author: str, content: str) -> bo
     return False
 
 
+def _is_enemy_hit_named_candidate(manifest: Dict[str, Any],
+                                   profile: Optional[Dict[str, Any]]) -> bool:
+    """Recognize only the optional G3 enemy-hit candidate with a valid party identity."""
+    scenario = manifest.get("scenario", {})
+    party = manifest.get("party", {})
+    return (
+        manifest.get("gate") == "g3" and isinstance(profile, dict) and
+        profile.get("scenario_id") == "combat-smoke-enemy-hit" and
+        type(profile.get("party_size")) is int and profile.get("party_size") in (1, 4) and
+        scenario.get("id") == profile.get("scenario_id") and
+        party.get("size") == profile.get("party_size")
+    )
+
+
 def _required_check_ids(profile: Dict[str, Any]) -> set[str]:
     scenario = profile["scenario_id"]
     ids = {"party_roster_identity", "selected_encounter_available", "required_trace",
            "mechanical_apply_outcomes", "hp_delta_snapshot_reconciliation"}
-    if scenario in ("combat-smoke", "combat-smoke-allied-inactive"):
+    if scenario in (
+        "combat-smoke", "combat-smoke-allied-inactive", "combat-smoke-enemy-hit"
+    ):
         ids.update(("complete_unique_pc_roster", "living_non_pc_roster",
                     "active_pc_identity_per_step", "phase_round_progression_observed",
                     "deterministic_damage_exact_per_command", "causal_trace_linkage",
@@ -8574,8 +8598,9 @@ def _expected_profile_contract(scenario: str, party: int, branch: Optional[str],
         return {key: profile.get(key) for key in
                 ("scenario_id", "party_size", "branch", "phase", "seed", "applicability")} | {
                     "gate": "g5t"}
-    if scenario not in {"combat-smoke", "combat-smoke-allied-inactive", "initiative-pc",
-                        "initiative-dm-tie", "death-save", "surrender-exit", "resume-replay"} or party not in (1, 4):
+    if scenario not in {"combat-smoke", "combat-smoke-allied-inactive",
+                        "combat-smoke-enemy-hit", "initiative-pc", "initiative-dm-tie",
+                        "death-save", "surrender-exit", "resume-replay"} or party not in (1, 4):
         return None
     if (scenario == "surrender-exit" and branch not in ("surrender", "explicit-exit")) or (
             scenario != "surrender-exit" and branch is not None):
@@ -8583,6 +8608,14 @@ def _expected_profile_contract(scenario: str, party: int, branch: Optional[str],
     if (scenario == "resume-replay" and phase not in ("complete", "replay")) or (
             scenario != "resume-replay" and phase is not None):
         return None
+    if scenario == "combat-smoke-enemy-hit":
+        if __package__:
+            from scripts.combat_latency_fixtures import build_capture_profile
+        else:
+            from combat_latency_fixtures import build_capture_profile
+        profile = build_capture_profile(scenario, party)
+        return {key: profile.get(key) for key in
+                ("scenario_id", "party_size", "branch", "phase", "seed", "applicability")}
     seed: Dict[str, Any] = {}
     if scenario == "initiative-pc":
         seed = {"awaitingPcGroupRoll": True, "dmGroup": 8, "pcGroup": None}
@@ -8669,6 +8702,7 @@ def _expected_profile_bounds(profile: Dict[str, Any]) -> Dict[str, int]:
                 "max_requests": max_steps + 1 + switches,
                 "max_health_reads": 0}
     steps = {"combat-smoke": {1: 5, 4: 22}, "combat-smoke-allied-inactive": {1: 5, 4: 22},
+             "combat-smoke-enemy-hit": {1: 5, 4: 22},
              "initiative-pc": {1: 2, 4: 2}, "initiative-dm-tie": {1: 2, 4: 2},
               "death-save": {1: 2, 4: 3}, "surrender-exit": {1: 2, 4: 2},
              "resume-replay": {1: {"complete": 2, "replay": 0}, 4: {"complete": 2, "replay": 0}}}
@@ -8677,7 +8711,8 @@ def _expected_profile_bounds(profile: Dict[str, Any]) -> Dict[str, int]:
         max_steps = max_steps[profile["phase"]]
     if scenario == "surrender-exit" and profile.get("branch") == "surrender":
         max_steps = 1
-    if scenario in ("combat-smoke", "combat-smoke-allied-inactive"):
+    if scenario in ("combat-smoke", "combat-smoke-allied-inactive",
+                    "combat-smoke-enemy-hit"):
         switches = 12 if party == 4 else 1
     elif scenario == "death-save":
         switches = 3 if party == 4 else 1
@@ -11679,9 +11714,11 @@ def evaluate_evidence(manifest: Dict[str, Any], checks: Iterable[Dict[str, Any]]
                      scenario_id == "g5a-ally-p%d" % party_size)
     g9_named_key = (manifest.get("gate") == "g9" and profile is not None and
                     local_key in required_g9_row_keys())
+    enemy_hit_named_key = _is_enemy_hit_named_candidate(manifest, profile)
     local_key_error = (artifacts.get("matrix_keys") != [local_key] or
                        (local_key not in REQUIRED_KEYS and not g5t_named_key and
-                        not g5a_named_key and not g9_named_key))
+                        not g5a_named_key and not g9_named_key and
+                        not enemy_hit_named_key))
     missing_artifacts = integrity.get("failures", [])
     degraded = artifacts.get("required_evidence_status") not in ("ok", "non_applicable")
     counts = manifest.get("counts", {})
@@ -11921,7 +11958,9 @@ def _load_run_evidence(run_dir: Path, resume_chain: Optional[Dict[str, Any]] = N
         and profile.get("party_size") in (1, 4)
         and profile.get("scenario_id") == "g5a-ally-p%d" % profile.get("party_size")
     )
-    if key not in REQUIRED_KEYS and not g5t_named_key and not g5a_named_key:
+    enemy_hit_named_key = _is_enemy_hit_named_candidate(manifest, profile)
+    if (key not in REQUIRED_KEYS and not g5t_named_key and not g5a_named_key and
+            not enemy_hit_named_key):
         return {"run_dir": str(run_dir), "manifest": manifest, "error": "unknown_matrix_key", "integrity": integrity}
     report = loaded.get("report") or {}
     if scenario.get("sha256") != hashlib.sha256(

@@ -1564,6 +1564,19 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_host_signal_shutdown.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket",
+        "socketio",
+        "subprocess"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_ingest_optimizations.py",
       "kind": "script",
       "tier": "core",
@@ -2699,7 +2712,8 @@
       "tripwire_helpers": [],
       "provider_network_markers": [
         "socket",
-        "websocket"
+        "websocket",
+        "subprocess"
       ],
       "browser_markers": [],
       "needs_config": false
