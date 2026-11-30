@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import hashlib
 import io
@@ -30,21 +31,246 @@ def _hash_tree(root: Path) -> dict[str, str]:
     }
 
 
+def _guard_protected_input_reads(
+    opener: Callable[..., Any],
+    protected_roots: tuple[Path, ...],
+) -> Callable[..., Any]:
+    def guarded_open(path: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            candidate_value = os.fspath(path)
+        except TypeError:
+            candidate_value = None
+        if isinstance(candidate_value, bytes):
+            candidate_value = os.fsdecode(candidate_value)
+        if isinstance(candidate_value, str):
+            candidate = Path(os.path.abspath(candidate_value))
+            for protected_root in protected_roots:
+                try:
+                    candidate.relative_to(protected_root)
+                except ValueError:
+                    continue
+                raise AssertionError(
+                    "test attempted to access protected input: %s" % candidate
+                )
+        return opener(path, *args, **kwargs)
+
+    return guarded_open
+
+
+def _write_synthetic_baseline_bundle(
+    source_root: Path, source_id: str, party_size: int
+) -> None:
+    """Create a hash-pinned approved-ID fixture without using real FR-12 data."""
+    if spike.BASELINE_IDS.get(party_size) != source_id:
+        raise ValueError("synthetic baseline fixture must use an approved source ID")
+    source_root.mkdir(parents=True, exist_ok=False)
+    party_names = spike.seed_combat_capture._party_names(party_size)
+    records: dict[str, Any] = {
+        "party_tracker.json": {"partyMembers": party_names},
+    }
+    projected_characters: dict[str, Any] = {}
+    for name in party_names:
+        character_path = "characters/%s.json" % name.lower().replace(" ", "_")
+        character = {
+            "character_type": "player",
+            "type": "player",
+            "currency": {"gold": 0},
+            "experience_points": 0,
+            "inventory": [],
+            "resource_state": {},
+        }
+        records[character_path] = character
+        projected_characters[character_path] = {
+            key: character[key]
+            for key in (
+                "currency",
+                "experience_points",
+                "inventory",
+                "resource_state",
+            )
+        }
+    snapshot = {
+        "records": records,
+        "mechanical_projection": {
+            "partyMembers": party_names,
+            "characters": projected_characters,
+        },
+    }
+
+    before_path = "snapshots/before-run.json"
+    after_path = "snapshots/after-run.json"
+    step_paths = []
+    spike._write_json(source_root / before_path, snapshot)
+    for step_number in range(1, 6):
+        before_step = "snapshots/step-%02d-before.json" % step_number
+        after_step = "snapshots/step-%02d-after.json" % step_number
+        spike._write_json(source_root / before_step, snapshot)
+        spike._write_json(source_root / after_step, snapshot)
+        step_paths.extend((before_step, after_step))
+    spike._write_json(source_root / after_path, snapshot)
+
+    checks_path = "checks.json"
+    spike._write_json(source_root / checks_path, {
+        "checks": [{
+            "id": "synthetic-baseline-integrity",
+            "required": True,
+            "status": "PASS",
+        }],
+    })
+    trace_path = "trace.jsonl"
+    spike._write_text(
+        source_root / trace_path,
+        json.dumps({"event_type": "synthetic_baseline_fixture"}) + "\n",
+    )
+    artifacts = {
+        "before_snapshot": before_path,
+        "after_snapshot": after_path,
+        "step_snapshots": step_paths,
+        "checks": checks_path,
+        "trace": trace_path,
+    }
+    spike._write_json(source_root / "manifest.json", {
+        "schema_version": 1,
+        "source_id": source_id,
+        "party_size": party_size,
+        "artifacts": artifacts,
+        "artifact_sha256": spike._file_hashes(source_root),
+    })
+
+
+def _write_synthetic_engine_bundle(
+    build_root: Path, *, matching: bool
+) -> tuple[Path, str]:
+    """Create a non-executable placeholder with checksum/build provenance."""
+    build_dir = build_root / "build"
+    release_dir = build_root / "release"
+    source_dir = build_root / "source"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    release_dir.mkdir(parents=True, exist_ok=True)
+    engine_name = "firelight-apply-" + spike._host_platform().replace("/", "-")
+    engine_path = build_dir / engine_name
+    engine_bytes = b"provider-free-test-binary-placeholder"
+    engine_path.write_bytes(engine_bytes)
+    actual_hash = hashlib.sha256(engine_bytes).hexdigest()
+    expected_hash = actual_hash if matching else "0" * 64
+    sums_path = release_dir / "SHA256SUMS"
+    sums_path.write_text(
+        "%s  %s\n" % (expected_hash, engine_name), encoding="ascii"
+    )
+    sums_hash = hashlib.sha256(sums_path.read_bytes()).hexdigest()
+    build_record = {
+        "platform": spike._host_platform(),
+        "source_commit": spike.FIRELIGHT_COMMIT,
+        "outputs": [{
+            "name": engine_name,
+            "expected_sha256": expected_hash,
+            "actual_sha256": actual_hash if matching else expected_hash,
+            "comparison": "MATCH",
+        }],
+    }
+    spike._write_json(build_dir / "build-record.json", build_record)
+    for relative_path in (
+        "docs/CHARACTER_STATS.md",
+        "docs/GRAMMAR.md",
+        "docs/ITEM_CATALOG.md",
+        "docs/LIVE_STATE.md",
+        "docs/TIMED_EFFECTS.md",
+        "docs/WORLD_MAP.md",
+        "examples/srd-stats/world.nql",
+    ):
+        fixture_path = source_dir / relative_path
+        fixture_path.parent.mkdir(parents=True, exist_ok=True)
+        fixture_path.write_text(
+            "Synthetic test evidence for %s.\n" % relative_path,
+            encoding="utf-8",
+        )
+    return engine_path, sums_hash
+
+
 class FirelightG1OfflineSpikeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         spike.SPIKE_ROOT.mkdir(parents=True, exist_ok=True)
         cls.test_root = Path(tempfile.mkdtemp(prefix="test-g1-", dir=str(spike.SPIKE_ROOT)))
+        cls.baseline_source_root = cls.test_root / "synthetic-baselines"
+        cls.engine_source_root = cls.test_root / "synthetic-firelight-source"
+        cls.original_protected_roots = (
+            Path(spike.PROJECT_ROOT / "tmp" / "baseline-inputs"),
+            Path(spike.PROJECT_ROOT / "tmp" / "firelight-src"),
+        )
+        cls._patchers = [
+            mock.patch.object(
+                spike, "BASELINE_SOURCE_ROOT", cls.baseline_source_root
+            ),
+            mock.patch.object(
+                spike, "FIRELIGHT_SOURCE_ROOT", cls.engine_source_root
+            ),
+        ]
+        for patcher in cls._patchers:
+            patcher.start()
+        for party_size, source_id in sorted(spike.BASELINE_IDS.items()):
+            _write_synthetic_baseline_bundle(
+                cls.baseline_source_root / source_id,
+                source_id,
+                party_size,
+            )
+        cls.engine_path, cls.engine_sums_hash = _write_synthetic_engine_bundle(
+            cls.engine_source_root / "g1-class-fixture", matching=True
+        )
+        cls._patchers.append(mock.patch.object(
+            spike, "RELEASE_SHA256SUMS_SHA256", cls.engine_sums_hash
+        ))
+        cls._patchers[-1].start()
+        cls._protected_input_guard_patchers = [
+            mock.patch.object(
+                Path,
+                "open",
+                new=_guard_protected_input_reads(
+                    Path.open, cls.original_protected_roots
+                ),
+            ),
+            mock.patch.object(
+                builtins,
+                "open",
+                new=_guard_protected_input_reads(
+                    builtins.open, cls.original_protected_roots
+                ),
+            ),
+            mock.patch.object(
+                io,
+                "open",
+                new=_guard_protected_input_reads(
+                    io.open, cls.original_protected_roots
+                ),
+            ),
+            mock.patch.object(
+                os,
+                "open",
+                new=_guard_protected_input_reads(
+                    os.open, cls.original_protected_roots
+                ),
+            ),
+        ]
+        for patcher in cls._protected_input_guard_patchers:
+            patcher.start()
         cls.corpus_root = cls.test_root / "corpus"
         cls.module_before = _hash_tree(spike.CAPTURE_ARENA_SOURCE)
-        cls.p1_before = _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[1])
-        cls.p4_before = _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[4])
+        cls.p1_before = _hash_tree(
+            cls.baseline_source_root / spike.BASELINE_IDS[1]
+        )
+        cls.p4_before = _hash_tree(
+            cls.baseline_source_root / spike.BASELINE_IDS[4]
+        )
         cls.manifest = spike.prepare_corpus(cls.corpus_root)
 
     @classmethod
     def tearDownClass(cls) -> None:
         resolved = spike._contained_path(cls.test_root, spike.SPIKE_ROOT)
         shutil.rmtree(resolved)
+        for patcher in reversed(cls._protected_input_guard_patchers):
+            patcher.stop()
+        for patcher in reversed(cls._patchers):
+            patcher.stop()
 
     def test_corpus_records_party_shapes_stress_count_and_local_paths(self) -> None:
         manifest = spike.verify_corpus(self.corpus_root)
@@ -73,13 +299,31 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
     def test_preparation_does_not_mutate_capture_or_baseline_inputs(self) -> None:
         self.assertEqual(_hash_tree(spike.CAPTURE_ARENA_SOURCE), self.module_before)
         self.assertEqual(
-            _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[1]),
+            _hash_tree(self.baseline_source_root / spike.BASELINE_IDS[1]),
             self.p1_before,
         )
         self.assertEqual(
-            _hash_tree(spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[4]),
+            _hash_tree(self.baseline_source_root / spike.BASELINE_IDS[4]),
             self.p4_before,
         )
+
+    def test_suite_guard_rejects_real_baseline_and_engine_input_reads(self) -> None:
+        self.assertEqual(spike.BASELINE_SOURCE_ROOT, self.baseline_source_root)
+        self.assertEqual(spike.FIRELIGHT_SOURCE_ROOT, self.engine_source_root)
+        for root in self.original_protected_roots:
+            forbidden_file = root / "guard-must-reject-before-open"
+            open_attempts = (
+                lambda: forbidden_file.open("rb"),
+                lambda: builtins.open(forbidden_file, "rb"),
+                lambda: io.open(forbidden_file, "rb"),
+                lambda: os.open(forbidden_file, os.O_RDONLY),
+            )
+            for open_attempt in open_attempts:
+                with self.subTest(root=root, opener=open_attempt):
+                    with self.assertRaisesRegex(
+                        AssertionError, "attempted to access protected input"
+                    ):
+                        open_attempt()
 
     def test_corpus_artifact_checksum_mismatch_is_rejected(self) -> None:
         world_path = spike._manifest_path(
@@ -107,13 +351,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
             spike.replay_session(self.corpus_root, self.corpus_root)
 
     def _fake_gap_engine_info(self) -> dict[str, Any]:
-        engine_path = (
-            spike.FIRELIGHT_SOURCE_ROOT
-            / "g1-20261130-01"
-            / "build"
-            / "firelight-apply-darwin-arm64"
-        )
-        return spike._verified_engine(engine_path)
+        return spike._verified_engine(self.engine_path)
 
     def _run_local_engine_bundle(self, run_root: Path) -> tuple[Path, str]:
         engine_name = "firelight-apply-" + spike._host_platform().replace("/", "-")
@@ -506,7 +744,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
 
     def _make_synthetic_replay_baseline(self, run_root: Path) -> Path:
         source_id = spike.BASELINE_IDS[1]
-        source_root = self.test_root / "synthetic-baselines" / source_id
+        source_root = self.test_root / "synthetic-replay-baselines" / source_id
         source_root.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(spike.BASELINE_SOURCE_ROOT / source_id, source_root)
 
@@ -857,12 +1095,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
     def test_measurement_report_covers_all_worlds_and_preserves_budget_miss(self) -> None:
         run_root = self._copy_run("mocked-measurement")
         spike.freeze_method(run_root, sample_count=2, warmup_count=1)
-        engine_path = (
-            spike.FIRELIGHT_SOURCE_ROOT
-            / "g1-test"
-            / "build"
-            / "firelight-apply-darwin-arm64"
-        )
+        engine_path = self.engine_path
         engine_info = {
             "engine_name": engine_path.name,
             "engine_path": engine_path,
@@ -962,7 +1195,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside its approved root"):
             spike.verify_corpus(outside_run)
 
-        link = spike.SPIKE_ROOT / "test-corpus-link"
+        link = self.test_root / "test-corpus-link"
         link.symlink_to(self.corpus_root, target_is_directory=True)
         try:
             with self.assertRaisesRegex(ValueError, "symlinked path"):
@@ -1041,36 +1274,11 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         )
 
     def _fake_engine_bundle(self, *, matching: bool) -> tuple[Path, str]:
-        engine_root = self.test_root / "fake-firelight-src"
-        build_root = engine_root / "g1-test"
-        build_dir = build_root / "build"
-        release_dir = build_root / "release"
-        build_dir.mkdir(parents=True, exist_ok=True)
-        release_dir.mkdir(parents=True, exist_ok=True)
-        engine_path = build_dir / "firelight-apply-darwin-arm64"
-        engine_bytes = b"provider-free-test-binary-placeholder"
-        engine_path.write_bytes(engine_bytes)
-        actual_hash = hashlib.sha256(engine_bytes).hexdigest()
-        expected_hash = actual_hash if matching else "0" * 64
-        sums_path = release_dir / "SHA256SUMS"
-        sums_path.write_text(
-            "%s  %s\n" % (expected_hash, engine_path.name), encoding="ascii"
-        )
-        sums_hash = hashlib.sha256(sums_path.read_bytes()).hexdigest()
-        build_record = {
-            "platform": spike._host_platform(),
-            "source_commit": spike.FIRELIGHT_COMMIT,
-            "outputs": [{
-                "name": engine_path.name,
-                "expected_sha256": expected_hash,
-                "actual_sha256": actual_hash if matching else expected_hash,
-                "comparison": "MATCH",
-            }],
-        }
-        (build_dir / "build-record.json").write_text(
-            json.dumps(build_record), encoding="utf-8"
-        )
-        return engine_path, sums_hash
+        build_root = Path(tempfile.mkdtemp(
+            prefix="g1-test-build-",
+            dir=str(spike.FIRELIGHT_SOURCE_ROOT),
+        ))
+        return _write_synthetic_engine_bundle(build_root, matching=matching)
 
     def test_checksum_mismatch_blocks_smoke_before_engine_execution(self) -> None:
         engine_path, sums_hash = self._fake_engine_bundle(matching=False)
