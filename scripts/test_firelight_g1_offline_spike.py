@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Callable
@@ -106,16 +107,44 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
             spike.replay_session(self.corpus_root, self.corpus_root)
 
     def _fake_gap_engine_info(self) -> dict[str, Any]:
-        build_root = spike.FIRELIGHT_SOURCE_ROOT / "g1-20261130-01"
-        return {
-            "engine_name": "firelight-apply-darwin-arm64",
-            "engine_path": build_root / "build" / "firelight-apply-darwin-arm64",
-            "engine_sha256": "a" * 64,
-            "release_sha256sums_sha256": "b" * 64,
-            "source_commit": spike.FIRELIGHT_COMMIT,
-            "platform": spike._host_platform(),
-            "build_root": build_root,
-        }
+        engine_path = (
+            spike.FIRELIGHT_SOURCE_ROOT
+            / "g1-20261130-01"
+            / "build"
+            / "firelight-apply-darwin-arm64"
+        )
+        return spike._verified_engine(engine_path)
+
+    def _run_local_engine_bundle(self, run_root: Path) -> tuple[Path, str]:
+        engine_name = "firelight-apply-" + spike._host_platform().replace("/", "-")
+        staged_root = run_root / "build" / "test-verified-build"
+        build_dir = staged_root / "build"
+        release_dir = staged_root / "release"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        release_dir.mkdir(parents=True, exist_ok=True)
+        engine_path = build_dir / engine_name
+        engine_bytes = b"verified-run-local-engine-placeholder"
+        engine_path.write_bytes(engine_bytes)
+        engine_hash = hashlib.sha256(engine_bytes).hexdigest()
+        sums_path = release_dir / "SHA256SUMS"
+        sums_path.write_text(
+            "%s  %s\n" % (engine_hash, engine_name), encoding="ascii"
+        )
+        sums_hash = hashlib.sha256(sums_path.read_bytes()).hexdigest()
+        (build_dir / "build-record.json").write_text(
+            json.dumps({
+                "platform": spike._host_platform(),
+                "source_commit": spike.FIRELIGHT_COMMIT,
+                "outputs": [{
+                    "name": engine_name,
+                    "expected_sha256": engine_hash,
+                    "actual_sha256": engine_hash,
+                    "comparison": "MATCH",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        return engine_path, sums_hash
 
     @staticmethod
     def _completed_gap_probe(response: dict[str, Any]) -> Any:
@@ -125,6 +154,150 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
             stdout=json.dumps(response, separators=(",", ":")),
             stderr="",
         )
+
+    def test_item_parser_preserves_representative_json_literals(self) -> None:
+        world_source = (
+            'item "item:test/plain" named "Plain coin" { '
+            'owner "char:alice"; quantity 2; }\n'
+            'item "item:test/quoted-\\"id" named "Gold \\\\ coin" { '
+            'owner "char:ali\\"ce"; quantity 3; }\n'
+            'item "item:test/incomplete" named "Not parsed" { owner "char:x"; }\n'
+        )
+
+        self.assertEqual(spike._count_items(world_source), 3)
+        declarations = spike._item_declarations(world_source)
+        self.assertEqual(declarations["item:test/plain"]["name"], "Plain coin")
+        self.assertEqual(declarations["item:test/plain"]["quantity"], 2)
+        self.assertEqual(
+            declarations['item:test/quoted-"id'],
+            {
+                "name": "Gold \\ coin",
+                "owner_id": 'char:ali"ce',
+                "quantity": 3,
+            },
+        )
+        self.assertEqual(
+            declarations["item:test/incomplete"]["quantity"], 1
+        )
+
+    def test_item_parser_handles_adversarial_50k_lines_in_linear_time(self) -> None:
+        long_item_id = ("\\" * 24000) + "x"
+        long_valid_line = (
+            'item "%s" named "Long item" { %s owner "char:test"; quantity 7; }\n'
+            % (long_item_id, "p" * 26000)
+        )
+        long_invalid_line = 'item "' + ("\\" * 50000) + "\n"
+        self.assertGreaterEqual(len(long_valid_line), 50000)
+
+        started = time.perf_counter()
+        self.assertEqual(
+            spike._count_items(long_valid_line + long_invalid_line), 1
+        )
+        declarations = spike._item_declarations(long_valid_line + long_invalid_line)
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(len(declarations), 1)
+        self.assertEqual(
+            declarations[next(iter(declarations))]["quantity"], 7
+        )
+        self.assertLess(elapsed, 2.0)
+
+    def test_run_engine_accepts_verified_run_local_engine(self) -> None:
+        run_root = self._copy_run("run-engine-accepted")
+        engine_path, sums_hash = self._run_local_engine_bundle(run_root)
+        completed = spike.subprocess.CompletedProcess(
+            [str(engine_path.resolve())], 0, stdout="{}", stderr=""
+        )
+        with (
+            mock.patch.object(
+                spike, "RELEASE_SHA256SUMS_SHA256", sums_hash
+            ),
+            mock.patch.object(
+                spike.subprocess, "run", return_value=completed
+            ) as run_engine,
+        ):
+            result = spike._run_engine(
+                [str(engine_path)],
+                run_root,
+                input_text="{}",
+                timeout=90,
+            )
+
+        self.assertIs(result, completed)
+        self.assertEqual(
+            run_engine.call_args.args[0], [str(engine_path.resolve())]
+        )
+        self.assertEqual(run_engine.call_args.kwargs["shell"], False)
+        self.assertEqual(run_engine.call_args.kwargs["timeout"], 90)
+        self.assertEqual(run_engine.call_args.kwargs["cwd"], str(run_root.resolve()))
+        self.assertEqual(
+            set(run_engine.call_args.kwargs["env"]),
+            {"HOME", "TMPDIR", "LANG", "LC_ALL"},
+        )
+
+    def test_run_engine_rejects_string_argv_and_unknown_commands_or_flags(self) -> None:
+        run_root = self._copy_run("run-engine-argv")
+        with self.assertRaisesRegex(TypeError, "must be a list"):
+            spike._run_engine(
+                "engine --bad", run_root, input_text="{}"
+            )
+        with self.assertRaisesRegex(ValueError, "unapproved subcommand"):
+            spike._run_engine(
+                ["/not/used", "unknown"], run_root, input_text="{}"
+            )
+        with self.assertRaisesRegex(ValueError, "unapproved flag"):
+            spike._run_engine(
+                ["/not/used", "--unknown"], run_root, input_text="{}"
+            )
+
+    def test_run_engine_rejects_nul_arguments(self) -> None:
+        run_root = self._copy_run("run-engine-nul")
+        with self.assertRaisesRegex(ValueError, "NUL or newline"):
+            spike._run_engine(
+                ["/not/used", "bad\0argument"], run_root, input_text="{}"
+            )
+
+    def test_run_engine_rejects_symlink_and_outside_run_build_paths(self) -> None:
+        run_root = self._copy_run("run-engine-paths")
+        engine_path, sums_hash = self._run_local_engine_bundle(run_root)
+        symlink_path = engine_path.parent / "firelight-apply-linked"
+        symlink_path.symlink_to(engine_path)
+        with mock.patch.object(
+            spike, "RELEASE_SHA256SUMS_SHA256", sums_hash
+        ):
+            with self.assertRaisesRegex(ValueError, "not be a symlink"):
+                spike._run_engine(
+                    [str(symlink_path)], run_root, input_text="{}"
+                )
+            with self.assertRaisesRegex(ValueError, "outside its approved root"):
+                spike._run_engine(
+                    [str(spike.PROJECT_ROOT / "scripts" / "check_ascii_compliance.py")],
+                    run_root,
+                    input_text="{}",
+                )
+
+    def test_run_engine_rejects_call_time_engine_hash_mismatch(self) -> None:
+        run_root = self._copy_run("run-engine-hash")
+        engine_path, sums_hash = self._run_local_engine_bundle(run_root)
+        original_sha256 = spike._sha256
+
+        def mismatched_sha256(path: Path) -> str:
+            if path == engine_path.resolve():
+                return "0" * 64
+            return original_sha256(path)
+
+        with (
+            mock.patch.object(
+                spike, "RELEASE_SHA256SUMS_SHA256", sums_hash
+            ),
+            mock.patch.object(
+                spike, "_sha256", side_effect=mismatched_sha256
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                spike._run_engine(
+                    [str(engine_path)], run_root, input_text="{}"
+                )
 
     def test_gap_report_cli_records_evidence_probe_states_and_is_write_once(
         self,
@@ -618,8 +791,8 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         self.assertEqual(rounded_boundary_miss["disposition"], "BUDGET_MISS")
 
     def test_measured_call_accounts_stages_and_scrubs_environment(self) -> None:
-        run_root = self.test_root / "timed-call"
-        run_root.mkdir()
+        run_root = self._copy_run("timed-call")
+        engine_path, sums_hash = self._run_local_engine_bundle(run_root)
         response = json.dumps({
             "ok": True,
             "phase": "ready",
@@ -641,6 +814,9 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
                 },
             ),
             mock.patch.object(
+                spike, "RELEASE_SHA256SUMS_SHA256", sums_hash
+            ),
+            mock.patch.object(
                 spike.subprocess, "run", return_value=completed
             ) as run_engine,
             mock.patch.object(spike, "_write_json") as write_json,
@@ -649,7 +825,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         ):
             observation = spike._run_measured_call(
                 run_root,
-                {"engine_path": run_root / "fake-engine"},
+                {"engine_path": engine_path},
                 "world.nql",
                 lambda: ("world \u03c0\n", 1),
             )
@@ -718,6 +894,11 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
 
         with (
             mock.patch.object(spike, "_verified_engine", return_value=engine_info),
+            mock.patch.object(
+                spike,
+                "_staged_engine_for_run",
+                return_value=contextlib.nullcontext(engine_info),
+            ),
             mock.patch.object(
                 spike, "_run_measured_call", side_effect=measured_observation
             ) as run_measurement,

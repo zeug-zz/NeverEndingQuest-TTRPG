@@ -28,13 +28,15 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Sequence, Tuple
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -58,11 +60,6 @@ BASELINE_IDS = {
     4: "fr12-narr-p4-06",
 }
 _SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-_ITEM_DECLARATION_PATTERN = re.compile(r'^item "([^"]+)" named ', re.MULTILINE)
-_ITEM_LINE_PATTERN = re.compile(
-    r'^item ("(?:\\.|[^"])*") named ("(?:\\.|[^"])*") \{([^}]*)\}$',
-    re.MULTILINE,
-)
 _ROUTE_TICKS_PATTERN = re.compile(r"\bticks ([0-9]+)(?: both)?;")
 _MAX_RESOURCE_VALUE = (2 ** 63) - 1
 _NO_REPLAYABLE_CHANGES = "NO REPLAYABLE CHANGES - recorded, not invented"
@@ -673,8 +670,113 @@ def _check_manifest_artifacts(root: Path, manifest: Mapping[str, Any]) -> Dict[s
     return checked
 
 
+def _scan_json_string(value: str, start: int) -> Tuple[str, int] | None:
+    """Return one JSON string token and its end offset using a single scan."""
+    if start >= len(value) or value[start] != '"':
+        return None
+    cursor = start + 1
+    while cursor < len(value):
+        character = value[cursor]
+        if character == "\\":
+            cursor += 2
+        elif character == '"':
+            return value[start:cursor + 1], cursor + 1
+        else:
+            cursor += 1
+    return None
+
+
+def _parse_item_line(line: str) -> Tuple[str, str, str] | None:
+    """Parse one complete single-line Firelight item declaration."""
+    prefix = "item "
+    if not line.startswith(prefix):
+        return None
+    item_token = _scan_json_string(line, len(prefix))
+    if item_token is None:
+        return None
+    item_literal, cursor = item_token
+    named_separator = " named "
+    if not line.startswith(named_separator, cursor):
+        return None
+    name_token = _scan_json_string(line, cursor + len(named_separator))
+    if name_token is None:
+        return None
+    name_literal, cursor = name_token
+    body_separator = " {"
+    if not line.startswith(body_separator, cursor) or not line.endswith("}"):
+        return None
+    body = line[cursor + len(body_separator):-1]
+    if "}" in body:
+        return None
+    return item_literal, name_literal, body
+
+
+def _iter_item_declaration_ids(world_source: str) -> Iterator[str]:
+    """Yield IDs matched by the historical item-count declaration contract."""
+    prefix = 'item "'
+    for line in world_source.splitlines():
+        if not line.startswith(prefix):
+            continue
+        item_token = _scan_json_string(line, len("item "))
+        if item_token is None or len(item_token[0]) <= 2:
+            continue
+        literal, token_end = item_token
+        if not line.startswith(" named ", token_end):
+            continue
+        try:
+            item_id = json.loads(literal)
+        except json.JSONDecodeError as exc:
+            raise ValueError("world source contains an invalid item identity") from exc
+        yield item_id
+
+
+def _parse_item_fields(body: str) -> Tuple[str | None, int | None]:
+    """Read owner and quantity clauses in one forward-only pass."""
+    owner_literal = None
+    quantity_value = None
+    cursor = 0
+    while cursor < len(body):
+        if body[cursor] == '"':
+            token = _scan_json_string(body, cursor)
+            if token is None:
+                break
+            cursor = token[1]
+            continue
+
+        has_identifier_boundary = cursor == 0 or not (
+            body[cursor - 1].isalnum() or body[cursor - 1] == "_"
+        )
+        if has_identifier_boundary:
+            if owner_literal is None and body.startswith("owner ", cursor):
+                token_start = cursor + len("owner ")
+                token = _scan_json_string(body, token_start)
+                if token is not None:
+                    cursor = token[1]
+                    if body.startswith(";", cursor):
+                        owner_literal = token[0]
+                        cursor += 1
+                    continue
+            if quantity_value is None and body.startswith("quantity ", cursor):
+                digits_start = cursor + len("quantity ")
+                digits_end = digits_start
+                while digits_end < len(body) and body[digits_end] in "0123456789":
+                    digits_end += 1
+                if (
+                    digits_end > digits_start
+                    and body.startswith(";", digits_end)
+                ):
+                    quantity_value = int(body[digits_start:digits_end])
+                    cursor = digits_end + 1
+                    continue
+                if digits_end > digits_start:
+                    cursor = digits_end
+                    continue
+        cursor += 1
+    return owner_literal, quantity_value
+
+
 def _count_items(world_source: str) -> int:
-    item_ids = _ITEM_DECLARATION_PATTERN.findall(world_source)
+    item_ids = list(_iter_item_declaration_ids(world_source))
     if len(item_ids) != len(set(item_ids)):
         raise ValueError("world source contains duplicate item identities")
     return len(item_ids)
@@ -1122,8 +1224,15 @@ def _verified_engine(engine_value: str | Path) -> Dict[str, Any]:
     engine_path = Path(engine_value)
     if not engine_path.is_absolute():
         engine_path = PROJECT_ROOT / engine_path
+    if engine_path.is_symlink():
+        raise ValueError("engine path must not be a symlink")
     engine_path = _contained_path(engine_path, FIRELIGHT_SOURCE_ROOT)
-    if not engine_path.is_file() or engine_path.parent.name != "build":
+    engine_path = engine_path.resolve(strict=True)
+    if (
+        not stat.S_ISREG(os.lstat(engine_path).st_mode)
+        or not engine_path.name.startswith("firelight-apply-")
+        or engine_path.parent.name != "build"
+    ):
         raise ValueError("engine must be a file in a local Firelight build directory")
     build_root = engine_path.parent.parent
     sums_path = _contained_path(build_root / "release" / "SHA256SUMS", build_root)
@@ -1175,6 +1284,164 @@ def _verified_engine(engine_value: str | Path) -> Dict[str, Any]:
     }
 
 
+def _validated_engine_path(path: str | Path, run_dir: str | Path) -> Path:
+    """Validate a staged apply engine against its copied build record and sums."""
+    root = _run_directory(run_dir).resolve(strict=True)
+    project_tmp = (PROJECT_ROOT / "tmp").resolve(strict=True)
+    run_build = root / "build"
+    if run_build.is_symlink() or not run_build.is_dir():
+        raise ValueError("verified run is missing its regular build directory")
+
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = PROJECT_ROOT / candidate
+    if candidate.is_symlink():
+        raise ValueError("engine path must not be a symlink")
+    _contained_path(candidate, run_build)
+    resolved = candidate.resolve(strict=True)
+    _contained_path(resolved, project_tmp)
+    _contained_path(resolved, run_build)
+    if not stat.S_ISREG(os.lstat(resolved).st_mode):
+        raise ValueError("engine path must be a regular non-symlink file")
+    if resolved.parent.name != "build" or not resolved.name.startswith(
+        "firelight-apply-"
+    ):
+        raise ValueError("engine must be a staged Firelight apply build")
+
+    staged_root = resolved.parent.parent
+    _contained_path(staged_root, run_build)
+    sums_path = _contained_path(
+        staged_root / "release" / "SHA256SUMS", staged_root
+    )
+    build_record_path = _contained_path(
+        resolved.parent / "build-record.json", staged_root
+    )
+    if not sums_path.is_file() or not build_record_path.is_file():
+        raise ValueError("staged engine is missing build verification records")
+    sums_sha256 = _sha256(sums_path)
+    if sums_sha256 != RELEASE_SHA256SUMS_SHA256:
+        raise ValueError("staged engine SHA256SUMS digest mismatch")
+    expected_sha256 = _parse_sha256sums(sums_path).get(resolved.name)
+    actual_sha256 = _sha256(resolved)
+    if expected_sha256 is None or actual_sha256 != expected_sha256:
+        raise ValueError("staged engine checksum does not match SHA256SUMS")
+
+    build_record = _read_json(build_record_path)
+    if (
+        build_record.get("source_commit") != FIRELIGHT_COMMIT
+        or build_record.get("platform") != _host_platform()
+    ):
+        raise ValueError("staged engine build provenance is not approved")
+    outputs = build_record.get("outputs")
+    matching_outputs = [
+        entry for entry in outputs
+        if isinstance(entry, dict) and entry.get("name") == resolved.name
+    ] if isinstance(outputs, list) else []
+    if len(matching_outputs) != 1:
+        raise ValueError("staged build record does not uniquely identify the engine")
+    output = matching_outputs[0]
+    if (
+        output.get("expected_sha256") != expected_sha256
+        or output.get("actual_sha256") != actual_sha256
+        or output.get("comparison") != "MATCH"
+    ):
+        raise ValueError("staged build record does not match verified engine hashes")
+    return resolved
+
+
+@contextmanager
+def _staged_engine_for_run(
+    engine_info: Mapping[str, Any], run_dir: str | Path
+) -> Iterator[Dict[str, Any]]:
+    """Copy one already-verified build into a disposable run-local build dir."""
+    root = _run_directory(run_dir)
+    verify_corpus(root)
+    source_info = _verified_engine(engine_info["engine_path"])
+    for key in (
+        "engine_name",
+        "engine_sha256",
+        "release_sha256sums_sha256",
+        "source_commit",
+        "platform",
+    ):
+        if engine_info.get(key) != source_info[key]:
+            raise ValueError("verified engine metadata changed before staging")
+
+    run_build = root / "build"
+    if run_build.is_symlink():
+        raise ValueError("run build directory must not be a symlink")
+    run_build.mkdir(parents=True, exist_ok=True)
+    run_build = _contained_path(run_build, root)
+    source_build_dir = source_info["engine_path"].parent
+    source_build_root = source_info["build_root"]
+
+    with tempfile.TemporaryDirectory(
+        prefix=".firelight-build-", dir=str(run_build)
+    ) as temporary_directory:
+        staged_root = Path(temporary_directory)
+        staged_build_dir = staged_root / "build"
+        staged_release_dir = staged_root / "release"
+        staged_build_dir.mkdir()
+        staged_release_dir.mkdir()
+        staged_engine = staged_build_dir / source_info["engine_name"]
+        shutil.copy2(source_info["engine_path"], staged_engine)
+        shutil.copy2(
+            source_build_dir / "build-record.json",
+            staged_build_dir / "build-record.json",
+        )
+        shutil.copy2(
+            source_build_root / "release" / "SHA256SUMS",
+            staged_release_dir / "SHA256SUMS",
+        )
+        run_engine_info = dict(source_info)
+        run_engine_info["engine_path"] = _validated_engine_path(
+            staged_engine, root
+        )
+        yield run_engine_info
+
+
+def _run_engine(
+    argv: List[str],
+    run_dir: str | Path,
+    *,
+    input_text: str,
+    timeout: int = 90,
+) -> subprocess.CompletedProcess[str]:
+    """Run only a checksum-verified run-local engine with a fixed environment."""
+    if not isinstance(argv, list):
+        raise TypeError("engine argv must be a list")
+    if not argv or any(type(argument) is not str for argument in argv):
+        raise ValueError("engine argv must contain only strings and an engine path")
+    if any(
+        "\0" in argument or "\n" in argument or "\r" in argument
+        for argument in argv
+    ):
+        raise ValueError("engine argv must not contain NUL or newline characters")
+    if type(timeout) is not int or timeout < 1:
+        raise ValueError("engine timeout must be a positive integer")
+    if len(argv) != 1:
+        if argv[1].startswith("-"):
+            raise ValueError("engine argv contains an unapproved flag")
+        raise ValueError("engine argv contains an unapproved subcommand or path")
+
+    root = _run_directory(run_dir).resolve(strict=True)
+    engine_path = _validated_engine_path(argv[0], root)
+    return subprocess.run(
+        [str(engine_path)],
+        input=input_text,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(root),
+        env=_scrubbed_environment(root),
+        timeout=timeout,
+        check=False,
+        shell=False,
+    )
+
+
 def smoke_corpus(run_dir: str | Path, engine: str | Path) -> Dict[str, Any]:
     """Execute three read-only world-build smoke calls with no inherited env."""
     root = _run_directory(run_dir)
@@ -1202,19 +1469,15 @@ def smoke_corpus(run_dir: str | Path, engine: str | Path) -> Dict[str, Any]:
             "world_name": world["world_source"],
         }
         try:
-            completed = subprocess.run(
-                [str(engine_info["engine_path"])],
-                input=json.dumps(request, ensure_ascii=True, separators=(",", ":")),
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                cwd=str(root),
-                env=environment,
-                timeout=90,
-                check=False,
-            )
+            with _staged_engine_for_run(engine_info, root) as run_engine_info:
+                completed = _run_engine(
+                    [str(run_engine_info["engine_path"])],
+                    root,
+                    input_text=json.dumps(
+                        request, ensure_ascii=True, separators=(",", ":")
+                    ),
+                    timeout=90,
+                )
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError("Firelight smoke call timed out for %s" % world["shape"]) from exc
         if completed.returncode != 0:
@@ -1377,18 +1640,11 @@ def _run_measured_call(
         separators=(",", ":"),
     )
     try:
-        completed = subprocess.run(
+        completed = _run_engine(
             [str(engine_info["engine_path"])],
-            input=request_text,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=str(root),
-            env=_scrubbed_environment(root),
+            root,
+            input_text=request_text,
             timeout=90,
-            check=False,
         )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("Firelight measurement call timed out for %s" % world_name) from exc
@@ -1521,6 +1777,31 @@ def measure_corpus(run_dir: str | Path, engine: str | Path) -> Dict[str, Any]:
     if method is None:
         raise ValueError("measurement requires an intact frozen method")
     engine_info = _verified_engine(engine)
+    with _staged_engine_for_run(engine_info, root) as run_engine_info:
+        report = _measure_verified_corpus(
+            root, manifest, method, engine_info, run_engine_info
+        )
+    report_path = _manifest_path(root, "measurement-report.json")
+    _write_json_once(report_path, report)
+    updated_manifest = dict(manifest)
+    updated_artifacts = dict(manifest["artifact_sha256"])
+    updated_artifacts["measurement-report.json"] = _sha256(report_path)
+    updated_manifest["artifact_sha256"] = updated_artifacts
+    updated_manifest["measurement_report"] = "measurement-report.json"
+    updated_manifest["measurement_status"] = report["status"]
+    _write_json(root / "manifest.json", updated_manifest)
+    verify_corpus(root)
+    return report
+
+
+def _measure_verified_corpus(
+    root: Path,
+    manifest: Mapping[str, Any],
+    method: Mapping[str, Any],
+    engine_info: Mapping[str, Any],
+    run_engine_info: Mapping[str, Any],
+) -> Dict[str, Any]:
+    """Measure a verified corpus using one staged run-local engine copy."""
     method_file_sha256 = manifest["frozen_method"]["sha256"]
     sample_count = method["sample_count"]
     warmup_count = method["warmup_count"]
@@ -1549,7 +1830,7 @@ def measure_corpus(run_dir: str | Path, engine: str | Path) -> Dict[str, Any]:
         for call_index in range(total_turns):
             observation = _run_measured_call(
                 root,
-                engine_info,
+                run_engine_info,
                 world["world_source"],
                 world["project_world"],
             )
@@ -1677,16 +1958,6 @@ def measure_corpus(run_dir: str | Path, engine: str | Path) -> Dict[str, Any]:
         },
     }
 
-    report_path = _manifest_path(root, "measurement-report.json")
-    _write_json_once(report_path, report)
-    updated_manifest = dict(manifest)
-    updated_artifacts = dict(manifest["artifact_sha256"])
-    updated_artifacts["measurement-report.json"] = _sha256(report_path)
-    updated_manifest["artifact_sha256"] = updated_artifacts
-    updated_manifest["measurement_report"] = "measurement-report.json"
-    updated_manifest["measurement_status"] = status
-    _write_json(root / "manifest.json", updated_manifest)
-    verify_corpus(root)
     return report
 
 
@@ -2150,17 +2421,19 @@ def _replay_changes(
 
 def _item_declarations(world_source: str) -> Dict[str, Dict[str, Any]]:
     declarations = {}
-    for match in _ITEM_LINE_PATTERN.finditer(world_source):
+    for line in world_source.splitlines():
+        parsed = _parse_item_line(line)
+        if parsed is None:
+            continue
+        item_literal, name_literal, body = parsed
         try:
-            item_id = json.loads(match.group(1))
-            name = json.loads(match.group(2))
+            item_id = json.loads(item_literal)
+            name = json.loads(name_literal)
         except json.JSONDecodeError as exc:
             raise ValueError("disposable Firelight world has an invalid item literal") from exc
-        body = match.group(3)
-        owner_match = re.search(r'\bowner ("(?:\\.|[^"])*");', body)
-        quantity_match = re.search(r"\bquantity ([0-9]+);", body)
-        owner_id = json.loads(owner_match.group(1)) if owner_match else None
-        quantity = int(quantity_match.group(1)) if quantity_match else 1
+        owner_literal, quantity_value = _parse_item_fields(body)
+        owner_id = json.loads(owner_literal) if owner_literal else None
+        quantity = quantity_value if quantity_value is not None else 1
         if item_id in declarations:
             raise ValueError("disposable Firelight world repeats an item identity")
         declarations[item_id] = {
@@ -2325,19 +2598,13 @@ def _run_replay_transaction(
         request["checkpoint"] = checkpoint
     request_text = json.dumps(request, ensure_ascii=True, separators=(",", ":"))
     try:
-        completed = subprocess.run(
-            [str(engine_info["engine_path"])],
-            input=request_text,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=str(root),
-            env=_scrubbed_environment(root),
-            timeout=90,
-            check=False,
-        )
+        with _staged_engine_for_run(engine_info, root) as run_engine_info:
+            completed = _run_engine(
+                [str(run_engine_info["engine_path"])],
+                root,
+                input_text=request_text,
+                timeout=90,
+            )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("Firelight replay timed out") from exc
     if completed.returncode != 0:
@@ -2640,19 +2907,13 @@ def _run_g0_engine_call(
         request, ensure_ascii=True, separators=(",", ":")
     )
     try:
-        completed = subprocess.run(
-            [str(engine_info["engine_path"])],
-            input=request_text,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd=str(root),
-            env=_scrubbed_environment(root),
-            timeout=90,
-            check=False,
-        )
+        with _staged_engine_for_run(engine_info, root) as run_engine_info:
+            completed = _run_engine(
+                [str(run_engine_info["engine_path"])],
+                root,
+                input_text=request_text,
+                timeout=90,
+            )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("G0 offline engine probe timed out") from exc
     if completed.returncode != 0:
