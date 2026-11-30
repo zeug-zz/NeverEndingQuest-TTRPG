@@ -265,6 +265,29 @@ _DIAGNOSTIC_STEPS = frozenset(
         "startup_runtime",
     }
 )
+_ROW_COUNTER_OBSERVATION_LABELS = frozenset(
+    {
+        "observed",
+        "unavailable",
+        "reused_pre_row_host_stopped",
+    }
+)
+_L08_STEPS = frozenset(
+    {
+        "pre_stop",
+        "stop",
+        "ports_after_exit",
+        "owner_record_after_exit",
+        "run_process_after_exit",
+        "restart",
+        "restart_identity",
+        "restart_ports",
+        "restarted_state",
+        "restarted_processes",
+        "restarted_listener",
+        "restarted_owner_record",
+    }
+)
 _DIAGNOSTIC_REASON_CODES = frozenset(
     {
         "already_initialized",
@@ -1756,6 +1779,31 @@ def _result_with_row_instrumentation(
         step_checkpoints, row_end_monotonic
     )
     observed["load_samples"] = [list(entry) for entry in load_samples]
+    return RowExecutionResult(
+        result.verdict,
+        result.reason,
+        observed,
+        result.recovery_attempts,
+    )
+
+
+def _with_l08_step(
+    label: str, observed: Mapping[str, object]
+) -> dict[str, object]:
+    if label not in _L08_STEPS:
+        raise ValueError("l08_step_invalid")
+    selected = dict(observed)
+    selected["l08_step"] = label
+    return selected
+
+
+def _result_with_row_counter_observation(
+    result: RowExecutionResult, label: str
+) -> RowExecutionResult:
+    if label not in _ROW_COUNTER_OBSERVATION_LABELS:
+        raise ValueError("row_counter_observation_invalid")
+    observed = dict(result.observed)
+    observed["row_counter_observation"] = label
     return RowExecutionResult(
         result.verdict,
         result.reason,
@@ -4101,6 +4149,18 @@ class L07StopSharingExecutor:
 
 class L08HostExitRestartExecutor:
     def execute(self, context: RowContext) -> RowExecutionResult:
+        step = ["pre_stop"]
+        result = self._execute(context, step)
+        return RowExecutionResult(
+            result.verdict,
+            result.reason,
+            _with_l08_step(step[0], result.observed),
+            result.recovery_attempts,
+        )
+
+    def _execute(
+        self, context: RowContext, step: list[str]
+    ) -> RowExecutionResult:
         client = context.public_client
         try:
             status_response = context.host_api.get_status()
@@ -4189,18 +4249,22 @@ class L08HostExitRestartExecutor:
             if _decode_player_snapshot(active_snapshot) is None:
                 return _failed("active_session_not_valid_before_host_exit")
 
+            step[0] = "stop"
             if context.host.stop() is not True:
                 return _blocked("owned_host_stop_unconfirmed")
+            step[0] = "ports_after_exit"
             if not _ports_are_free_for_context(context):
                 port_state = _ports_state_for_context(context)
                 if port_state is None or "unknown" in port_state:
                     return _blocked("host_exit_port_observation_unavailable")
                 return _failed("ports_occupied_after_host_exit")
+            step[0] = "owner_record_after_exit"
             if not _owner_record_absent(layout):
                 owner_state = _owner_record_state(layout)
                 if owner_state == "present":
                     return _failed("owner_record_remains_after_host_exit")
                 return _blocked("owner_record_observation_unavailable")
+            step[0] = "run_process_after_exit"
             owned_host_pids = getattr(context.host, "owned_pids", None)
             if not isinstance(owned_host_pids, (list, tuple)) or not owned_host_pids:
                 return _blocked("host_process_ownership_unavailable")
@@ -4211,8 +4275,10 @@ class L08HostExitRestartExecutor:
                 return _failed("run_process_remains_after_host_exit")
 
             previous_generation = getattr(context.host, "process_generation", None)
+            step[0] = "restart"
             if context.host.start() is not True:
                 return _failed("owned_host_restart_failed")
+            step[0] = "restart_identity"
             new_pid = context.host.owner_pid
             restarted_host_record = _observe_owned_host(context)
             if (
@@ -4230,12 +4296,14 @@ class L08HostExitRestartExecutor:
                 and restarted_host_record.started_at <= host_record.started_at
             ):
                 return _failed("owned_host_restart_identity_invalid")
+            step[0] = "restart_ports"
             if not _host_ports_owned_or_free(context.port_inspector, new_pid):
                 port_state = _ports_state_for_context(context)
                 if port_state is None or "unknown" in port_state:
                     return _blocked("restarted_host_port_ownership_unavailable")
                 return _failed("restarted_host_port_ownership_invalid")
 
+            step[0] = "restarted_state"
             restarted_response = context.host_api.get_status()
             restarted = _host_status(restarted_response)
             if restarted is None:
@@ -4264,16 +4332,19 @@ class L08HostExitRestartExecutor:
                     "sharing_auto_started_after_host_restart",
                     observed=_host_api_observation(restarted_response),
                 )
+            step[0] = "restarted_processes"
             restarted_processes = _run_processes_absent(context, (), layout)
             if restarted_processes is None:
                 return _blocked("restart_process_observation_unavailable")
             if not restarted_processes:
                 return _failed("orphan_process_after_host_restart")
+            step[0] = "restarted_listener"
             player_after_restart = _inspect_port(context, PLAYER_PORT)
             if player_after_restart is None or player_after_restart.state == "unknown":
                 return _blocked("restart_player_port_observation_unavailable")
             if player_after_restart.state != "free" or player_after_restart.pids:
                 return _failed("player_listener_auto_started_after_restart")
+            step[0] = "restarted_owner_record"
             if not _owner_record_absent(layout):
                 return _failed("owner_record_reappeared_after_restart")
 
@@ -8683,6 +8754,9 @@ class LiveGateRunner:
                 load_sampler.record_sample()
                 load_sampler.stop()
                 self._observe_load_sampler(load_sampler)
+            host_stopped_at_row_end = (
+                self.host is not None and self.host.owner_pid is None
+            )
             result = _include_companion_post_observation(self.context, result)
             elapsed = max(0.0, self.dependencies.monotonic() - row_started)
             if elapsed > row.timeout_seconds:
@@ -8703,12 +8777,13 @@ class LiveGateRunner:
                 self._add_infrastructure(safe_reason)
             finally:
                 self._active_load_sampler = None
-            if row.row_id == "L10" and self.host is not None and self.host.owner_pid is None:
-                # L10 intentionally stops the owned host and removes its private
-                # state before returning. The last pre-teardown sample is the
-                # final host counter observation; no request may target a port
-                # that is no longer owned by this runner.
+            if host_stopped_at_row_end:
+                # A row that stopped the host cannot issue a counter request to
+                # a port it no longer owns. Reuse the last pre-row observation.
                 after_status = before_status
+                result = _result_with_row_counter_observation(
+                    result, "reused_pre_row_host_stopped"
+                )
             else:
                 try:
                     _mark_step(self.context, "row_counter_observation")
@@ -8717,9 +8792,15 @@ class LiveGateRunner:
                     _remember_payload_secrets(after_response.payload, self.secrets)
                     after_status = _status_counters(after_response)
                     self._observe_counter_sample(after_status)
+                    result = _result_with_row_counter_observation(
+                        result, "observed"
+                    )
                 except (HostApiError, GateError) as exc:
                     after_status = before_status
                     self._add_infrastructure("host_counters_unavailable")
+                    result = _result_with_row_counter_observation(
+                        result, "unavailable"
+                    )
                     if caught_exception is None:
                         caught_exception = exc
                         diagnostic_step = "row_counter_observation"
@@ -8743,12 +8824,17 @@ class LiveGateRunner:
                                 self._add_infrastructure(
                                     _safe_row_gate_error_reason(exc.reason)
                                 )
-                    else:
-                        result = RowExecutionResult(
-                            "BLOCKED",
-                            "host_counters_unavailable",
-                            dict(result.observed),
-                        )
+            if (
+                row.row_id != "L10"
+                and host_stopped_at_row_end
+                and result.verdict == "PASS"
+            ):
+                result = RowExecutionResult(
+                    "FAIL",
+                    "host_stopped_at_row_end",
+                    dict(result.observed),
+                    result.recovery_attempts,
+                )
             if (
                 result.recovery_attempts < 0
                 or result.recovery_attempts > 1
