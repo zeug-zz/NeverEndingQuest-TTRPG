@@ -2,11 +2,13 @@
 
 ## Authority and freeze
 
-This report is the authoritative frozen contract for the primary-owned N3 live lifecycle gate (Tasks 6.2-6.6). Its live manifest id is `n3-live-lifecycle-v4`. The driver manifest and its digest MUST identify exactly the row definitions, frozen limits, state-root policy, and safety boundaries below. A change to a row, cap, platform verdict rule, or safety boundary requires a reviewed contract revision and a new manifest identity/digest; a builder MUST NOT silently reinterpret this report.
+This report is the authoritative frozen contract for the primary-owned N3 live lifecycle gate (Tasks 6.2-6.6). Its live manifest id is `n3-live-lifecycle-v5`. The driver manifest and its digest MUST identify exactly the row definitions, frozen limits, state-root policy, and safety boundaries below. A change to a row, cap, platform verdict rule, or safety boundary requires a reviewed contract revision and a new manifest identity/digest; a builder MUST NOT silently reinterpret this report.
 
-The authorized L01/L02 and L03/L05 observation clarifications were frozen as `n3-live-lifecycle-v1` with manifest SHA-256 `5c17c8e9187140b5d662bdb07e2e13704fef637ae45a6d71e4689ea1d790cde1`. The reviewed v2 contract moved gate state outside the repository/evidence tree and constrained L10 cleanup; its manifest SHA-256 was `a9bb1f3f23df1cd216f627dd1974f7a4702da6d533e7f39a4603ca0d30ca3693`. The reviewed v3 revision enabled one L03 start over host-side Socket.IO polling with a single `dm_main` provider-attempt allowance; its manifest SHA-256 was `01750d7e32a8140985a51ad8e0bc8616179c03a1930bcb280f9beb13fdb1acfc`. This v4 revision changes only L03 startup task, attempt, receipt, and combined-cost enforcement. Its exact manifest SHA-256 is `b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4`.
+The authorized L01/L02 and L03/L05 observation clarifications were frozen as `n3-live-lifecycle-v1` with manifest SHA-256 `5c17c8e9187140b5d662bdb07e2e13704fef637ae45a6d71e4689ea1d790cde1`. The reviewed v2 contract moved gate state outside the repository/evidence tree and constrained L10 cleanup; its manifest SHA-256 was `a9bb1f3f23df1cd216f627dd1974f7a4702da6d533e7f39a4603ca0d30ca3693`. The reviewed v3 revision enabled one L03 start over host-side Socket.IO polling with a single `dm_main` provider-attempt allowance; its manifest SHA-256 was `01750d7e32a8140985a51ad8e0bc8616179c03a1930bcb280f9beb13fdb1acfc`. The reviewed v4 revision changed only L03 startup task, attempt, receipt, and combined-cost enforcement; its manifest SHA-256 was `b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4`. This v5 revision changes only execution order and the L08 setup needed after L09: execute L01-L07, L09, L08, L10; L08 reissues access and starts sharing with the initialized identity before its existing owned-host exit checks. This sequencing follows ruling `neq-n3-attempt25-l09-sequencing-20261201` and report `a-report-097`. It does not change row IDs, names, pass criteria, platform requirements, or any cap. Its exact manifest SHA-256 is `be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde`.
 
 L03 permits exactly one host-side polling `start_game` event. Within that startup window, the exact ordered provider task list is `action_prediction` then `dm_main`; each task must have exactly one attempt using profile `n3-luna` and requested/resolved model `openai/gpt-6-luna`. Fallbacks and retries are disabled and any fallback receipt, retry, missing/duplicate/extra/out-of-list task, reversed order, refusal, or attempt outside L03 is FAIL. Both task receipts must be complete and priced. Their combined cost is subject to the unchanged USD 0.05 per-run cap. The unchanged USD 1.00 cumulative narration cap sums priced `dm_main` receipts only.
+
+Rows execute and are recorded in manifest order: L01-L07, L09, L08, L10. Fail-fast remains immediate: a failure or infrastructure BLOCKED in L09 blocks L08 and L10, and the evidence retains those blocked rows in this order. L08 begins after L09 has revoked access and left sharing off; it must issue fresh access and start sharing with the already initialized identity before testing host exit/restart. This setup uses no `up`, `start_game`, or provider call. It does not create an additional provider window or change the frozen provider budget.
 
 ## Platform and run environment
 
@@ -129,19 +131,19 @@ For every row, an observed unmet PASS criterion with complete and reliable evide
 - **Expected observations (PASS):** The public URL no longer reaches the player service; port 8370 is closed; the companion is reaped; sessions are invalid; the host remains healthy.
 - **BLOCKED conditions:** Route, port, process, session, or host-health observations cannot be safely established. Any remaining reachability, listener, owned process, or valid session is FAIL.
 
-### L08 — `host-exit-restart`
-
-- **Precondition:** Owned host is running with sharing active and its host PID/process ownership is positively established.
-- **Action:** Send SIGTERM to the owned host with a bounded wait; inspect cleanup; restart the host and inspect sharing state/reconciliation.
-- **Expected observations (PASS):** After exit, ports 8360 and 8370 are free, no companion is orphaned, and the owner record is cleared. After restart, sharing is OFF, reconciliation is clean, and sharing does not auto-start.
-- **BLOCKED conditions:** The host PID cannot be positively established or the required port/process/owner-state observations cannot be made. Do not signal an uncertain PID. Any orphan, uncleared owner record, occupied port, or automatic sharing start is FAIL.
-
 ### L09 — `revoke-access`
 
 - **Precondition:** Identity is already initialized and sharing can be started again without identity bootstrap.
 - **Action:** Start sharing again, verify no new `up` invocation, then revoke access and attempt login/service access.
 - **Expected observations (PASS):** Start uses the existing identity with no new `up`; after revoke, login fails closed and no unauthenticated service is available.
 - **BLOCKED conditions:** Identity/bootstrap counters or post-revoke public authentication/service behavior cannot be observed reliably. A new `up`, successful revoked login, or unauthenticated service is FAIL.
+
+### L08 — `host-exit-restart`
+
+- **Precondition:** After L09 revokes access, the owned host and local game runtime remain running, identity stays initialized, and sharing is off.
+- **Action:** Reissue access and restore sharing with the existing identity (no `up`, `start_game`, or provider call); then send SIGTERM to the owned host with a bounded wait, inspect cleanup, restart the host, and inspect sharing state/reconciliation.
+- **Expected observations (PASS):** After exit, ports 8360 and 8370 are free, no companion is orphaned, and the owner record is cleared. After restart, sharing is OFF, reconciliation is clean, and sharing does not auto-start.
+- **BLOCKED conditions:** The host PID cannot be positively established or the required port/process/owner-state observations cannot be made. Do not signal an uncertain PID. Any orphan, uncleared owner record, occupied port, or automatic sharing start is FAIL.
 
 ### L10 — `clean-teardown`
 

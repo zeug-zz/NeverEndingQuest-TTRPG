@@ -27,7 +27,7 @@ import scripts.n3_live_lifecycle_gate as gate
 import scripts.n3_sharing_start_probe as probe
 from scripts.short_scratch_support import make_short_scratch
 
-FROZEN_DIGEST = "b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4"
+FROZEN_DIGEST = "be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde"
 PLANTED_VALUE = "planted-value-0042-planted-value-0042"
 PLANTED_FORM_VALUE = "planted-form-value-0042-planted-form-value"
 PLANTED_PRELOGIN_VALUE = "planted-prelogin-value-0042"
