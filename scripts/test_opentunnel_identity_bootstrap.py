@@ -12,6 +12,7 @@ import json
 import os
 import stat
 import unittest
+from dataclasses import asdict
 from pathlib import Path
 from typing import Mapping, Sequence
 from unittest import mock
@@ -266,6 +267,8 @@ class OpenTunnelIdentityBootstrapTests(unittest.TestCase):
 
         self.assertEqual(result.state, "initialized")
         self.assertEqual(result.reason, "identity_initialized")
+        self.assertIsNone(result.precheck_unproven_kind)
+        self.assertIsNone(result.precheck_unproven_basis)
         binary = str(self.binary.resolve())
         self.assertEqual(
             [call[0] for call in runner.calls],
@@ -364,6 +367,8 @@ class OpenTunnelIdentityBootstrapTests(unittest.TestCase):
         )
         result, runner, _observer = self._run(observer=observer)
         self.assertEqual(result.state, "residual_found")
+        self.assertIsNone(result.precheck_unproven_kind)
+        self.assertIsNone(result.precheck_unproven_basis)
         self.assertEqual(runner.calls, [])
         self._assert_no_marker()
 
@@ -429,6 +434,102 @@ class OpenTunnelIdentityBootstrapTests(unittest.TestCase):
                 self.assertEqual(result.state, "uncertain")
                 self.assertNotIn("kill", [call[0][-1] for call in runner.calls])
                 self._assert_no_marker()
+
+    def test_precheck_unknown_censuses_get_closed_deterministic_attribution(self) -> None:
+        absent = (SERVICE_ABSENT, PROCESS_ABSENT, HELPER_ABSENT)
+        unknown = (
+            Observation("unknown", "observation_failed"),
+            Observation("unknown", "native_process_info_complete"),
+            Observation("unknown", "ps_snapshot_complete"),
+        )
+        kind_labels = ("service", "profile_process", "helper_process")
+
+        for mask in range(1, 1 << len(absent)):
+            selected = tuple(
+                bool(mask & (1 << index)) for index in range(len(absent))
+            )
+            pre = tuple(
+                unknown[index] if selected[index] else absent[index]
+                for index in range(len(absent))
+            )
+            expected_index = selected.index(True)
+            with self.subTest(selected=selected):
+                observer = FakeObserver(pre=pre)  # type: ignore[arg-type]
+                result, runner, _observer = self._run(observer=observer)
+
+                self.assertEqual(result.state, "uncertain")
+                self.assertEqual(result.reason, "precheck_unproven")
+                self.assertEqual(
+                    result.precheck_unproven_kind, kind_labels[expected_index]
+                )
+                self.assertEqual(
+                    result.precheck_unproven_basis, unknown[expected_index].basis
+                )
+                self.assertEqual(runner.calls, [])
+                self.assertEqual(
+                    observer.calls,
+                    ["pre:service", "pre:process", "pre:helper"],
+                )
+
+        raw_basis = "/private/profile/pid-4242 raw-observer-output-sentinel"
+        raw_observer = FakeObserver(
+            pre=(
+                Observation("unknown", raw_basis),
+                PROCESS_ABSENT,
+                HELPER_ABSENT,
+            )
+        )
+        raw_result, raw_runner, _observer = self._run(observer=raw_observer)
+        serialized = json.dumps(asdict(raw_result), sort_keys=True)
+        self.assertEqual(raw_result.state, "uncertain")
+        self.assertEqual(raw_result.reason, "precheck_unproven")
+        self.assertEqual(raw_result.precheck_unproven_kind, "service")
+        self.assertEqual(raw_result.precheck_unproven_basis, "other")
+        self.assertEqual(raw_runner.calls, [])
+        self.assertNotIn(raw_basis, serialized)
+        self.assertNotIn("pid-4242", serialized)
+        self.assertNotIn("/private/profile", serialized)
+        self.assertNotIn("raw-observer-output-sentinel", repr(raw_result))
+
+    def test_inconsistent_absence_evidence_is_attributed_without_changing_refusal(self) -> None:
+        cases = (
+            (
+                "service",
+                Observation("absent", "proc_scan_complete"),
+                "service",
+                "proc_scan_complete",
+            ),
+            (
+                "process",
+                Observation("absent", "native_process_info_complete", 1),
+                "profile_process",
+                "native_process_info_complete",
+            ),
+            (
+                "helper",
+                Observation(
+                    "absent",
+                    "ps_snapshot_complete",
+                    0,
+                    (ProcessEvidence(True, True, True),),
+                ),
+                "helper_process",
+                "ps_snapshot_complete",
+            ),
+        )
+        base = [SERVICE_ABSENT, PROCESS_ABSENT, HELPER_ABSENT]
+        for name, observation, expected_kind, expected_basis in cases:
+            with self.subTest(name=name):
+                selected = list(base)
+                selected[("service", "process", "helper").index(name)] = observation
+                result, runner, _observer = self._run(
+                    observer=FakeObserver(pre=tuple(selected))
+                )
+                self.assertEqual(result.state, "uncertain")
+                self.assertEqual(result.reason, "precheck_unproven")
+                self.assertEqual(result.precheck_unproven_kind, expected_kind)
+                self.assertEqual(result.precheck_unproven_basis, expected_basis)
+                self.assertEqual(runner.calls, [])
 
     def test_up_nonzero_and_timeout_allow_only_one_down_after_positive_status(self) -> None:
         for name, up in (

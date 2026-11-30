@@ -42,6 +42,10 @@ Identity bootstrap SHALL be an explicit facilitator action, once per dedicated X
 - **WHEN** any executable, profile, ownership, service-manager, or process evidence is missing or ambiguous
 - **THEN** the controller fails closed before `serve`, makes no further changes, leaves uncertain resources untouched, and reports only bounded redacted credential-free evidence
 
+#### Scenario: An unproven identity precheck has closed attribution
+- **WHEN** an identity precheck cannot prove that every service and process census is absent
+- **THEN** initialization retains its HTTP 409 refusal with reason `precheck_unproven`, and the host-only response and L02 row observation may include `precheck_unproven_kind` (`service`, `profile_process`, or `helper_process`) and `precheck_unproven_basis` (`observed_user_view`, `isolated_service_files_checked`, `unresolvable_on_empty_path`, `proc_scan_complete`, `ps_snapshot_complete`, `native_process_info_complete`, `observation_failed`, `invalid_observation`, or `other`) only as closed labels; they SHALL NOT include PIDs, paths, or raw observer output
+
 ### Requirement: Sharing readiness SHALL fail closed
 
 The sharing controller SHALL report `ready` and return an invitation only after the game is available, player assets are verified and served, the authenticated player listener is healthy on loopback, N1 authentication is configured, the owned tunnel route passes its health check, and the controller has bound the exact companion-reported HTTPS origin to N1 validation for that same generation.
