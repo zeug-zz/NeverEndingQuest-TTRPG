@@ -29,13 +29,139 @@ This script starts the Flask server and automatically opens the browser.
 import subprocess
 import sys
 import os
+import signal
+import threading
 import time
 from pathlib import Path
 
 from utils.repo_paths import repository_root, resolve_repository_path
 
 
+# TABLETOP MODE: A signalled launcher must supervise one bounded shutdown of
+# its server child instead of abandoning it or entering the restart loop.
 INSTALL_ROOT = repository_root()
+# TABLETOP MODE: Use exit codes distinct from a normal server restart.
+LAUNCHER_CHILD_STOP_TIMEOUT_SECONDS = 7.0
+INTENTIONAL_SHUTDOWN_EXIT_CODE = 91
+FORCED_SHUTDOWN_EXIT_CODE = 92
+
+
+# TABLETOP MODE: Signal exceptions unwind blocking launcher waits without
+# running child cleanup inside the Python signal handler.
+class _LauncherSignalRequested(BaseException):
+    """Return to the launcher loop so it can stop its owned child."""
+
+
+# TABLETOP MODE: Keep launcher signal state local to one main() invocation.
+class _LauncherSignalState:
+    def __init__(self) -> None:
+        self.previous_handlers: dict[int, object] = {}
+        self.requested = False
+        self.repeated = False
+
+    def install(self) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            return
+        selected_signals = [signal.SIGTERM]
+        if hasattr(signal, "SIGHUP"):
+            selected_signals.append(signal.SIGHUP)
+        for selected_signal in selected_signals:
+            self.previous_handlers[selected_signal] = signal.signal(
+                selected_signal, self.handle
+            )
+
+    def handle(self, _signum: int, _frame: object) -> None:
+        if self.requested:
+            self.repeated = True
+            return
+        self.requested = True
+        raise _LauncherSignalRequested()
+
+    def restore(self) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            return
+        for selected_signal, previous_handler in self.previous_handlers.items():
+            signal.signal(selected_signal, previous_handler)
+        self.previous_handlers.clear()
+
+
+# TABLETOP MODE: The launcher signals only the Popen child it created.
+def _stop_launcher_child(
+    child: subprocess.Popen[bytes], signal_state: _LauncherSignalState
+) -> int:
+    """Forward launcher shutdown to only its child and enforce a fixed bound."""
+    forced = signal_state.repeated
+    try:
+        if child.poll() is None:
+            child.send_signal(signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    except OSError:
+        forced = True
+
+    if signal_state.repeated:
+        forced = True
+    try:
+        return_code = child.wait(timeout=LAUNCHER_CHILD_STOP_TIMEOUT_SECONDS)
+    except _LauncherSignalRequested:
+        forced = True
+        try:
+            child.kill()
+        except OSError:
+            pass
+        try:
+            child.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return FORCED_SHUTDOWN_EXIT_CODE
+    except subprocess.TimeoutExpired:
+        forced = True
+        try:
+            child.kill()
+        except OSError:
+            pass
+        try:
+            child.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return FORCED_SHUTDOWN_EXIT_CODE
+    except OSError:
+        try:
+            child.kill()
+        except OSError:
+            pass
+        try:
+            child.wait(timeout=1.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return FORCED_SHUTDOWN_EXIT_CODE
+
+    if (
+        not forced
+        and not signal_state.repeated
+        and return_code == INTENTIONAL_SHUTDOWN_EXIT_CODE
+    ):
+        return INTENTIONAL_SHUTDOWN_EXIT_CODE
+    return FORCED_SHUTDOWN_EXIT_CODE
+
+
+# TABLETOP MODE: Install forwarding handlers only while main() is running.
+def main() -> int:
+    """Install launcher-only shutdown handlers around the managed child loop."""
+    signal_state = _LauncherSignalState()
+    signal_state.install()
+    try:
+        try:
+            return _main(signal_state)
+        except _LauncherSignalRequested:
+            return (
+                FORCED_SHUTDOWN_EXIT_CODE
+                if signal_state.repeated
+                else INTENTIONAL_SHUTDOWN_EXIT_CODE
+            )
+    finally:
+        signal_state.restore()
+
 
 def create_default_party_tracker():
     """Create a default party_tracker.json if it doesn't exist"""
@@ -56,7 +182,9 @@ def create_default_party_tracker():
             return False
     return True
 
-def main():
+# TABLETOP MODE: Keep ordinary child restart behavior separate from signal
+# forwarding so a signal can never be interpreted as a restart request.
+def _main(signal_state: _LauncherSignalState) -> int:
     import shutil
     
     # Check if config.py exists first
@@ -136,35 +264,40 @@ def main():
             )
             child_env["NEQ_OPEN_BROWSER"] = "1" if should_open_browser else "0"
             
-            # Run the web interface and capture the return code
-            result = subprocess.run(
+            # TABLETOP MODE: Retain the child handle so launcher signals can
+            # forward shutdown and wait without orphaning the managed server.
+            child = subprocess.Popen(
                 [sys.executable, str(resolve_repository_path('web/web_interface.py', root=INSTALL_ROOT))],
                 env=child_env,
                 cwd=str(INSTALL_ROOT),
             )
+            try:
+                return_code = child.wait()
+            except _LauncherSignalRequested:
+                return _stop_launcher_child(child, signal_state)
             
             # Check if it was a planned restart (exit code 0)
-            if result.returncode == 0:
+            if return_code == 0:
                 print("\n[RESTART] Server shutdown detected. Restarting in 2 seconds...")
                 time.sleep(2)
                 print("[RESTART] Starting server again...")
                 should_open_browser = False  # Skip browser open on restart
                 continue
-            elif result.returncode == 91:
+            elif return_code == INTENTIONAL_SHUTDOWN_EXIT_CODE:
                 # TABLETOP MODE: Intentional GUI shutdown
                 print("\n[SHUTDOWN] User initiated exit. Shutting down NeverEndingQuest Web Interface...")
-                break
+                return INTENTIONAL_SHUTDOWN_EXIT_CODE
             else:
                 # Non-zero exit code means an error occurred
-                print(f"\n[ERROR] Server exited with code {result.returncode}")
-                break
+                print(f"\n[ERROR] Server exited with code {return_code}")
+                return return_code if return_code > 0 else 1
                 
         except KeyboardInterrupt:
             print("\nShutting down NeverEndingQuest Web Interface...")
-            break
+            return 0
         except Exception as e:
             print(f"Error: {e}")
-            sys.exit(1)
+            return 1
 
 if __name__ == "__main__":
     # Check for updates before starting
@@ -201,4 +334,4 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"[VERSION_CHECK] Could not check for updates: {e}")
 
-    main()
+    raise SystemExit(main())
