@@ -221,8 +221,9 @@ def _write_text(path: Path, content: str) -> None:
             temporary_path.unlink()
 
 
-def _tree_sha256(root: Path) -> str:
+def _tree_sha256(root: Path, *, exclude_paths: Sequence[str] = ()) -> str:
     """Hash a directory deterministically from relative names and file bytes."""
+    excluded = frozenset(exclude_paths)
     digest = hashlib.sha256()
     for path in sorted(root.rglob("*")):
         if path.is_symlink():
@@ -232,6 +233,8 @@ def _tree_sha256(root: Path) -> str:
         if not path.is_file():
             raise ValueError("source tree contains a non-regular file: %s" % path)
         relative = path.relative_to(root).as_posix()
+        if relative in excluded:
+            continue
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         digest.update(bytes.fromhex(_sha256(path)))
@@ -297,6 +300,29 @@ def _verify_source_baseline(source_id: str, party_size: int, destination: Path) 
         "manifest_sha256": _sha256(destination / "manifest.json"),
         "artifact_count": len(listed_paths),
         "artifact_sha256": dict(sorted(source_hashes.items())),
+    }
+
+
+def _hydrate_capture_area_copy(module_dir: Path) -> Dict[str, str] | None:
+    """Copy the canonical live area into this disposable module copy if absent."""
+    areas_dir = _contained_path(module_dir / "areas", module_dir)
+    live_path = _contained_path(areas_dir / "CTR001.json", module_dir)
+    backup_path = _contained_path(areas_dir / "CTR001_BU.json", module_dir)
+    if live_path.exists():
+        if not live_path.is_file():
+            raise ValueError("Capture Arena live area path is not a file")
+        return None
+    if not backup_path.is_file():
+        return None
+
+    backup_sha256 = _sha256(backup_path)
+    shutil.copyfile(backup_path, live_path)
+    live_sha256 = _sha256(live_path)
+    if live_sha256 != backup_sha256:
+        raise ValueError("hydrated Capture Arena live area checksum mismatch")
+    return {
+        "backup_sha256": backup_sha256,
+        "live_sha256": live_sha256,
     }
 
 
@@ -546,6 +572,7 @@ def prepare_corpus(run_dir: str | Path) -> Dict[str, Any]:
 
     reference_for_seed = None
     party_shapes = []
+    capture_area_hydrations = []
     for party_size in (1, 4):
         party_label = "capture-arena-p%d" % party_size
         party_dir = _manifest_path(root, party_label)
@@ -558,6 +585,17 @@ def prepare_corpus(run_dir: str | Path) -> Dict[str, Any]:
         shutil.copytree(capture_arena_source, module_copy, symlinks=False)
         if _tree_sha256(module_copy) != source_module_hash:
             raise ValueError("disposable Capture Arena copy differs from its source")
+        hydration_hashes = _hydrate_capture_area_copy(module_copy)
+        if hydration_hashes is not None:
+            area_root = "%s/modules/Capture_Arena/areas" % party_label
+            capture_area_hydrations.append({
+                "capture_copy": party_label,
+                "hydrated": True,
+                "backup_path": "%s/CTR001_BU.json" % area_root,
+                "backup_sha256": hydration_hashes["backup_sha256"],
+                "live_path": "%s/CTR001.json" % area_root,
+                "live_sha256": hydration_hashes["live_sha256"],
+            })
         reference = _capture_reference(module_copy)
         if reference_for_seed is None:
             reference_for_seed = reference
@@ -631,6 +669,7 @@ def prepare_corpus(run_dir: str | Path) -> Dict[str, Any]:
             "seed_implementation_sha256": seed_impl_hash,
         },
         "baseline_sources": baseline_sources,
+        "capture_arena_area_hydrations": capture_area_hydrations,
         "party_shapes": party_shapes,
         "stress_world": {
             "world_source": stress_relative,
@@ -826,6 +865,55 @@ def _verify_baseline_copies(root: Path, manifest: Mapping[str, Any]) -> None:
                 raise ValueError("copied FR-12 artifact checksum mismatch: %s" % relative_name)
     if observed != expected:
         raise ValueError("corpus must preserve both approved FR-12 party baselines")
+
+
+def _verify_capture_area_hydrations(
+    root: Path, manifest: Mapping[str, Any]
+) -> Dict[str, Mapping[str, Any]]:
+    """Verify copy-local BU hydration records while allowing old manifests."""
+    records = manifest.get("capture_arena_area_hydrations", [])
+    if not isinstance(records, list):
+        raise ValueError("Capture Arena area hydrations must be a list")
+
+    verified: Dict[str, Mapping[str, Any]] = {}
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError("Capture Arena area hydration must be an object")
+        capture_copy = record.get("capture_copy")
+        if capture_copy not in ("capture-arena-p1", "capture-arena-p4"):
+            raise ValueError("Capture Arena area hydration has an invalid copy")
+        if capture_copy in verified:
+            raise ValueError("Capture Arena copy has duplicate area hydration records")
+        area_root = "%s/modules/Capture_Arena/areas" % capture_copy
+        expected_backup = "%s/CTR001_BU.json" % area_root
+        expected_live = "%s/CTR001.json" % area_root
+        if (
+            record.get("hydrated") is not True
+            or record.get("backup_path") != expected_backup
+            or record.get("live_path") != expected_live
+        ):
+            raise ValueError("Capture Arena area hydration provenance is invalid")
+        backup_sha256 = record.get("backup_sha256")
+        live_sha256 = record.get("live_sha256")
+        if (
+            not isinstance(backup_sha256, str)
+            or not _SHA256_PATTERN.fullmatch(backup_sha256)
+            or not isinstance(live_sha256, str)
+            or not _SHA256_PATTERN.fullmatch(live_sha256)
+            or backup_sha256 != live_sha256
+        ):
+            raise ValueError("Capture Arena area hydration checksums are invalid")
+        backup_path = _manifest_path(root, expected_backup)
+        live_path = _manifest_path(root, expected_live)
+        if (
+            not backup_path.is_file()
+            or _sha256(backup_path) != backup_sha256
+            or not live_path.is_file()
+            or _sha256(live_path) != live_sha256
+        ):
+            raise ValueError("Capture Arena area hydration checksum mismatch")
+        verified[capture_copy] = record
+    return verified
 
 
 def _verify_replay_reports(root: Path, manifest: Mapping[str, Any]) -> None:
@@ -1084,6 +1172,7 @@ def verify_corpus(run_dir: str | Path) -> Dict[str, Any]:
         raise ValueError("corpus manifest is missing its seed/source identity")
 
     _verify_baseline_copies(root, manifest)
+    capture_area_hydrations = _verify_capture_area_hydrations(root, manifest)
     party_shapes = manifest.get("party_shapes")
     if not isinstance(party_shapes, list):
         raise ValueError("corpus manifest is missing party_shapes")
@@ -1105,8 +1194,16 @@ def verify_corpus(run_dir: str | Path) -> Dict[str, Any]:
         module_dir = _manifest_path(root, "%s/modules/Capture_Arena" % capture_copy_value)
         if not capture_copy.is_dir() or not module_dir.is_dir():
             raise ValueError("disposable Capture Arena party copy is incomplete")
-        if _tree_sha256(module_dir) != source["tree_sha256"]:
+        hydration = capture_area_hydrations.pop(capture_copy_value, None)
+        module_tree_sha256 = (
+            _tree_sha256(module_dir, exclude_paths=("areas/CTR001.json",))
+            if hydration is not None
+            else _tree_sha256(module_dir)
+        )
+        if module_tree_sha256 != source["tree_sha256"]:
             raise ValueError("disposable Capture Arena copy differs from its recorded source")
+        if hydration is not None:
+            _capture_reference(module_dir)
         tracker_path = _manifest_path(root, shape.get("party_tracker_path"))
         tracker = _read_json(tracker_path)
         if tracker.get("partyMembers") != party_names:
@@ -1133,6 +1230,8 @@ def verify_corpus(run_dir: str | Path) -> Dict[str, Any]:
             raise ValueError("disposable party world is missing positive fixture route times")
     if seen_party_sizes != {1, 4}:
         raise ValueError("corpus must contain both 1-PC and 4-PC shapes")
+    if capture_area_hydrations:
+        raise ValueError("Capture Arena area hydration is not tied to a party copy")
 
     stress = manifest.get("stress_world")
     if (

@@ -325,6 +325,88 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
                     ):
                         open_attempt()
 
+    def _copy_capture_source(
+        self, directory_name: str, *, include_backup: bool
+    ) -> Path:
+        source_root = self.test_root / directory_name
+        shutil.copytree(spike.CAPTURE_ARENA_SOURCE, source_root)
+        areas_dir = source_root / "areas"
+        live_path = areas_dir / "CTR001.json"
+        hidden_live_path = areas_dir / "CTR001.json.off"
+        backup_path = areas_dir / "CTR001_BU.json"
+        if live_path.exists():
+            live_path.unlink()
+        if hidden_live_path.exists():
+            hidden_live_path.unlink()
+        if not include_backup and backup_path.exists():
+            backup_path.unlink()
+        return source_root
+
+    def test_prepare_hydrates_backup_only_copy_and_records_hashes(self) -> None:
+        repository_source = spike.CAPTURE_ARENA_SOURCE
+        repository_before = _hash_tree(repository_source)
+        source_copy = self._copy_capture_source(
+            "capture-source-only-backup",
+            include_backup=True,
+        )
+        source_before = spike._tree_sha256(source_copy)
+        source_live = source_copy / "areas" / "CTR001.json"
+        source_backup = source_copy / "areas" / "CTR001_BU.json"
+        self.assertFalse(source_live.exists())
+        self.assertTrue(source_backup.is_file())
+
+        run_root = self.test_root / "hydrated-corpus"
+        with mock.patch.object(spike, "CAPTURE_ARENA_SOURCE", source_copy):
+            manifest = spike.prepare_corpus(run_root)
+            verified = spike.verify_corpus(run_root)
+
+        self.assertEqual(_hash_tree(repository_source), repository_before)
+        self.assertEqual(spike._tree_sha256(source_copy), source_before)
+        hydrations = manifest["capture_arena_area_hydrations"]
+        self.assertEqual(
+            {record["capture_copy"] for record in hydrations},
+            {"capture-arena-p1", "capture-arena-p4"},
+        )
+        self.assertEqual(verified["capture_arena_area_hydrations"], hydrations)
+        for record in hydrations:
+            with self.subTest(capture_copy=record["capture_copy"]):
+                self.assertTrue(record["hydrated"])
+                backup_path = spike._manifest_path(run_root, record["backup_path"])
+                live_path = spike._manifest_path(run_root, record["live_path"])
+                self.assertEqual(
+                    spike._sha256(backup_path), record["backup_sha256"]
+                )
+                self.assertEqual(spike._sha256(live_path), record["live_sha256"])
+                self.assertEqual(record["backup_sha256"], record["live_sha256"])
+                live_area_files = [
+                    path for path in live_path.parent.glob("*.json")
+                    if path.is_file() and not path.name.endswith("_BU.json")
+                ]
+                self.assertEqual(live_area_files, [live_path])
+
+    def test_prepare_without_live_area_or_backup_still_fails(self) -> None:
+        repository_source = spike.CAPTURE_ARENA_SOURCE
+        repository_before = _hash_tree(repository_source)
+        source_copy = self._copy_capture_source(
+            "capture-source-without-area",
+            include_backup=False,
+        )
+        self.assertFalse((source_copy / "areas" / "CTR001.json").exists())
+        self.assertFalse((source_copy / "areas" / "CTR001_BU.json").exists())
+
+        run_root = self.test_root / "missing-area-corpus"
+        try:
+            with mock.patch.object(spike, "CAPTURE_ARENA_SOURCE", source_copy):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "Capture Arena fixture must have exactly one live area file",
+                ):
+                    spike.prepare_corpus(run_root)
+        finally:
+            if run_root.exists():
+                shutil.rmtree(spike._contained_path(run_root, spike.SPIKE_ROOT))
+        self.assertEqual(_hash_tree(repository_source), repository_before)
+
     def test_corpus_artifact_checksum_mismatch_is_rejected(self) -> None:
         world_path = spike._manifest_path(
             self.corpus_root, self.manifest["party_shapes"][0]["world_source"]
