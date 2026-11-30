@@ -12,14 +12,20 @@ overall N3 PASS.
 
 The authoritative contract is
 [`n3-live-gate-contract.md`](n3-live-gate-contract.md). The live manifest is
-`n3-live-lifecycle-v4` with SHA-256
-`b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4`; its rows,
+`n3-live-lifecycle-v5` with SHA-256
+`be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde`; its rows,
 caps, port rules, state-root policy,
 live-window lock, evidence, and teardown rules are pinned together. Do not
 change them between plan inspection, preflight, booking, and live execution.
 A contract change needs review and a new manifest identity/digest.
-The v4 change requires a fresh exact-SHA OD-6 preflight and a new matching
-booking; do not reuse a v3 preflight or lock record.
+The v5 sequencing revision follows ruling
+`neq-n3-attempt25-l09-sequencing-20261201`, corroborated by `a-report-097`.
+It executes L01-L07, L09, L08, L10. L08 reissues access and starts sharing with
+the existing identity after L09 revokes access, without `up`, `start_game`, or
+a provider call; it then performs the existing active-host exit checks. Row
+IDs, names, pass criteria, and frozen caps are unchanged. The v5 contract
+requires a fresh exact-SHA OD-6 preflight and a new matching booking; do not
+reuse a v4 preflight or lock record.
 
 The live leg is macOS arm64 only, with party size 1, host port 8360, and player
 port 8370. Linux arm64 remains `BLOCKED` with reason `owner-run-required` until
@@ -43,10 +49,12 @@ facilitator's real OpenTunnel profile.
    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python scripts/n3_live_lifecycle_gate.py plan
    ```
 
-    Confirm manifest ID `n3-live-lifecycle-v4`, digest, row order L01-L10,
-    platform set, caps, ports, one `start_game` event, exactly two ordered L03
-    tasks (`action_prediction`, then `dm_main`), two provider attempts with no
-    fallback, the USD 0.05 combined per-run cap, and `is_gate_pass: false`.
+     Confirm manifest ID `n3-live-lifecycle-v5`, digest, row order L01-L07,
+     L09, L08, L10, platform set, caps, ports, one `start_game` event in L03,
+     exactly two ordered L03 tasks (`action_prediction`, then `dm_main`), two
+     provider attempts with no fallback, the USD 0.05 combined per-run cap, and
+     `is_gate_pass: false`. Verify L08 setup makes no `up`, `start_game`, or
+     provider call; an L09 failure leaves L08 and L10 BLOCKED.
     `plan` has no side effects.
 3. Prepare and validate a fresh isolated `Capture_Arena` copy at
    `tmp/combat_capture` using the N3-only G4 narrator seed route:

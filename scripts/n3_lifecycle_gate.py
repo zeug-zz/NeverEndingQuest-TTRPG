@@ -119,12 +119,12 @@ SCENARIO_ROWS = (
         "Explicit stop clears the origin and stops only the fixture-owned listener and companion.",
     ),
     LifecycleRow(
-        "host-exit-restart-sharing-off",
-        "A restarted host does not implicitly restart sharing or revive the prior generation.",
-    ),
-    LifecycleRow(
         "route-session-revocation",
         "Access revocation removes the owned route and invalidates active player sessions.",
+    ),
+    LifecycleRow(
+        "host-exit-restart-sharing-off",
+        "A restarted host does not implicitly restart sharing or revive the prior generation.",
     ),
     LifecycleRow(
         "clean-teardown",
@@ -155,7 +155,7 @@ _MANIFEST_PAYLOAD = {
     "caps": asdict(FROZEN_CAPS),
     "rows": tuple(asdict(row) for row in SCENARIO_ROWS),
 }
-SCENARIO_MANIFEST_SHA256 = "985c1368b3d12767c05984dcf1c2c41cbd101eace7338537382091e7eb81f586"
+SCENARIO_MANIFEST_SHA256 = "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648"
 _SENSITIVE_KEYS = frozenset(
     {
         "password",
@@ -929,8 +929,8 @@ class PreflightLifecycleHarness:
             "relay-loss-bounded-recovery": self._row_relay_recovery,
             "credential-rotation-revocation": self._row_rotation,
             "explicit-stop": self._row_stop,
-            "host-exit-restart-sharing-off": self._row_host_restart,
             "route-session-revocation": self._row_revoke,
+            "host-exit-restart-sharing-off": self._row_host_restart,
             "clean-teardown": self._row_clean_teardown,
         }
 
@@ -1261,6 +1261,29 @@ class PreflightLifecycleHarness:
 
     def _row_host_restart(self) -> Mapping[str, object]:
         old_service = self.service
+        identity_calls_before = self.state.identity_calls
+        access = old_service.issue_access()
+        if not access.ok:
+            return {
+                "ok": False,
+                "access_reissued": False,
+                "sharing_restored": False,
+                "identity_bootstrap_calls_unchanged": (
+                    self.state.identity_calls == identity_calls_before
+                ),
+            }
+        start = old_service.start()
+        sharing_restored = bool(
+            start.ok and start.status.lifecycle.state is SharingState.READY
+        )
+        identity_calls_unchanged = self.state.identity_calls == identity_calls_before
+        if not sharing_restored:
+            return {
+                "ok": False,
+                "access_reissued": True,
+                "sharing_restored": False,
+                "identity_bootstrap_calls_unchanged": identity_calls_unchanged,
+            }
         before_starts = self.state.companion_starts
         shutdown = old_service.shutdown()
         host_stopped = self.host.stop()
@@ -1271,6 +1294,7 @@ class PreflightLifecycleHarness:
         return {
             "ok": bool(
                 shutdown.ok
+                and identity_calls_unchanged
                 and host_stopped
                 and host_started
                 and self.host.is_ready()
@@ -1285,39 +1309,38 @@ class PreflightLifecycleHarness:
             "automatic_starts": self.state.companion_starts - before_starts,
             "listener_running": self.state.listener_running,
             "route_healthy": self.state.route_healthy,
+            "access_reissued": access.ok,
+            "sharing_restored": sharing_restored,
+            "identity_bootstrap_calls_unchanged": identity_calls_unchanged,
         }
 
     def _row_revoke(self) -> Mapping[str, object]:
-        restarted = getattr(self, "_restarted_service", None)
-        if not isinstance(restarted, PreflightLifecycleHarness):
-            restarted = self.restart_service()
-            self._restarted_service = restarted
-        start = restarted.service.start()
-        grant = restarted.security.create_session() if start.ok else None
-        revoke_calls_before = restarted.state.revoke_calls
-        result = restarted.service.revoke_access()
-        status = restarted.service.status()
-        route_clear = not restarted.state.route_healthy
+        start = self.service.start()
+        grant = self.security.create_session() if start.ok else None
+        revoke_calls_before = self.state.revoke_calls
+        result = self.service.revoke_access()
+        status = self.service.status()
+        route_clear = not self.state.route_healthy
         session_clear = (
             grant is None
-            or restarted.security.session_context_for_cookie(grant.cookie_value) is None
+            or self.security.session_context_for_cookie(grant.cookie_value) is None
         )
         return {
             "ok": bool(
                 start.ok
                 and result.ok
-                and restarted.state.revoke_calls == revoke_calls_before + 1
+                and self.state.revoke_calls == revoke_calls_before + 1
                 and status.credential_state == "absent"
                 and route_clear
                 and session_clear
-                and not restarted.security.public_origin_status[0]
+                and not self.security.public_origin_status[0]
             ),
             "revocation_succeeded": result.ok,
-            "revocation_calls": restarted.state.revoke_calls - revoke_calls_before,
+            "revocation_calls": self.state.revoke_calls - revoke_calls_before,
             "credential_absent": status.credential_state == "absent",
             "route_removed": route_clear,
             "session_revoked": session_clear,
-            "origin_bound": restarted.security.public_origin_status[0],
+            "origin_bound": self.security.public_origin_status[0],
         }
 
     def _row_clean_teardown(self) -> Mapping[str, object]:

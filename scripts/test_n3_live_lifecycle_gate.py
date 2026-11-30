@@ -531,6 +531,11 @@ class FakePublicService:
         for client in self.sockets:
             client.disconnect()
 
+    def issue_credential(self, credential: str) -> None:
+        self.credential = credential
+        self.sessions.clear()
+        self.challenges.clear()
+
     def revoke_access(self) -> None:
         self.credential = None
         self.stop_sharing()
@@ -1491,14 +1496,41 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                 "reason": "ready",
                 "identity_initialized": True,
                 "identity_up_invocations": 1,
-                "companion_launches": 1,
+                "companion_launches": int(
+                    api.status.get("companion_launches", 0)
+                )
+                + 1,
                 "generation": 1,
             }
             return gate.HostApiResponse(
                 200, {"ok": True, "reason": "ready", "status": api.status}
             )
 
+        def issue_access(_payload: Mapping[str, object]) -> gate.HostApiResponse:
+            credential = "credential-secret-reissued-sentinel"
+            service.issue_credential(credential)
+            api.status = {
+                **dict(api.status),
+                "state": "off",
+                "reason": "off",
+                "identity_initialized": True,
+            }
+            return gate.HostApiResponse(
+                200,
+                {
+                    "ok": True,
+                    "reason": "credential_issued",
+                    "credential": credential,
+                    "status": api.status,
+                },
+            )
+
         def stop_sharing(_payload: Mapping[str, object]) -> gate.HostApiResponse:
+            if api.status.get("state") == "off":
+                return gate.HostApiResponse(
+                    200,
+                    {"ok": True, "reason": "stopped", "status": api.status},
+                )
             service.stop_sharing()
             ports.player_pid = None
             host._refresh_processes(False)
@@ -1559,6 +1591,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                 "companion_launches": 0,
             },
             post_handlers={
+                "issue-access": issue_access,
                 "start": start_sharing,
                 "stop": stop_sharing,
                 "copy-invitation": copy_invitation,
@@ -4907,6 +4940,63 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(forced.observed["host_stop_mode"], "forced")
         self.assertEqual(forced_context.host.process_generation, 1)
 
+    def test_l08_reissues_access_and_starts_existing_identity_after_revoke(self) -> None:
+        service = FakePublicService(credential=None)
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        socket_factory_calls: list[object] = []
+        context.host_socket_client_factory = lambda **options: socket_factory_calls.append(
+            options
+        )
+
+        result = gate.L08HostExitRestartExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "PASS")
+        self.assertTrue(result.observed["access_reissued"])
+        self.assertEqual(result.observed["identity_up_invocations_before_setup"], 1)
+        self.assertEqual(result.observed["identity_up_invocations_after_setup"], 1)
+        self.assertEqual(
+            result.observed["companion_counters_before_host_exit"],
+            {"companion_launches": 1, "identity_up_invocations": 1},
+        )
+        self.assertEqual(
+            [
+                value[1][0]
+                for value in api.calls
+                if value[0] == "POST" and isinstance(value[1], tuple)
+            ],
+            ["issue-access", "start", "copy-invitation"],
+        )
+        self.assertEqual(socket_factory_calls, [])
+        self.assertNotIn(
+            "credential-secret-reissued-sentinel", repr(result.observed)
+        )
+
+        failed_issue_service = FakePublicService(credential=None)
+        failed_issue_context, failed_issue_api, _ports, _table = (
+            self.make_owned_lifecycle_context(failed_issue_service)
+        )
+        failed_issue_api.post_handlers["issue-access"] = lambda _payload: (
+            gate.HostApiResponse(
+                409, {"ok": False, "reason": "credential_store_failed"}
+            )
+        )
+        failed_issue = gate.L08HostExitRestartExecutor().execute(
+            failed_issue_context
+        )
+        self.assertEqual(failed_issue.verdict, "FAIL")
+        self.assertEqual(failed_issue.observed["l08_step"], "issue_access")
+
+        failed_start_service = FakePublicService(credential=None)
+        failed_start_context, failed_start_api, _ports, _table = (
+            self.make_owned_lifecycle_context(failed_start_service)
+        )
+        failed_start_api.post_handlers["start"] = lambda _payload: (
+            gate.HostApiResponse(409, {"ok": False, "reason": "start_failed"})
+        )
+        failed_start = gate.L08HostExitRestartExecutor().execute(failed_start_context)
+        self.assertEqual(failed_start.verdict, "FAIL")
+        self.assertEqual(failed_start.observed["l08_step"], "start_sharing")
+
     def test_l08_failure_step_labels_cover_each_observation_boundary(self) -> None:
         cases = (
             ("pre_stop", "host_process_ownership_unavailable"),
@@ -5167,12 +5257,13 @@ ACTIVE_PROFILE = "n3-luna"
         results = [
             gate.L06CredentialRotationExecutor().execute(context),
             gate.L07StopSharingExecutor().execute(context),
-            gate.L08HostExitRestartExecutor().execute(context),
             gate.L09RevokeAccessExecutor().execute(context),
+            gate.L08HostExitRestartExecutor().execute(context),
             gate.L10CleanTeardownExecutor().execute(context),
         ]
 
         self.assertEqual([item.verdict for item in results], ["PASS"] * 5)
+        self.assertTrue(results[-1].observed["sharing_stop_noop"])
         self.assertTrue(all(gate._bounded_json(dict(item.observed)) for item in results))
         timeouts_by_action = {
             action: [timeout for selected, timeout in api.post_timeouts if selected == action]
@@ -5328,8 +5419,8 @@ ACTIVE_PROFILE = "n3-luna"
                 ("L05", "relay-loss-bounded-recovery"),
                 ("L06", "credential-rotation-revocation"),
                 ("L07", "stop-sharing"),
-                ("L08", "host-exit-restart"),
                 ("L09", "revoke-access"),
+                ("L08", "host-exit-restart"),
                 ("L10", "clean-teardown"),
             ],
         )
@@ -5349,8 +5440,15 @@ ACTIVE_PROFILE = "n3-luna"
             "owner-run-required",
         )
         self.assertEqual(manifest["provider_budget_ceiling"], 2)
-        self.assertEqual(manifest["manifest_id"], "n3-live-lifecycle-v4")
+        self.assertEqual(manifest["manifest_id"], "n3-live-lifecycle-v5")
         self.assertIn("emit start_game once", manifest["rows"][2]["action"])
+        self.assertIn(
+            "no up, start_game, or provider call", manifest["rows"][8]["action"]
+        )
+        self.assertEqual(
+            [row["id"] for row in manifest["rows"]],
+            ["L01", "L02", "L03", "L04", "L05", "L06", "L07", "L09", "L08", "L10"],
+        )
         self.assertEqual(manifest["startup_narration"]["max_event_emissions"], 1)
         self.assertEqual(manifest["startup_narration"]["resolved_model"], "openai/gpt-6-luna")
         self.assertEqual(
@@ -6058,6 +6156,60 @@ ACTIVE_PROFILE = "n3-luna"
         )
         self.assertTrue(run_record["teardown"]["gate_state_root_removed"])
         self.assertTrue(summary_record["teardown_complete"])
+
+    def test_l09_failure_blocks_l08_and_preserves_manifest_evidence_order(self) -> None:
+        executed: list[str] = []
+
+        class RecordingExecutor:
+            def __init__(
+                self, row_id: str, result: gate.RowExecutionResult | None = None
+            ) -> None:
+                self.row_id = row_id
+                self.result = result or gate.RowExecutionResult(
+                    "PASS", "injected-order-pass"
+                )
+
+            def execute(self, _context: gate.RowContext) -> gate.RowExecutionResult:
+                executed.append(self.row_id)
+                return self.result
+
+        registry = {
+            row.row_id: RecordingExecutor(row.row_id) for row in gate.LIVE_ROWS
+        }
+        registry["L09"] = RecordingExecutor(
+            "L09", gate.RowExecutionResult("FAIL", "revoke_assertion_failed")
+        )
+        result = gate.run_live_gate(
+            self.make_dependencies(executors=registry), self.arguments
+        )
+
+        expected_ids = [
+            "L01",
+            "L02",
+            "L03",
+            "L04",
+            "L05",
+            "L06",
+            "L07",
+            "L09",
+            "L08",
+            "L10",
+        ]
+        self.assertEqual(executed, expected_ids[:8])
+        self.assertEqual([row["row_id"] for row in result["rows"]], expected_ids)
+        self.assertEqual(result["rows"][7]["verdict"], "FAIL")
+        self.assertEqual(result["rows"][8]["verdict"], "BLOCKED")
+        self.assertEqual(result["rows"][8]["reason"], "fail-fast")
+        self.assertEqual(result["rows"][9]["verdict"], "BLOCKED")
+        self.assertEqual(result["rows"][9]["reason"], "fail-fast")
+        evidence = self.root / str(result["evidence_path"])
+        rows_jsonl = [
+            json.loads(line)
+            for line in (evidence / "rows.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        self.assertEqual([row["row_id"] for row in rows_jsonl], expected_ids)
 
     def test_diagnostic_stop_after_l01_blocks_remaining_rows_and_tears_down(self) -> None:
         executed: list[str] = []
@@ -8266,6 +8418,65 @@ ACTIVE_PROFILE = "n3-luna"
             runner._observe_counter_sample(
                 {"companion_launches": 0, "identity_up_invocations": 0}
             )
+
+    def test_approved_lifecycle_sequence_stays_within_frozen_counter_caps(self) -> None:
+        runner = gate.LiveGateRunner(self.dependencies, self.arguments)
+        runner.host = FakeHost(
+            self.root,
+            self.root / gate.CAPTURE_RELATIVE,
+            self.root / gate.EVIDENCE_BASE / self.run_id / "state",
+            self.run_id,
+            self.ports,
+        )
+        runner._observe_counter_sample(
+            {"companion_launches": 0, "identity_up_invocations": 0}
+        )
+        # L02 bootstrap, L03 start, L05 recovery, L09 restart, then L08 setup.
+        runner._observe_counter_sample(
+            {"companion_launches": 0, "identity_up_invocations": 1}
+        )
+        runner._observe_counter_sample(
+            {"companion_launches": 1, "identity_up_invocations": 1}
+        )
+        runner._observe_counter_sample(
+            {"companion_launches": 2, "identity_up_invocations": 1}
+        )
+        runner._observe_counter_sample(
+            {"companion_launches": 3, "identity_up_invocations": 1}
+        )
+        old_owner_pid = runner.host.owner_pid
+        old_owner_generation = getattr(
+            runner.host, "process_generation", old_owner_pid
+        )
+        runner._observe_counter_sample(
+            {"companion_launches": 4, "identity_up_invocations": 1},
+            owner_pid=old_owner_pid,
+            owner_generation=old_owner_generation,
+        )
+        runner.recovery_attempts = 1
+
+        runner.host.owner_pid = 555
+        runner._observe_counter_sample(
+            {"companion_launches": 0, "identity_up_invocations": 0}
+        )
+
+        self.assertEqual(
+            runner.cumulative_counters,
+            {"companion_launches": 4, "identity_up_invocations": 1},
+        )
+        self.assertIsNone(
+            gate._counter_cap_error(runner.cumulative_counters, runner.recovery_attempts)
+        )
+        self.assertEqual(
+            runner.cumulative_counters["identity_up_invocations"]
+            + runner.recovery_attempts,
+            gate.FROZEN_CAPS["relay_tunnel_creations"],
+        )
+        self.assertEqual(gate.FROZEN_CAPS["provider_attempts"], 2)
+        self.assertEqual(
+            [task["task"] for task in gate.live_manifest()["startup_tasks"]],
+            ["action_prediction", "dm_main"],
+        )
 
     def test_provider_attempt_outside_l03_startup_window_is_fail(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE

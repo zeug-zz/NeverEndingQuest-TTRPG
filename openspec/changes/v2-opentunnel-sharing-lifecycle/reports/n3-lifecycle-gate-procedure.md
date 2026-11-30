@@ -7,7 +7,8 @@ authorization and booking. A clean preflight is never a live-gate PASS.
 ## Frozen contract
 
 The committed `scripts/n3_lifecycle_gate.py` owns the ten-row manifest and its
-SHA-256 digest. Its frozen caps are ten total row attempts, one attempt per row,
+SHA-256 digest `d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648`.
+Its frozen caps are ten total row attempts, one attempt per row,
 300 seconds per row, 3,600 seconds per run, zero automatic retries, zero
 provider attempts, and zero relay connections. The only supported platform keys
 are `darwin-arm64` and `linux-arm64`. Do not edit the rows, caps, ports, or
@@ -16,9 +17,15 @@ a new review and a new manifest digest.
 
 The rows cover sharing-off/local play, one-time identity initialization,
 explicit start and authenticated local player session, duplicate start,
-stubbed relay loss and recovery, credential rotation, explicit stop, host
-service restart with sharing still off, route/session revocation, and clean
-teardown. The preflight uses the real `PlayerSharingService`,
+stubbed relay loss and recovery, credential rotation, explicit stop,
+route/session revocation, host service restart with sharing still off, and clean
+teardown, in that order. The restart row follows revocation: it reissues access
+and starts sharing with the existing identity before the host restart checks,
+without identity `up`, `start_game`, or provider calls. Fail-fast stops at the
+first failed row and records later rows as BLOCKED in manifest order. This order
+follows ruling `neq-n3-attempt25-l09-sequencing-20261201`, corroborated by
+`a-report-097`; row IDs, names, pass criteria, and frozen caps are unchanged.
+The preflight uses the real `PlayerSharingService`,
 `SharingController`, and `PlayerSecurity` with injected listener, companion,
 profile, clock, and port/lock fakes. It copies only the repository's
 `modules/Capture_Arena` source into the unique evidence directory. It does not
