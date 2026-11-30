@@ -244,13 +244,14 @@ credential/config edits.
 
 ## Deferred reference evidence
 
-No reference prompt, transcript, provider/model identity, usage, latency, or
-cost capture was produced by this documentation audit. Candidate measurement
-and 1-PC/4-PC captures remain gated on FR-16 as applicable, a clean FR-11
-preflight at the exact run SHA, owner-ratified budgets/rubric, and a booked
-live window (`openspec/changes/narrator-p0-contracts/tasks.md:20-22`). OD-3
-approval alone does not satisfy those prerequisites. The eventual evidence
-index belongs here when the primary-run capture tasks are authorized.
+At the time of the original documentation audit, no reference prompt,
+transcript, provider/model identity, usage, latency, or cost capture had been
+produced. The later Part D captures `fr12-narr-p1-06` and `fr12-narr-p4-06`
+now provide reference observations for their respective party sizes. They are
+baseline references, not candidate measurements or G4 gate PASSes. Candidate
+measurement remains gated on owner-ratified budgets and the other prerequisites
+recorded in `openspec/changes/narrator-p0-contracts/tasks.md:17`. OD-3 approval
+alone does not satisfy those prerequisites.
 
 ## Task 1.1 verification record
 
@@ -450,8 +451,8 @@ after. Each run's evidence is retained under
 `tmp/router-rollout/g4/` and retained API captures under
 `tmp/fr12-evidence/sandbox-retained-<run-id>/debug/api_captures/`.
 
-The cumulative eleven-attempt record includes attempts 8-11, which are
-detailed in the later subsection below:
+The cumulative twelve-attempt record includes attempts 8-11, which are
+detailed in the later subsection below, and attempt 12, detailed after them:
 
 | Run | Party | Startup ready | Steps with observed output | Terminal outcome |
 | --- | --- | --- | --- | --- |
@@ -466,9 +467,10 @@ detailed in the later subsection below:
 | `fr12-narr-p4-04` | 4-PC | Yes | 1: CA02 (58.89s); step 2 timed out at 301.16s | Class (b'): authored-exit grounding guard loop; two main-DM responses emitted `transitionLocation` to CA03 |
 | `fr12-narr-p1-06` | 1-PC | Yes | 1: CA02 (41.77s), 2: CA03 (48.01s), 3: CA03 (12.13s), 4: CA02 (96.53s), 5: CA01 (94.36s) | COMPLETE-with-caveat; required checks PASS; not a G4 gate PASS |
 | `fr12-narr-p4-05` | 4-PC | Yes | 1: CA02 (35.50s), 2: CA03 (55.40s), 3: CA03 (12.15s), 4: CA02 (53.91s), 5: CA01 (4.56s; projection mismatch) | Class (c): persisted-location mismatch; final main-DM response had no `transitionLocation` |
+| `fr12-narr-p4-06` | 4-PC | Yes | 1: CA02 (57.39s), 2: CA03 (50.84s), 3: CA03 (7.73s), 4: CA02 (221.60s), 5: CA01 (85.54s) | COMPLETE baseline reference; required checks PASS; not a G4 gate PASS |
 
 At the end of attempts 1-7, there were no complete runs (0/4 1-PC and 0/3
-4-PC). The updated failure-class count across attempts 1-11 is:
+4-PC). The updated failure-class count across attempts 1-12 is:
 
 | Class | Run(s) | Count | Classification |
 | --- | --- | --- | --- |
@@ -476,14 +478,14 @@ At the end of attempts 1-7, there were no complete runs (0/4 1-PC and 0/3
 | (b) | `fr12-narr-p4-01`, `fr12-narr-p1-03`, `fr12-narr-p1-04` | 3 | Fixture-consistency validation loop; did not recur in attempts 8-11 after change #196 |
 | (b') | `fr12-narr-p4-04`, `fr12-narr-p1-05` | 2 | Deterministic guard loops after the fixture fix: authored-exit grounding (1), mechanics precheck (1) |
 | (c) | `fr12-narr-p1-02`, `fr12-narr-p4-02` step 3, `fr12-narr-p4-03`, `fr12-narr-p4-05` | 4 | Persisted-location or projection mismatch / missing `transitionLocation` |
-| Complete reference | `fr12-narr-p1-06` | 1 | Completed 1-PC reference with the caveat below; not a G4 gate PASS |
+| Complete reference | `fr12-narr-p1-06`, `fr12-narr-p4-06` | 2 | Completed 1-PC and 4-PC baseline references; neither is a G4 gate PASS |
 
-These rows account for 10 non-complete runs and one complete reference. The
+These rows account for 10 non-complete runs and two complete references. The
 p4-02 projection is directly observed as CA02 where CA03 was expected; whether
 its underlying issue is strictly a missing transition or another projection
-defect is not established by the driver label. Complete-run counts are 1/6 for
-1-PC and 0/5 for 4-PC, after two authorized 4-PC attempts; the 4-PC baseline
-remains OPEN.
+defect is not established by the driver label. Each party size now has one
+complete reference in six attempts (1/6 1-PC and 1/6 4-PC). These counts do not
+establish a G4 matrix PASS.
 
 API metadata below covers attempts 4-7 at the final head only, summarized from
 each retained `api_calls_master.jsonl`. Token totals are
@@ -594,12 +596,22 @@ ruling, and a narrator-metrics patch.
   `g4_narrator_mira_backend_response` all PASS.
 
   **Primary disposition: COMPLETE-with-caveat.** This is the completed 1-PC
-  baseline reference for task 2.2, not a G4 gate PASS. Re-running
-  `capture_evidence.evaluate_evidence` on the preserved bundle returns
-  `BLOCKED` with `malformed_counts_or_bounds`,
-  `wrong_or_missing_per_run_matrix_key`, and `prompt_identity_missing`, despite
-  zero required-check failures or blocked checks. This evidence-pipeline
-  limitation is to be diagnosed separately; its cause was not diagnosed here.
+  baseline reference for task 2.2, not a G4 gate PASS. The profile-aware
+  per-run evaluation using
+  `combat_latency_fixtures.build_gate_profile("g4", "narrator-dialogue-travel", 1, "", "", "", "")`
+  and `capture_evidence.evaluate_evidence` returned
+  `READY_FOR_PRIMARY_REVIEW`, with `problems=[]` and
+  `failed_required_checks=[]`. The retained `checks.json` still records
+  `primary_verdict=PENDING`; the evaluator result is not a gate PASS.
+
+  The applicable per-run path recognizes the narrator profile through
+  `g4_narrator_profile` (`scripts/capture_evidence.py:11717-11727`) and accepts
+  these OpenRouter receipts. The OpenAI-only identity assertion at
+  `scripts/capture_evidence.py:12523` is in the separate
+  `_evaluate_g4_bundle` helper used by `evaluate_g4_matrix`; it is not part of
+  this profile-aware per-run evaluation. The earlier
+  `actual_receipt_identity_mismatch` came from that separate evaluator path and
+  is not the per-run narrator verdict.
 
   Preserved evidence:
   `tmp/router-rollout/g4/fr12-narr-p1-06/manifest.json`,
@@ -647,8 +659,110 @@ counts only and contains no prompt content.
   `tmp/router-rollout/g4/server-fr12-narr-p4-05.log`, and retained sandbox
   `tmp/fr12-evidence/sandbox-retained-fr12-narr-p4-05/`.
 
-Class (c) recurred in `fr12-narr-p4-05`. The primary is opening a separate
-reliability change, `fix/narrator-travel-transition-reliability`, before any
-further baseline attempt. The 4-PC baseline remains OPEN. Task 1.10b remains
-unchecked and pending until both party-size reference baselines are complete
-and the required budget ratification is obtained.
+Class (c) recurred in `fr12-narr-p4-05`. At that point, the primary was opening
+a separate reliability change,
+`fix/narrator-travel-transition-reliability`, before another baseline attempt.
+The authorized post-fix attempt below supersedes that status. Task 1.10b remains
+unchecked pending derivations where evidence permits and Overseer ratification.
+
+### Attempt 12: post-#203/#204 4-PC baseline reference (2026-11-30)
+
+#### Authorization, preflight, and run identity
+
+Overseer ruling `neq-w1-203-204-od3-firelight-20261130`, item 1, authorized
+the 4-PC G4 re-run after a clean same-SHA preflight, with Narrator metrics
+enabled and a stop after one complete run. The ruling records the merge of
+#203 travel-transition reliability and #204 G4 evidence evaluator. The source
+SHA is `84c097e5b53349dcc54a434ea29956a6425ef3c6`.
+
+The preflight
+`tmp/router-rollout/live-gate-preflight/fr12-samesha-05-1/preflight/preflight.json`
+records `preflight_status=READY_FOR_BOOKING`, `pf_status=PASS`, zero
+infrastructure failures, and the nested identity `source_sha` equal to
+`84c097e5b53349dcc54a434ea29956a6425ef3c6`. The orchestrator manifest for
+`fr12-narr-p4-06` independently records that same source SHA in its
+`source_sha` and booking identity. The capture manifest records scenario
+`narrator-dialogue-travel`, party size 4, and the same SHA in `source.head`.
+
+#### Outcome, evaluation, and disposition
+
+`fr12-narr-p4-06` completed all five scripted steps in 57.39, 50.84, 7.73,
+221.60, and 85.54 seconds. The driver reports 0 timeouts, a total elapsed
+time of 434.2 seconds, and exit code 0. The four required checks
+`party_roster_identity`, `required_trace`,
+`g4_narrator_route_and_actor_observations`, and
+`g4_narrator_mira_backend_response` all PASS.
+
+The profile-aware per-run evaluation used
+`combat_latency_fixtures.build_gate_profile("g4", "narrator-dialogue-travel", 4, "", "", "", "")`
+with `capture_evidence.evaluate_evidence`. It returned
+`READY_FOR_PRIMARY_REVIEW`, `problems=[]`, and
+`failed_required_checks=[]`. The preserved `checks.json` still records
+`primary_verdict=PENDING`; the primary disposition for task 2.3 is
+**COMPLETE as a baseline reference**, not a G4 gate PASS.
+
+The manifest's `evidence_kind=live-candidate` is the capture schema's label
+for this live evidence bundle. For this task, the primary disposition assigns
+the run its role as a P0 baseline reference; no candidate comparison was
+performed. This disposition does not replace the pending gate-verdict field or
+claim that the full G4 matrix passed.
+
+The per-run evaluation recognizes the narrator scenario through
+`g4_narrator_profile` (`scripts/capture_evidence.py:11717-11727`) and accepts
+the captured OpenRouter receipts. The OpenAI-only identity assertion at
+`scripts/capture_evidence.py:12523` is in the separate
+`_evaluate_g4_bundle` helper invoked by `evaluate_g4_matrix`, not the
+profile-aware per-run evaluation used here. Its earlier
+`actual_receipt_identity_mismatch` result came from a different evaluator
+entry point and is not the per-run narrator verdict.
+
+The specified guard-failure search
+`grounding guard failed|short-circuiting|STOPPING to prevent desync|Travel state sync guard failed`
+returns zero hits in `tmp/router-rollout/g4/server-fr12-narr-p4-06.log`.
+The passing route/actor, backend, trace, and party-roster checks likewise
+show no required travel-guard regression in this run.
+
+#### P4-06 measurements and step-4 timing limit
+
+The capture manifest records 15 provider receipts: 10 `dm_main` and 5
+`dm_validation`; all 15 have `retry=false`. Totals are 132,705 prompt tokens,
+54,507 cached prompt tokens (41.0738%), 12,189 completion tokens, and
+$0.0157370745 provider-reported cost. Per-receipt prompt-token min/median/max
+is 216/11,576/15,211. The maximum of three provider calls in a gameplay step
+was in step 4.
+
+The server log contains 24 `NARRATOR_PROMPT_METRICS` lines: 12 byte records
+and 12 usage records. Each record occurs in an adjacent identical pair; after
+removing one copy of each exact adjacent duplicate there are six byte and six
+usage observations. The byte observations have total message UTF-8 bytes
+min/median/max 41,439/51,613.5/62,011; the largest individual message block
+is 36,920 bytes. Metric records have no call ID and are not a one-to-one
+projection of all 15 receipts. Only counts and sizes are recorded here; prompt
+content is not copied.
+
+Step 4 took 221.60 seconds. Its three linked provider receipts report 3.932,
+2.575, and 7.825 seconds (14.331 seconds total), all with `retry=false`.
+The remaining approximately 207.27 seconds is unattributed by the retained
+per-call timings. Do not assign it to provider latency or retries. Explaining
+it would require correlated monotonic start/end spans for the step and each
+server operation, request/call IDs linking those spans to provider request
+and response timings, and timing spans for validation, transition, summary,
+and local post-processing work.
+
+Preserved evidence:
+
+- `tmp/router-rollout/g4/fr12-narr-p4-06/manifest.json`,
+  `transcript.log`, `server.log`, `trace.jsonl`, `checks.json`, and
+  `report.json`;
+- `tmp/router-rollout/g4/fr12-narr-p4-06/snapshots/` (before-run,
+  after-run, and all ten step snapshots);
+- `tmp/router-rollout/g4/server-fr12-narr-p4-06.log` and
+  `tmp/router-rollout/g4/driver-fr12-narr-p4-06.log`;
+- `tmp/router-rollout/g4/fr12-narr-p4-06-orchestrator/manifest.json`,
+  `driver-exit.json`, and `driver.log`.
+
+The existing 1-PC baseline remains `fr12-narr-p1-06` at source SHA
+`db0b2575e96260432f06c67c7c2fcde86cdd10c2`; it is not replaced by this
+4-PC run. Re-measuring the 1-PC case at
+`84c097e5b53349dcc54a434ea29956a6425ef3c6` is an option for same-SHA
+comparison, but was not part of task 2.3.
