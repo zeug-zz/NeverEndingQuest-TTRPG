@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import ctypes
 import errno
 import hashlib
 import html.parser
@@ -22,12 +23,14 @@ import io
 import json
 import math
 import os
+import platform
 import re
 import shutil
 import shlex
 import signal
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -121,6 +124,30 @@ PUBLIC_CLIENT_TIMEOUT_SECONDS = 8.0
 PUBLIC_POLL_INTERVAL_SECONDS = 0.1
 MAX_PROCESS_TABLE_BYTES = 1024 * 1024
 MAX_PROCESS_ANCESTRY_DEPTH = 128
+MAX_DARWIN_PROCARGS_ENV_BYTES = 64 * 1024
+_DARWIN_CTL_KERN = 1
+_DARWIN_KERN_PROCARGS2 = 49
+_COMPANION_ENVIRONMENT_KEYS = frozenset(
+    {
+        "HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+    }
+)
+_COMPANION_OBSERVATION_FAILURES = frozenset(
+    {
+        "companion_matching",
+        "companion_serve_classification",
+        "companion_ownership_interpreter_image",
+        "companion_ownership_launcher_image",
+        "companion_ownership_environment",
+        "companion_ownership_ancestry",
+        "companion_ownership_identity",
+        "companion_ownership_other",
+    }
+)
 MAX_HOST_OUTPUT_BYTES_PER_STREAM = 65_536
 HOST_START_TIMEOUT_SECONDS = 30.0
 HOST_STOP_TIMEOUT_SECONDS = 8.0
@@ -3170,9 +3197,20 @@ class L04DuplicateStartExecutor:
             initial_port = inspector.inspect(PLAYER_PORT)
             if not _host_listener_count_is_one(initial_port, context.host.owner_pid):
                 return _blocked("listener_count_unavailable")
-            processes = _owned_profile_companions(context)
+            companion_failure: list[str] = []
+            processes = _owned_profile_companions(
+                context, failure_recorder=companion_failure
+            )
             if processes is None:
-                return _blocked("companion_process_observation_unavailable")
+                observed = (
+                    {"companion_observation_failed_check": companion_failure[0]}
+                    if companion_failure
+                    else {}
+                )
+                return _blocked(
+                    "companion_process_observation_unavailable",
+                    observed=observed,
+                )
             if len(processes) != 1:
                 return _failed("companion_process_count_not_one")
 
@@ -3199,9 +3237,20 @@ class L04DuplicateStartExecutor:
             final_port = inspector.inspect(PLAYER_PORT)
             if not _host_listener_count_is_one(final_port, context.host.owner_pid):
                 return _failed("duplicate_listener_created")
-            final_processes = _owned_profile_companions(context)
+            companion_failure = []
+            final_processes = _owned_profile_companions(
+                context, failure_recorder=companion_failure
+            )
             if final_processes is None:
-                return _blocked("companion_process_observation_unavailable")
+                observed = (
+                    {"companion_observation_failed_check": companion_failure[0]}
+                    if companion_failure
+                    else {}
+                )
+                return _blocked(
+                    "companion_process_observation_unavailable",
+                    observed=observed,
+                )
             if len(final_processes) != 1 or not _same_companion_target(
                 final_processes[0], processes[0]
             ):
@@ -4603,6 +4652,36 @@ def _process_group_id(
     return result if type(result) is int and result > 0 else None
 
 
+def _expected_gate_python_image(context: RowContext) -> Path | None:
+    """Return the running gate interpreter image only when its venv is proven."""
+    try:
+        expected_python = (
+            context.root / ".venv" / "bin" / "python"
+        ).resolve(strict=True)
+        if platform.system() != "Darwin":
+            return expected_python
+
+        running_python = Path(sys.executable).resolve(strict=True)
+        if expected_python != running_python:
+            return None
+        native_info = process_info.lookup(os.getpid())
+        native_image = getattr(native_info, "executable", None)
+        if not isinstance(native_image, str) or not native_image:
+            return None
+        return Path(native_image).resolve(strict=True)
+    except (
+        process_info.ProcessInfoUnavailable,
+        OSError,
+        OverflowError,
+        RecursionError,
+        RuntimeError,
+        TypeError,
+        UnicodeError,
+        ValueError,
+    ):
+        return None
+
+
 def _observe_owned_host(context: RowContext) -> ProcessRecord | None:
     host = context.host
     pid = getattr(host, "launcher_pid", None)
@@ -4627,9 +4706,9 @@ def _observe_owned_host(context: RowContext) -> ProcessRecord | None:
         server_record = by_pid.get(owner_pid)
         identity = context.process_identity_probe(pid)
         server_identity = context.process_identity_probe(owner_pid)
-        expected_python = (context.root / ".venv" / "bin" / "python").resolve(
-            strict=True
-        )
+        expected_python = _expected_gate_python_image(context)
+        if expected_python is None:
+            return None
         executable = Path(
             str(getattr(identity, "executable_path", ""))
         ).resolve(strict=True)
@@ -4682,9 +4761,13 @@ def _observe_owned_host(context: RowContext) -> ProcessRecord | None:
             or not _port_is_owned_by(port_observation, HOST_PORT, owner_pid)
         ):
             return None
-        process_args = _process_arguments(record, expected_python)
-        if process_args is None or "run_web.main()" not in " ".join(process_args):
-            return None
+        if record.native_info is not None:
+            process_args = _process_arguments(record, expected_python)
+            if (
+                process_args is None
+                or "run_web.main()" not in " ".join(process_args)
+            ):
+                return None
         return record
     except (
         OSError,
@@ -5816,12 +5899,132 @@ def _process_is_descendant(
     return None
 
 
+def _record_companion_observation_failure(
+    recorder: list[str] | None, check: str
+) -> None:
+    if recorder is None:
+        return
+    recorder[:] = [
+        check if check in _COMPANION_OBSERVATION_FAILURES
+        else "companion_ownership_other"
+    ]
+
+
+def _parse_darwin_procargs_environment_matches(
+    raw: bytes, expected_environment: Mapping[str, str]
+) -> bool | None:
+    """Compare allowlisted procargs values without returning or logging them."""
+    try:
+        if (
+            not isinstance(raw, bytes)
+            or not raw
+            or len(raw) > MAX_DARWIN_PROCARGS_ENV_BYTES
+            or set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS
+            or any(
+                not isinstance(value, str) or "\0" in value
+                for value in expected_environment.values()
+            )
+        ):
+            return None
+        argc_offset = struct.calcsize("@i")
+        if len(raw) < argc_offset:
+            return None
+        argc = struct.unpack_from("@i", raw, 0)[0]
+        if argc < 1 or argc > process_info.MAX_ARG_COUNT:
+            return None
+        executable_end = raw.find(b"\0", argc_offset)
+        if executable_end < 0:
+            return None
+        cursor = executable_end + 1
+        while cursor < len(raw) and raw[cursor] == 0:
+            cursor += 1
+        for _index in range(argc):
+            argument_end = raw.find(b"\0", cursor)
+            if argument_end < 0:
+                return None
+            cursor = argument_end + 1
+
+        expected = {
+            os.fsencode(key): os.fsencode(value)
+            for key, value in expected_environment.items()
+        }
+        observed: set[bytes] = set()
+        values_match = True
+        while cursor < len(raw):
+            if raw[cursor] == 0:
+                break
+            entry_end = raw.find(b"\0", cursor)
+            if entry_end < 0:
+                return None
+            entry = raw[cursor:entry_end]
+            key, separator, value = entry.partition(b"=")
+            if key in expected:
+                if not separator or key in observed:
+                    return None
+                observed.add(key)
+                if value != expected[key]:
+                    values_match = False
+            cursor = entry_end + 1
+        return values_match and observed == set(expected)
+    except (OverflowError, TypeError, UnicodeError, ValueError):
+        return None
+
+
+def _darwin_process_environment_matches(
+    pid: int, expected_environment: Mapping[str, str]
+) -> bool | None:
+    """Read a small KERN_PROCARGS2 buffer and compare only HOME/XDG values."""
+    if type(pid) is not int or pid <= 0 or platform.system() != "Darwin":
+        return None
+    try:
+        libc = process_info._darwin_libc()
+        mib = (ctypes.c_int * 3)(
+            _DARWIN_CTL_KERN, _DARWIN_KERN_PROCARGS2, pid
+        )
+        size = ctypes.c_size_t(0)
+        ctypes.set_errno(0)
+        result = libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0)
+        if (
+            result != 0
+            or size.value <= 0
+            or size.value > MAX_DARWIN_PROCARGS_ENV_BYTES
+        ):
+            return None
+        buffer = (ctypes.c_ubyte * size.value)()
+        actual_size = ctypes.c_size_t(size.value)
+        ctypes.set_errno(0)
+        result = libc.sysctl(
+            mib, 3, ctypes.byref(buffer), ctypes.byref(actual_size), None, 0
+        )
+        if result != 0 or actual_size.value > size.value:
+            return None
+        raw = bytes(buffer[: actual_size.value])
+        return _parse_darwin_procargs_environment_matches(
+            raw, expected_environment
+        )
+    except (
+        ctypes.ArgumentError,
+        AttributeError,
+        OSError,
+        OverflowError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
+        return None
+
+
 def _validated_owned_companion(
     context: RowContext,
     records: Sequence[ProcessRecord],
     companion_path: Path,
     candidate: ProcessRecord,
+    *,
+    failure_recorder: list[str] | None = None,
 ) -> _OwnedCompanionTarget | None:
+    def fail(check: str) -> None:
+        _record_companion_observation_failure(failure_recorder, check)
+
     host_pid = context.host.owner_pid
     launcher_pid = getattr(context.host, "launcher_pid", None)
     process = getattr(context.host, "process", None)
@@ -5833,8 +6036,10 @@ def _validated_owned_companion(
         or host_pid == launcher_pid
         or candidate.uid != os.getuid()
     ):
+        fail("companion_ownership_identity")
         return None
     if type(launcher_pid) is not int or launcher_pid <= 0:
+        fail("companion_ownership_identity")
         return None
     by_pid = {record.pid: record for record in records}
     host_record = by_pid.get(host_pid)
@@ -5848,28 +6053,62 @@ def _validated_owned_companion(
         or host_pid not in owned_pids
         or launcher_pid not in owned_pids
     ):
+        fail("companion_ownership_identity")
+        return None
+    expected_python = _expected_gate_python_image(context)
+    if expected_python is None:
+        fail("companion_ownership_interpreter_image")
         return None
     try:
         host_identity = context.process_identity_probe(host_pid)
         launcher_identity = context.process_identity_probe(launcher_pid)
         candidate_identity = context.process_identity_probe(candidate.pid)
-        expected_python = (context.root / ".venv" / "bin" / "python").resolve(strict=True)
-        host_executable = Path(
-            str(getattr(host_identity, "executable_path", ""))
-        ).resolve(strict=True)
-        launcher_executable = Path(
-            str(getattr(launcher_identity, "executable_path", ""))
-        ).resolve(strict=True)
-        executable = Path(
-            str(getattr(candidate_identity, "executable_path", ""))
-        ).resolve(strict=True)
     except (OSError, RuntimeError, TypeError, ValueError) as exc:
         _remember_caught_row_exception(
             context,
             exc,
             gate_step="process_observation",
         )
+        fail("companion_ownership_identity")
         return None
+    if (
+        not _identity_matches_record(host_identity, host_record)
+        or not _identity_matches_record(launcher_identity, launcher_record)
+        or not _identity_matches_record(candidate_identity, candidate)
+    ):
+        fail("companion_ownership_identity")
+        return None
+    try:
+        host_executable = Path(
+            str(getattr(host_identity, "executable_path", ""))
+        ).resolve(strict=True)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        fail("companion_ownership_interpreter_image")
+        return None
+    if host_executable != expected_python:
+        fail("companion_ownership_interpreter_image")
+        return None
+    try:
+        launcher_executable = Path(
+            str(getattr(launcher_identity, "executable_path", ""))
+        ).resolve(strict=True)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        fail("companion_ownership_launcher_image")
+        return None
+    if launcher_executable != expected_python:
+        fail("companion_ownership_launcher_image")
+        return None
+    try:
+        executable = Path(
+            str(getattr(candidate_identity, "executable_path", ""))
+        ).resolve(strict=True)
+    except (OSError, RuntimeError, TypeError, ValueError):
+        fail("companion_ownership_identity")
+        return None
+    if executable != companion_path:
+        fail("companion_ownership_identity")
+        return None
+
     host_command = str(getattr(host_identity, "command_line", ""))
     host_argv = getattr(host_identity, "argv", ())
     if isinstance(host_argv, (tuple, list)):
@@ -5878,21 +6117,39 @@ def _validated_owned_companion(
     launcher_argv = getattr(launcher_identity, "argv", ())
     if isinstance(launcher_argv, (tuple, list)):
         launcher_command = " ".join(str(item) for item in launcher_argv)
+
+    if platform.system() == "Darwin":
+        layout = _gate_profile_layout(context)
+        if layout is None:
+            fail("companion_ownership_environment")
+            return None
+        expected_environment = companion_environment(layout)
+        if (
+            set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS
+            or _darwin_process_environment_matches(
+                candidate.pid, expected_environment
+            ) is not True
+        ):
+            fail("companion_ownership_environment")
+            return None
+
     host_listener = _inspect_port(context, HOST_PORT)
+    if "run_web.main()" not in launcher_command:
+        fail("companion_ownership_identity")
+        return None
     if (
-        not _identity_matches_record(host_identity, host_record)
-        or host_executable != expected_python
-        or not _identity_matches_record(launcher_identity, launcher_record)
-        or launcher_executable != expected_python
-        or "run_web.main()" not in launcher_command
-        or not _identity_matches_record(candidate_identity, candidate)
-        or executable != companion_path
-        or host_listener is None
-        or not _port_is_owned_by(host_listener, HOST_PORT, host_pid)
-        or _process_group_id(context.host, host_pid, context=context) != launcher_pid
+        _process_group_id(context.host, host_pid, context=context) != launcher_pid
         or _process_is_descendant(by_pid, host_pid, launcher_pid) is not True
-        or candidate.started_at <= host_record.started_at
     ):
+        fail("companion_ownership_ancestry")
+        return None
+    if host_listener is None or not _port_is_owned_by(
+        host_listener, HOST_PORT, host_pid
+    ):
+        fail("companion_ownership_other")
+        return None
+    if candidate.started_at <= host_record.started_at:
+        fail("companion_ownership_other")
         return None
     host_arguments = getattr(host_identity, "argv", ())
     if not isinstance(host_arguments, (tuple, list)):
@@ -5904,8 +6161,10 @@ def _validated_owned_companion(
                 exc,
                 gate_step="process_observation",
             )
+            fail("companion_ownership_other")
             return None
     if len(host_arguments) < 2:
+        fail("companion_ownership_other")
         return None
     try:
         server_script = Path(str(host_arguments[1])).resolve(strict=True)
@@ -5918,10 +6177,13 @@ def _validated_owned_companion(
             exc,
             gate_step="process_observation",
         )
+        fail("companion_ownership_other")
         return None
     if server_script != expected_script:
+        fail("companion_ownership_other")
         return None
     if _process_is_descendant(by_pid, candidate.pid, host_pid) is not True:
+        fail("companion_ownership_ancestry")
         return None
     return _OwnedCompanionTarget(
         candidate.pid,
@@ -5933,13 +6195,20 @@ def _validated_owned_companion(
 
 def _owned_profile_companions(
     context: RowContext,
+    *,
+    failure_recorder: list[str] | None = None,
 ) -> tuple[_OwnedCompanionTarget, ...] | None:
+    if failure_recorder is not None:
+        failure_recorder.clear()
     companion_path = _companion_path(context)
     records = context.process_table.snapshot()
     matches = _matching_companion_processes(
         records, companion_path, DEFAULT_PROFILE, context=context
     )
     if matches is None:
+        _record_companion_observation_failure(
+            failure_recorder, "companion_matching"
+        )
         return None
     serves: list[ProcessRecord] = []
     for record in matches:
@@ -5947,12 +6216,21 @@ def _owned_profile_companions(
             record, companion_path, DEFAULT_PROFILE, context=context
         )
         if is_serve is None:
+            _record_companion_observation_failure(
+                failure_recorder, "companion_serve_classification"
+            )
             return None
         if is_serve:
             serves.append(record)
     result: list[_OwnedCompanionTarget] = []
     for record in serves:
-        target = _validated_owned_companion(context, records, companion_path, record)
+        target = _validated_owned_companion(
+            context,
+            records,
+            companion_path,
+            record,
+            failure_recorder=failure_recorder,
+        )
         if target is None:
             return None
         result.append(target)
