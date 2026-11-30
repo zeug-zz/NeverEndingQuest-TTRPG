@@ -38,8 +38,11 @@ class RunWebCaptureHeadlessTests(unittest.TestCase):
                 )
             return resolved[path]
 
-        subprocess_run = mock.Mock(
-            side_effect=[SimpleNamespace(returncode=code) for code in return_codes]
+        subprocess_popen = mock.Mock(
+            side_effect=[
+                SimpleNamespace(wait=mock.Mock(return_value=code))
+                for code in return_codes
+            ]
         )
         env_patch = (
             mock.patch.dict(os.environ, {"NEQ_OPEN_BROWSER": parent_browser_flag})
@@ -50,7 +53,7 @@ class RunWebCaptureHeadlessTests(unittest.TestCase):
             env_patch,
             mock.patch.object(run_web, "INSTALL_ROOT", "sandbox"),
             mock.patch.object(run_web, "resolve_repository_path", side_effect=resolve),
-            mock.patch.object(run_web.subprocess, "run", subprocess_run),
+            mock.patch.object(run_web.subprocess, "Popen", subprocess_popen),
             mock.patch.object(run_web.time, "sleep"),
             mock.patch.object(run_web.sys, "path", list(sys.path)),
             mock.patch.dict(sys.modules, {"config": SimpleNamespace(WEB_PORT=8360)}),
@@ -58,7 +61,10 @@ class RunWebCaptureHeadlessTests(unittest.TestCase):
         ):
             run_web.main()
 
-        return [call.kwargs["env"]["NEQ_OPEN_BROWSER"] for call in subprocess_run.call_args_list]
+        return [
+            call.kwargs["env"]["NEQ_OPEN_BROWSER"]
+            for call in subprocess_popen.call_args_list
+        ]
 
     def test_explicit_zero_stays_headless_on_first_spawn_and_restarts(self):
         self.assertEqual(

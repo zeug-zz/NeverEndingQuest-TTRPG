@@ -146,6 +146,10 @@ class FakeHost:
         self.ports.host_pid = None
         return True
 
+    def stop_graceful(self) -> str:
+        self.stop()
+        return "graceful"
+
 
 class FakeApi:
     def __init__(self, status_values: list[Mapping[str, object]] | None = None) -> None:
@@ -1371,6 +1375,10 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                 if callable(self.on_stop):
                     self.on_stop()
                 return True
+
+            def stop_graceful(self) -> str:
+                self.stop()
+                return "graceful"
 
             def start(self) -> bool:
                 process = OwnedProcess(self._next_launcher_pid)
@@ -4678,6 +4686,7 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(result.verdict, "PASS")
         self.assertEqual(result.observed["sharing_state_after_restart"], "off")
         self.assertEqual(result.observed["l08_step"], "restarted_owner_record")
+        self.assertEqual(result.observed["host_stop_mode"], "graceful")
         self.assertEqual(context.host.process_generation, 2)
 
         failed_service = FakePublicService()
@@ -4686,9 +4695,9 @@ ACTIVE_PROFILE = "n3-luna"
         )
         failed_api.post("start", {})
         self.prepare_public_client(failed_context, failed_service)
-        original_stop = failed_context.host.stop
+        original_graceful_stop = failed_context.host.stop_graceful
 
-        def stop_with_orphaned_owner_record() -> bool:
+        def stop_with_orphaned_owner_record() -> str:
             process = failed_context.host.process
             if process is not None:
                 process.returncode = 0
@@ -4697,16 +4706,17 @@ ACTIVE_PROFILE = "n3-luna"
             failed_ports.player_pid = None
             failed_service.stop_sharing()
             failed_table.records = ()
-            return True
+            return "graceful"
 
-        failed_context.host.stop = stop_with_orphaned_owner_record
+        failed_context.host.stop_graceful = stop_with_orphaned_owner_record
         failed = gate.L08HostExitRestartExecutor().execute(failed_context)
         self.assertEqual(failed.verdict, "FAIL")
         self.assertEqual(failed.reason, "owner_record_remains_after_host_exit")
         self.assertEqual(
             failed.observed["l08_step"], "owner_record_after_exit"
         )
-        self.assertIsNotNone(original_stop)
+        self.assertEqual(failed.observed["host_stop_mode"], "graceful")
+        self.assertIsNotNone(original_graceful_stop)
 
         blocked_service = FakePublicService()
         blocked_context, blocked_api, _ports, _table = (
@@ -4719,6 +4729,25 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "host_process_ownership_unavailable")
         self.assertEqual(blocked.observed["l08_step"], "pre_stop")
+
+        forced_service = FakePublicService()
+        forced_context, forced_api, _ports, _table = (
+            self.make_owned_lifecycle_context(forced_service)
+        )
+        forced_api.post("start", {})
+        self.prepare_public_client(forced_context, forced_service)
+
+        def forced_stop() -> str:
+            forced_context.host.stop()
+            return "forced"
+
+        forced_context.host.stop_graceful = forced_stop
+        forced = gate.L08HostExitRestartExecutor().execute(forced_context)
+        self.assertEqual(forced.verdict, "FAIL")
+        self.assertEqual(forced.reason, "host_did_not_exit_gracefully")
+        self.assertEqual(forced.observed["l08_step"], "stop")
+        self.assertEqual(forced.observed["host_stop_mode"], "forced")
+        self.assertEqual(forced_context.host.process_generation, 1)
 
     def test_l08_failure_step_labels_cover_each_observation_boundary(self) -> None:
         cases = (
@@ -4751,7 +4780,7 @@ ACTIVE_PROFILE = "n3-luna"
                 if expected_step == "pre_stop":
                     host.process = None
                 elif expected_step == "stop":
-                    host.stop = lambda: False
+                    host.stop_graceful = lambda: "invalid"
                 elif expected_step == "ports_after_exit":
                     stack.enter_context(
                         patch.object(
@@ -8405,6 +8434,101 @@ ACTIVE_PROFILE = "n3-luna"
         )
         self.assertTrue(host.start())
         self.assertTrue(host.stop())
+
+    def test_host_harness_graceful_stop_signals_verified_server_first(self) -> None:
+        sandbox = self.root / gate.CAPTURE_RELATIVE
+        state = self.state_root_for(self.run_id)
+        ports = FakePortInspector()
+        process = FakeProcess(pid=601)
+        server_pid = 602
+        pid_signals: list[tuple[int, int]] = []
+        group_signals: list[tuple[int, int]] = []
+
+        def process_factory(_command: list[str], **_kwargs: object) -> FakeProcess:
+            ports.host_pid = server_pid
+            return process
+
+        def signal_process(pid: int, selected_signal: int) -> None:
+            pid_signals.append((pid, selected_signal))
+            if pid == server_pid and selected_signal == signal.SIGTERM:
+                process.returncode = 91
+                ports.host_pid = None
+
+        def signal_group(pgid: int, selected_signal: int) -> None:
+            group_signals.append((pgid, selected_signal))
+
+        host = gate.ManagedHostHarness(
+            self.root,
+            sandbox,
+            state,
+            self.run_id,
+            process_factory=process_factory,
+            port_inspector=ports,
+            readiness_probe=lambda: True,
+            signal_group=signal_group,
+            signal_process=signal_process,
+            getpgid=lambda _pid: process.pid,
+            monotonic=lambda: 100.0,
+            sleep=lambda _seconds: None,
+            start_timeout=1,
+            stop_timeout=0.3,
+            poll_interval=0.1,
+        )
+
+        self.assertTrue(host.start())
+        self.assertEqual(host.stop_graceful(), "graceful")
+        self.assertEqual(pid_signals, [(server_pid, signal.SIGTERM)])
+        self.assertEqual(group_signals, [])
+        self.assertEqual(process.returncode, 91)
+        self.assertIsNone(host.owner_pid)
+        self.assertIsNone(host.launcher_pid)
+
+    def test_host_harness_forced_fallback_does_not_signal_uncertain_pid(self) -> None:
+        sandbox = self.root / gate.CAPTURE_RELATIVE
+        state = self.state_root_for(self.run_id)
+        ports = FakePortInspector()
+        process = FakeProcess(pid=701)
+        server_pid = 702
+        pid_signals: list[tuple[int, int]] = []
+        group_signals: list[tuple[int, int]] = []
+
+        def process_factory(_command: list[str], **_kwargs: object) -> FakeProcess:
+            ports.host_pid = server_pid
+            return process
+
+        def signal_group(pgid: int, selected_signal: int) -> None:
+            group_signals.append((pgid, selected_signal))
+            if selected_signal == signal.SIGTERM:
+                process.returncode = -signal.SIGTERM
+                ports.host_pid = None
+
+        host = gate.ManagedHostHarness(
+            self.root,
+            sandbox,
+            state,
+            self.run_id,
+            process_factory=process_factory,
+            port_inspector=ports,
+            readiness_probe=lambda: True,
+            signal_group=signal_group,
+            signal_process=lambda pid, selected_signal: pid_signals.append(
+                (pid, selected_signal)
+            ),
+            getpgid=lambda _pid: process.pid,
+            monotonic=lambda: 100.0,
+            sleep=lambda _seconds: None,
+            start_timeout=1,
+            stop_timeout=0.1,
+            poll_interval=0.05,
+        )
+
+        self.assertTrue(host.start())
+        ports.host_pid = 999
+        self.assertEqual(host.stop_graceful(), "forced")
+        self.assertEqual(pid_signals, [])
+        self.assertEqual(group_signals, [(process.pid, signal.SIGTERM)])
+        self.assertNotIn((999, signal.SIGTERM), pid_signals)
+        self.assertIsNone(host.owner_pid)
 
     def test_host_harness_restarts_owned_process_with_same_private_state_tree(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE
