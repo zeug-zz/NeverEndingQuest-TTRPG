@@ -28,6 +28,7 @@ import re
 import shutil
 import shlex
 import signal
+import socket
 import ssl
 import stat
 import struct
@@ -122,6 +123,27 @@ _PUBLIC_ROUTE_ERROR_CODES = frozenset(
 _PUBLIC_ROUTE_ERROR_FALLBACK = "unclassified"
 PUBLIC_CLIENT_TIMEOUT_SECONDS = 8.0
 PUBLIC_POLL_INTERVAL_SECONDS = 0.1
+PUBLIC_STOP_OBSERVATION_INTERVAL_SECONDS = 3.0
+_PUBLIC_TRANSPORT_CLASS_LABELS = frozenset(
+    {
+        "connection_refused",
+        "connection_reset",
+        "remote_disconnected",
+        "tls_eof_or_ssl_error",
+        "dns_failure",
+        "timeout",
+        "other",
+    }
+)
+_PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS = frozenset(
+    {
+        "connection_refused",
+        "connection_reset",
+        "remote_disconnected",
+        "tls_eof_or_ssl_error",
+        "dns_failure",
+    }
+)
 MAX_PROCESS_TABLE_BYTES = 1024 * 1024
 MAX_PROCESS_ANCESTRY_DEPTH = 128
 MAX_DARWIN_PROCARGS_ENV_BYTES = 64 * 1024
@@ -835,6 +857,7 @@ class PublicClientError(RuntimeError):
         reason: str = "public_client_unavailable",
         *,
         original_exception_class: object = None,
+        transport_class: object = None,
     ) -> None:
         super().__init__(reason)
         self.reason = reason
@@ -844,6 +867,41 @@ class PublicClientError(RuntimeError):
             and original_exception_class in _DIAGNOSTIC_EXCEPTION_CLASS_LABELS
             else None
         )
+        self.transport_class = (
+            transport_class
+            if type(transport_class) is str
+            and transport_class in _PUBLIC_TRANSPORT_CLASS_LABELS
+            else None
+        )
+
+
+def _public_transport_class(exception: BaseException) -> str:
+    """Project transport exceptions to a closed, message-free label."""
+    classifications = (
+        (ConnectionRefusedError, "connection_refused"),
+        (http.client.RemoteDisconnected, "remote_disconnected"),
+        (
+            (ConnectionResetError, BrokenPipeError, ConnectionAbortedError),
+            "connection_reset",
+        ),
+        (ssl.SSLError, "tls_eof_or_ssl_error"),
+        (socket.gaierror, "dns_failure"),
+        ((TimeoutError, socket.timeout), "timeout"),
+    )
+    current: BaseException | None = exception
+    seen: set[int] = set()
+    for _hop in range(5):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        for known_types, label in classifications:
+            selected_types = (
+                known_types if isinstance(known_types, tuple) else (known_types,)
+            )
+            if isinstance(current, selected_types):
+                return label
+        current = current.__cause__ or current.__context__
+    return "other"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -1308,6 +1366,7 @@ class PublicUrlClient:
         timeout: float,
     ) -> PublicHttpResponse:
         connection: http.client.HTTPSConnection | None = None
+        transport_class: str | None = None
         try:
             connection = self._connection_factory(
                 hostname,
@@ -1326,14 +1385,24 @@ class PublicUrlClient:
             return PublicHttpResponse(int(response.status), response_headers, raw)
         except PublicClientError:
             raise
-        except (OSError, http.client.HTTPException, ValueError, TypeError):
-            raise PublicClientError("public_transport_unavailable") from None
+        except (
+            OSError,
+            http.client.HTTPException,
+            ValueError,
+            TypeError,
+        ) as exc:
+            transport_class = _public_transport_class(exc)
         finally:
             if connection is not None:
                 try:
                     connection.close()
                 except (OSError, http.client.HTTPException):
                     pass
+        if transport_class is not None:
+            raise PublicClientError(
+                "public_transport_unavailable",
+                transport_class=transport_class,
+            )
 
     @staticmethod
     def _new_socket_client() -> socketio.Client:
@@ -3894,22 +3963,50 @@ class L07StopSharingExecutor:
                     observed=_host_api_observation(stopped),
                 )
 
-            try:
-                public_after = client.request("GET", "/")
-            except PublicClientError as exc:
+            public_unreachable_classes: list[str] = []
+            public_status: int | None = None
+            public_reachable = False
+            public_observation_error: PublicClientError | None = None
+            for observation_index in range(2):
+                if observation_index and not _wait_for_public_stop_observation(
+                    context
+                ):
+                    if public_reachable:
+                        return _failed("public_player_reachable_after_stop")
+                    return _blocked("public_stop_observation_unavailable")
+                try:
+                    public_after = client.request("GET", "/")
+                except PublicClientError as exc:
+                    if (
+                        exc.reason == "public_transport_unavailable"
+                        and exc.transport_class
+                        in _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+                    ):
+                        public_unreachable_classes.append(exc.transport_class)
+                    else:
+                        public_observation_error = exc
+                else:
+                    public_status = public_after.status
+                    if _public_root_unreachable(public_after):
+                        public_unreachable_classes.append("http_404_not_found")
+                    else:
+                        public_reachable = True
+            if public_reachable:
+                return _failed("public_player_reachable_after_stop")
+            if public_observation_error is not None:
                 _remember_caught_row_exception(
                     context,
-                    exc,
+                    public_observation_error,
                     gate_step="l07_stop_sharing",
-                    reason=exc.reason,
+                    reason=public_observation_error.reason,
                 )
                 return _result_with_failure_diagnostic(
                     _blocked("public_stop_observation_unavailable"),
                     gate_step="l07_stop_sharing",
-                    exception=exc,
+                    exception=public_observation_error,
                 )
-            if not _public_root_unreachable(public_after):
-                return _failed("public_player_reachable_after_stop")
+            if len(public_unreachable_classes) != 2:
+                return _blocked("public_stop_observation_unavailable")
 
             listener_after = _inspect_port(context, PLAYER_PORT)
             if listener_after is None or listener_after.state == "unknown":
@@ -3922,8 +4019,42 @@ class L07StopSharingExecutor:
             if companion_after:
                 return _failed("owned_companion_remains_after_stop")
 
-            old_session_after = client.authenticated_snapshot(session)
-            if not _data_free_protected_refusal(old_session_after):
+            session_invalidated = False
+            old_session_observation_error: PublicClientError | None = None
+            try:
+                old_session_after = client.authenticated_snapshot(session)
+            except PublicClientError as exc:
+                if (
+                    exc.reason == "public_transport_unavailable"
+                    and exc.transport_class
+                    in _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+                    and all(
+                        label in _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+                        for label in public_unreachable_classes
+                    )
+                ):
+                    session_invalidated = True
+                else:
+                    old_session_observation_error = exc
+            else:
+                session_invalidated = _data_free_protected_refusal(
+                    old_session_after
+                )
+                if not session_invalidated:
+                    return _failed("session_remains_valid_after_stop")
+            if old_session_observation_error is not None:
+                _remember_caught_row_exception(
+                    context,
+                    old_session_observation_error,
+                    gate_step="l07_stop_sharing",
+                    reason=old_session_observation_error.reason,
+                )
+                return _result_with_failure_diagnostic(
+                    _blocked("public_stop_observation_unavailable"),
+                    gate_step="l07_stop_sharing",
+                    exception=old_session_observation_error,
+                )
+            if not session_invalidated:
                 return _failed("session_remains_valid_after_stop")
             host_health_after = _observe_host_health(context)
             if host_health_after is None:
@@ -3935,11 +4066,17 @@ class L07StopSharingExecutor:
                 "sharing_stopped_and_session_revoked",
                 {
                     "public_player_unreachable": True,
-                    "public_status": public_after.status,
+                    "public_unreachable_observations": 2,
+                    "public_unreachable_classes": public_unreachable_classes,
                     "player_port_free": True,
                     "owned_companion_count": 0,
                     "session_invalidated": True,
                     "host_healthy": True,
+                    **(
+                        {"public_status": public_status}
+                        if public_status is not None
+                        else {}
+                    ),
                 },
             )
         except PublicClientError as exc:
@@ -5155,6 +5292,28 @@ def _row_remaining_seconds(context: RowContext) -> float | None:
     if not math.isfinite(remaining):
         return 0.0
     return max(0.0, remaining)
+
+
+def _wait_for_public_stop_observation(context: RowContext) -> bool:
+    interval = PUBLIC_STOP_OBSERVATION_INTERVAL_SECONDS
+    remaining = _row_remaining_seconds(context)
+    if remaining is not None and remaining < interval:
+        return False
+    sleep = getattr(context, "sleep", time.sleep)
+    if not callable(sleep):
+        return False
+    started = context.monotonic()
+    sleep(interval)
+    elapsed = context.monotonic() - started
+    if elapsed < interval:
+        additional = interval - elapsed
+        remaining = _row_remaining_seconds(context)
+        if remaining is not None and remaining < additional:
+            return False
+        sleep(additional)
+        elapsed = context.monotonic() - started
+    remaining = _row_remaining_seconds(context)
+    return elapsed >= interval and (remaining is None or remaining > 0)
 
 
 def _post_long_timeout(
