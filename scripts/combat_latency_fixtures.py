@@ -49,6 +49,8 @@ G5A_PC_WEAPONS = {
     "Vitreol": ("light crossbow", "1d8+2 piercing"),
 }
 G7_ENEMY_BATCH_PREROLL_SEED = 1
+CAPTURE_ENEMY_HIT_SCENARIO = "combat-smoke-enemy-hit"
+CAPTURE_ENEMY_HIT_PREROLL_SEEDS = {1: 39, 4: 852}
 
 
 class _UnexpectedCompressionRequest(BaseException):
@@ -93,6 +95,7 @@ def build_capture_combat_context(party_size: int, include_allied_inactive: bool 
 CAPTURE_SCENARIOS = (
     "combat-smoke",
     "combat-smoke-allied-inactive",
+    CAPTURE_ENEMY_HIT_SCENARIO,
     "initiative-pc",
     "initiative-dm-tie",
     "death-save",
@@ -116,8 +119,6 @@ G7_COMMIT_BOUNDARIES = (
     "after_success_publication",
 )
 G7_COMMIT_BOUNDARY_P4_NORMAL_ONLY = "after_character_write:2"
-
-
 def g7_commit_boundaries(party_size: int, path: str) -> tuple[str, ...]:
     """Return G7 boundaries applicable to one party shape and commit path."""
     if party_size not in (1, 4) or isinstance(party_size, bool):
@@ -400,12 +401,14 @@ def capture_turn_timeout_allowed(
     if turn_timeout != 300 or isinstance(party_size, bool) or party_size not in (1, 4):
         return False
     return (
-        scenario_id in ("combat-smoke", "combat-smoke-allied-inactive") or
+        scenario_id in ("combat-smoke", "combat-smoke-allied-inactive",
+                        CAPTURE_ENEMY_HIT_SCENARIO) or
         (party_size == 4 and scenario_id == "surrender-exit" and branch == "surrender")
     )
 CAPTURE_STEP_BOUNDS = {
     "combat-smoke": {1: 5, 4: 22},
     "combat-smoke-allied-inactive": {1: 5, 4: 22},
+    CAPTURE_ENEMY_HIT_SCENARIO: {1: 5, 4: 22},
     "initiative-pc": {1: 2, 4: 2},
     "initiative-dm-tie": {1: 2, 4: 2},
     "death-save": {1: 2, 4: 3},
@@ -421,6 +424,12 @@ def build_capture_profile(
     phase: str = "",
 ) -> Dict[str, Any]:
     """Return a validated, bounded seed profile for the named capture case."""
+    if scenario_id == CAPTURE_ENEMY_HIT_SCENARIO:
+        profile = build_capture_profile("combat-smoke", party_size, branch, phase)
+        profile["scenario_id"] = CAPTURE_ENEMY_HIT_SCENARIO
+        profile["seed"] = copy.deepcopy(profile["seed"])
+        profile["seed"]["preroll_seed"] = CAPTURE_ENEMY_HIT_PREROLL_SEEDS[party_size]
+        return profile
     if scenario_id not in CAPTURE_SCENARIOS:
         raise ValueError("unknown capture scenario: %s" % scenario_id)
     if party_size not in (1, 4):
@@ -1445,7 +1454,9 @@ def apply_capture_profile(
     seed = profile["seed"]
     creatures = encounter["creatures"]
     encounter.setdefault("encounterSummary", "Capture Arena named scenario seed: %s" % scenario_id)
-    if scenario_id in ("combat-smoke", "combat-smoke-allied-inactive"):
+    if scenario_id in (
+        "combat-smoke", "combat-smoke-allied-inactive", CAPTURE_ENEMY_HIT_SCENARIO
+    ):
         encounter["encounterSummary"] = seed["encounter_context"]
     elif scenario_id in ("g5a-ally-p1", "g5a-ally-p4"):
         encounter["encounterSummary"] = seed["encounter_context"]
