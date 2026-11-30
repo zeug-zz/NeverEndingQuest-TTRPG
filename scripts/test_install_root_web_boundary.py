@@ -35,42 +35,42 @@ class InstallRootEntrypointTests(unittest.TestCase):
     def test_run_web_child_uses_rooted_script_and_cwd(self):
         import run_web
 
-        fake_result = type("Result", (), {"returncode": 91})()
+        fake_child = type("Child", (), {"wait": lambda self: 91})()
         original_cwd = os.getcwd()
         os.chdir("tmp")
         try:
             with patch.object(run_web, "subprocess") as subprocess_mock, patch.object(
                 run_web, "time"
             ), patch("builtins.input", return_value=""):
-                subprocess_mock.run.return_value = fake_result
+                subprocess_mock.Popen.return_value = fake_child
                 with patch.object(run_web.os.path, "exists", return_value=True):
                     run_web.main()
         finally:
             os.chdir(original_cwd)
-            kwargs = subprocess_mock.run.call_args.kwargs
-            command = subprocess_mock.run.call_args.args[0]
+            kwargs = subprocess_mock.Popen.call_args.kwargs
+            command = subprocess_mock.Popen.call_args.args[0]
             self.assertEqual(Path(command[1]), ROOT / "web" / "web_interface.py")
             self.assertEqual(Path(kwargs["cwd"]), ROOT)
 
     def test_run_web_child_preserves_pythonpath_and_imports_utils(self):
         import run_web
 
-        fake_result = type("Result", (), {"returncode": 91})()
+        fake_child = type("Child", (), {"wait": lambda self: 91})()
         original_cwd = os.getcwd()
         os.chdir("tmp")
         try:
             with patch.dict(run_web.os.environ, {"PYTHONPATH": "existing-entry"}), patch.object(
                 run_web, "subprocess"
             ) as subprocess_mock, patch.object(run_web, "time"):
-                subprocess_mock.run.return_value = fake_result
+                subprocess_mock.Popen.return_value = fake_child
                 run_web.main()
-                child_env = subprocess_mock.run.call_args.kwargs["env"]
+                child_env = subprocess_mock.Popen.call_args.kwargs["env"]
                 self.assertEqual(
                     child_env["PYTHONPATH"],
                     str(ROOT) + os.pathsep + "existing-entry",
                 )
-                child_command = subprocess_mock.run.call_args.args[0]
-                child_cwd = subprocess_mock.run.call_args.kwargs["cwd"]
+                child_command = subprocess_mock.Popen.call_args.args[0]
+                child_cwd = subprocess_mock.Popen.call_args.kwargs["cwd"]
         finally:
             os.chdir(original_cwd)
 

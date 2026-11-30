@@ -4114,31 +4114,56 @@ def handle_request_storage_data():
     handle_storage_data_request_impl(emit, debug, error)
 
 # TABLETOP MODE: The host owns both optional listener lifecycles; neither is started by route registration.
-def _stop_player_dev_listener():
+def _stop_player_dev_listener() -> bool:
     global _player_dev_listener
     listener = _player_dev_listener
-    _player_dev_listener = None
+    cleanup_ok = True
     if listener is not None:
         try:
             listener.stop()
         except Exception:
+            cleanup_ok = False
             warning(
                 "Player development listener shutdown failed; host shutdown continues",
                 category="player",
             )
+        # TABLETOP MODE: Keep the handle available if a signal unwinds stop()
+        # so the signal cleanup path can retry it before reporting success.
+        _player_dev_listener = None
     # TABLETOP MODE: Stop sharing only when its lazy service was already constructed.
     sharing_service = _player_sharing_service
     if sharing_service is not None:
         try:
             result = sharing_service.shutdown()
             if not result.ok:
+                cleanup_ok = False
                 warning(
                     "Player sharing shutdown cleanup incomplete; host shutdown continues",
                     category="player",
                 )
         except Exception:
+            cleanup_ok = False
             warning(
                 "Player sharing shutdown failed; host shutdown continues",
+                category="player",
+            )
+    return cleanup_ok
+
+
+# TABLETOP MODE: Keep opt-in listener startup in one host-owned helper.
+def _start_player_dev_listener_if_enabled() -> None:
+    global _player_dev_listener
+    _player_dev_listener = None
+    if os.environ.get('NEQ_PLAYER_DEV_LISTENER') == '1':
+        try:
+            from web.extensions.player.dev_listener import start_player_dev_listener
+
+            _player_dev_listener = start_player_dev_listener(
+                create_player_runtime_gateway
+            )
+        except Exception:
+            warning(
+                "Player development listener unavailable (startup_error); local host play continues",
                 category="player",
             )
 
@@ -7402,27 +7427,30 @@ if __name__ == '__main__':
     port = _configured_web_port
     print(f"Opening browser at http://localhost:{port}")
 
-    # TABLETOP MODE: Reconcile only positively owned sharing resources; never start sharing here.
-    _reconcile_player_sharing_at_startup()
+    # TABLETOP MODE: Install process shutdown handlers only for host lifecycle
+    # work; imports and unrelated startup preparation never alter dispositions.
+    from web.extensions.host_shutdown import (
+        FORCED_SHUTDOWN_EXIT_CODE,
+        INTENTIONAL_SHUTDOWN_EXIT_CODE,
+        GracefulShutdownRequested,
+        install_host_signal_shutdown,
+    )
 
-    # TABLETOP MODE: Keep the player listener absent unless the approved exact
-    # opt-in is present; failures never prevent ordinary host startup.
-    _player_dev_listener = None
-    if os.environ.get('NEQ_PLAYER_DEV_LISTENER') == '1':
-        try:
-            from web.extensions.player.dev_listener import start_player_dev_listener
-
-            _player_dev_listener = start_player_dev_listener(
-                create_player_runtime_gateway
-            )
-        except Exception:
-            warning(
-                "Player development listener unavailable (startup_error); local host play continues",
-                category="player",
-            )
-
-    # Run the Flask app with SocketIO; the listener is owned by this process.
+    signal_shutdown_requested = False
+    shutdown_cleanup_ok = True
+    host_signal_shutdown = None
+    if threading.current_thread() is threading.main_thread():
+        host_signal_shutdown = install_host_signal_shutdown()
     try:
+        # TABLETOP MODE: Reconcile only positively owned sharing resources;
+        # never start sharing here.
+        _reconcile_player_sharing_at_startup()
+
+        # TABLETOP MODE: Keep the player listener absent unless the approved
+        # exact opt-in is present; failures never prevent ordinary host startup.
+        _start_player_dev_listener_if_enabled()
+
+        # Run the Flask app with SocketIO; the listener is owned by this process.
         socketio.run(
             app,
             host=WEB_HOST,
@@ -7431,5 +7459,24 @@ if __name__ == '__main__':
             use_reloader=False,
             allow_unsafe_werkzeug=True,
         )
+    except GracefulShutdownRequested:
+        signal_shutdown_requested = True
     finally:
-        _stop_player_dev_listener()
+        try:
+            shutdown_cleanup_ok = _stop_player_dev_listener()
+        except GracefulShutdownRequested:
+            # TABLETOP MODE: A first signal that lands during normal cleanup
+            # still retries the same cleanup path before the bounded watchdog.
+            signal_shutdown_requested = True
+            shutdown_cleanup_ok = _stop_player_dev_listener()
+        finally:
+            if host_signal_shutdown is not None:
+                host_signal_shutdown.complete()
+
+    if signal_shutdown_requested:
+        exit_code = (
+            INTENTIONAL_SHUTDOWN_EXIT_CODE
+            if shutdown_cleanup_ok
+            else FORCED_SHUTDOWN_EXIT_CODE
+        )
+        raise SystemExit(exit_code)

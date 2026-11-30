@@ -474,7 +474,7 @@ def _patch_sandbox_model_config(
             updated = disabled.sub(r"\g<1>True", updated, count=1)
             if not re.search(r"^%s\s*=\s*True\b" % name, updated, re.MULTILINE):
                 raise RuntimeError("sandbox %s patch did not apply" % name)
-    if gate == "g7":
+    if gate == "g7" or scenario_id == capture_fixtures.CAPTURE_ENEMY_HIT_SCENARIO:
         if (len(_MODEL_FAULT_ASSIGNMENT_PATTERN.findall(updated)) != 1 or
                 len(_MODEL_FAULT_DISABLED_PATTERN.findall(updated)) != 1):
             raise RuntimeError(
@@ -486,6 +486,7 @@ def _patch_sandbox_model_config(
                 r"^COMBAT_TURN_COMMIT_FAULT_INJECTION_ENABLED\s*=\s*True\b",
                 updated, re.MULTILINE):
             raise RuntimeError("sandbox combat-turn fault injection patch did not apply")
+    if gate == "g7":
         if (len(_MODEL_TACTICAL_ASSIGNMENT_PATTERN.findall(updated)) != 1 or
                 len(_MODEL_TACTICAL_DISABLED_PATTERN.findall(updated)) != 1 or
                 len(_MODEL_PREFETCH_ASSIGNMENT_PATTERN.findall(updated)) != 1 or
@@ -1943,7 +1944,10 @@ def prepare(
             ALLY_CONTROLLER_GATE_LITERAL,
             ALLY_PREFETCH_GATE_LITERAL,
         ))
-    if gate == "g7":
+    if gate == "g7" or (
+        profile is not None and
+        profile["scenario_id"] == capture_fixtures.CAPTURE_ENEMY_HIT_SCENARIO
+    ):
         model_patches.append("COMBAT_TURN_COMMIT_FAULT_INJECTION_ENABLED = True")
     if gate == "g9":
         model_patches.extend((
@@ -2022,9 +2026,20 @@ def prepare(
     print("[PASS] installed tree unchanged; sandbox ready at %s" % SANDBOX_DISPLAY)
 
     python_display = _venv_python_display()
+    preroll_seed_env = ""
+    if profile is not None and profile["scenario_id"] == capture_fixtures.CAPTURE_ENEMY_HIT_SCENARIO:
+        preroll_seed = profile["seed"].get("preroll_seed")
+        expected_preroll_seed = capture_fixtures.CAPTURE_ENEMY_HIT_PREROLL_SEEDS[party_size]
+        if type(preroll_seed) is not int or preroll_seed != expected_preroll_seed:
+            raise RuntimeError("enemy-hit profile has an invalid party-specific preroll seed")
+        preroll_seed_env = "NEQ_COMBAT_PREROLL_SEED=%d " % preroll_seed
+        print(
+            "[SEED] preroll_seed=%d party=%d scope=sandbox-server"
+            % (preroll_seed, party_size)
+        )
     print(
-        "[NEXT] start:   cd %s && NEQ_OPEN_BROWSER=0 %s run_web.py"
-        % (SANDBOX_DISPLAY, python_display)
+        "[NEXT] start:   cd %s && %sNEQ_OPEN_BROWSER=0 %s run_web.py"
+        % (SANDBOX_DISPLAY, preroll_seed_env, python_display)
     )
     print("[NEXT] restore: %s scripts/seed_combat_capture.py --restore" % python_display)
     return 0

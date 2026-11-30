@@ -81,11 +81,12 @@ paused goal or authorize a live run.
 The bounded named-capture tooling is implemented and provider-free tested in
 `combat-manager-decomposition` tasks 4.3 and 4.4. The named IDs accepted by the
 current seeder/driver are `combat-smoke`, `combat-smoke-allied-inactive`,
-`initiative-pc`, `initiative-dm-tie`, `death-save`, `surrender-exit`, and
-`resume-replay`; `surrender-exit` requires the `surrender` or `explicit-exit`
-branch, and `resume-replay` requires the `complete` or `replay` phase. These are
-implemented CLI values, not planning-only identifiers. Run 1-PC and 4-PC rows;
-the wrong-actor death-save subcheck applies only to the declared 4-PC row.
+`combat-smoke-enemy-hit`, `initiative-pc`, `initiative-dm-tie`, `death-save`,
+`surrender-exit`, and `resume-replay`; `surrender-exit` requires the
+`surrender` or `explicit-exit` branch, and `resume-replay` requires the
+`complete` or `replay` phase. These are implemented CLI values, not
+planning-only identifiers. Run 1-PC and 4-PC rows; the wrong-actor death-save
+subcheck applies only to the declared 4-PC row.
 
 Named G3 runs are separate from the unchanged bare-latency scripts. Omitting
 `--scenario` preserves the legacy latency script and historical G1 destinations;
@@ -97,6 +98,7 @@ mechanics, or substitute fake evidence for the primary-owned live gate.
 |---|---|
 | `combat-smoke` | 1-PC/4-PC scripted turns, complete unique roster, active-PC identity, deterministic HP delta, living non-PC enemy batch, and round/phase progression |
 | `combat-smoke-allied-inactive` | Bounded allied-NPC/inactive-enemy variant, with non-party allies and inactive enemies excluded from the required active batch |
+| `combat-smoke-enemy-hit` | Optional G3 candidate using the same smoke turns and 13 required checks; first-round Goblin attacks use P1 seed 39 or P4 seed 852. Not a row in the required 18-key matrix; a seeded roll alone is not hit evidence |
 | `initiative-pc` | Invalid initiative input holds the gate; known PC-group win enters PC_PHASE without an opening enemy batch |
 | `initiative-dm-tie` | Known tie chooses DM group; opening marker and eligible non-PC batch are observed, marker clears, and PC_PHASE resumes |
 | `death-save` | Python-owned pending save, invalid roll rejected, wrong actor rejected in 4-PC only, legal roll updates only that PC and restores legal turn flow |
@@ -281,6 +283,86 @@ verdict in the owning OpenSpec change.
    with Chromium installed - and is currently blocked in this session sandbox.
 6. If a precondition fails, stop and report blocked status. Do not fabricate
    capture results.
+
+## Enemy-hit smoke candidate: one-shot primary-owned procedure
+
+`combat-smoke-enemy-hit` is an optional named G3 candidate. It keeps the
+provider-backed G3 path, the existing `combat-smoke` action sequence, and all
+13 required combat-smoke checks; it does not add a required matrix row. The
+party-specific first-round preroll seeds are P1 `39` and P4 `852`. They seed
+available attack rolls only and do not prove that the provider chooses an
+attack or that an enemy-phase HP change occurs.
+
+Builders implement and test this fixture but never prepare, start, drive, or
+retry a live capture. The only authorized live procedure is one primary-owned
+4-PC provider-backed G3 run under ruling `neq-w1-batch-20261130b` item 2. Before
+any live action, require a provider-free preflight report at the exact candidate
+source SHA, with zero infrastructure failures and matching
+`requirements-lock.txt` identity. The preflight command, working directory, and
+`PYTHONPATH` must match the intended run. This authorization permits no retry
+and requires no fresh booking.
+
+1. Prepare the disposable sandbox with the candidate scenario:
+
+   ```text
+   .venv/bin/python scripts/seed_combat_capture.py --prepare --gate g3 \
+     --party <1|4> --scenario combat-smoke-enemy-hit
+   ```
+
+   The seeder sets `COMBAT_TURN_COMMIT_FAULT_INJECTION_ENABLED = True` only in
+   `tmp/combat_capture/model_config.py`, because the existing seeded local-RNG
+   seam is gated by that flag. Do not change installed or shipped configuration.
+   Keep `NEQ_COMBAT_FAULT_POINT` unset; do not set or export a fault point for
+   this candidate.
+
+2. Use the preroll seed printed by the seeder for the declared party:
+
+   ```text
+   P1: 39
+   P4: 852
+   ```
+
+   The seeder prints the matching `[NEXT] start:` command with
+   `NEQ_COMBAT_PREROLL_SEED=<seed>`:
+
+   ```text
+   P1: cd tmp/combat_capture && NEQ_COMBAT_PREROLL_SEED=39 NEQ_OPEN_BROWSER=0 <venv-python> run_web.py
+   P4: cd tmp/combat_capture && NEQ_COMBAT_PREROLL_SEED=852 NEQ_OPEN_BROWSER=0 <venv-python> run_web.py
+   ```
+
+   For the actual capture, use the capture-only launcher form from the primary
+   socket procedure below, preserving the printed seed assignment. This avoids
+   the direct `run_web.py` `__main__` update-check preamble:
+
+   ```text
+   cd tmp/combat_capture && NEQ_COMBAT_PREROLL_SEED=852 NEQ_OPEN_BROWSER=0 \
+     <venv-python> -c 'import run_web; run_web.main()'
+   ```
+
+   Do not set `NEQ_COMBAT_FAULT_POINT` in the server environment. Capture only
+   on port 8360, and retain server stdout in a separate project-relative `tmp/`
+   file as specified by the primary execution contract.
+
+3. Drive exactly one P4 candidate row through G3 with a new, not-yet-existing
+   run ID:
+
+   ```text
+   .venv/bin/python scripts/capture_drive.py --gate g3 --party 4 \
+     --scenario combat-smoke-enemy-hit \
+     --run-dir tmp/router-rollout/g3/<unique-run-id> \
+     --state-root tmp/combat_capture \
+     --server-log tmp/router-rollout/g3/server-<unique-run-id>.log \
+     --url http://localhost:8360
+   ```
+
+   Preserve the complete bundle before teardown. A full PASS requires all 13
+   required checks, including `hp_delta_snapshot_reconciliation`, to pass, an
+   enemy-phase PC HP change, and every captured HP delta reconciled by
+   source-positioned successful `normal_commit_hp` evidence. If the enemy phase
+   produces no PC HP change, record `NOT EXERCISED`; missing or contradictory HP
+   evidence or failed/blocked required checks are `FAIL`/`BLOCKED`. A seed,
+   driver exit code, or narration is not a substitute. Only the primary may
+   record a full PASS supporting closure of HP-trace task 5.1 and FR-16 task 4.2.
 
 ## Primary Execution Contract (socket-driven driver)
 

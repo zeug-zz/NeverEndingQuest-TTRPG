@@ -137,7 +137,8 @@ MP_ENEMY_TARGET = "Goblin Alpha"
 ONE_PC_ENEMY_TARGET = "Goblin"
 
 CAPTURE_SCENARIOS = (
-    "combat-smoke", "combat-smoke-allied-inactive", "initiative-pc",
+    "combat-smoke", "combat-smoke-allied-inactive",
+    capture_fixtures.CAPTURE_ENEMY_HIT_SCENARIO, "initiative-pc",
     "initiative-dm-tie", "death-save", "surrender-exit", "resume-replay",
 )
 CAPTURE_GATE_SCENARIOS = CAPTURE_SCENARIOS + (
@@ -2039,6 +2040,7 @@ class CaptureSession:
             )
             return EXIT_OK
         if scenario_id in ("combat-smoke", "combat-smoke-allied-inactive",
+                           capture_fixtures.CAPTURE_ENEMY_HIT_SCENARIO,
                            "g5t-commander-p1", "g5t-commander-p4",
                            "g5a-ally-p1", "g5a-ally-p4"):
             if not self.set_active_character(first_pc):
