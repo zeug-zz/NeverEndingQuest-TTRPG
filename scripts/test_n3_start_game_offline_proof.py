@@ -988,10 +988,60 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
             )
         return sandbox
 
+    @staticmethod
+    def _write_n3_start_graph(sandbox: Path, *, exitless: bool) -> None:
+        module_dir = sandbox / "modules" / "Capture_Arena"
+        areas = module_dir / "areas"
+        areas.mkdir(parents=True, exist_ok=True)
+        outward = [] if exitless else ["CA02"]
+        inward = [] if exitless else ["CA01"]
+        area = {
+            "areaId": "CTR001",
+            "areaName": "Capture Arena",
+            "locations": [
+                {
+                    "locationId": "CA01",
+                    "name": "Waystone Gate",
+                    "connectivity": outward,
+                    "areaConnectivity": [],
+                    "areaConnectivityId": [],
+                },
+                {
+                    "locationId": "CA02",
+                    "name": "Training Pit",
+                    "connectivity": inward,
+                    "areaConnectivity": [],
+                    "areaConnectivityId": [],
+                },
+            ],
+        }
+        map_payload = {
+            "startRoom": "CA01",
+            "rooms": [
+                {
+                    "id": "CA01",
+                    "connections": outward,
+                    "directions": {} if exitless else {"east": "CA02"},
+                },
+                {
+                    "id": "CA02",
+                    "connections": inward,
+                    "directions": {} if exitless else {"west": "CA01"},
+                },
+            ],
+        }
+        (areas / "CTR001.json").write_text(
+            json.dumps(area), encoding="utf-8"
+        )
+        (module_dir / "map_CTR001.json").write_text(
+            json.dumps(map_payload), encoding="utf-8"
+        )
+
     def _fake_preintegrate_sandbox(self, *, missing_registry: bool = False) -> Path:
         sandbox = self._seed_provider_free_sandbox(
             [], missing_registry=missing_registry
         )
+        self._write_n3_start_graph(sandbox, exitless=True)
         for relative in (
             "main.py",
             "web/web_interface.py",
@@ -2625,8 +2675,25 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
                         "no_active_combat": True,
                         "no_history_user_messages": True,
                         "provider_free_startup_seed": True,
+                        "n3_start_location_exitless": False,
                     },
                 )
+
+    def test_static_seed_helper_requires_exitless_n3_start_location(self) -> None:
+        sandbox = self._seed_provider_free_sandbox(
+            {"Capture_Arena": {}}
+        )
+        self._write_n3_start_graph(sandbox, exitless=False)
+        self.assertFalse(
+            proof.check_capture_seed_provider_free(sandbox)[
+                "n3_start_location_exitless"
+            ]
+        )
+
+        self._write_n3_start_graph(sandbox, exitless=True)
+        checks = proof.check_capture_seed_provider_free(sandbox)
+        self.assertTrue(checks["n3_start_location_exitless"])
+        self.assertTrue(checks["provider_free_startup_seed"])
 
     def test_static_seed_helper_treats_missing_registry_as_empty(self) -> None:
         sandbox = self._seed_provider_free_sandbox(
@@ -2698,6 +2765,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
                 "no_active_combat": False,
                 "no_history_user_messages": False,
                 "provider_free_startup_seed": False,
+                "n3_start_location_exitless": False,
             },
         )
 
@@ -3162,6 +3230,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
                 "no_active_combat": True,
                 "no_history_user_messages": True,
                 "provider_free_startup_seed": True,
+                "n3_start_location_exitless": True,
             },
             router_calls=0,
             provider_function_calls=0,
