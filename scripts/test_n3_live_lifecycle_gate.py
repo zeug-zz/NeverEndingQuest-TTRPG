@@ -20,7 +20,9 @@ import signal
 import shutil
 import socket
 import shlex
+import struct
 import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -40,6 +42,7 @@ from web.extensions.opentunnel_sharing.cleanup import (
 )
 from web.extensions.opentunnel_sharing.identity_bootstrap import Observation
 from web.extensions.opentunnel_sharing.profile_state import (
+    ProfileLayout,
     ProfileState,
     prepare_profile,
 )
@@ -730,6 +733,13 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             row.row_id: PassingExecutor() for row in gate.LIVE_ROWS
         }
         self.dependencies = self.make_dependencies()
+        # Fake process-table PIDs cannot be queried by Darwin sysctl; focused
+        # Darwin ownership tests below override this boundary explicitly.
+        self.darwin_environment_probe_patch = patch.object(
+            gate, "_darwin_process_environment_matches", return_value=True
+        )
+        self.darwin_environment_probe_patch.start()
+        self.addCleanup(self.darwin_environment_probe_patch.stop)
         self.arguments = gate.RunArguments(
             run_id=self.run_id,
             sha=self.sha,
@@ -744,7 +754,13 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
     def _prepare_python(self) -> None:
         python = self.root / ".venv" / "bin" / "python"
         python.parent.mkdir(parents=True)
-        python.write_text("", encoding="ascii")
+        python.symlink_to(Path(sys.executable).resolve(strict=True))
+
+    def _gate_python_image(self) -> str:
+        image = gate._expected_gate_python_image(SimpleNamespace(root=self.root))
+        if image is None:
+            raise AssertionError("fixture gate interpreter image is unavailable")
+        return str(image)
 
     def _prepare_sandbox(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE
@@ -1206,6 +1222,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             pid: int, token: str, started_at: datetime
         ) -> gate.ProcessRecord:
             python = str(self.root / ".venv" / "bin" / "python")
+            python_image = self._gate_python_image()
             argv = (python, "-c", "import run_web; run_web.main()")
             command = shlex.join(argv)
             record = gate.ProcessRecord(
@@ -1214,7 +1231,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             identity_map[pid] = SimpleNamespace(
                 pid=pid,
                 creation_token=token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=argv,
                 command_line=command,
             )
@@ -1224,6 +1241,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             pid: int, parent_pid: int, token: str, started_at: datetime
         ) -> gate.ProcessRecord:
             python = str(self.root / ".venv" / "bin" / "python")
+            python_image = self._gate_python_image()
             script = str(context.sandbox_root / "web" / "web_interface.py")
             argv = (python, script)
             command = shlex.join(argv)
@@ -1233,7 +1251,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             identity_map[pid] = SimpleNamespace(
                 pid=pid,
                 creation_token=token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=argv,
                 command_line=command,
             )
@@ -1529,6 +1547,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "python run_web.main()",
         )
         python = str(self.root / ".venv" / "bin" / "python")
+        python_image = self._gate_python_image()
         server_script = str(
             self.root / gate.CAPTURE_RELATIVE / "web" / "web_interface.py"
         )
@@ -1556,14 +1575,14 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             444: SimpleNamespace(
                 pid=444,
                 creation_token=host_token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=(python, "-c", "import run_web; run_web.main()"),
                 command_line="python run_web.main()",
             ),
             445: SimpleNamespace(
                 pid=445,
                 creation_token=server_token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=(python, server_script),
                 command_line=server_record.command,
             ),
@@ -1600,6 +1619,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(context)
         signal_calls: list[tuple[int, int]] = []
 
         def on_status(status: Mapping[str, object], count: int) -> None:
@@ -1717,6 +1737,78 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
 
     def state_root_for(self, run_id: str) -> Path:
         return self.state_base / "neq-n3g" / gate._state_root_id8(run_id)
+
+    def _prepare_owned_profile_state(
+        self, context: gate.RowContext
+    ) -> ProfileLayout:
+        state_root = self.state_root_for(context.run_id)
+        state_exists = state_root.exists() or state_root.is_symlink()
+        if not state_exists:
+            gate._create_private_state_tree(state_root)
+        install_path = Path(os.path.abspath(os.fspath(context.sandbox_root)))
+        install_marker = "neq-" + hashlib.sha256(
+            os.fsencode(install_path)
+        ).hexdigest()[:32]
+        profile = prepare_profile(
+            state_root,
+            install_marker=install_marker,
+            profile=gate.DEFAULT_PROFILE,
+            create=not state_exists,
+        )
+        if profile.layout is None:
+            raise AssertionError("fake OpenTunnel profile setup failed")
+        context.host.state_root = state_root
+        return profile.layout
+
+    def _make_l04_companion_context(
+        self,
+        *,
+        records: tuple[gate.ProcessRecord, ...] | None = None,
+        identities: Mapping[int, object] | None = None,
+    ) -> tuple[gate.RowContext, dict[int, object], ProfileLayout]:
+        selected_records, selected_identities = self.companion_process_fixture()
+        if records is not None:
+            selected_records = records
+        if identities is not None:
+            selected_identities = dict(identities)
+        ready = {
+            "state": "ready",
+            "reason": "ready",
+            "generation": 1,
+            "companion_launches": 1,
+        }
+        api = LifecycleFakeApi(
+            status=ready,
+            post_handlers={
+                "start": lambda _payload: gate.HostApiResponse(
+                    200, {"ok": True, "reason": "ready", "status": ready}
+                )
+            },
+        )
+        ports = MappedPortInspector(
+            {
+                gate.HOST_PORT: preflight_gate.PortObservation(
+                    gate.HOST_PORT, "occupied", (445,)
+                ),
+                gate.PLAYER_PORT: preflight_gate.PortObservation(
+                    gate.PLAYER_PORT, "occupied", (445,)
+                ),
+            }
+        )
+        context = self.make_row_context(
+            api=api,
+            ports=ports,
+            process_table=FakeProcessTable(selected_records),
+            process_identity_probe=lambda pid: selected_identities.get(pid),
+        )
+        context.host = SimpleNamespace(
+            owner_pid=445,
+            launcher_pid=444,
+            owned_pids=[444, 445],
+            _getpgid=lambda _pid: 444,
+        )
+        layout = self._prepare_owned_profile_state(context)
+        return context, selected_identities, layout
 
     def write_preflight(self, document: Mapping[str, object] | None = None) -> Path:
         path = self.root / self.report_argument
@@ -3431,6 +3523,297 @@ ACTIVE_PROFILE = "n3-luna"
             "public_socket_observation_unavailable",
         )
 
+    def test_expected_darwin_python_image_requires_the_running_venv(self) -> None:
+        context = self.make_row_context()
+        native_image_path = self.root / "native-python-image"
+        native_image_path.write_text("native image fixture", encoding="ascii")
+        native_image = str(native_image_path)
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate.process_info,
+            "lookup",
+            return_value=SimpleNamespace(executable=native_image),
+        ):
+            self.assertEqual(
+                gate._expected_gate_python_image(context),
+                Path(native_image),
+            )
+
+            unrelated_root = self.root / "unrelated-interpreter"
+            unrelated_python = unrelated_root / ".venv" / "bin" / "python"
+            unrelated_python.parent.mkdir(parents=True)
+            unrelated_target = self.root / "not-the-running-interpreter"
+            unrelated_target.write_text("not python", encoding="ascii")
+            unrelated_python.symlink_to(unrelated_target)
+            context.root = unrelated_root
+            self.assertIsNone(gate._expected_gate_python_image(context))
+
+            context.root = self.root
+            with patch.object(gate.process_info, "lookup", return_value=None):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+            with patch.object(
+                gate.process_info,
+                "lookup",
+                side_effect=gate.process_info.ProcessInfoUnavailable(
+                    "process_info_unavailable"
+                ),
+            ):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+
+    def test_darwin_procargs_environment_compares_only_exact_allowlisted_values(self) -> None:
+        expected = {
+            "HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_CONFIG_HOME": "/state/neq/opentunnel/neq-share/config",
+            "XDG_DATA_HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_STATE_HOME": "/state/neq/opentunnel/neq-share/state",
+            "XDG_RUNTIME_DIR": "/state/neq/opentunnel/neq-share/run",
+        }
+        argv = (
+            b"/capture/opentunnel",
+            b"serve",
+            b"--profile",
+            gate.DEFAULT_PROFILE.encode("ascii"),
+        )
+        environment = [
+            os.fsencode(key) + b"=" + os.fsencode(value)
+            for key, value in expected.items()
+        ]
+        environment.append(b"UNRELATED_SECRET=private-sentinel")
+        raw = (
+            struct.pack("@i", len(argv))
+            + b"/capture/opentunnel\0\0"
+            + b"\0".join(argv)
+            + b"\0"
+            + b"\0".join(environment)
+            + b"\0"
+        )
+
+        self.assertIs(
+            gate._parse_darwin_procargs_environment_matches(raw, expected), True
+        )
+        foreign_environment = list(environment)
+        foreign_environment[0] = b"HOME=/foreign/home"
+        foreign_raw = (
+            struct.pack("@i", len(argv))
+            + b"/capture/opentunnel\0\0"
+            + b"\0".join(argv)
+            + b"\0"
+            + b"\0".join(foreign_environment)
+            + b"\0"
+        )
+        self.assertIs(
+            gate._parse_darwin_procargs_environment_matches(
+                foreign_raw, expected
+            ),
+            False,
+        )
+        missing_raw = raw.replace(
+            b"XDG_RUNTIME_DIR=/state/neq/opentunnel/neq-share/run\0", b""
+        )
+        self.assertIs(
+            gate._parse_darwin_procargs_environment_matches(
+                missing_raw, expected
+            ),
+            False,
+        )
+        self.assertIsNone(
+            gate._parse_darwin_procargs_environment_matches(
+                raw[: struct.calcsize("@i")], expected
+            )
+        )
+
+    def test_darwin_owned_companion_requires_exact_environment_and_lineage(self) -> None:
+        records, identities = self.companion_process_fixture()
+        context, identities, layout = self._make_l04_companion_context(
+            records=records, identities=identities
+        )
+        fixture_image = Path(self._gate_python_image())
+        expected_environment = gate.companion_environment(layout)
+        environment_calls: list[tuple[int, Mapping[str, str]]] = []
+
+        def exact_environment(
+            pid: int, environment: Mapping[str, str]
+        ) -> bool:
+            environment_calls.append((pid, dict(environment)))
+            return pid == 555 and dict(environment) == expected_environment
+
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate, "_darwin_process_environment_matches", side_effect=exact_environment
+        ):
+            accepted = gate._owned_profile_companions(context)
+        self.assertIsNotNone(accepted)
+        self.assertEqual(len(accepted or ()), 1)
+        self.assertEqual(environment_calls, [(555, expected_environment)])
+
+        launcher_record, host_record, candidate_record = records
+        companion = context.companion_path
+        assert companion is not None
+        for verb, profile in (
+            ("serve", "foreign-profile"),
+            ("status", gate.DEFAULT_PROFILE),
+            ("up", gate.DEFAULT_PROFILE),
+        ):
+            with self.subTest(verb=verb, profile=profile):
+                argv = (str(companion), verb, "--profile", profile)
+                variant = gate.ProcessRecord(
+                    candidate_record.pid,
+                    candidate_record.parent_pid,
+                    candidate_record.uid,
+                    candidate_record.started_at,
+                    candidate_record.creation_token,
+                    shlex.join(argv),
+                )
+                context.process_table = FakeProcessTable(
+                    (launcher_record, host_record, variant)
+                )
+                with patch.object(
+                    gate.platform, "system", return_value="Darwin"
+                ), patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
+                ), patch.object(
+                    gate,
+                    "_darwin_process_environment_matches",
+                    return_value=True,
+                ):
+                    self.assertEqual(gate._owned_profile_companions(context), ())
+
+        unrelated_parent = gate.ProcessRecord(
+            candidate_record.pid,
+            999,
+            candidate_record.uid,
+            candidate_record.started_at,
+            candidate_record.creation_token,
+            candidate_record.command,
+        )
+        context.process_table = FakeProcessTable(
+            (launcher_record, host_record, unrelated_parent)
+        )
+        failure: list[str] = []
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate,
+            "_darwin_process_environment_matches",
+            return_value=True,
+        ):
+            self.assertIsNone(
+                gate._owned_profile_companions(
+                    context, failure_recorder=failure
+                )
+            )
+        self.assertEqual(failure, ["companion_ownership_ancestry"])
+
+        context.process_table = FakeProcessTable(records)
+        for unavailable in (False, None):
+            with self.subTest(environment_evidence=unavailable):
+                failure = []
+                with patch.object(
+                    gate.platform, "system", return_value="Darwin"
+                ), patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
+                ), patch.object(
+                    gate,
+                    "_darwin_process_environment_matches",
+                    return_value=unavailable,
+                ):
+                    self.assertIsNone(
+                        gate._owned_profile_companions(
+                            context, failure_recorder=failure
+                        )
+                    )
+                self.assertEqual(
+                    failure, ["companion_ownership_environment"]
+                )
+
+    def test_l04_observation_failure_labels_are_closed_and_redacted(self) -> None:
+        records, identities = self.companion_process_fixture()
+        context, identities, layout = self._make_l04_companion_context(
+            records=records, identities=identities
+        )
+        fixture_image = Path(self._gate_python_image())
+        unrelated_python = self.root / "unrelated-python-image"
+        unrelated_python.write_text("not the gate interpreter", encoding="ascii")
+        original = identities[445]
+        identities[445] = SimpleNamespace(
+            pid=445,
+            creation_token=original.creation_token,
+            executable_path=str(unrelated_python),
+            argv=original.argv,
+            command_line=original.command_line,
+        )
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate, "_darwin_process_environment_matches", return_value=True
+        ):
+            image_result = gate.L04DuplicateStartExecutor().execute(context)
+        self.assertEqual(image_result.verdict, "BLOCKED")
+        self.assertEqual(
+            image_result.reason, "companion_process_observation_unavailable"
+        )
+        self.assertEqual(
+            image_result.observed,
+            {
+                "companion_observation_failed_check":
+                    "companion_ownership_interpreter_image"
+            },
+        )
+
+        context, identities, layout = self._make_l04_companion_context(
+            records=records, identities=self.companion_process_fixture()[1]
+        )
+        fixture_image = Path(self._gate_python_image())
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate, "_darwin_process_environment_matches", return_value=False
+        ):
+            environment_result = gate.L04DuplicateStartExecutor().execute(context)
+        self.assertEqual(environment_result.verdict, "BLOCKED")
+        self.assertEqual(
+            environment_result.reason,
+            "companion_process_observation_unavailable",
+        )
+        self.assertEqual(
+            environment_result.observed,
+            {
+                "companion_observation_failed_check":
+                    "companion_ownership_environment"
+            },
+        )
+        serialized_observation = repr(environment_result.observed)
+        for forbidden in (
+            str(layout.data_home),
+            str(context.companion_path),
+            "555",
+            "serve",
+            "private-sentinel",
+        ):
+            self.assertNotIn(forbidden, serialized_observation)
+
     def test_l04_duplicate_start_checks_generation_listener_and_owned_process(self) -> None:
         ready = {
             "state": "ready",
@@ -3469,6 +3852,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(context)
         result = gate.L04DuplicateStartExecutor().execute(context)
         self.assertEqual(result.verdict, "PASS")
         self.assertEqual(result.observed["companion_process_count"], 1)
@@ -3502,6 +3886,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(changed_context)
         changed = gate.L04DuplicateStartExecutor().execute(changed_context)
         self.assertEqual(changed.verdict, "FAIL")
         self.assertEqual(changed.reason, "duplicate_start_changed_generation")
@@ -3559,6 +3944,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(restarted_context)
         restarted = gate.L04DuplicateStartExecutor().execute(restarted_context)
         self.assertEqual(restarted.verdict, "FAIL")
         self.assertEqual(restarted.reason, "duplicate_companion_created")
@@ -3579,6 +3965,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(blocked_context)
         blocked = gate.L04DuplicateStartExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertFalse(
@@ -6694,10 +7081,16 @@ ACTIVE_PROFILE = "n3-luna"
                     return True
                 return original_is_file(path, *args, **kwargs)
 
+            fixture_image = Path(self._gate_python_image())
             with (
                 patch.object(
                     identity_bootstrap, "DefaultCommandRunner",
                     return_value=launchctl_runner,
+                ),
+                patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
                 ),
                 patch.object(
                     identity_bootstrap.process_info,

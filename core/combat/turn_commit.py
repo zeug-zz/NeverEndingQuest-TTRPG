@@ -577,12 +577,15 @@ def commit_combat_turn(
     manifest_writer: Optional[Callable[[Mapping[str, Any]], Any]] = None,
     character_write_observer: Optional[Callable[[str, str], Any]] = None,
     encounter_write_observer: Optional[Callable[[str], Any]] = None,
+    post_commit_observer: Optional[Callable[..., Any]] = None,
 ) -> TurnCommitResult:
     """Stage all effects, write marked characters, then write one receipt snapshot.
 
     The optional pre-character callback is used by the deterministic enemy
     batch to persist its single history checkpoint after all commit inputs have
-    been validated but before the first character write.
+    been validated but before the first character write. The optional
+    post-commit observer is best-effort and runs only after the receipt-bearing
+    encounter write succeeds.
     """
     if (
         not isinstance(encounter_id, str)
@@ -835,7 +838,7 @@ def commit_combat_turn(
         except Exception:
             pass
 
-    return TurnCommitResult(
+    result = TurnCommitResult(
         encounter_data=final_projection,
         receipt=receipt,
         applied_id=applied_id,
@@ -846,3 +849,19 @@ def commit_combat_turn(
             staged_names[key]: value for key, value in staged_payloads.items()
         },
     )
+    # TABLETOP MODE: Optional commit evidence is inert unless the normal combat
+    # owner supplies a trace-gated observer; telemetry cannot change the commit.
+    if post_commit_observer is not None:
+        try:
+            post_commit_observer(
+                durable_encounter=durable_encounter,
+                original_payloads=original_payloads,
+                staged_payloads=staged_payloads,
+                staged_names=staged_names,
+                final_projection=final_projection,
+                receipt=receipt,
+                applied_id=applied_id,
+            )
+        except Exception:
+            pass
+    return result

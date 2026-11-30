@@ -4915,11 +4915,24 @@ def _is_hp_causal_event(event: Dict[str, Any]) -> bool:
     """Identify only trace events capable of establishing or applying HP mutation."""
     if event.get("event_type") == "decision":
         return event.get("decision_point") == "combat_command_fast_path"
+    if event.get("operation") == "normal_commit_hp":
+        return True
     if event.get("observation") != "combat_apply_result":
         return False
     # Apply results in character/encounter domains can mutate HP even when their
     # operation payload is missing or uses an unknown operation name.
-    return event.get("domain") in ("character", "encounter")
+    return event.get("domain") in ("character", "encounter", "turn_commit")
+
+
+def _is_normal_commit_hp_event(event: Dict[str, Any]) -> bool:
+    """Include malformed commit-shaped events so they cannot be silently ignored."""
+    return (
+        event.get("operation") == "normal_commit_hp"
+        or (
+            event.get("observation") == "combat_apply_result"
+            and event.get("domain") == "turn_commit"
+        )
+    )
 
 
 def preserve_trace_span(source: Path, destination: Path, state_root: Path,
@@ -5609,6 +5622,305 @@ def _complete_zero_hp_projection(event: Dict[str, Any], before_state: Dict[Tuple
     return bool(before is not None and after is not None and before == after == canonical)
 
 
+def _normal_commit_hp_attribution(
+    event: Dict[str, Any],
+    events: List[Dict[str, Any]],
+    events_in_step: List[Dict[str, Any]],
+    before_snapshot: Any,
+    after_snapshot: Any,
+    before_state: Dict[Tuple[str, str], int],
+    after_state: Dict[Tuple[str, str], int],
+    deltas: Dict[Tuple[str, str], int],
+) -> Dict[str, Any]:
+    """Validate one positioned normal-commit projection against this step's facts."""
+    blockers: List[str] = []
+    failures: List[str] = []
+    operations: Dict[Tuple[str, str], int] = {}
+
+    if (
+        event.get("event_type") != "combat_observation"
+        or event.get("observation") != "combat_apply_result"
+        or event.get("domain") != "turn_commit"
+        or event.get("operation") != "normal_commit_hp"
+    ):
+        blockers.append("normal_commit_event_discriminator_invalid")
+    if (
+        event.get("applied") is not True
+        or "failure" not in event
+        or event.get("failure") is not None
+    ):
+        blockers.append("normal_commit_not_successful")
+    if event.get("fields_truncated") is True:
+        blockers.append("normal_commit_event_truncated")
+    if (
+        event.get("projection_complete") is not True
+        or "projection_reason" not in event
+        or event.get("projection_reason") is not None
+    ):
+        blockers.append("normal_commit_projection_incomplete")
+
+    logical_turn = event.get("logical_turn")
+    batch_id = event.get("batch_id")
+    turn_id = event.get("turn_id")
+    applied_id = event.get("applied_id")
+    target = event.get("target")
+    if not isinstance(logical_turn, int) or isinstance(logical_turn, bool) or logical_turn < 1:
+        blockers.append("normal_commit_logical_turn_invalid")
+    if not isinstance(batch_id, str) or not batch_id.strip() or batch_id != batch_id.strip() or len(batch_id) > 128:
+        blockers.append("normal_commit_batch_id_invalid")
+    if not isinstance(turn_id, str) or not turn_id.strip() or turn_id != turn_id.strip() or len(turn_id) > 128:
+        blockers.append("normal_commit_turn_id_invalid")
+    if (
+        not isinstance(applied_id, str)
+        or not applied_id.strip()
+        or applied_id != applied_id.strip()
+        or len(applied_id) > 128
+    ):
+        blockers.append("normal_commit_applied_id_invalid")
+
+    before_encounter = _selected_encounter(before_snapshot)
+    after_encounter = _selected_encounter(after_snapshot)
+    encounter_id = before_encounter.get("encounterId")
+    if (
+        not isinstance(encounter_id, str)
+        or not encounter_id.strip()
+        or after_encounter.get("encounterId") != encounter_id
+    ):
+        blockers.append("normal_commit_snapshot_encounter_invalid")
+    elif target != encounter_id:
+        failures.append("normal_commit_target_mismatch")
+
+    action_batch = None
+    publication = None
+    if (
+        isinstance(logical_turn, int)
+        and not isinstance(logical_turn, bool)
+        and logical_turn > 0
+        and isinstance(batch_id, str)
+        and batch_id.strip()
+        and isinstance(turn_id, str)
+        and turn_id.strip()
+        and isinstance(applied_id, str)
+        and applied_id.strip()
+    ):
+        matching_batches = [
+            row for row in events
+            if row.get("observation") == "combat_action_batch"
+            and row.get("batch_id") == batch_id
+            and type(row.get("logical_turn")) is int
+            and row.get("logical_turn") == logical_turn
+        ]
+        same_step_batches = [
+            row for row in events_in_step
+            if row.get("observation") == "combat_action_batch"
+            and row.get("batch_id") == batch_id
+        ]
+        if (
+            len(matching_batches) != 1
+            or len(same_step_batches) != 1
+            or not matching_batches
+            or id(matching_batches[0]) != id(same_step_batches[0])
+            or matching_batches[0].get("validation_accepted") is not True
+        ):
+            blockers.append("normal_commit_accepted_batch_missing_or_ambiguous")
+        else:
+            action_batch = matching_batches[0]
+
+        same_step_publications = [
+            row for row in events_in_step
+            if row.get("observation") == "combat_turn_success_publication"
+            and row.get("batch_id") == batch_id
+        ]
+        matching_publications = [
+            row for row in events
+            if row.get("observation") == "combat_turn_success_publication"
+            and row.get("batch_id") == batch_id
+            and row.get("applied_id") == applied_id
+        ]
+        duplicate_applied_ids = [
+            row for row in events
+            if row.get("observation") == "combat_turn_success_publication"
+            and row.get("applied_id") == applied_id
+        ]
+        if (
+            len(same_step_publications) != 1
+            or len(matching_publications) != 1
+            or len(duplicate_applied_ids) != 1
+            or not matching_publications
+            or id(matching_publications[0]) != id(same_step_publications[0])
+        ):
+            blockers.append("normal_commit_success_publication_missing_or_ambiguous")
+        else:
+            publication = matching_publications[0]
+
+    if action_batch is not None and publication is not None:
+        action_turn_id = action_batch.get("turn_id")
+        publication_turn_id = publication.get("turn_id")
+        if action_turn_id is not None and action_turn_id != turn_id:
+            blockers.append("normal_commit_action_turn_id_mismatch")
+        if publication_turn_id is not None and publication_turn_id != turn_id:
+            blockers.append("normal_commit_publication_turn_id_mismatch")
+        publication_turn = publication.get("logical_turn")
+        if publication_turn is not None and publication_turn != logical_turn:
+            blockers.append("normal_commit_publication_logical_turn_mismatch")
+        action_end = action_batch.get("_source_byte_end")
+        event_start = event.get("_source_byte_start")
+        event_end = event.get("_source_byte_end")
+        publication_start = publication.get("_source_byte_start")
+        if (
+            not all(
+                isinstance(value, int) and not isinstance(value, bool)
+                for value in (action_end, event_start, event_end, publication_start)
+            )
+            or action_end > event_start
+            or event_end > publication_start
+        ):
+            blockers.append("normal_commit_trace_order_invalid")
+
+    projections = event.get("hp_projections")
+    if not isinstance(projections, list) or not projections or len(projections) > 32:
+        blockers.append("normal_commit_projection_rows_invalid")
+
+    def identity_key(value: str) -> str:
+        return " ".join(value.split()).casefold()
+
+    def indexed_state(
+        state: Dict[Tuple[str, str], int],
+    ) -> Tuple[Dict[Tuple[str, str], int], List[str]]:
+        indexed: Dict[Tuple[str, str], int] = {}
+        errors: List[str] = []
+        for (domain, name), hp in state.items():
+            key = (domain, identity_key(name))
+            if key in indexed:
+                errors.append("normal_commit_snapshot_identity_ambiguous:%s:%s" % key)
+            indexed[key] = hp
+        return indexed, errors
+
+    before_index, before_index_errors = indexed_state(before_state)
+    after_index, after_index_errors = indexed_state(after_state)
+    blockers.extend(before_index_errors)
+    blockers.extend(after_index_errors)
+
+    def encounter_types(snapshot: Any) -> Tuple[Dict[str, str], List[str]]:
+        creatures = _selected_encounter(snapshot).get("creatures")
+        if not isinstance(creatures, list):
+            return {}, ["normal_commit_snapshot_creatures_invalid"]
+        result: Dict[str, str] = {}
+        errors: List[str] = []
+        for row in creatures:
+            if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+                errors.append("normal_commit_snapshot_creature_invalid")
+                continue
+            name = identity_key(row["name"])
+            kind = row.get("type")
+            if isinstance(kind, str):
+                kind = kind.strip().casefold()
+                if kind == "pc":
+                    kind = "player"
+            if name in result:
+                errors.append("normal_commit_snapshot_creature_ambiguous:%s" % name)
+            elif kind not in ("enemy", "player", "npc"):
+                errors.append("normal_commit_snapshot_creature_type_invalid:%s" % name)
+            else:
+                result[name] = kind
+        return result, errors
+
+    before_types, before_type_errors = encounter_types(before_snapshot)
+    after_types, after_type_errors = encounter_types(after_snapshot)
+    blockers.extend(before_type_errors)
+    blockers.extend(after_type_errors)
+
+    projected_deltas: Dict[Tuple[str, str], int] = {}
+    projected_keys = set()
+    if isinstance(projections, list):
+        for index, row in enumerate(projections):
+            if not isinstance(row, dict):
+                blockers.append("normal_commit_projection_row_invalid:%d" % index)
+                continue
+            domain, name = row.get("domain"), row.get("target")
+            if (
+                domain not in ("character", "encounter")
+                or not isinstance(name, str)
+                or not name.strip()
+                or name != name.strip()
+                or len(name) > 128
+            ):
+                blockers.append("normal_commit_projection_identity_invalid:%d" % index)
+                continue
+            key = (domain, identity_key(name))
+            if key in projected_keys:
+                blockers.append("normal_commit_projection_duplicate:%s:%s" % key)
+                continue
+            projected_keys.add(key)
+            before_hp, after_hp = row.get("before_hp"), row.get("after_hp")
+            if type(before_hp) is not int or type(after_hp) is not int:
+                blockers.append("normal_commit_projection_hp_invalid:%s:%s" % key)
+                continue
+            canonical_before = before_index.get(key)
+            canonical_after = after_index.get(key)
+            if canonical_before is None or canonical_after is None:
+                blockers.append("normal_commit_projection_entity_missing:%s:%s" % key)
+                continue
+            if before_hp != canonical_before or after_hp != canonical_after:
+                failures.append("normal_commit_projection_snapshot_mismatch:%s:%s" % key)
+                continue
+            if before_hp == after_hp:
+                failures.append("normal_commit_unchanged_entity:%s:%s" % key)
+                continue
+            if domain == "encounter":
+                expected_type = after_types.get(key[1])
+                if expected_type is None or before_types.get(key[1]) != expected_type:
+                    blockers.append("normal_commit_projection_encounter_type_missing:%s" % key[1])
+                elif row.get("entity_type") != expected_type:
+                    failures.append("normal_commit_projection_encounter_type_mismatch:%s" % key[1])
+            projected_deltas[key] = after_hp - before_hp
+
+    canonical_deltas = {
+        (domain, identity_key(name)): delta
+        for (domain, name), delta in deltas.items()
+    }
+    if not canonical_deltas:
+        blockers.append("normal_commit_without_canonical_hp_change")
+    missing_projection = set(canonical_deltas) - projected_keys
+    extra_projection = projected_keys - set(canonical_deltas)
+    if missing_projection:
+        blockers.append("normal_commit_projection_omits_hp_delta")
+    if extra_projection:
+        failures.append("normal_commit_projection_has_extra_entity")
+    for key, delta in projected_deltas.items():
+        if canonical_deltas.get(key) != delta:
+            failures.append("normal_commit_projection_delta_mismatch:%s:%s" % key)
+
+    mirrored_names = {
+        identity_key(name)
+        for snapshot in (before_snapshot, after_snapshot)
+        for name in _canonical_mirror_names(snapshot)
+    }
+    for name in mirrored_names & {key[1] for key in projected_keys}:
+        character_key = ("character", name)
+        encounter_key = ("encounter", name)
+        before_character = before_index.get(character_key)
+        after_character = after_index.get(character_key)
+        before_creature = before_index.get(encounter_key)
+        after_creature = after_index.get(encounter_key)
+        if None in (before_character, after_character, before_creature, after_creature):
+            blockers.append("normal_commit_mirror_cell_missing:%s" % name)
+            continue
+        if before_character != before_creature or after_character != after_creature:
+            failures.append("normal_commit_mirror_value_mismatch:%s" % name)
+        if (
+            before_character != after_character
+            or before_creature != after_creature
+        ) and not {character_key, encounter_key}.issubset(projected_keys):
+            blockers.append("normal_commit_mirror_projection_incomplete:%s" % name)
+
+    if failures or blockers:
+        operations = {}
+    else:
+        operations = projected_deltas
+    return {"operations": operations, "failures": failures, "blockers": blockers}
+
+
 def _hp_causal_ledger(run_before: Any, steps: List[Dict[str, Any]], run_after: Any,
                       events: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Reconcile HP changes, mirrors, and every timeline boundary exactly once."""
@@ -5681,6 +5993,7 @@ def _hp_causal_ledger(run_before: Any, steps: List[Dict[str, Any]], run_after: A
         deltas = boundary_delta(before_state, after_state)
         events_in_step = linked_by_step.get(number, [])
         apply_ops: Dict[Tuple[str, str], int] = {}
+        normal_commit_ops: Dict[Tuple[str, str], int] = {}
         event_failures = []
         step_blockers = []
         encounter_writes = [event for event in events_in_step
@@ -5736,6 +6049,25 @@ def _hp_causal_ledger(run_before: Any, steps: List[Dict[str, Any]], run_after: A
                     event_failures.append("hp_delta_invalid")
                     continue
                 apply_ops[hp_key] = apply_ops.get(hp_key, 0) + int(amount)
+        normal_commit_events = [
+            event for event in events_in_step if _is_normal_commit_hp_event(event)
+        ]
+        if len(normal_commit_events) > 1:
+            step_blockers.append("normal_commit_hp_evidence_duplicate")
+        elif normal_commit_events:
+            commit_result = _normal_commit_hp_attribution(
+                normal_commit_events[0],
+                events,
+                events_in_step,
+                pair.get("before"),
+                pair.get("after"),
+                before_state,
+                after_state,
+                deltas,
+            )
+            normal_commit_ops = commit_result["operations"]
+            event_failures.extend(commit_result["failures"])
+            step_blockers.extend(commit_result["blockers"])
         observation = (pair.get("before") or {}).get("observation", {})
         damage = re.match(r"^/dmg\s+(\d+)\b", str(observation.get("input", "")), re.IGNORECASE)
         actor = observation.get("character")
@@ -5770,6 +6102,14 @@ def _hp_causal_ledger(run_before: Any, steps: List[Dict[str, Any]], run_after: A
                     event_failures.append("applied_hp_operation_not_observed:%s:%s" % key)
             elif deltas[key] != expected:
                 event_failures.append("applied_hp_operation_mismatch:%s:%s" % key)
+            else:
+                represented.add(key)
+
+        for key, expected in normal_commit_ops.items():
+            if key not in deltas:
+                event_failures.append("normal_commit_hp_cell_not_observed:%s:%s" % key)
+            elif deltas[key] != expected:
+                event_failures.append("normal_commit_hp_delta_mismatch:%s:%s" % key)
             else:
                 represented.add(key)
 
@@ -5814,8 +6154,12 @@ def _hp_causal_ledger(run_before: Any, steps: List[Dict[str, Any]], run_after: A
                      "source_deltas": [{"domain": key[0], "entity": key[1], "delta": value}
                                        for key, value in sorted(deltas.items())],
                       "structured_hp_operations": [{"domain": key[0], "entity": key[1], "delta": value}
-                                                   for key, value in sorted(apply_ops.items())],
-                     "mirror_projections": mirrors + delayed_projections,
+                                                    for key, value in sorted(apply_ops.items())],
+                      "normal_commit_hp_projections": [
+                          {"domain": key[0], "entity": key[1], "delta": value}
+                          for key, value in sorted(normal_commit_ops.items())
+                      ],
+                      "mirror_projections": mirrors + delayed_projections,
                       "logical_hp_effects": [
                           {"entity": name,
                            "delta": (deltas.get(("character", name)) or
