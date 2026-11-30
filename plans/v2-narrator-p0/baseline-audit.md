@@ -450,9 +450,10 @@ after. Each run's evidence is retained under
 `tmp/router-rollout/g4/` and retained API captures under
 `tmp/fr12-evidence/sandbox-retained-<run-id>/debug/api_captures/`.
 
-The consolidated seven-attempt record is:
+The cumulative eleven-attempt record includes attempts 8-11, which are
+detailed in the later subsection below:
 
-| Run | Party | Startup ready | Steps with observed output | Terminal failure |
+| Run | Party | Startup ready | Steps with observed output | Terminal outcome |
 | --- | --- | --- | --- | --- |
 | `fr12-narr-p1-01` | 1-PC | No | 0 | Startup state-JSON instead of narration |
 | `fr12-narr-p4-01` | 4-PC | Yes | 1: CA02 (50.92s) | CA03 travel validation loop; step 2 timed out at 301.09s after retry exhaustion |
@@ -461,21 +462,33 @@ The consolidated seven-attempt record is:
 | `fr12-narr-p4-02` | 4-PC | Yes | 3: CA02 (63.72s), CA03 (58.36s), `mira_dialogue` (71.22s; projection failed) | Persisted-location mismatch (expected CA03, observed CA02; final main-DM action sequence had no `transitionLocation`) |
 | `fr12-narr-p1-04` | 1-PC | Yes | 1: CA02 (60.69s) | CA03 travel validation loop; step 2 timed out at 301.17s after retry exhaustion |
 | `fr12-narr-p4-03` | 4-PC | Yes | 1: CA02 (10.90s; projection failed) | Persisted-location mismatch (expected CA02, observed CA01; response action name was `updatePlot` only) |
+| `fr12-narr-p1-05` | 1-PC | Yes | 1: CA02 (68.29s), 2: CA03 (73.23s); step 3 timed out at 301.07s | Class (b'): deterministic mechanics-precheck guard loop; final two main-DM API records emitted only `updatePlot` |
+| `fr12-narr-p4-04` | 4-PC | Yes | 1: CA02 (58.89s); step 2 timed out at 301.16s | Class (b'): authored-exit grounding guard loop; two main-DM responses emitted `transitionLocation` to CA03 |
+| `fr12-narr-p1-06` | 1-PC | Yes | 1: CA02 (41.77s), 2: CA03 (48.01s), 3: CA03 (12.13s), 4: CA02 (96.53s), 5: CA01 (94.36s) | COMPLETE-with-caveat; required checks PASS; not a G4 gate PASS |
+| `fr12-narr-p4-05` | 4-PC | Yes | 1: CA02 (35.50s), 2: CA03 (55.40s), 3: CA03 (12.15s), 4: CA02 (53.91s), 5: CA01 (4.56s; projection mismatch) | Class (c): persisted-location mismatch; final main-DM response had no `transitionLocation` |
 
-Failure-class counts are startup state-JSON instead of narration: 1
-(`fr12-narr-p1-01`); CA03 travel validation loop with retry budget exhausted:
-3 (`fr12-narr-p4-01`, `fr12-narr-p1-03`, `fr12-narr-p1-04`); and
-persisted-location mismatch / missing `transitionLocation`: 3
-(`fr12-narr-p1-02`, `fr12-narr-p4-02`, `fr12-narr-p4-03`). The p4-02
-projection is directly observed as CA02 where CA03 was expected; whether the
-underlying issue is strictly a missing transition or another projection defect
-is not established by the driver label. There were zero complete runs: 0/4
-1-PC and 0/3 4-PC.
+At the end of attempts 1-7, there were no complete runs (0/4 1-PC and 0/3
+4-PC). The updated failure-class count across attempts 1-11 is:
 
-API metadata below is summarized from each retained
-`api_calls_master.jsonl`. Token totals are prompt/completion/cached; action
-entries are names only. They are incomplete-run call totals, not completed
-baseline measurements.
+| Class | Run(s) | Count | Classification |
+| --- | --- | --- | --- |
+| (a) | `fr12-narr-p1-01` | 1 | Startup state-JSON instead of narration |
+| (b) | `fr12-narr-p4-01`, `fr12-narr-p1-03`, `fr12-narr-p1-04` | 3 | Fixture-consistency validation loop; did not recur in attempts 8-11 after change #196 |
+| (b') | `fr12-narr-p4-04`, `fr12-narr-p1-05` | 2 | Deterministic guard loops after the fixture fix: authored-exit grounding (1), mechanics precheck (1) |
+| (c) | `fr12-narr-p1-02`, `fr12-narr-p4-02` step 3, `fr12-narr-p4-03`, `fr12-narr-p4-05` | 4 | Persisted-location or projection mismatch / missing `transitionLocation` |
+| Complete reference | `fr12-narr-p1-06` | 1 | Completed 1-PC reference with the caveat below; not a G4 gate PASS |
+
+These rows account for 10 non-complete runs and one complete reference. The
+p4-02 projection is directly observed as CA02 where CA03 was expected; whether
+its underlying issue is strictly a missing transition or another projection
+defect is not established by the driver label. Complete-run counts are 1/6 for
+1-PC and 0/5 for 4-PC, after two authorized 4-PC attempts; the 4-PC baseline
+remains OPEN.
+
+API metadata below covers attempts 4-7 at the final head only, summarized from
+each retained `api_calls_master.jsonl`. Token totals are
+prompt/completion/cached; action entries are names only. They are incomplete-run
+call totals, not completed baseline measurements.
 
 | Run | Calls by endpoint | Models by call count | Prompt / completion / cached tokens | Response action names | Validator `valid:false` |
 | --- | --- | --- | --- | --- | --- |
@@ -525,10 +538,117 @@ captured reasons, not a proven cause.
 
 ### Final ruling and disposition
 
-Overseer ruling item 3 directs STOP after these four additional attempts
-because no complete run was obtained, and PAUSE for a separate reliability
-change `fix/narrator-g4-fixture-consistency`, to be opened by the primary from
-`main`. This later ruling supersedes the open choices listed above. No further
-baseline runs are authorized by this ruling. Task 1.10b remains pending and
-blocked: with no complete run for either party size, its numeric budgets
-cannot be derived from complete reference captures.
+At that point, Overseer ruling item 3 directed STOP after these four additional
+attempts because no complete run was obtained, and PAUSE for a separate
+reliability change `fix/narrator-g4-fixture-consistency`, to be opened by the
+primary from `main`. The fixture-consistency change was subsequently merged as
+#196. The no-further-baseline direction was later superseded by the
+authorization and runs recorded below. At the end of attempts 1-7, task 1.10b
+remained pending because neither party size had a complete reference run.
+
+### Attempts 8-11: fixture-consistent re-run (2026-11-30)
+
+#### Authorization, preflight, and run identity
+
+The later Overseer rulings `neq-w1-pr196-186-merged-20261130` and
+`neq-w1-fr12-asks-20261130` authorized a G4 re-run at `origin/main` source SHA
+`db0b2575e96260432f06c67c7c2fcde86cdd10c2`, with up to two runs per party
+size, narrator prompt metrics enabled, and a stop after one complete run per
+size. The clean same-SHA preflight
+`tmp/router-rollout/live-gate-preflight/fr12-samesha-04-1/preflight/preflight.json`
+records `READY_FOR_BOOKING`, `PASS`, zero infrastructure failures, and the
+matching source SHA. Each of the four orchestrator manifests records that same
+source SHA, party size, the authorizing `neq-w1-pr196-186-merged-20261130`
+ruling, and a narrator-metrics patch.
+
+#### Run outcomes and evidence
+
+- `fr12-narr-p1-05` (1-PC): startup was ready; steps 1 and 2 completed in
+  68.29 and 73.23 seconds, and step 3 timed out at 301.07 seconds. The server
+  log records a deterministic mechanics-precheck guard loop and five-attempt
+  exhaustion. The final two `main_dm` API records emitted only `updatePlot`.
+  Driver exit was 3 and the route/actor and backend assertions were BLOCKED.
+  Evidence: `tmp/router-rollout/g4/fr12-narr-p1-05/`,
+  `tmp/router-rollout/g4/fr12-narr-p1-05-orchestrator/`,
+  `tmp/router-rollout/g4/driver-fr12-narr-p1-05.log`,
+  `tmp/router-rollout/g4/server-fr12-narr-p1-05.log`, and retained sandbox
+  `tmp/fr12-evidence/sandbox-retained-fr12-narr-p1-05/`.
+
+- `fr12-narr-p4-04` (4-PC): startup was ready; step 1 completed in 58.89
+  seconds, and step 2 timed out at 301.16 seconds. The server log records an
+  authored-exit grounding guard loop and five-attempt exhaustion. Two main-DM
+  responses emitted `transitionLocation` to CA03. Driver exit was 3 and the
+  route/actor and backend assertions were BLOCKED. Evidence:
+  `tmp/router-rollout/g4/fr12-narr-p4-04/`,
+  `tmp/router-rollout/g4/fr12-narr-p4-04-orchestrator/`,
+  `tmp/router-rollout/g4/driver-fr12-narr-p4-04.log`,
+  `tmp/router-rollout/g4/server-fr12-narr-p4-04.log`, and retained sandbox
+  `tmp/fr12-evidence/sandbox-retained-fr12-narr-p4-04/`.
+
+- `fr12-narr-p1-06` (1-PC): startup was ready and all five scripted steps
+  completed without timeout in 41.77, 48.01, 12.13, 96.53, and 94.36 seconds.
+  Total run time was 305.5 seconds; driver exit was 0 and the orchestrator
+  status was `driver_exit_0`. The required checks
+  `party_roster_identity`, `required_trace`,
+  `g4_narrator_route_and_actor_observations`, and
+  `g4_narrator_mira_backend_response` all PASS.
+
+  **Primary disposition: COMPLETE-with-caveat.** This is the completed 1-PC
+  baseline reference for task 2.2, not a G4 gate PASS. Re-running
+  `capture_evidence.evaluate_evidence` on the preserved bundle returns
+  `BLOCKED` with `malformed_counts_or_bounds`,
+  `wrong_or_missing_per_run_matrix_key`, and `prompt_identity_missing`, despite
+  zero required-check failures or blocked checks. This evidence-pipeline
+  limitation is to be diagnosed separately; its cause was not diagnosed here.
+
+  Preserved evidence:
+  `tmp/router-rollout/g4/fr12-narr-p1-06/manifest.json`,
+  `tmp/router-rollout/g4/fr12-narr-p1-06/transcript.log`,
+  `tmp/router-rollout/g4/fr12-narr-p1-06/server.log`,
+  `tmp/router-rollout/g4/server-fr12-narr-p1-06.log`,
+  `tmp/router-rollout/g4/fr12-narr-p1-06/snapshots/` (before-run, after-run,
+  and all ten step snapshots),
+  `tmp/router-rollout/g4/fr12-narr-p1-06/checks.json`,
+  `tmp/router-rollout/g4/fr12-narr-p1-06/report.json`,
+  `tmp/router-rollout/g4/fr12-narr-p1-06-orchestrator/manifest.json`,
+  `tmp/router-rollout/g4/fr12-narr-p1-06-orchestrator/driver-exit.json`, and
+  `tmp/router-rollout/g4/fr12-narr-p1-06-orchestrator/driver.log`.
+
+#### P1-06 baseline measurements
+
+The manifest records 24 provider calls and 24 provider receipts. From those
+receipts, per-call prompt-token min/median/max is 216/10,945.5/12,755;
+cached-token min/median/max is 0/9,047.5/12,678, with cached tokens above zero
+on 19/24 calls (79.2%); completion-token min/median/max is
+21/268.5/5,105. Resolved model IDs by receipt endpoint/site were:
+`main_dm` - `minimax/minimax-m3.1-flash` (13 calls);
+`validation` - `minimax/minimax-m3.1-flash` (5) and
+`deepseek/deepseek-v4.1-flash-1017` (2); and `transition_narration` site
+(`transition_agent` in API captures; endpoint field absent in receipts) -
+`minimax/minimax-m3.1-flash` (4).
+
+The server log contains 52 `NARRATOR_PROMPT_METRICS` records: 26 byte records
+and 26 usage records. The records occur in adjacent identical pairs; the metric
+payload has no call ID, so the per-prompt byte summary below uses one copy of
+each exact adjacent duplicate and is not treated as a one-to-one join to all 24
+provider receipts. Across the resulting 13 distinct byte observations, total
+message UTF-8 bytes per observation have min/median/max 39,421/49,524/53,004;
+the largest individual message block was 36,920 bytes. The audit records
+counts only and contains no prompt content.
+
+- `fr12-narr-p4-05` (4-PC): startup was ready and all five scripted steps
+  executed in 35.50, 55.40, 12.15, 53.91, and 4.56 seconds. After step 5, the
+  persisted-location projection mismatched. The final main-DM response had no
+  actions and no `transitionLocation`; no validation call followed it. The
+  route/actor assertion was BLOCKED and driver exit was 3. Evidence:
+  `tmp/router-rollout/g4/fr12-narr-p4-05/`,
+  `tmp/router-rollout/g4/fr12-narr-p4-05-orchestrator/`,
+  `tmp/router-rollout/g4/driver-fr12-narr-p4-05.log`,
+  `tmp/router-rollout/g4/server-fr12-narr-p4-05.log`, and retained sandbox
+  `tmp/fr12-evidence/sandbox-retained-fr12-narr-p4-05/`.
+
+Class (c) recurred in `fr12-narr-p4-05`. The primary is opening a separate
+reliability change, `fix/narrator-travel-transition-reliability`, before any
+further baseline attempt. The 4-PC baseline remains OPEN. Task 1.10b remains
+unchecked and pending until both party-size reference baselines are complete
+and the required budget ratification is obtained.
