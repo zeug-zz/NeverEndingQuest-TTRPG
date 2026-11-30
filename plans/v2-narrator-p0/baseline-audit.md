@@ -410,3 +410,125 @@ isolated sandbox configuration.
    Until an explicit decision changes the evidence requirement, task 1.10b
    remains blocked: these attempts did not obtain complete reference captures
    for tasks 2.2 and 2.3.
+
+### Attempts 4-7 at the final head
+
+The later ruling `neq-w1-fr12-baseline-plan-20261130` authorized up to four
+additional attempts at final head
+`87129572ce31b437bfb20760609913fce1d12300`, with FR-11 profile
+characterization evidence bound to that SHA and a clean same-SHA preflight,
+narrator metrics enabled, and alternating 1-PC/4-PC parties. The clean
+preflight's E11 profile evidence records that source SHA and authorization
+ruling `neq-w1-fr11-profiles-characterization-20261112` at
+`tmp/router-rollout/live-gate-preflight/fr12-samesha-03-1/preflight/rows/pf-fr12-samesha-03-1-E11/profile-evidence.json`.
+The ruling required each run to be recorded and stopping once a complete run
+existed for each party size. The first three attempts in the consolidated
+table below used source SHA `f9a3b4e5bda59a398c9216b003265e2261b3f5d5`;
+attempts 4-7 used the final head.
+
+Preflight `fr12-samesha-02` was `BLOCKED` / `FAIL` at E11 with
+`preflight_boundary_failed_CharacterizationError:shared_live_window_lock_unavailable`.
+The shared-lock evidence identifies the holder as `N agent-run` under booking
+`live-gate-preflight-N-20261130T023338Z`; E12 and later rows were not run. This
+was the N3 live-window lock conflict, not a product failure. The subsequent
+`tmp/router-rollout/live-gate-preflight/fr12-samesha-03-1/preflight/preflight.json`
+was `READY_FOR_BOOKING` / `PASS`, had zero infrastructure failures, and matched
+the final source SHA. The earlier blocked preflight is recorded at
+`tmp/router-rollout/live-gate-preflight/fr12-samesha-02/preflight/preflight.json`.
+
+The four final-head runs alternated 1-PC, 4-PC, 1-PC, 4-PC:
+`fr12-narr-p1-03`, `fr12-narr-p4-02`, `fr12-narr-p1-04`, and
+`fr12-narr-p4-03`. Each orchestrator manifest records the exact final source
+SHA, a blocked status, driver return code 3, and a metrics patch to
+`tmp/combat_capture/debug_config.py` setting `narrator_prompt_metrics` to
+`True`. The recorded patch SHA256 values were
+`4ca4f0cc2908eb442a7ec3c79e3b0e5f634b0cd8bd3ed2dadf3e0c0dea676c4d` before
+and `4a6491f8563bd03d92e6ac7af4ba48d803cccee0cfc7d087d5482d8372a40f6a`
+after. Each run's evidence is retained under
+`tmp/router-rollout/g4/<run-id>/` and
+`tmp/router-rollout/g4/<run-id>-orchestrator/`, with driver/server logs under
+`tmp/router-rollout/g4/` and retained API captures under
+`tmp/fr12-evidence/sandbox-retained-<run-id>/debug/api_captures/`.
+
+The consolidated seven-attempt record is:
+
+| Run | Party | Startup ready | Steps with observed output | Terminal failure |
+| --- | --- | --- | --- | --- |
+| `fr12-narr-p1-01` | 1-PC | No | 0 | Startup state-JSON instead of narration |
+| `fr12-narr-p4-01` | 4-PC | Yes | 1: CA02 (50.92s) | CA03 travel validation loop; step 2 timed out at 301.09s after retry exhaustion |
+| `fr12-narr-p1-02` | 1-PC | Yes | 1: CA02 (10.74s; projection failed) | Persisted-location mismatch (expected CA02, observed CA01) |
+| `fr12-narr-p1-03` | 1-PC | Yes | 1: CA02 (54.71s) | CA03 travel validation loop; step 2 timed out at 301.08s after retry exhaustion |
+| `fr12-narr-p4-02` | 4-PC | Yes | 3: CA02 (63.72s), CA03 (58.36s), `mira_dialogue` (71.22s; projection failed) | Persisted-location mismatch (expected CA03, observed CA02; final main-DM action sequence had no `transitionLocation`) |
+| `fr12-narr-p1-04` | 1-PC | Yes | 1: CA02 (60.69s) | CA03 travel validation loop; step 2 timed out at 301.17s after retry exhaustion |
+| `fr12-narr-p4-03` | 4-PC | Yes | 1: CA02 (10.90s; projection failed) | Persisted-location mismatch (expected CA02, observed CA01; response action name was `updatePlot` only) |
+
+Failure-class counts are startup state-JSON instead of narration: 1
+(`fr12-narr-p1-01`); CA03 travel validation loop with retry budget exhausted:
+3 (`fr12-narr-p4-01`, `fr12-narr-p1-03`, `fr12-narr-p1-04`); and
+persisted-location mismatch / missing `transitionLocation`: 3
+(`fr12-narr-p1-02`, `fr12-narr-p4-02`, `fr12-narr-p4-03`). The p4-02
+projection is directly observed as CA02 where CA03 was expected; whether the
+underlying issue is strictly a missing transition or another projection defect
+is not established by the driver label. There were zero complete runs: 0/4
+1-PC and 0/3 4-PC.
+
+API metadata below is summarized from each retained
+`api_calls_master.jsonl`. Token totals are prompt/completion/cached; action
+entries are names only. They are incomplete-run call totals, not completed
+baseline measurements.
+
+| Run | Calls by endpoint | Models by call count | Prompt / completion / cached tokens | Response action names | Validator `valid:false` |
+| --- | --- | --- | --- | --- | --- |
+| `fr12-narr-p1-03` | `main_dm` 7; `transition_agent` 6; `validation` 6 (19 total) | `deepseek/deepseek-v4.1-flash-1017` 1; `minimax/minimax-m3.1-flash` 18 | 154218 / 3039 / 84155 | `transitionLocation`, `updateTime`, `updatePlot` | 5/6 |
+| `fr12-narr-p4-02` | `main_dm` 7; `transition_agent` 3; `validation` 4 (14 total) | `deepseek/deepseek-v4.1-flash-1017` 3; `minimax/minimax-m3.1-flash` 11 | 136778 / 4297 / 80620 | `transitionLocation`, `updateTime`, `updatePlot` | 2/4 |
+| `fr12-narr-p1-04` | `main_dm` 8; `transition_agent` 6; `validation` 3 (17 total) | `deepseek/deepseek-v4.1-flash-1017` 1; `minimax/minimax-m3.1-flash` 16 | 134736 / 3800 / 107401 | `transitionLocation`, `updateTime`, `updatePlot` | 2/3 |
+| `fr12-narr-p4-03` | `main_dm` 2; `validation` 1 (3 total) | `deepseek/deepseek-v4.1-flash-1017` 1; `minimax/minimax-m3.1-flash` 2 | 31445 / 1171 / 6330 | `updatePlot` | 1/1 |
+
+In `fr12-narr-p1-03`, five `transitionLocation` responses targeted CA03 and
+each was followed by a validator response with `valid:false`. Across those
+five rejection records, reason fields matched the terms `goblin` twice,
+`alcove` four times, and `CA02` four times; no reason text is reproduced.
+This describes reason-term counts, not mutually exclusive categories.
+
+`NARRATOR_PROMPT_METRICS` records are present in the four corresponding
+`tmp/router-rollout/g4/server-<run-id>.log` files: 28 lines for p1-03, 28 for
+p4-02, 32 for p1-04, and 8 for p4-03. The `narrator_prompt_bytes` records
+provide per-message UTF-8 byte counts and a total; the
+`narrator_prompt_usage` records include provider `prompt_tokens` and
+`cached_tokens` where available. Cached-token fields are present. One p1-03
+byte record contains five message blocks sized 36,920, 50, 490, 1,329, and 686
+bytes (39,475 total); its usage record reports 10,069 prompt tokens and 0
+cached tokens. The metric records contain counts and metadata, not prompt
+content.
+
+### Leading fixture-consistency hypothesis
+
+At `scripts/seed_combat_capture.py:635-650`, the narrator fixture transform
+rewrites only the CA02 `description`, `dmInstructions`, and `monsters`. In the
+retained p1-03 sandbox copy of `modules/Capture_Arena/areas/CTR001.json`,
+12 lines still match `goblin`: `areaDescription`;
+`locations[CA01].description`, `dmInstructions`, `plotHooks[1]`,
+`features[2].description`, `dcChecks[0]`, `encounters[0].summary`,
+`adventureSummary`; and `locations[CA02].aliases[2]`,
+`features[1].description`, `dcChecks[0]`, `dcChecks[1]`. In the same
+sandbox's `modules/Capture_Arena/module_plot.json`, 3 lines match:
+`mainObjective`, `plotPoints[0].description`, and `plotPoints[0].plotImpact`.
+These are counts and authored keys only; no game text is copied here.
+
+The `narrator-dialogue-travel` fixture routes the PC to CA02, while the
+authoritative CA02 data used by validation and residual area/plot fields are
+not fully reconciled by that transform. The five rejected p1-03 CA03
+transitions and the recorded validator reason terms support a fixture
+consistency defect as the leading explanation for the dominant travel-timeout
+class, rather than pure model quality. This is a hypothesis supported by the
+captured reasons, not a proven cause.
+
+### Final ruling and disposition
+
+Overseer ruling item 3 directs STOP after these four additional attempts
+because no complete run was obtained, and PAUSE for a separate reliability
+change `fix/narrator-g4-fixture-consistency`, to be opened by the primary from
+`main`. This later ruling supersedes the open choices listed above. No further
+baseline runs are authorized by this ruling. Task 1.10b remains pending and
+blocked: with no complete run for either party size, its numeric budgets
+cannot be derived from complete reference captures.
