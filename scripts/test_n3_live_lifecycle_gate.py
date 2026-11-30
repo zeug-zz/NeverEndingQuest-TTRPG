@@ -4677,6 +4677,7 @@ ACTIVE_PROFILE = "n3-luna"
         result = gate.L08HostExitRestartExecutor().execute(context)
         self.assertEqual(result.verdict, "PASS")
         self.assertEqual(result.observed["sharing_state_after_restart"], "off")
+        self.assertEqual(result.observed["l08_step"], "restarted_owner_record")
         self.assertEqual(context.host.process_generation, 2)
 
         failed_service = FakePublicService()
@@ -4702,6 +4703,9 @@ ACTIVE_PROFILE = "n3-luna"
         failed = gate.L08HostExitRestartExecutor().execute(failed_context)
         self.assertEqual(failed.verdict, "FAIL")
         self.assertEqual(failed.reason, "owner_record_remains_after_host_exit")
+        self.assertEqual(
+            failed.observed["l08_step"], "owner_record_after_exit"
+        )
         self.assertIsNotNone(original_stop)
 
         blocked_service = FakePublicService()
@@ -4714,6 +4718,130 @@ ACTIVE_PROFILE = "n3-luna"
         blocked = gate.L08HostExitRestartExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "host_process_ownership_unavailable")
+        self.assertEqual(blocked.observed["l08_step"], "pre_stop")
+
+    def test_l08_failure_step_labels_cover_each_observation_boundary(self) -> None:
+        cases = (
+            ("pre_stop", "host_process_ownership_unavailable"),
+            ("stop", "owned_host_stop_unconfirmed"),
+            ("ports_after_exit", "ports_occupied_after_host_exit"),
+            ("owner_record_after_exit", "owner_record_remains_after_host_exit"),
+            ("run_process_after_exit", "run_process_observation_unavailable"),
+            ("restart", "owned_host_restart_failed"),
+            ("restart_identity", "restarted_host_identity_unavailable"),
+            ("restart_ports", "restarted_host_port_ownership_invalid"),
+            ("restarted_state", "sharing_auto_started_after_host_restart"),
+            ("restarted_processes", "orphan_process_after_host_restart"),
+            ("restarted_listener", "restart_player_port_observation_unavailable"),
+            ("restarted_owner_record", "owner_record_reappeared_after_restart"),
+        )
+        for expected_step, expected_reason in cases:
+            with self.subTest(l08_step=expected_step):
+                service = FakePublicService()
+                context, api, _ports, _table = self.make_owned_lifecycle_context(
+                    service
+                )
+                api.post("start", {})
+                self.prepare_public_client(context, service)
+                host = context.host
+                self.assertIsNotNone(host)
+                stack = contextlib.ExitStack()
+                self.addCleanup(stack.close)
+
+                if expected_step == "pre_stop":
+                    host.process = None
+                elif expected_step == "stop":
+                    host.stop = lambda: False
+                elif expected_step == "ports_after_exit":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_ports_are_free_for_context", return_value=False
+                        )
+                    )
+                elif expected_step == "owner_record_after_exit":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_owner_record_absent", return_value=False
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_owner_record_state", return_value="present"
+                        )
+                    )
+                elif expected_step == "run_process_after_exit":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_run_processes_absent", return_value=None
+                        )
+                    )
+                elif expected_step == "restart":
+                    host.start = lambda: False
+                elif expected_step == "restart_identity":
+                    initial_record = gate._observe_owned_host(context)
+                    stack.enter_context(
+                        patch.object(
+                            gate,
+                            "_observe_owned_host",
+                            side_effect=(initial_record, None),
+                        )
+                    )
+                elif expected_step == "restart_ports":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_host_ports_owned_or_free", return_value=False
+                        )
+                    )
+                elif expected_step == "restarted_state":
+                    host.on_restart = lambda: setattr(
+                        api,
+                        "status",
+                        {**api.status, "state": "ready"},
+                    )
+                elif expected_step == "restarted_processes":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_run_processes_absent", side_effect=(True, False)
+                        )
+                    )
+                elif expected_step == "restarted_listener":
+                    original_inspect = gate._inspect_port
+                    player_inspections = 0
+
+                    def inspect_port(
+                        selected_context: gate.RowContext, port: int
+                    ) -> preflight_gate.PortObservation | None:
+                        nonlocal player_inspections
+                        if port == gate.PLAYER_PORT:
+                            player_inspections += 1
+                            if player_inspections == 3:
+                                return preflight_gate.PortObservation(
+                                    port, "unknown"
+                                )
+                        return original_inspect(selected_context, port)
+
+                    stack.enter_context(
+                        patch.object(gate, "_inspect_port", side_effect=inspect_port)
+                    )
+                elif expected_step == "restarted_owner_record":
+                    stack.enter_context(
+                        patch.object(
+                            gate,
+                            "_owner_record_absent",
+                            side_effect=(True, False),
+                        )
+                    )
+
+                result = gate.L08HostExitRestartExecutor().execute(context)
+
+                self.assertEqual(result.reason, expected_reason)
+                self.assertNotEqual(result.verdict, "PASS")
+                self.assertEqual(result.observed["l08_step"], expected_step)
+                self.assertIs(type(result.observed["l08_step"]), str)
+                self.assertNotIn("/", result.observed["l08_step"])
+                self.assertNotIn("pid", result.observed["l08_step"])
+                self.assertNotIn("secret", result.observed["l08_step"])
+                stack.close()
 
     def test_l09_revoke_rejects_login_without_identity_rebootstrap(self) -> None:
         service = FakePublicService()
@@ -6857,6 +6985,202 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(result["rows"][0]["reason"], "unexpected_initial_companion_counters")
         self.assertTrue(all(row["verdict"] == "BLOCKED" for row in result["rows"][1:]))
         self.assertTrue(self.fake_host is not None and self.fake_host.stopped)
+
+    def _run_single_row_for_counter_test(
+        self,
+        row_id: str,
+        executor: gate.RowExecutor,
+        *,
+        api: object | None = None,
+        context: gate.RowContext | None = None,
+    ) -> tuple[gate.LiveGateRunner, object]:
+        selected_api = api or LifecycleFakeApi(
+            status={
+                "state": "ready",
+                "identity_initialized": True,
+                "companion_launches": 0,
+                "identity_up_invocations": 0,
+            }
+        )
+        row = next(row for row in gate.LIVE_ROWS if row.row_id == row_id)
+        dependencies = dataclasses.replace(
+            self.make_dependencies(executors={row_id: executor}),
+            getloadavg=lambda: (0.0, 0.0, 0.0),
+        )
+        runner = gate.LiveGateRunner(dependencies, self.arguments)
+        if context is None:
+            context = self.make_row_context(api=selected_api)
+            host = FakeHost(
+                self.root,
+                self.root / gate.CAPTURE_RELATIVE,
+                self.state_root_for(self.run_id),
+                self.run_id,
+                self.ports,
+            )
+            context.host = host
+        else:
+            host = context.host
+        context.host_api = selected_api
+        runner.host = host
+        runner.api = selected_api
+        runner.context = context
+        runner._reverify_lock = lambda: None
+        runner._check_provider_ledger_during_run = lambda _row_id: None
+        with patch.object(gate, "LIVE_ROWS", (row,)):
+            runner._execute_rows()
+        return runner, selected_api
+
+    def test_l08_runner_preserves_failure_when_executor_stops_host(self) -> None:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        api.post("start", {})
+        self.prepare_public_client(context, service)
+
+        class RecordingL08Executor:
+            result: gate.RowExecutionResult | None = None
+
+            def execute(self, selected_context: gate.RowContext) -> gate.RowExecutionResult:
+                self.result = gate.L08HostExitRestartExecutor().execute(
+                    selected_context
+                )
+                return self.result
+
+        executor = RecordingL08Executor()
+        with patch.object(
+            gate, "_ports_are_free_for_context", return_value=False
+        ):
+            runner, _api = self._run_single_row_for_counter_test(
+                "L08", executor, api=api, context=context
+            )
+
+        self.assertIsNotNone(executor.result)
+        self.assertEqual(executor.result.verdict, "FAIL")
+        self.assertEqual(executor.result.reason, "ports_occupied_after_host_exit")
+        self.assertEqual(
+            executor.result.observed["l08_step"], "ports_after_exit"
+        )
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], executor.result.verdict)
+        self.assertEqual(row["reason"], executor.result.reason)
+        self.assertEqual(
+            row["observed"]["row_counter_observation"],
+            "reused_pre_row_host_stopped",
+        )
+        self.assertEqual(row["observed"]["l08_step"], "ports_after_exit")
+        self.assertNotIn("host_counters_unavailable", runner.infrastructure_failures)
+        self.assertNotEqual(row["reason"], "host_counters_unavailable")
+
+    def test_l08_runner_rejects_pass_when_host_is_stopped(self) -> None:
+        class StopAndPassExecutor:
+            def execute(self, context: gate.RowContext) -> gate.RowExecutionResult:
+                context.host.owner_pid = None
+                return gate.RowExecutionResult(
+                    "PASS",
+                    "executor_pass",
+                    {"l08_step": "restarted_owner_record", "kept": True},
+                )
+
+        runner, _api = self._run_single_row_for_counter_test(
+            "L08", StopAndPassExecutor()
+        )
+
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertEqual(row["reason"], "host_stopped_at_row_end")
+        self.assertEqual(row["observed"]["l08_step"], "restarted_owner_record")
+        self.assertTrue(row["observed"]["kept"])
+        self.assertEqual(
+            row["observed"]["row_counter_observation"],
+            "reused_pre_row_host_stopped",
+        )
+
+    def test_l08_runner_pass_with_restarted_host_reads_post_row_status(self) -> None:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        api.post("start", {})
+        self.prepare_public_client(context, service)
+        context.host.on_restart = lambda: setattr(
+            api,
+            "status",
+            {
+                **api.status,
+                "state": "off",
+                "companion_launches": 0,
+                "identity_up_invocations": 0,
+            },
+        )
+
+        runner, runner_api = self._run_single_row_for_counter_test(
+            "L08", gate.L08HostExitRestartExecutor(), api=api, context=context
+        )
+
+        self.assertEqual(runner.rows[0]["verdict"], "PASS")
+        self.assertEqual(
+            runner.rows[0]["observed"]["row_counter_observation"], "observed"
+        )
+        self.assertEqual(runner_api.status_calls, 4)
+        self.assertIsNotNone(context.host.owner_pid)
+        self.assertNotIn("host_counters_unavailable", runner.infrastructure_failures)
+
+    def test_l10_stopped_host_pass_still_reuses_pre_row_counters(self) -> None:
+        class StopAndPassExecutor:
+            def execute(self, context: gate.RowContext) -> gate.RowExecutionResult:
+                context.host.owner_pid = None
+                return gate.RowExecutionResult("PASS", "l10_teardown_verified")
+
+        runner, api = self._run_single_row_for_counter_test(
+            "L10", StopAndPassExecutor()
+        )
+
+        self.assertEqual(runner.rows[0]["verdict"], "PASS")
+        self.assertEqual(
+            runner.rows[0]["observed"]["row_counter_observation"],
+            "reused_pre_row_host_stopped",
+        )
+        self.assertEqual(api.status_calls, 1)
+        self.assertNotIn("host_counters_unavailable", runner.infrastructure_failures)
+
+    def test_counter_read_failure_keeps_executor_result_and_records_infrastructure(
+        self,
+    ) -> None:
+        class FailingPostRowApi:
+            def __init__(self) -> None:
+                self.status_calls = 0
+
+            def get_status(self, *, timeout_seconds: float | None = None):
+                del timeout_seconds
+                self.status_calls += 1
+                if self.status_calls == 1:
+                    return gate.HostApiResponse(
+                        200,
+                        {
+                            "ok": True,
+                            "status": {
+                                "companion_launches": 0,
+                                "identity_up_invocations": 0,
+                            },
+                        },
+                    )
+                raise gate.HostApiError("managed_host_ownership_failed")
+
+        class FailingExecutor:
+            def execute(self, _context: gate.RowContext) -> gate.RowExecutionResult:
+                return gate.RowExecutionResult(
+                    "FAIL", "executor_failure_reason", {"executor_observation": True}
+                )
+
+        api = FailingPostRowApi()
+        runner, _api = self._run_single_row_for_counter_test(
+            "L08", FailingExecutor(), api=api
+        )
+
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertEqual(row["reason"], "executor_failure_reason")
+        self.assertTrue(row["observed"]["executor_observation"])
+        self.assertEqual(row["observed"]["row_counter_observation"], "unavailable")
+        self.assertIn("host_counters_unavailable", runner.infrastructure_failures)
+        self.assertEqual(api.status_calls, 2)
 
     def test_counter_cap_is_checked_before_the_next_executor(self) -> None:
         class CountingPassExecutor:
