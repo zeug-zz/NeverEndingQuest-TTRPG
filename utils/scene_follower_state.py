@@ -13,7 +13,7 @@ the party. Manages the data/runtime/scene_followers.json file.
 
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.enhanced_logger import debug, info, warning, error
@@ -241,27 +241,54 @@ def follower_identity_keys(record: Dict[str, Any]) -> List[str]:
     return keys
 
 
+def _classify_follower_scene_state(record: Dict[str, Any]) -> Tuple[bool, bool]:
+    """Return scene presence and strip visibility without recursive predicates."""
+    if not isinstance(record, dict):
+        return False, False
+
+    lifecycle_state = normalize_scene_follower_disposition(
+        record.get("lifecycle_state") or record.get("state")
+    )
+    disposition = normalize_scene_follower_disposition(record.get("disposition"))
+    if (
+        lifecycle_state in _FOLLOWER_HIDDEN_STATES
+        or disposition in _FOLLOWER_HIDDEN_STATES
+    ):
+        return False, False
+
+    explicit_visibility = record.get("visible_in_strip")
+    if explicit_visibility is not None:
+        strip_visibility = normalize_scene_follower_visibility(explicit_visibility)
+    elif disposition in _FOLLOWER_VISIBLE_STATES:
+        strip_visibility = True
+    elif disposition in {"hostile", "guarded_guide", "neutral", "friendly", "held"}:
+        strip_visibility = True
+    else:
+        strip_visibility = bool(
+            record.get("monster_type") or record.get("entity_type") == "monster"
+        )
+
+    scene_present = (
+        lifecycle_state in _FOLLOWER_PRESENT_LIFECYCLE_STATES
+        or disposition in _FOLLOWER_TRAVEL_DISPOSITIONS
+    )
+    if not scene_present and explicit_visibility is not None:
+        # TABLETOP MODE: Explicit strip presence is authoritative unless cleanup won above.
+        scene_present = strip_visibility
+    if not scene_present and strip_visibility and disposition in {
+        "friendly",
+        "neutral",
+        "hostile",
+        "guarded_guide",
+    }:
+        scene_present = True
+
+    return scene_present, scene_present and strip_visibility
+
+
 def follower_visible_in_strip(record: Dict[str, Any]) -> bool:
     """Return True when a follower should be surfaced in the non-combat strip."""
-    if not isinstance(record, dict):
-        return False
-
-    if not follower_is_scene_present(record):
-        return False
-
-    visible_in_strip = record.get("visible_in_strip")
-    if visible_in_strip is not None:
-        return normalize_scene_follower_visibility(visible_in_strip)
-
-    disposition = normalize_scene_follower_disposition(record.get("disposition"))
-    if disposition in _FOLLOWER_HIDDEN_STATES:
-        return False
-    if disposition in _FOLLOWER_VISIBLE_STATES:
-        return True
-    if disposition in {"hostile", "guarded_guide", "neutral", "friendly", "held"}:
-        return True
-
-    return bool(record.get("monster_type") or record.get("entity_type") == "monster")
+    return _classify_follower_scene_state(record)[1]
 
 
 def follower_is_cleanup_state(record: Dict[str, Any]) -> bool:
@@ -281,31 +308,9 @@ def follower_is_scene_present(record: Dict[str, Any]) -> bool:
     guarded guides continue to travel and appear in DM Note when their
     record says they are visible with the party at the current location.
     """
-    if not isinstance(record, dict):
-        return False
-
-    lifecycle_state = normalize_scene_follower_disposition(
-        record.get("lifecycle_state") or record.get("state")
-    )
-    disposition = normalize_scene_follower_disposition(record.get("disposition"))
-
-    if lifecycle_state in _FOLLOWER_HIDDEN_STATES:
-        return False
-    if disposition in _FOLLOWER_HIDDEN_STATES:
-        return False
-
-    if lifecycle_state in _FOLLOWER_PRESENT_LIFECYCLE_STATES:
-        return True
-    if disposition in _FOLLOWER_TRAVEL_DISPOSITIONS:
-        return True
-    if follower_visible_in_strip(record) and disposition in {
-        "friendly",
-        "neutral",
-        "hostile",
-        "guarded_guide",
-    }:
-        return True
-    return False
+    # TABLETOP MODE: Keep this classification field-based so presence and
+    # strip visibility cannot call one another recursively.
+    return _classify_follower_scene_state(record)[0]
 
 
 def load_followers() -> Dict[str, Any]:

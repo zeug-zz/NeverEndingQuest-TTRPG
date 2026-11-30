@@ -599,6 +599,81 @@ class TestSceneFollowerStripEmission(unittest.TestCase):
         payload = emitted.get("party_data_response", {})
         self.assertEqual(payload.get("location_hostiles", []), [])
 
+    def test_visible_follower_emission_matches_one_and_four_pc_parties(self):
+        from web.extensions.tabletop_socket_handlers import handle_party_data_request_impl
+
+        follower_store = {
+            "followers": [
+                {
+                    "entity_id": "thorn_touched_dryad_sylara",
+                    "current_location": "T01",
+                    "display_name": "Thorn-Touched Dryad Sylara",
+                    "source_entity_slug": "thorn_touched_dryad_sylara",
+                    "entity_type": "monster",
+                    "monster_type": "Thorn-Touched Dryad Sylara",
+                    "visible_in_strip": True,
+                }
+            ]
+        }
+        emitted_hostiles = []
+
+        for party_members in (
+            ["Acheron"],
+            ["Acheron", "Merisiel", "Kira", "Vitreol"],
+        ):
+            party_tracker = {
+                "module": "Test_Module",
+                "partyMembers": party_members,
+                "partyNPCs": [],
+                "worldConditions": {
+                    "currentAreaId": "TC001",
+                    "currentLocationId": "T01",
+                },
+            }
+            area_data = {"locations": [{"locationId": "T01"}]}
+            emitted = {}
+
+            def fake_safe_read_json(path):
+                if path == "party_tracker.json":
+                    return party_tracker
+                if path.endswith("modules/Test_Module/areas/TC001.json"):
+                    return area_data
+                if path == "data/runtime/scene_followers.json":
+                    return follower_store
+                return None
+
+            def fake_exists(path):
+                return "Test_Module" in str(path)
+
+            def emit(event_name, payload):
+                emitted[event_name] = payload
+
+            with (
+                patch(
+                    "utils.file_operations.safe_read_json",
+                    side_effect=fake_safe_read_json,
+                ),
+                patch(
+                    "web.extensions.tabletop_socket_handlers.os.path.exists",
+                    side_effect=fake_exists,
+                ),
+                patch(
+                    "utils.scene_follower_state.load_followers",
+                    return_value=follower_store,
+                ),
+            ):
+                handle_party_data_request_impl(emit, lambda *args, **kwargs: None)
+
+            payload = emitted.get("party_data_response", {})
+            emitted_hostiles.append(payload.get("location_hostiles", []))
+
+        self.assertEqual(emitted_hostiles[0], emitted_hostiles[1])
+        self.assertEqual(len(emitted_hostiles[0]), 1)
+        self.assertEqual(
+            emitted_hostiles[0][0]["source_entity_slug"],
+            "thorn_touched_dryad_sylara",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
