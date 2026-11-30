@@ -919,6 +919,115 @@ def transform_g4_narrator_area_fixture(sandbox_module_dir: Path) -> Dict[str, st
     return hashes
 
 
+def transform_n3_start_location_exitless(
+    sandbox_module_dir: Path,
+) -> Dict[str, str]:
+    """Remove every sandbox graph edge to or from the N3 starting location."""
+    module_dir = Path(sandbox_module_dir).resolve()
+    if module_dir.name != MODULE_DIR_NAME or module_dir.parent.name != "modules":
+        raise ValueError("N3 start transform requires the sandbox Capture_Arena module directory")
+    root = module_dir.parent.parent.resolve()
+    if root == PROJECT_ROOT.resolve() or root.parent != (PROJECT_ROOT / "tmp").resolve():
+        raise ValueError("N3 start transform must operate below project tmp/ sandbox")
+
+    hashes: Dict[str, str] = {}
+    start_location_id = "CA01"
+    start_location_name = "Waystone Gate"
+
+    def load_fixture(relative_path: str) -> Tuple[Path, Dict[str, Any]]:
+        path = module_dir / relative_path
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or not path.resolve().is_relative_to(root)
+        ):
+            raise ValueError("required N3 fixture is missing or outside sandbox: %s" % relative_path)
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("unexpected N3 fixture shape: %s" % relative_path)
+        return path, payload
+
+    def write_fixture(relative_path: str, path: Path, payload: Dict[str, Any]) -> None:
+        raw = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+        path.write_text(raw, encoding="utf-8")
+        sandbox_relative_path = (
+            Path("modules") / MODULE_DIR_NAME / relative_path
+        ).as_posix()
+        hashes[sandbox_relative_path] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    for relative_path in ("areas/CTR001_BU.json", "areas/CTR001.json"):
+        path, payload = load_fixture(relative_path)
+        locations = payload.get("locations")
+        if payload.get("areaId") != "CTR001" or not isinstance(locations, list):
+            raise ValueError("unexpected N3 area fixture shape: %s" % relative_path)
+        starts = [
+            location
+            for location in locations
+            if isinstance(location, dict)
+            and location.get("locationId") == start_location_id
+        ]
+        if len(starts) != 1:
+            raise ValueError("N3 area must contain exactly one CA01: %s" % relative_path)
+        for location in locations:
+            if not isinstance(location, dict):
+                raise ValueError("N3 area location is malformed: %s" % relative_path)
+            for field in ("connectivity", "areaConnectivity", "areaConnectivityId"):
+                connections = location.get(field, [])
+                if not isinstance(connections, list) or any(
+                    not isinstance(connection, str) for connection in connections
+                ):
+                    raise ValueError("N3 area connectivity is malformed: %s" % relative_path)
+                if location is starts[0]:
+                    location[field] = []
+                else:
+                    location[field] = [
+                        connection
+                        for connection in connections
+                        if connection not in {start_location_id, start_location_name}
+                    ]
+        write_fixture(relative_path, path, payload)
+
+    relative_path = "map_CTR001.json"
+    path, map_payload = load_fixture(relative_path)
+    rooms = map_payload.get("rooms")
+    if map_payload.get("startRoom") != start_location_id or not isinstance(rooms, list):
+        raise ValueError("unexpected N3 start map shape")
+    start_rooms = [
+        room
+        for room in rooms
+        if isinstance(room, dict) and room.get("id") == start_location_id
+    ]
+    if len(start_rooms) != 1:
+        raise ValueError("N3 map must contain exactly one CA01 start room")
+    for room in rooms:
+        if not isinstance(room, dict):
+            raise ValueError("N3 map room is malformed")
+        connections = room.get("connections", [])
+        directions = room.get("directions", {})
+        if (
+            not isinstance(connections, list)
+            or any(not isinstance(connection, str) for connection in connections)
+            or not isinstance(directions, dict)
+            or any(not isinstance(target, str) for target in directions.values())
+        ):
+            raise ValueError("N3 map connectivity is malformed")
+        if room is start_rooms[0]:
+            room["connections"] = []
+            room["directions"] = {}
+        else:
+            room["connections"] = [
+                connection for connection in connections
+                if connection != start_location_id
+            ]
+            room["directions"] = {
+                direction: target
+                for direction, target in directions.items()
+                if target != start_location_id
+            }
+    write_fixture(relative_path, path, map_payload)
+    return hashes
+
+
 def transform_g5t_commander_fixtures(sandbox_module_dir: Path) -> Dict[str, str]:
     """Seed G5T monster authority and authored cover only in the isolated sandbox."""
     module_dir = Path(sandbox_module_dir).resolve()
@@ -1862,6 +1971,12 @@ def prepare(
             profile.get("scenario_id") == _N3_LUNA_SCENARIO):
         g4_fixture_hashes = transform_g4_narrator_area_fixture(
             SANDBOX_ROOT / "modules" / MODULE_DIR_NAME
+        )
+    if model_route == _N3_LUNA_ROUTE:
+        g4_fixture_hashes.update(
+            transform_n3_start_location_exitless(
+                SANDBOX_ROOT / "modules" / MODULE_DIR_NAME
+            )
         )
     if profile and profile.get("gate") == "g5t":
         transform_g5t_commander_fixtures(SANDBOX_ROOT / "modules" / MODULE_DIR_NAME)

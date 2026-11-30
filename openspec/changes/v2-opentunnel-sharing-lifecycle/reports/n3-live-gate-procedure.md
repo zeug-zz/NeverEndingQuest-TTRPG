@@ -49,10 +49,17 @@ facilitator's real OpenTunnel profile.
     fallback, the USD 0.05 combined per-run cap, and `is_gate_pass: false`.
     `plan` has no side effects.
 3. Prepare and validate a fresh isolated `Capture_Arena` copy at
-   `tmp/combat_capture` using the repository's Capture_Arena preparation
-   procedure (`scripts/seed_combat_capture.py --prepare --party 1`). Confirm it
-   is not a symlink and has `WEB_PORT == 8360`. Do not substitute the installed
-   campaign or a user campaign.
+   `tmp/combat_capture` using the N3-only G4 narrator seed route:
+
+    ```sh
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python \
+      scripts/seed_combat_capture.py \
+      --prepare --party 1 --gate g4 \
+      --scenario narrator-dialogue-travel --model-route n3-luna
+    ```
+
+   Confirm it is not a symlink and has `WEB_PORT == 8360`. Do not substitute
+   the installed campaign or a user campaign.
 4. From the repository root, install the pinned companion into that prepared
    copy using the explicit operator-consent flags:
 
@@ -98,7 +105,7 @@ facilitator's real OpenTunnel profile.
    Follow [`n3-lifecycle-gate-procedure.md`](n3-lifecycle-gate-procedure.md)
    for the preflight invocation. Preflight is not the live gate and does not
    prove public lifecycle behavior.
-6. Complete the provider-free preintegrate proof and four-check seed guard
+6. Complete the provider-free preintegrate proof and five-check seed guard
    before booking. Choose a fresh run ID and confirm its report does not
    already exist:
 
@@ -127,12 +134,13 @@ facilitator's real OpenTunnel profile.
    from pathlib import Path
    from scripts.n3_start_game_offline_proof import check_capture_seed_provider_free
 
-   check_names = (
-       "registry_has_no_unregistered_modules",
-       "provider_free_startup_seed",
-       "no_active_combat",
-       "no_history_user_messages",
-   )
+    check_names = (
+        "registry_has_no_unregistered_modules",
+        "provider_free_startup_seed",
+        "no_active_combat",
+        "no_history_user_messages",
+        "n3_start_location_exitless",
+    )
    checks = check_capture_seed_provider_free(
        Path("tmp/combat_capture").resolve(strict=True)
    )
@@ -147,7 +155,7 @@ facilitator's real OpenTunnel profile.
    PY
    ```
 
-   Both runs of all four checks must pass; do not bypass either.
+    Both runs of all five checks must pass; do not bypass either.
 7. Run the provider-free websocket transport precheck:
 
    ```sh

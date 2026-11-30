@@ -2749,6 +2749,7 @@ def _static_seed_failure() -> dict[str, bool]:
         "no_active_combat": False,
         "no_history_user_messages": False,
         "provider_free_startup_seed": False,
+        "n3_start_location_exitless": False,
     }
 
 
@@ -2815,6 +2816,90 @@ def _is_skipped_area_filename(filename: str) -> bool:
         or filename.startswith("plot_")
         or filename.endswith("_BU.json")
     )
+
+
+def _capture_start_location_exitless(
+    root: Path, total_bytes: list[int]
+) -> bool:
+    """Require the N3 Capture_Arena map and start area to have no CA01 exits."""
+    module_dir = root / "modules" / "Capture_Arena"
+    area_path = module_dir / "areas" / "CTR001.json"
+    map_path = module_dir / "map_CTR001.json"
+    if (
+        _checked_lstat(root, module_dir) is None
+        or _checked_lstat(root, area_path) is None
+        or _checked_lstat(root, map_path) is None
+    ):
+        return False
+    area_payload = _read_static_json(
+        root, area_path, MAX_STATIC_JSON_BYTES, total_bytes
+    )
+    map_payload = _read_static_json(
+        root, map_path, MAX_STATIC_JSON_BYTES, total_bytes
+    )
+    if (
+        not isinstance(area_payload, dict)
+        or area_payload.get("areaId") != "CTR001"
+        or not isinstance(area_payload.get("locations"), list)
+        or not isinstance(map_payload, dict)
+        or map_payload.get("startRoom") != "CA01"
+        or not isinstance(map_payload.get("rooms"), list)
+    ):
+        return False
+
+    area_locations = area_payload["locations"]
+    start_locations = [
+        location
+        for location in area_locations
+        if isinstance(location, dict)
+        and location.get("locationId") == "CA01"
+        and location.get("name") == "Waystone Gate"
+    ]
+    if len(start_locations) != 1:
+        return False
+    for location in area_locations:
+        if not isinstance(location, dict):
+            return False
+        for field in ("connectivity", "areaConnectivity", "areaConnectivityId"):
+            links = location.get(field, [])
+            if not isinstance(links, list) or any(
+                not isinstance(link, str) for link in links
+            ):
+                return False
+            if location is start_locations[0] and links:
+                return False
+            if location is not start_locations[0] and any(
+                link in {"CA01", "Waystone Gate"} for link in links
+            ):
+                return False
+
+    rooms = map_payload["rooms"]
+    start_rooms = [
+        room
+        for room in rooms
+        if isinstance(room, dict) and room.get("id") == "CA01"
+    ]
+    if len(start_rooms) != 1:
+        return False
+    for room in rooms:
+        if not isinstance(room, dict):
+            return False
+        connections = room.get("connections", [])
+        directions = room.get("directions", {})
+        if (
+            not isinstance(connections, list)
+            or any(not isinstance(connection, str) for connection in connections)
+            or not isinstance(directions, dict)
+            or any(not isinstance(target, str) for target in directions.values())
+        ):
+            return False
+        if room is start_rooms[0] and (connections or directions):
+            return False
+        if room is not start_rooms[0] and (
+            "CA01" in connections or "CA01" in directions.values()
+        ):
+            return False
+    return True
 
 
 def _inspect_capture_seed(
@@ -2962,6 +3047,9 @@ def _inspect_capture_seed(
             not detected_modules
             and not bool(active_combat_encounter)
             and user_messages == 0
+        ),
+        "n3_start_location_exitless": _capture_start_location_exitless(
+            root, total_bytes
         ),
     }
     return {
@@ -3503,6 +3591,7 @@ def build_preintegrate_report(
             "no_active_combat",
             "no_history_user_messages",
             "provider_free_startup_seed",
+            "n3_start_location_exitless",
         )
     }
     ledger_count_valid = (
