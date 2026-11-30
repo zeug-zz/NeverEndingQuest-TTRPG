@@ -20,7 +20,10 @@ import signal
 import shutil
 import socket
 import shlex
+import ssl
+import struct
 import subprocess
+import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -40,6 +43,7 @@ from web.extensions.opentunnel_sharing.cleanup import (
 )
 from web.extensions.opentunnel_sharing.identity_bootstrap import Observation
 from web.extensions.opentunnel_sharing.profile_state import (
+    ProfileLayout,
     ProfileState,
     prepare_profile,
 )
@@ -730,6 +734,13 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             row.row_id: PassingExecutor() for row in gate.LIVE_ROWS
         }
         self.dependencies = self.make_dependencies()
+        # Fake process-table PIDs cannot be queried by Darwin sysctl; focused
+        # Darwin ownership tests below override this boundary explicitly.
+        self.darwin_environment_probe_patch = patch.object(
+            gate, "_darwin_process_environment_matches", return_value=True
+        )
+        self.darwin_environment_probe_patch.start()
+        self.addCleanup(self.darwin_environment_probe_patch.stop)
         self.arguments = gate.RunArguments(
             run_id=self.run_id,
             sha=self.sha,
@@ -744,7 +755,13 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
     def _prepare_python(self) -> None:
         python = self.root / ".venv" / "bin" / "python"
         python.parent.mkdir(parents=True)
-        python.write_text("", encoding="ascii")
+        python.symlink_to(Path(sys.executable).resolve(strict=True))
+
+    def _gate_python_image(self) -> str:
+        image = gate._expected_gate_python_image(SimpleNamespace(root=self.root))
+        if image is None:
+            raise AssertionError("fixture gate interpreter image is unavailable")
+        return str(image)
 
     def _prepare_sandbox(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE
@@ -1206,6 +1223,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             pid: int, token: str, started_at: datetime
         ) -> gate.ProcessRecord:
             python = str(self.root / ".venv" / "bin" / "python")
+            python_image = self._gate_python_image()
             argv = (python, "-c", "import run_web; run_web.main()")
             command = shlex.join(argv)
             record = gate.ProcessRecord(
@@ -1214,7 +1232,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             identity_map[pid] = SimpleNamespace(
                 pid=pid,
                 creation_token=token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=argv,
                 command_line=command,
             )
@@ -1224,6 +1242,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             pid: int, parent_pid: int, token: str, started_at: datetime
         ) -> gate.ProcessRecord:
             python = str(self.root / ".venv" / "bin" / "python")
+            python_image = self._gate_python_image()
             script = str(context.sandbox_root / "web" / "web_interface.py")
             argv = (python, script)
             command = shlex.join(argv)
@@ -1233,7 +1252,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             identity_map[pid] = SimpleNamespace(
                 pid=pid,
                 creation_token=token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=argv,
                 command_line=command,
             )
@@ -1529,6 +1548,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "python run_web.main()",
         )
         python = str(self.root / ".venv" / "bin" / "python")
+        python_image = self._gate_python_image()
         server_script = str(
             self.root / gate.CAPTURE_RELATIVE / "web" / "web_interface.py"
         )
@@ -1556,14 +1576,14 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             444: SimpleNamespace(
                 pid=444,
                 creation_token=host_token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=(python, "-c", "import run_web; run_web.main()"),
                 command_line="python run_web.main()",
             ),
             445: SimpleNamespace(
                 pid=445,
                 creation_token=server_token,
-                executable_path=python,
+                executable_path=python_image,
                 argv=(python, server_script),
                 command_line=server_record.command,
             ),
@@ -1600,6 +1620,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(context)
         signal_calls: list[tuple[int, int]] = []
 
         def on_status(status: Mapping[str, object], count: int) -> None:
@@ -1717,6 +1738,78 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
 
     def state_root_for(self, run_id: str) -> Path:
         return self.state_base / "neq-n3g" / gate._state_root_id8(run_id)
+
+    def _prepare_owned_profile_state(
+        self, context: gate.RowContext
+    ) -> ProfileLayout:
+        state_root = self.state_root_for(context.run_id)
+        state_exists = state_root.exists() or state_root.is_symlink()
+        if not state_exists:
+            gate._create_private_state_tree(state_root)
+        install_path = Path(os.path.abspath(os.fspath(context.sandbox_root)))
+        install_marker = "neq-" + hashlib.sha256(
+            os.fsencode(install_path)
+        ).hexdigest()[:32]
+        profile = prepare_profile(
+            state_root,
+            install_marker=install_marker,
+            profile=gate.DEFAULT_PROFILE,
+            create=not state_exists,
+        )
+        if profile.layout is None:
+            raise AssertionError("fake OpenTunnel profile setup failed")
+        context.host.state_root = state_root
+        return profile.layout
+
+    def _make_l04_companion_context(
+        self,
+        *,
+        records: tuple[gate.ProcessRecord, ...] | None = None,
+        identities: Mapping[int, object] | None = None,
+    ) -> tuple[gate.RowContext, dict[int, object], ProfileLayout]:
+        selected_records, selected_identities = self.companion_process_fixture()
+        if records is not None:
+            selected_records = records
+        if identities is not None:
+            selected_identities = dict(identities)
+        ready = {
+            "state": "ready",
+            "reason": "ready",
+            "generation": 1,
+            "companion_launches": 1,
+        }
+        api = LifecycleFakeApi(
+            status=ready,
+            post_handlers={
+                "start": lambda _payload: gate.HostApiResponse(
+                    200, {"ok": True, "reason": "ready", "status": ready}
+                )
+            },
+        )
+        ports = MappedPortInspector(
+            {
+                gate.HOST_PORT: preflight_gate.PortObservation(
+                    gate.HOST_PORT, "occupied", (445,)
+                ),
+                gate.PLAYER_PORT: preflight_gate.PortObservation(
+                    gate.PLAYER_PORT, "occupied", (445,)
+                ),
+            }
+        )
+        context = self.make_row_context(
+            api=api,
+            ports=ports,
+            process_table=FakeProcessTable(selected_records),
+            process_identity_probe=lambda pid: selected_identities.get(pid),
+        )
+        context.host = SimpleNamespace(
+            owner_pid=445,
+            launcher_pid=444,
+            owned_pids=[444, 445],
+            _getpgid=lambda _pid: 444,
+        )
+        layout = self._prepare_owned_profile_state(context)
+        return context, selected_identities, layout
 
     def write_preflight(self, document: Mapping[str, object] | None = None) -> Path:
         path = self.root / self.report_argument
@@ -3377,6 +3470,94 @@ ACTIVE_PROFILE = "n3-luna"
             "neq_player_session=" + session.cookie,
         )
 
+    def test_public_https_transport_failures_project_closed_classes(self) -> None:
+        cases = (
+            (ConnectionRefusedError("refused-host-secret"), "connection_refused"),
+            (ConnectionResetError("reset-message-secret"), "connection_reset"),
+            (BrokenPipeError("broken-pipe-secret"), "connection_reset"),
+            (ConnectionAbortedError("aborted-message-secret"), "connection_reset"),
+            (
+                http.client.RemoteDisconnected("remote-host-secret"),
+                "remote_disconnected",
+            ),
+            (ssl.SSLEOFError("tls-message-secret"), "tls_eof_or_ssl_error"),
+            (
+                ssl.SSLZeroReturnError("tls-zero-secret"),
+                "tls_eof_or_ssl_error",
+            ),
+            (
+                socket.gaierror("dns-host-secret", "dns-message-secret"),
+                "dns_failure",
+            ),
+            (TimeoutError("timeout-message-secret"), "timeout"),
+            (OSError("generic-os-error-secret"), "other"),
+            (ValueError("invalid-value-secret"), "other"),
+        )
+
+        class RaisingConnection:
+            def __init__(self, exception: BaseException) -> None:
+                self.exception = exception
+
+            def request(self, *_args: object, **_kwargs: object) -> None:
+                raise self.exception
+
+            def close(self) -> None:
+                return None
+
+        service = FakePublicService()
+        for underlying, expected_class in cases:
+            with self.subTest(exception_class=type(underlying).__name__):
+                connection = RaisingConnection(underlying)
+                client = gate.PublicUrlClient(
+                    connection_factory=lambda *_args, **_kwargs: connection,
+                    timeout_seconds=0.1,
+                )
+                client.bind_invitation(service.accepted_origin)
+                with self.assertRaises(gate.PublicClientError) as raised:
+                    client.request("GET", "/")
+
+                self.assertEqual(
+                    raised.exception.reason, "public_transport_unavailable"
+                )
+                self.assertEqual(raised.exception.transport_class, expected_class)
+                self.assertIsNone(raised.exception._original_exception_class)
+                self.assertEqual(
+                    raised.exception.args, ("public_transport_unavailable",)
+                )
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertIsNone(raised.exception.__context__)
+                safe_error = repr(raised.exception)
+                self.assertNotIn(str(underlying), safe_error)
+                self.assertNotIn(repr(underlying.args), safe_error)
+                for argument in underlying.args:
+                    if isinstance(argument, str):
+                        self.assertNotIn(argument, safe_error)
+
+        self.assertIsNone(
+            gate.PublicClientError(
+                "public_transport_unavailable",
+                transport_class="secret-hostname",
+            ).transport_class
+        )
+        nested = TypeError("outer-secret")
+        nested.__cause__ = ValueError("middle-secret")
+        nested.__cause__.__cause__ = ConnectionRefusedError("inner-secret")
+        self.assertEqual(
+            gate._public_transport_class(nested), "connection_refused"
+        )
+        too_deep = ConnectionRefusedError("too-deep-secret")
+        for exception_type in (
+            ValueError,
+            TypeError,
+            ValueError,
+            TypeError,
+            ValueError,
+        ):
+            outer = exception_type("outer-secret")
+            outer.__cause__ = too_deep
+            too_deep = outer
+        self.assertEqual(gate._public_transport_class(too_deep), "other")
+
     def test_public_host_namespace_probe_requires_session_and_explicit_refusal(
         self,
     ) -> None:
@@ -3431,6 +3612,297 @@ ACTIVE_PROFILE = "n3-luna"
             "public_socket_observation_unavailable",
         )
 
+    def test_expected_darwin_python_image_requires_the_running_venv(self) -> None:
+        context = self.make_row_context()
+        native_image_path = self.root / "native-python-image"
+        native_image_path.write_text("native image fixture", encoding="ascii")
+        native_image = str(native_image_path)
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate.process_info,
+            "lookup",
+            return_value=SimpleNamespace(executable=native_image),
+        ):
+            self.assertEqual(
+                gate._expected_gate_python_image(context),
+                Path(native_image),
+            )
+
+            unrelated_root = self.root / "unrelated-interpreter"
+            unrelated_python = unrelated_root / ".venv" / "bin" / "python"
+            unrelated_python.parent.mkdir(parents=True)
+            unrelated_target = self.root / "not-the-running-interpreter"
+            unrelated_target.write_text("not python", encoding="ascii")
+            unrelated_python.symlink_to(unrelated_target)
+            context.root = unrelated_root
+            self.assertIsNone(gate._expected_gate_python_image(context))
+
+            context.root = self.root
+            with patch.object(gate.process_info, "lookup", return_value=None):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+            with patch.object(
+                gate.process_info,
+                "lookup",
+                side_effect=gate.process_info.ProcessInfoUnavailable(
+                    "process_info_unavailable"
+                ),
+            ):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+
+    def test_darwin_procargs_environment_compares_only_exact_allowlisted_values(self) -> None:
+        expected = {
+            "HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_CONFIG_HOME": "/state/neq/opentunnel/neq-share/config",
+            "XDG_DATA_HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_STATE_HOME": "/state/neq/opentunnel/neq-share/state",
+            "XDG_RUNTIME_DIR": "/state/neq/opentunnel/neq-share/run",
+        }
+        argv = (
+            b"/capture/opentunnel",
+            b"serve",
+            b"--profile",
+            gate.DEFAULT_PROFILE.encode("ascii"),
+        )
+        environment = [
+            os.fsencode(key) + b"=" + os.fsencode(value)
+            for key, value in expected.items()
+        ]
+        environment.append(b"UNRELATED_SECRET=private-sentinel")
+        raw = (
+            struct.pack("@i", len(argv))
+            + b"/capture/opentunnel\0\0"
+            + b"\0".join(argv)
+            + b"\0"
+            + b"\0".join(environment)
+            + b"\0"
+        )
+
+        self.assertIs(
+            gate._parse_darwin_procargs_environment_matches(raw, expected), True
+        )
+        foreign_environment = list(environment)
+        foreign_environment[0] = b"HOME=/foreign/home"
+        foreign_raw = (
+            struct.pack("@i", len(argv))
+            + b"/capture/opentunnel\0\0"
+            + b"\0".join(argv)
+            + b"\0"
+            + b"\0".join(foreign_environment)
+            + b"\0"
+        )
+        self.assertIs(
+            gate._parse_darwin_procargs_environment_matches(
+                foreign_raw, expected
+            ),
+            False,
+        )
+        missing_raw = raw.replace(
+            b"XDG_RUNTIME_DIR=/state/neq/opentunnel/neq-share/run\0", b""
+        )
+        self.assertIs(
+            gate._parse_darwin_procargs_environment_matches(
+                missing_raw, expected
+            ),
+            False,
+        )
+        self.assertIsNone(
+            gate._parse_darwin_procargs_environment_matches(
+                raw[: struct.calcsize("@i")], expected
+            )
+        )
+
+    def test_darwin_owned_companion_requires_exact_environment_and_lineage(self) -> None:
+        records, identities = self.companion_process_fixture()
+        context, identities, layout = self._make_l04_companion_context(
+            records=records, identities=identities
+        )
+        fixture_image = Path(self._gate_python_image())
+        expected_environment = gate.companion_environment(layout)
+        environment_calls: list[tuple[int, Mapping[str, str]]] = []
+
+        def exact_environment(
+            pid: int, environment: Mapping[str, str]
+        ) -> bool:
+            environment_calls.append((pid, dict(environment)))
+            return pid == 555 and dict(environment) == expected_environment
+
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate, "_darwin_process_environment_matches", side_effect=exact_environment
+        ):
+            accepted = gate._owned_profile_companions(context)
+        self.assertIsNotNone(accepted)
+        self.assertEqual(len(accepted or ()), 1)
+        self.assertEqual(environment_calls, [(555, expected_environment)])
+
+        launcher_record, host_record, candidate_record = records
+        companion = context.companion_path
+        assert companion is not None
+        for verb, profile in (
+            ("serve", "foreign-profile"),
+            ("status", gate.DEFAULT_PROFILE),
+            ("up", gate.DEFAULT_PROFILE),
+        ):
+            with self.subTest(verb=verb, profile=profile):
+                argv = (str(companion), verb, "--profile", profile)
+                variant = gate.ProcessRecord(
+                    candidate_record.pid,
+                    candidate_record.parent_pid,
+                    candidate_record.uid,
+                    candidate_record.started_at,
+                    candidate_record.creation_token,
+                    shlex.join(argv),
+                )
+                context.process_table = FakeProcessTable(
+                    (launcher_record, host_record, variant)
+                )
+                with patch.object(
+                    gate.platform, "system", return_value="Darwin"
+                ), patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
+                ), patch.object(
+                    gate,
+                    "_darwin_process_environment_matches",
+                    return_value=True,
+                ):
+                    self.assertEqual(gate._owned_profile_companions(context), ())
+
+        unrelated_parent = gate.ProcessRecord(
+            candidate_record.pid,
+            999,
+            candidate_record.uid,
+            candidate_record.started_at,
+            candidate_record.creation_token,
+            candidate_record.command,
+        )
+        context.process_table = FakeProcessTable(
+            (launcher_record, host_record, unrelated_parent)
+        )
+        failure: list[str] = []
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate,
+            "_darwin_process_environment_matches",
+            return_value=True,
+        ):
+            self.assertIsNone(
+                gate._owned_profile_companions(
+                    context, failure_recorder=failure
+                )
+            )
+        self.assertEqual(failure, ["companion_ownership_ancestry"])
+
+        context.process_table = FakeProcessTable(records)
+        for unavailable in (False, None):
+            with self.subTest(environment_evidence=unavailable):
+                failure = []
+                with patch.object(
+                    gate.platform, "system", return_value="Darwin"
+                ), patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
+                ), patch.object(
+                    gate,
+                    "_darwin_process_environment_matches",
+                    return_value=unavailable,
+                ):
+                    self.assertIsNone(
+                        gate._owned_profile_companions(
+                            context, failure_recorder=failure
+                        )
+                    )
+                self.assertEqual(
+                    failure, ["companion_ownership_environment"]
+                )
+
+    def test_l04_observation_failure_labels_are_closed_and_redacted(self) -> None:
+        records, identities = self.companion_process_fixture()
+        context, identities, layout = self._make_l04_companion_context(
+            records=records, identities=identities
+        )
+        fixture_image = Path(self._gate_python_image())
+        unrelated_python = self.root / "unrelated-python-image"
+        unrelated_python.write_text("not the gate interpreter", encoding="ascii")
+        original = identities[445]
+        identities[445] = SimpleNamespace(
+            pid=445,
+            creation_token=original.creation_token,
+            executable_path=str(unrelated_python),
+            argv=original.argv,
+            command_line=original.command_line,
+        )
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate, "_darwin_process_environment_matches", return_value=True
+        ):
+            image_result = gate.L04DuplicateStartExecutor().execute(context)
+        self.assertEqual(image_result.verdict, "BLOCKED")
+        self.assertEqual(
+            image_result.reason, "companion_process_observation_unavailable"
+        )
+        self.assertEqual(
+            image_result.observed,
+            {
+                "companion_observation_failed_check":
+                    "companion_ownership_interpreter_image"
+            },
+        )
+
+        context, identities, layout = self._make_l04_companion_context(
+            records=records, identities=self.companion_process_fixture()[1]
+        )
+        fixture_image = Path(self._gate_python_image())
+        with patch.object(
+            gate.platform, "system", return_value="Darwin"
+        ), patch.object(
+            gate,
+            "_expected_gate_python_image",
+            return_value=fixture_image,
+        ), patch.object(
+            gate, "_darwin_process_environment_matches", return_value=False
+        ):
+            environment_result = gate.L04DuplicateStartExecutor().execute(context)
+        self.assertEqual(environment_result.verdict, "BLOCKED")
+        self.assertEqual(
+            environment_result.reason,
+            "companion_process_observation_unavailable",
+        )
+        self.assertEqual(
+            environment_result.observed,
+            {
+                "companion_observation_failed_check":
+                    "companion_ownership_environment"
+            },
+        )
+        serialized_observation = repr(environment_result.observed)
+        for forbidden in (
+            str(layout.data_home),
+            str(context.companion_path),
+            "555",
+            "serve",
+            "private-sentinel",
+        ):
+            self.assertNotIn(forbidden, serialized_observation)
+
     def test_l04_duplicate_start_checks_generation_listener_and_owned_process(self) -> None:
         ready = {
             "state": "ready",
@@ -3469,6 +3941,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(context)
         result = gate.L04DuplicateStartExecutor().execute(context)
         self.assertEqual(result.verdict, "PASS")
         self.assertEqual(result.observed["companion_process_count"], 1)
@@ -3502,6 +3975,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(changed_context)
         changed = gate.L04DuplicateStartExecutor().execute(changed_context)
         self.assertEqual(changed.verdict, "FAIL")
         self.assertEqual(changed.reason, "duplicate_start_changed_generation")
@@ -3559,6 +4033,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(restarted_context)
         restarted = gate.L04DuplicateStartExecutor().execute(restarted_context)
         self.assertEqual(restarted.verdict, "FAIL")
         self.assertEqual(restarted.reason, "duplicate_companion_created")
@@ -3579,6 +4054,7 @@ ACTIVE_PROFILE = "n3-luna"
             owned_pids=[444, 445],
             _getpgid=lambda _pid: 444,
         )
+        self._prepare_owned_profile_state(blocked_context)
         blocked = gate.L04DuplicateStartExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertFalse(
@@ -3839,14 +4315,96 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(failed.verdict, "FAIL")
         self.assertEqual(failed.reason, "old_session_accepted_after_rotation")
 
+    def _install_l07_fixture_clock(
+        self, context: gate.RowContext
+    ) -> list[float]:
+        clock = [1000.0]
+        context.monotonic = lambda: clock[0]
+        context.sleep = lambda seconds: clock.__setitem__(
+            0, clock[0] + seconds
+        )
+        context.row_deadline_at = clock[0] + 600.0
+        return clock
+
+    def _prepare_l07_context(
+        self,
+    ) -> tuple[gate.RowContext, LifecycleFakeApi, FakePublicService, list[float]]:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        api.post("start", {})
+        self.prepare_public_client(context, service)
+        clock = self._install_l07_fixture_clock(context)
+        return context, api, service, clock
+
+    def _set_l07_observations(
+        self,
+        context: gate.RowContext,
+        service: FakePublicService,
+        root_observations: list[object],
+        *,
+        session_observation: object | None = None,
+    ) -> list[float]:
+        original_requester = context.public_client._requester
+        remaining_root_observations = iter(root_observations)
+        root_observation_times: list[float] = []
+
+        def deliver(value: object) -> gate.PublicHttpResponse:
+            if isinstance(value, BaseException):
+                raise value
+            if not isinstance(value, gate.PublicHttpResponse):
+                raise AssertionError("invalid L07 public response fixture")
+            return value
+
+        def requester(
+            hostname: str,
+            port: int,
+            method: str,
+            path: str,
+            headers: Mapping[str, str],
+            body: bytes | None,
+            timeout: float,
+        ) -> gate.PublicHttpResponse:
+            if not service.route_reachable:
+                if method == "GET" and path == "/":
+                    root_observation_times.append(context.monotonic())
+                    try:
+                        selected = next(remaining_root_observations)
+                    except StopIteration:
+                        pass
+                    else:
+                        return deliver(selected)
+                elif (
+                    method == "GET"
+                    and path == "/api/player/snapshot"
+                    and session_observation is not None
+                ):
+                    return deliver(session_observation)
+            return original_requester(
+                hostname, port, method, path, headers, body, timeout
+            )
+
+        context.public_client._requester = requester
+        return root_observation_times
+
     def test_l07_stop_checks_public_listener_session_and_host(self) -> None:
         service = FakePublicService()
         context, api, _ports, _table = self.make_owned_lifecycle_context(service)
         api.post("start", {})
         self.prepare_public_client(context, service)
+        clock = self._install_l07_fixture_clock(context)
+        observed_at = self._set_l07_observations(context, service, [])
         stopped = gate.L07StopSharingExecutor().execute(context)
         self.assertEqual(stopped.verdict, "PASS")
         self.assertTrue(stopped.observed["host_healthy"])
+        self.assertEqual(stopped.observed["public_unreachable_observations"], 2)
+        self.assertEqual(
+            stopped.observed["public_unreachable_classes"],
+            ["http_404_not_found", "http_404_not_found"],
+        )
+        self.assertEqual(stopped.observed["public_status"], 404)
+        self.assertEqual(len(observed_at), 2)
+        self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+        self.assertGreaterEqual(clock[0], 1003.0)
 
         failed_service = FakePublicService()
         failed_context, failed_api, _ports, _table = (
@@ -3854,6 +4412,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         failed_api.post("start", {})
         self.prepare_public_client(failed_context, failed_service)
+        self._install_l07_fixture_clock(failed_context)
 
         def stop_without_withdrawing_route(
             _payload: Mapping[str, object],
@@ -3875,6 +4434,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         blocked_api.post("start", {})
         self.prepare_public_client(blocked_context, blocked_service)
+        self._install_l07_fixture_clock(blocked_context)
         stop_handler = blocked_api.post_handlers["stop"]
 
         def stop_with_unknown_player_port(
@@ -3889,6 +4449,226 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "player_listener_observation_unavailable")
 
+    def test_l07_accepts_two_closed_transport_unreachable_observations(self) -> None:
+        for transport_class in sorted(
+            gate._PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+        ):
+            with self.subTest(transport_class=transport_class):
+                context, _api, service, _clock = self._prepare_l07_context()
+                transport_failure = gate.PublicClientError(
+                    "public_transport_unavailable",
+                    transport_class=transport_class,
+                )
+                observed_at = self._set_l07_observations(
+                    context,
+                    service,
+                    [transport_failure, transport_failure],
+                )
+
+                result = gate.L07StopSharingExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "PASS")
+                self.assertTrue(result.observed["public_player_unreachable"])
+                self.assertEqual(
+                    result.observed["public_unreachable_observations"], 2
+                )
+                self.assertEqual(
+                    result.observed["public_unreachable_classes"],
+                    [transport_class, transport_class],
+                )
+                self.assertNotIn("public_status", result.observed)
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+                observed_text = repr(result.observed)
+                self.assertNotIn(service.accepted_origin, observed_text)
+                self.assertNotIn("secret-host-sentinel", observed_text)
+                self.assertNotIn("secret-message-sentinel", observed_text)
+                for secret in context.secrets:
+                    self.assertNotIn(secret, observed_text)
+
+    def test_l07_accepts_mixed_404_and_transport_unreachable_observations(self) -> None:
+        context, _api, service, _clock = self._prepare_l07_context()
+        not_found = FakePublicService._json(404, {"error": "not_found"})
+        transport_failure = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        observed_at = self._set_l07_observations(
+            context, service, [not_found, transport_failure]
+        )
+
+        result = gate.L07StopSharingExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "PASS")
+        self.assertEqual(
+            result.observed["public_unreachable_classes"],
+            ["http_404_not_found", "remote_disconnected"],
+        )
+        self.assertEqual(result.observed["public_status"], 404)
+        self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+
+    def test_l07_reachable_response_wins_over_transport_observation(self) -> None:
+        reachable = gate.PublicHttpResponse(
+            200,
+            (("content-type", "text/html"),),
+            b"<html>player shell</html>",
+        )
+        transport_failure = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="connection_reset",
+        )
+        for observations in (
+            [transport_failure, reachable],
+            [reachable, transport_failure],
+        ):
+            with self.subTest(first_type=type(observations[0]).__name__):
+                context, _api, service, _clock = self._prepare_l07_context()
+                observed_at = self._set_l07_observations(
+                    context, service, observations
+                )
+                result = gate.L07StopSharingExecutor().execute(context)
+                self.assertEqual(result.verdict, "FAIL")
+                self.assertEqual(
+                    result.reason, "public_player_reachable_after_stop"
+                )
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+
+    def test_l07_blocks_unknown_or_mixed_transport_observations(self) -> None:
+        not_found = FakePublicService._json(404, {"error": "not_found"})
+        accepted = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="connection_refused",
+        )
+        blocked_cases = (
+            (
+                "timeout",
+                [
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="timeout",
+                    ),
+                    not_found,
+                ],
+            ),
+            (
+                "other",
+                [
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="other",
+                    ),
+                    not_found,
+                ],
+            ),
+            (
+                "other_public_error",
+                [
+                    gate.PublicClientError(
+                        "public_socket_observation_unavailable"
+                    ),
+                    not_found,
+                ],
+            ),
+            (
+                "accepted_then_timeout",
+                [
+                    accepted,
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="timeout",
+                    ),
+                ],
+            ),
+        )
+        for case_name, observations in blocked_cases:
+            with self.subTest(case=case_name):
+                context, _api, service, _clock = self._prepare_l07_context()
+                observed_at = self._set_l07_observations(
+                    context, service, observations
+                )
+                result = gate.L07StopSharingExecutor().execute(context)
+                self.assertEqual(result.verdict, "BLOCKED")
+                self.assertEqual(
+                    result.reason, "public_stop_observation_unavailable"
+                )
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+
+    def test_l07_old_session_transport_and_http_outcomes(self) -> None:
+        accepted_transport = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        context, _api, service, _clock = self._prepare_l07_context()
+        observed_at = self._set_l07_observations(
+            context,
+            service,
+            [accepted_transport, accepted_transport],
+            session_observation=accepted_transport,
+        )
+        result = gate.L07StopSharingExecutor().execute(context)
+        self.assertEqual(result.verdict, "PASS")
+        self.assertEqual(len(observed_at), 2)
+
+        reachable_context, _api, reachable_service, _clock = (
+            self._prepare_l07_context()
+        )
+        reachable_snapshot = gate.PublicHttpResponse(
+            200, (("content-type", "application/json"),), b'{"player":true}'
+        )
+        self._set_l07_observations(
+            reachable_context,
+            reachable_service,
+            [
+                FakePublicService._json(404, {"error": "not_found"}),
+                FakePublicService._json(404, {"error": "not_found"}),
+            ],
+            session_observation=reachable_snapshot,
+        )
+        reachable = gate.L07StopSharingExecutor().execute(reachable_context)
+        self.assertEqual(reachable.verdict, "FAIL")
+        self.assertEqual(reachable.reason, "session_remains_valid_after_stop")
+
+        blocked_context, _api, blocked_service, _clock = (
+            self._prepare_l07_context()
+        )
+        session_timeout = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="timeout",
+        )
+        self._set_l07_observations(
+            blocked_context,
+            blocked_service,
+            [accepted_transport, accepted_transport],
+            session_observation=session_timeout,
+        )
+        blocked = gate.L07StopSharingExecutor().execute(blocked_context)
+        self.assertEqual(blocked.verdict, "BLOCKED")
+        self.assertEqual(
+            blocked.reason, "public_stop_observation_unavailable"
+        )
+
+    def test_l07_session_transport_requires_two_transport_root_observations(
+        self,
+    ) -> None:
+        context, _api, service, _clock = self._prepare_l07_context()
+        transport = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        self._set_l07_observations(
+            context,
+            service,
+            [FakePublicService._json(404, {"error": "not_found"}), transport],
+            session_observation=transport,
+        )
+
+        result = gate.L07StopSharingExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "BLOCKED")
+        self.assertEqual(result.reason, "public_stop_observation_unavailable")
+
     def test_l08_host_exit_restart_reconciles_without_autostart(self) -> None:
         service = FakePublicService()
         context, api, _ports, _table = self.make_owned_lifecycle_context(service)
@@ -3897,6 +4677,7 @@ ACTIVE_PROFILE = "n3-luna"
         result = gate.L08HostExitRestartExecutor().execute(context)
         self.assertEqual(result.verdict, "PASS")
         self.assertEqual(result.observed["sharing_state_after_restart"], "off")
+        self.assertEqual(result.observed["l08_step"], "restarted_owner_record")
         self.assertEqual(context.host.process_generation, 2)
 
         failed_service = FakePublicService()
@@ -3922,6 +4703,9 @@ ACTIVE_PROFILE = "n3-luna"
         failed = gate.L08HostExitRestartExecutor().execute(failed_context)
         self.assertEqual(failed.verdict, "FAIL")
         self.assertEqual(failed.reason, "owner_record_remains_after_host_exit")
+        self.assertEqual(
+            failed.observed["l08_step"], "owner_record_after_exit"
+        )
         self.assertIsNotNone(original_stop)
 
         blocked_service = FakePublicService()
@@ -3934,6 +4718,130 @@ ACTIVE_PROFILE = "n3-luna"
         blocked = gate.L08HostExitRestartExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "host_process_ownership_unavailable")
+        self.assertEqual(blocked.observed["l08_step"], "pre_stop")
+
+    def test_l08_failure_step_labels_cover_each_observation_boundary(self) -> None:
+        cases = (
+            ("pre_stop", "host_process_ownership_unavailable"),
+            ("stop", "owned_host_stop_unconfirmed"),
+            ("ports_after_exit", "ports_occupied_after_host_exit"),
+            ("owner_record_after_exit", "owner_record_remains_after_host_exit"),
+            ("run_process_after_exit", "run_process_observation_unavailable"),
+            ("restart", "owned_host_restart_failed"),
+            ("restart_identity", "restarted_host_identity_unavailable"),
+            ("restart_ports", "restarted_host_port_ownership_invalid"),
+            ("restarted_state", "sharing_auto_started_after_host_restart"),
+            ("restarted_processes", "orphan_process_after_host_restart"),
+            ("restarted_listener", "restart_player_port_observation_unavailable"),
+            ("restarted_owner_record", "owner_record_reappeared_after_restart"),
+        )
+        for expected_step, expected_reason in cases:
+            with self.subTest(l08_step=expected_step):
+                service = FakePublicService()
+                context, api, _ports, _table = self.make_owned_lifecycle_context(
+                    service
+                )
+                api.post("start", {})
+                self.prepare_public_client(context, service)
+                host = context.host
+                self.assertIsNotNone(host)
+                stack = contextlib.ExitStack()
+                self.addCleanup(stack.close)
+
+                if expected_step == "pre_stop":
+                    host.process = None
+                elif expected_step == "stop":
+                    host.stop = lambda: False
+                elif expected_step == "ports_after_exit":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_ports_are_free_for_context", return_value=False
+                        )
+                    )
+                elif expected_step == "owner_record_after_exit":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_owner_record_absent", return_value=False
+                        )
+                    )
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_owner_record_state", return_value="present"
+                        )
+                    )
+                elif expected_step == "run_process_after_exit":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_run_processes_absent", return_value=None
+                        )
+                    )
+                elif expected_step == "restart":
+                    host.start = lambda: False
+                elif expected_step == "restart_identity":
+                    initial_record = gate._observe_owned_host(context)
+                    stack.enter_context(
+                        patch.object(
+                            gate,
+                            "_observe_owned_host",
+                            side_effect=(initial_record, None),
+                        )
+                    )
+                elif expected_step == "restart_ports":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_host_ports_owned_or_free", return_value=False
+                        )
+                    )
+                elif expected_step == "restarted_state":
+                    host.on_restart = lambda: setattr(
+                        api,
+                        "status",
+                        {**api.status, "state": "ready"},
+                    )
+                elif expected_step == "restarted_processes":
+                    stack.enter_context(
+                        patch.object(
+                            gate, "_run_processes_absent", side_effect=(True, False)
+                        )
+                    )
+                elif expected_step == "restarted_listener":
+                    original_inspect = gate._inspect_port
+                    player_inspections = 0
+
+                    def inspect_port(
+                        selected_context: gate.RowContext, port: int
+                    ) -> preflight_gate.PortObservation | None:
+                        nonlocal player_inspections
+                        if port == gate.PLAYER_PORT:
+                            player_inspections += 1
+                            if player_inspections == 3:
+                                return preflight_gate.PortObservation(
+                                    port, "unknown"
+                                )
+                        return original_inspect(selected_context, port)
+
+                    stack.enter_context(
+                        patch.object(gate, "_inspect_port", side_effect=inspect_port)
+                    )
+                elif expected_step == "restarted_owner_record":
+                    stack.enter_context(
+                        patch.object(
+                            gate,
+                            "_owner_record_absent",
+                            side_effect=(True, False),
+                        )
+                    )
+
+                result = gate.L08HostExitRestartExecutor().execute(context)
+
+                self.assertEqual(result.reason, expected_reason)
+                self.assertNotEqual(result.verdict, "PASS")
+                self.assertEqual(result.observed["l08_step"], expected_step)
+                self.assertIs(type(result.observed["l08_step"]), str)
+                self.assertNotIn("/", result.observed["l08_step"])
+                self.assertNotIn("pid", result.observed["l08_step"])
+                self.assertNotIn("secret", result.observed["l08_step"])
+                stack.close()
 
     def test_l09_revoke_rejects_login_without_identity_rebootstrap(self) -> None:
         service = FakePublicService()
@@ -4067,6 +4975,7 @@ ACTIVE_PROFILE = "n3-luna"
         started = api.post("start", {})
         self.assertEqual(started.payload["status"]["state"], "ready")
         self.prepare_public_client(context, service, connect_socket=True)
+        self._install_l07_fixture_clock(context)
 
         results = [
             gate.L06CredentialRotationExecutor().execute(context),
@@ -6077,6 +6986,202 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertTrue(all(row["verdict"] == "BLOCKED" for row in result["rows"][1:]))
         self.assertTrue(self.fake_host is not None and self.fake_host.stopped)
 
+    def _run_single_row_for_counter_test(
+        self,
+        row_id: str,
+        executor: gate.RowExecutor,
+        *,
+        api: object | None = None,
+        context: gate.RowContext | None = None,
+    ) -> tuple[gate.LiveGateRunner, object]:
+        selected_api = api or LifecycleFakeApi(
+            status={
+                "state": "ready",
+                "identity_initialized": True,
+                "companion_launches": 0,
+                "identity_up_invocations": 0,
+            }
+        )
+        row = next(row for row in gate.LIVE_ROWS if row.row_id == row_id)
+        dependencies = dataclasses.replace(
+            self.make_dependencies(executors={row_id: executor}),
+            getloadavg=lambda: (0.0, 0.0, 0.0),
+        )
+        runner = gate.LiveGateRunner(dependencies, self.arguments)
+        if context is None:
+            context = self.make_row_context(api=selected_api)
+            host = FakeHost(
+                self.root,
+                self.root / gate.CAPTURE_RELATIVE,
+                self.state_root_for(self.run_id),
+                self.run_id,
+                self.ports,
+            )
+            context.host = host
+        else:
+            host = context.host
+        context.host_api = selected_api
+        runner.host = host
+        runner.api = selected_api
+        runner.context = context
+        runner._reverify_lock = lambda: None
+        runner._check_provider_ledger_during_run = lambda _row_id: None
+        with patch.object(gate, "LIVE_ROWS", (row,)):
+            runner._execute_rows()
+        return runner, selected_api
+
+    def test_l08_runner_preserves_failure_when_executor_stops_host(self) -> None:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        api.post("start", {})
+        self.prepare_public_client(context, service)
+
+        class RecordingL08Executor:
+            result: gate.RowExecutionResult | None = None
+
+            def execute(self, selected_context: gate.RowContext) -> gate.RowExecutionResult:
+                self.result = gate.L08HostExitRestartExecutor().execute(
+                    selected_context
+                )
+                return self.result
+
+        executor = RecordingL08Executor()
+        with patch.object(
+            gate, "_ports_are_free_for_context", return_value=False
+        ):
+            runner, _api = self._run_single_row_for_counter_test(
+                "L08", executor, api=api, context=context
+            )
+
+        self.assertIsNotNone(executor.result)
+        self.assertEqual(executor.result.verdict, "FAIL")
+        self.assertEqual(executor.result.reason, "ports_occupied_after_host_exit")
+        self.assertEqual(
+            executor.result.observed["l08_step"], "ports_after_exit"
+        )
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], executor.result.verdict)
+        self.assertEqual(row["reason"], executor.result.reason)
+        self.assertEqual(
+            row["observed"]["row_counter_observation"],
+            "reused_pre_row_host_stopped",
+        )
+        self.assertEqual(row["observed"]["l08_step"], "ports_after_exit")
+        self.assertNotIn("host_counters_unavailable", runner.infrastructure_failures)
+        self.assertNotEqual(row["reason"], "host_counters_unavailable")
+
+    def test_l08_runner_rejects_pass_when_host_is_stopped(self) -> None:
+        class StopAndPassExecutor:
+            def execute(self, context: gate.RowContext) -> gate.RowExecutionResult:
+                context.host.owner_pid = None
+                return gate.RowExecutionResult(
+                    "PASS",
+                    "executor_pass",
+                    {"l08_step": "restarted_owner_record", "kept": True},
+                )
+
+        runner, _api = self._run_single_row_for_counter_test(
+            "L08", StopAndPassExecutor()
+        )
+
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertEqual(row["reason"], "host_stopped_at_row_end")
+        self.assertEqual(row["observed"]["l08_step"], "restarted_owner_record")
+        self.assertTrue(row["observed"]["kept"])
+        self.assertEqual(
+            row["observed"]["row_counter_observation"],
+            "reused_pre_row_host_stopped",
+        )
+
+    def test_l08_runner_pass_with_restarted_host_reads_post_row_status(self) -> None:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        api.post("start", {})
+        self.prepare_public_client(context, service)
+        context.host.on_restart = lambda: setattr(
+            api,
+            "status",
+            {
+                **api.status,
+                "state": "off",
+                "companion_launches": 0,
+                "identity_up_invocations": 0,
+            },
+        )
+
+        runner, runner_api = self._run_single_row_for_counter_test(
+            "L08", gate.L08HostExitRestartExecutor(), api=api, context=context
+        )
+
+        self.assertEqual(runner.rows[0]["verdict"], "PASS")
+        self.assertEqual(
+            runner.rows[0]["observed"]["row_counter_observation"], "observed"
+        )
+        self.assertEqual(runner_api.status_calls, 4)
+        self.assertIsNotNone(context.host.owner_pid)
+        self.assertNotIn("host_counters_unavailable", runner.infrastructure_failures)
+
+    def test_l10_stopped_host_pass_still_reuses_pre_row_counters(self) -> None:
+        class StopAndPassExecutor:
+            def execute(self, context: gate.RowContext) -> gate.RowExecutionResult:
+                context.host.owner_pid = None
+                return gate.RowExecutionResult("PASS", "l10_teardown_verified")
+
+        runner, api = self._run_single_row_for_counter_test(
+            "L10", StopAndPassExecutor()
+        )
+
+        self.assertEqual(runner.rows[0]["verdict"], "PASS")
+        self.assertEqual(
+            runner.rows[0]["observed"]["row_counter_observation"],
+            "reused_pre_row_host_stopped",
+        )
+        self.assertEqual(api.status_calls, 1)
+        self.assertNotIn("host_counters_unavailable", runner.infrastructure_failures)
+
+    def test_counter_read_failure_keeps_executor_result_and_records_infrastructure(
+        self,
+    ) -> None:
+        class FailingPostRowApi:
+            def __init__(self) -> None:
+                self.status_calls = 0
+
+            def get_status(self, *, timeout_seconds: float | None = None):
+                del timeout_seconds
+                self.status_calls += 1
+                if self.status_calls == 1:
+                    return gate.HostApiResponse(
+                        200,
+                        {
+                            "ok": True,
+                            "status": {
+                                "companion_launches": 0,
+                                "identity_up_invocations": 0,
+                            },
+                        },
+                    )
+                raise gate.HostApiError("managed_host_ownership_failed")
+
+        class FailingExecutor:
+            def execute(self, _context: gate.RowContext) -> gate.RowExecutionResult:
+                return gate.RowExecutionResult(
+                    "FAIL", "executor_failure_reason", {"executor_observation": True}
+                )
+
+        api = FailingPostRowApi()
+        runner, _api = self._run_single_row_for_counter_test(
+            "L08", FailingExecutor(), api=api
+        )
+
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertEqual(row["reason"], "executor_failure_reason")
+        self.assertTrue(row["observed"]["executor_observation"])
+        self.assertEqual(row["observed"]["row_counter_observation"], "unavailable")
+        self.assertIn("host_counters_unavailable", runner.infrastructure_failures)
+        self.assertEqual(api.status_calls, 2)
+
     def test_counter_cap_is_checked_before_the_next_executor(self) -> None:
         class CountingPassExecutor:
             def __init__(self) -> None:
@@ -6694,10 +7799,16 @@ ACTIVE_PROFILE = "n3-luna"
                     return True
                 return original_is_file(path, *args, **kwargs)
 
+            fixture_image = Path(self._gate_python_image())
             with (
                 patch.object(
                     identity_bootstrap, "DefaultCommandRunner",
                     return_value=launchctl_runner,
+                ),
+                patch.object(
+                    gate,
+                    "_expected_gate_python_image",
+                    return_value=fixture_image,
                 ),
                 patch.object(
                     identity_bootstrap.process_info,

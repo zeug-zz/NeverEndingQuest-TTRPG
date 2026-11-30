@@ -914,7 +914,7 @@ standing owner instruction:
 | Narrator P0 contracts (extended, FR-12) | main | pending (approved OD-3/OD-8) | -- | -- | -- |
 | Firelight G1 offline spike | main | pending (approved OD-3; budget ratification first) | -- | -- | -- |
 | G0 ADR, audit and pin (docs) | main | PASS | 2026-11-05 | ADR-0033 accepted by the owner; `plans/v2-firelight-g0/gap-inventory.md`, `design.md`; release `SHA256SUMS` matches `gh release download v0.1.0` | #83 |
-| Memory Pilot P0 contracts | main | pending | 2026-11-05 | `plans/v2-memory-pilot-p0/baseline-audit.md`; audit ready, premature production request withdrawn; fixture/rubric and budget contracts still pending | #84 (audit); scope correction follows |
+| Memory Pilot P0 contracts | main | docs delivered; thresholds pending | 2026-11-30 | `plans/v2-memory-pilot-p0/{baseline-audit,fixtures,rubric,budgets}.md`; fixture manifest (240 ID+hash rows), rubric and budget contracts delivered; all numeric thresholds PENDING OWNER RATIFICATION; production seed request withdrawn | #84 (audit); #187 (scope correction: fixtures, rubric, budgets) |
 
 Verdicts are PASS, FAIL or BLOCKED, each with an evidence path. Pending means
 not yet judged.

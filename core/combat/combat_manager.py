@@ -169,6 +169,7 @@ from core.generators.generate_prerolls import generate_prerolls
 from utils.encoding_utils import safe_json_load
 from utils.file_operations import safe_write_json
 from utils.combat_latency_trace import (
+    MAX_RECORD_BYTES,
     trace_file_operation,
     trace_provider_call,
     trace_stage,
@@ -3160,6 +3161,264 @@ def _sync_encounter_from_staged_characters(encounter_projection, staged_characte
     return encounter_projection
 
 
+# TABLETOP MODE: Build evidence only from the canonical state already held by
+# the receipt-bearing normal commit coordinator.
+def _normal_commit_hp_projection(
+    encounter_id,
+    logical_turn,
+    durable_encounter,
+    original_payloads,
+    staged_payloads,
+    staged_names,
+    final_projection,
+):
+    """Return a bounded before/after projection, or None when HP did not change."""
+    def identity_key(value):
+        if not isinstance(value, str) or not value.strip() or len(value) > 128:
+            return None
+        return " ".join(value.split()).casefold()
+
+    def hp_cell(payload, field):
+        if not isinstance(payload, dict) or field not in payload:
+            return False, None, True
+        value = payload[field]
+        return True, value, type(value) is int
+
+    def cell_changed(before, after, field):
+        before_present, before_value, _before_valid = hp_cell(before, field)
+        after_present, after_value, _after_valid = hp_cell(after, field)
+        return (
+            before_present != after_present
+            or (before_present and after_present and before_value != after_value)
+        )
+
+    def encounter_index(snapshot):
+        creatures = snapshot.get("creatures") if isinstance(snapshot, dict) else None
+        if not isinstance(creatures, list):
+            return {}, {}
+        indexed = {}
+        invalid_indexed = {}
+        for index, creature in enumerate(creatures):
+            if not isinstance(creature, dict):
+                continue
+            name = creature.get("name")
+            key = identity_key(name)
+            if key is None:
+                invalid_key = (
+                    ("name", name) if isinstance(name, str) else ("index", index)
+                )
+                invalid_indexed.setdefault(invalid_key, []).append(creature)
+                continue
+            kind = creature.get("type")
+            if isinstance(kind, str):
+                kind = kind.strip().casefold()
+                if kind == "pc":
+                    kind = "player"
+            else:
+                kind = None
+            indexed.setdefault(key, []).append((name, kind, creature))
+        return indexed, invalid_indexed
+
+    character_states = {}
+    ambiguous_characters = set()
+    changed_characters = set()
+    changed_keys = set()
+    invalid_reasons = set()
+    any_change = False
+    sentinel = object()
+
+    for raw_key in set(original_payloads) | set(staged_payloads):
+        before_payload = original_payloads.get(raw_key, sentinel)
+        after_payload = staged_payloads.get(raw_key, sentinel)
+        name = staged_names.get(raw_key)
+        key = identity_key(name)
+        changed = cell_changed(
+            None if before_payload is sentinel else before_payload,
+            None if after_payload is sentinel else after_payload,
+            "hitPoints",
+        )
+        if key is None:
+            if changed:
+                any_change = True
+                invalid_reasons.add("invalid_character_identity")
+            continue
+        if key in character_states:
+            ambiguous_characters.add(key)
+        character_states[key] = (
+            name,
+            None if before_payload is sentinel else before_payload,
+            None if after_payload is sentinel else after_payload,
+        )
+        if changed:
+            any_change = True
+            changed_characters.add(key)
+            changed_keys.add(key)
+
+    before_encounters, before_invalid_encounters = encounter_index(durable_encounter)
+    after_encounters, after_invalid_encounters = encounter_index(final_projection)
+    changed_encounters = set()
+    for key in set(before_encounters) | set(after_encounters):
+        before_rows = before_encounters.get(key, [])
+        after_rows = after_encounters.get(key, [])
+        if len(before_rows) != 1 or len(after_rows) != 1:
+            if before_rows and after_rows:
+                before_values = [
+                    hp_cell(row[2], "currentHitPoints")[:2]
+                    for row in before_rows
+                ]
+                after_values = [
+                    hp_cell(row[2], "currentHitPoints")[:2]
+                    for row in after_rows
+                ]
+                if before_values != after_values:
+                    any_change = True
+                    changed_encounters.add(key)
+                    changed_keys.add(key)
+            continue
+        before_row = before_rows[0][2]
+        after_row = after_rows[0][2]
+        if cell_changed(before_row, after_row, "currentHitPoints"):
+            any_change = True
+            changed_encounters.add(key)
+            changed_keys.add(key)
+
+    for invalid_key in (
+        set(before_invalid_encounters) | set(after_invalid_encounters)
+    ):
+        before_rows = before_invalid_encounters.get(invalid_key, [])
+        after_rows = after_invalid_encounters.get(invalid_key, [])
+        if len(before_rows) == 1 and len(after_rows) == 1:
+            if cell_changed(
+                before_rows[0], after_rows[0], "currentHitPoints"
+            ):
+                any_change = True
+                invalid_reasons.add("invalid_encounter_identity")
+        elif before_rows and after_rows:
+            before_values = [
+                hp_cell(row, "currentHitPoints")[:2] for row in before_rows
+            ]
+            after_values = [
+                hp_cell(row, "currentHitPoints")[:2] for row in after_rows
+            ]
+            if before_values != after_values:
+                any_change = True
+                invalid_reasons.add("invalid_encounter_identity")
+
+    if not any_change:
+        return None
+
+    rows = []
+    for key in sorted(changed_keys):
+        character_state = character_states.get(key)
+        encounter_before_rows = before_encounters.get(key, [])
+        encounter_after_rows = after_encounters.get(key, [])
+
+        include_character = key in changed_characters
+        if (
+            key in changed_encounters
+            and len(encounter_after_rows) == 1
+            and encounter_after_rows[0][1] in ("player", "npc")
+        ):
+            include_character = True
+        if include_character:
+            if key in ambiguous_characters or character_state is None:
+                invalid_reasons.add("ambiguous_character_identity")
+            else:
+                name, before_payload, after_payload = character_state
+                before_present, before_hp, before_valid = hp_cell(
+                    before_payload, "hitPoints"
+                )
+                after_present, after_hp, after_valid = hp_cell(
+                    after_payload, "hitPoints"
+                )
+                if (
+                    not before_present
+                    or not after_present
+                    or not before_valid
+                    or not after_valid
+                ):
+                    invalid_reasons.add("character_hp_incomplete")
+                else:
+                    rows.append({
+                        "domain": "character",
+                        "target": name,
+                        "before_hp": before_hp,
+                        "after_hp": after_hp,
+                    })
+
+        if len(encounter_before_rows) != 1 or len(encounter_after_rows) != 1:
+            invalid_reasons.add("ambiguous_encounter_identity")
+            continue
+        _before_name, before_kind, before_row = encounter_before_rows[0]
+        after_name, after_kind, after_row = encounter_after_rows[0]
+        before_present, before_hp, before_valid = hp_cell(
+            before_row, "currentHitPoints"
+        )
+        after_present, after_hp, after_valid = hp_cell(
+            after_row, "currentHitPoints"
+        )
+        if (
+            before_kind != after_kind
+            or not before_present
+            or not after_present
+            or not before_valid
+            or not after_valid
+        ):
+            invalid_reasons.add("encounter_hp_incomplete")
+        else:
+            rows.append({
+                "domain": "encounter",
+                "target": after_name,
+                "entity_type": after_kind,
+                "before_hp": before_hp,
+                "after_hp": after_hp,
+            })
+        if include_character and after_kind not in ("player", "npc"):
+            invalid_reasons.add("character_encounter_type_mismatch")
+        if before_kind not in ("enemy", "player", "npc") or after_kind not in (
+            "enemy", "player", "npc"
+        ):
+            invalid_reasons.add("encounter_type_invalid")
+
+    if (
+        not isinstance(logical_turn, int)
+        or isinstance(logical_turn, bool)
+        or logical_turn < 1
+    ):
+        invalid_reasons.add("logical_turn_invalid")
+    if (
+        not isinstance(encounter_id, str)
+        or not encounter_id.strip()
+        or len(encounter_id) > 128
+    ):
+        invalid_reasons.add("encounter_identity_invalid")
+
+    if len(rows) > 32:
+        invalid_reasons.add("projection_row_limit")
+        rows = []
+    else:
+        try:
+            projection_bytes = len(json.dumps(
+                rows,
+                ensure_ascii=True,
+                separators=(",", ":"),
+                allow_nan=False,
+            ).encode("ascii"))
+        except (TypeError, ValueError, OverflowError):
+            projection_bytes = MAX_RECORD_BYTES
+        if projection_bytes > MAX_RECORD_BYTES // 2:
+            invalid_reasons.add("projection_byte_limit")
+            rows = []
+
+    return {
+        "projection_complete": not invalid_reasons,
+        "projection_reason": (
+            sorted(invalid_reasons)[0] if invalid_reasons else None
+        ),
+        "hp_projections": rows,
+    }
+
+
 def _commit_normal_combat_turn(
     encounter_id,
     turn_id,
@@ -3171,6 +3430,7 @@ def _commit_normal_combat_turn(
     conversation_history_file=None,
     narration=None,
     validate_character=None,
+    logical_turn=None,
 ):
     """Commit queued character effects before the final receipt-bearing encounter."""
     encounter_path = path_manager.get_encounter_path_from_id(encounter_id)
@@ -3196,6 +3456,61 @@ def _commit_normal_combat_turn(
             "staged_rewards": [],
             "success_narration": narration,
         }
+    post_commit_observer = None
+    try:
+        observations_enabled = trace_enabled()
+    except Exception:
+        observations_enabled = False
+    if observations_enabled:
+        # TABLETOP MODE: The observer is supplied only on the normal turn path
+        # and receives canonical pre/post state after the receipt write succeeds.
+        def observe_normal_commit_hp(
+            *,
+            durable_encounter,
+            original_payloads,
+            staged_payloads,
+            staged_names,
+            final_projection,
+            receipt,
+            applied_id,
+        ):
+            try:
+                projection = _normal_commit_hp_projection(
+                    encounter_id,
+                    logical_turn,
+                    durable_encounter,
+                    original_payloads,
+                    staged_payloads,
+                    staged_names,
+                    final_projection,
+                )
+                if projection is None:
+                    return
+                target = (
+                    encounter_id
+                    if isinstance(encounter_id, str)
+                    and encounter_id.strip()
+                    and len(encounter_id) <= 128
+                    else None
+                )
+                trace_combat_observation(
+                    "combat_apply_result",
+                    domain="turn_commit",
+                    operation="normal_commit_hp",
+                    target=target,
+                    applied=True,
+                    failure=None,
+                    logical_turn=logical_turn,
+                    turn_id=receipt.get("turn_id"),
+                    applied_id=applied_id,
+                    projection_complete=projection["projection_complete"],
+                    projection_reason=projection["projection_reason"],
+                    hp_projections=projection["hp_projections"],
+                )
+            except Exception:
+                pass
+
+        post_commit_observer = observe_normal_commit_hp
     return commit_combat_turn(
         encounter_id,
         turn_id,
@@ -3208,6 +3523,7 @@ def _commit_normal_combat_turn(
         finalize_encounter=_sync_encounter_from_staged_characters,
         manifest_details=manifest_details,
         manifest_writer=manifest_writer,
+        post_commit_observer=post_commit_observer,
     )
 
 
@@ -3873,6 +4189,11 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             conversation_history=conversation_history,
             conversation_history_file=conversation_history_file,
             narration=narration,
+            logical_turn=(
+                g3_pre_action_context.get("logical_turn")
+                if isinstance(g3_pre_action_context, dict)
+                else None
+            ),
         )
         encounter_data = turn_commit.encounter_data
         sync_committed_combat_turn(encounter_data, multi_pc_manager, session)
