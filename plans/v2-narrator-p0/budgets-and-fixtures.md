@@ -1,10 +1,12 @@
 # Narrator P0 Budgets and Fixtures
 
-Status: the four hard rules below are RATIFIED by the Overseer under the
-owner's standing instruction. The 16 numeric budgets have no proposed values;
-they must be derived from the baseline reference captures and ratified by the
-Overseer before any candidate measurement. This document does not authorize
-candidate measurements or live runs.
+Status: the four hard rules below and numeric budgets 1, 2, 10, and 11 are
+RATIFIED by the Overseer under the owner's standing instruction. The remaining
+12 numeric budgets are NOT PROPOSED because the reference captures do not
+contain their required layer, retention, retrieval, worker, queue, scale, cost,
+or continuity measurements. No candidate measurement may be made for a
+dimension whose budget is unratified. This document does not authorize live
+runs.
 
 Source baseline: `ce6fdccde2b5df38cfef94a85e4a1c4d04518189`. The Narrator plan
 and runtime roots are recorded at this baseline in
@@ -12,15 +14,23 @@ and runtime roots are recorded at this baseline in
 
 ## Measurement gate
 
-No candidate measurement may run until all 16 numeric budgets have been
-derived from the baseline reference captures in tasks 2.1-2.3, each proposed
-as a stated margin over its measured baseline with the method recorded, and
-ratified by the Overseer under the owner's standing instruction. Those
+No candidate measurement may be made for a dimension until its numeric budget
+has been derived from the baseline reference captures in tasks 2.1-2.3, stated
+as a margin over its measured baseline with the method recorded, and ratified
+by the Overseer under the owner's standing instruction. Budgets 1, 2, 10, and
+11 are ratified; the remaining 12 dimensions have no proposed budgets. The
 reference captures are inputs to budget derivation, not candidate
-measurements. The four hard rules have already been ratified and are recorded
-in the ledger. Task 1.10b remains incomplete until the numeric proposals and
-Overseer ratification are recorded. OD-3 authorization in
+measurements. The four hard rules have also been ratified and are recorded in
+the ledger. Task 1.10b remains incomplete until all 16 budgets have been
+proposed and ratified. OD-3 authorization in
 `baseline-audit.md:5-18` is separate from these budget decisions.
+
+The four ratified numeric budgets each rest on ONE complete reference run per
+party size (`p1-06` and `p4-06`). They may be re-derived from additional
+reference runs only before the first candidate measurement; after a candidate
+has been measured, the budgets are frozen and cannot be retrospectively
+relaxed. No candidate measurement may be made for any of the 12 dimensions
+whose budgets remain unratified.
 
 > "No retrospective relaxation to turn a FAIL into PASS."
 > -- `plans/v2-narrator.md:538-540`
@@ -32,35 +42,79 @@ measure a candidate may proceed while ratification is pending
 
 ## Owner-ratification ledger
 
-The first 16 rows are numeric budgets with no proposed values or baseline
-measurement data. Each requires a margin proposal based on the measured
-baseline, a recorded derivation method, and Overseer ratification before a
-candidate measurement. The final four rows are the hard rules RATIFIED by the
-Overseer under the owner's standing instruction. They are not numeric
-budgets.
+The first 16 rows summarize the numerical budgets and evidence limits. The
+four ratified values use a 25% margin over the measured maximum or distribution
+statistic. Each rests on ONE complete reference run per party size (`p1-06`
+and `p4-06`); additional reference runs may re-derive them only before the
+first candidate measurement, after which the budgets are frozen. The remaining
+12 rows are explicitly unproposed rather than assigned invented numbers. No
+candidate measurement may be made for a dimension whose budget is unratified.
+The final four rows are hard rules RATIFIED by the Overseer under the owner's
+standing instruction; they are not numeric budgets.
 
-| Budget or rubric item | Class | Value as PROPOSED / RATIFIED rule | Plan citation | Status | Ratified value | Date | Ratifier |
+| Budget or rubric item | Class | Proposed value / derivation or evidence gap | Plan citation | Status | Ratified value | Date | Ratifier |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Request count per gameplay turn | Numeric budget 1/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:398-401` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Resolved request size | Numeric budget 2/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:387-391` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Prompt-layer token caps | Numeric budget 3/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:375-391` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Protected recent range | Numeric budget 4/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:389-396` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Retrieval query count | Numeric budget 5/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:359-371,409-412` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Retrieval deadline | Numeric budget 6/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:409-412,585` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Worker concurrency | Numeric budget 7/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:441-445` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Worker calls / refresh | Numeric budget 8/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:389-391,441-445,753-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Worker time | Numeric budget 9/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:389-391,753-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Added turn latency, p50 | Numeric budget 10/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Added turn latency, p95 | Numeric budget 11/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Per-session memory / worker cost | Numeric budget 12/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:337-344,753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Queue convergence | Numeric budget 13/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:755-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Evaluated history scale | Numeric budget 14/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:755-756` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Relevant evidence recall | Numeric budget 15/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:753-757` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
-| Critical-anchor retention | Numeric budget 16/16 | NO PROPOSED VALUE - to be derived from baseline captures per ruling; PENDING OWNER RATIFICATION | `plans/v2-narrator.md:759-763` | PENDING BASELINE DERIVATION AND OVERSEER RATIFICATION |  |  |  |
+| Request count per gameplay turn | Numeric budget 1/16 | 9 provider calls/turn: max observed 7 in p1 step 2 (p4 max 3); ceil(7 x 1.25)=9. Excludes startup. | `plans/v2-narrator.md:398-401`; baseline audit Part D | RATIFIED | 9 provider calls/turn, startup excluded | 2026-11-30 | Overseer (ruling `neq-w1-fr12-budgets-ratified-20261130`) |
+| Resolved request size | Numeric budget 2/16 | Caps of 19,014 prompt tokens and 77,514 message-content UTF-8 bytes/request: maxima 15,211 tokens and 62,011 bytes; each x 1.25, rounded up. Byte metrics are six distinct p4 observations, not a one-to-one receipt join. Output reserve/context limit is not measured. | `plans/v2-narrator.md:387-391`; baseline audit Part D | RATIFIED | 19,014 prompt tokens and 77,514 message-content UTF-8 bytes/request | 2026-11-30 | Overseer (ruling `neq-w1-fr12-budgets-ratified-20261130`) |
+| Prompt-layer token caps | Numeric budget 3/16 | NO PROPOSAL: captures have total request prompt tokens and per-message bytes, but no token counts attributed to semantic prompt layers. Need layer-attributed token measurements. | `plans/v2-narrator.md:375-391` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Protected recent range | Numeric budget 4/16 | NO PROPOSAL: neither capture exercised compaction or measured a protected recent-turn window. Need a baseline fixture recording retained turns/exchanges and the protected-range boundary. | `plans/v2-narrator.md:389-396` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Retrieval query count | Numeric budget 5/16 | NO PROPOSAL: the G4 travel references have no memory-gateway retrieval query trace. Need per-turn retrieval query counts from an instrumented baseline. | `plans/v2-narrator.md:359-371,409-412` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Retrieval deadline | Numeric budget 6/16 | NO PROPOSAL: no retrieval operation or retrieval latency/deadline was measured. Need correlated retrieval start/end timing and deadline outcomes. | `plans/v2-narrator.md:409-412,585` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Worker concurrency | Numeric budget 7/16 | NO PROPOSAL: captures did not run Archivist/background worker jobs or concurrent work. Need worker queue/concurrency observations under a defined baseline workload. | `plans/v2-narrator.md:441-445` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Worker calls / refresh | Numeric budget 8/16 | NO PROPOSAL: no memory worker refresh or worker-call count was captured. Ordinary Narrator provider calls are not a worker-call baseline. Need calls/refresh counts per session. | `plans/v2-narrator.md:389-391,441-445,753-756` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Worker time | Numeric budget 9/16 | NO PROPOSAL: no background worker execution duration was captured. Need worker wall-time observations by job and session. | `plans/v2-narrator.md:389-391,753-756` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Added turn latency, p50 | Numeric budget 10/16 | Max added p50 of +12.01s for 1-PC (baseline p50 48.01s) and +14.35s for 4-PC (baseline p50 57.39s): 25% of each baseline p50, rounded up to 0.01s. Compare candidate and baseline per party shape. | `plans/v2-narrator.md:753-757`; baseline audit Part D | RATIFIED | +12.01s (1-PC); +14.35s (4-PC) | 2026-11-30 | Overseer (ruling `neq-w1-fr12-budgets-ratified-20261130`) |
+| Added turn latency, p95 | Numeric budget 11/16 | Max added p95 of +24.14s for 1-PC (baseline nearest-rank p95 96.53s) and +55.40s for 4-PC (baseline nearest-rank p95 221.60s): 25% of each baseline p95, rounded up to 0.01s. Each p95 is the maximum of only five turns. | `plans/v2-narrator.md:753-757`; baseline audit Part D | RATIFIED | +24.14s (1-PC); +55.40s (4-PC) | 2026-11-30 | Overseer (ruling `neq-w1-fr12-budgets-ratified-20261130`) |
+| Per-session memory / worker cost | Numeric budget 12/16 | NO PROPOSAL: provider-reported gameplay costs are captured, but these references exercise no memory store or worker; gameplay API spend is not a baseline for incremental memory/worker cost. Need scoped per-session memory and worker cost measurements. | `plans/v2-narrator.md:337-344,753-757` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Queue convergence | Numeric budget 13/16 | NO PROPOSAL: no async memory queue was exercised. Need enqueue/drain/failure traces and a defined convergence endpoint under baseline load. | `plans/v2-narrator.md:755-756` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Evaluated history scale | Numeric budget 14/16 | NO PROPOSAL: no historical corpus size or scale sweep was varied. Need measured history sizes and outcomes at declared scales. | `plans/v2-narrator.md:755-756` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Relevant evidence recall | Numeric budget 15/16 | NO PROPOSAL: dialogue/travel runs are not continuity-recall fixtures and provide no labeled relevant-evidence denominator. Need fixture source IDs, retrieved evidence, and recall adjudication. | `plans/v2-narrator.md:753-757` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
+| Critical-anchor retention | Numeric budget 16/16 | NO PROPOSAL: no compaction or protected-anchor retention fixture ran. Need declared anchors/pending exchanges and before/after coverage evidence through compaction. | `plans/v2-narrator.md:759-763` | NOT PROPOSED - ADDITIONAL BASELINE EVIDENCE REQUIRED |  |  |  |
 | Forbidden-knowledge / campaign / timeline leaks | Ratified hard rule 1/4 | Zero forbidden-knowledge/campaign/timeline leaks. | `plans/v2-narrator.md:759-763` | RATIFIED | Zero forbidden-knowledge/campaign/timeline leaks. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
 | Invented mechanical outcomes | Ratified hard rule 2/4 | Zero invented mechanical outcomes. | `plans/v2-narrator.md:759-763` | RATIFIED | Zero invented mechanical outcomes. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
 | Human review | Ratified hard rule 3/4 | Every mandatory live continuity/agency scenario must pass human review; no averaging. | `plans/v2-narrator.md:759-763` | RATIFIED | Every mandatory live continuity/agency scenario must pass human review; no averaging. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
 | Rubric scoring / aggregation | Ratified hard rule 4/4 | LLM grading may assist but is never the sole PASS authority. No numeric score scale, weights, or aggregation formula is proposed. | `plans/v2-narrator.md:765-767` | RATIFIED | LLM grading may assist but is never the sole PASS authority. | 2026-11-29T18:14:42Z | Overseer (under owner's standing instruction) |
+
+### Derivation notes for the four numeric proposals
+
+The reference inputs are `fr12-narr-p1-06` at source SHA
+`db0b2575e96260432f06c67c7c2fcde86cdd10c2` and `fr12-narr-p4-06` at source
+SHA `84c097e5b53349dcc54a434ea29956a6425ef3c6`. Each completed five scripted
+gameplay turns. The source SHAs differ, so the party-shape distributions are
+not same-SHA comparisons. A 1-PC re-measure at the 4-PC SHA is an option before
+ratification; it is not claimed as completed or required by this proposal.
+
+For the request-count proposal, receipts are grouped by gameplay step and
+startup is excluded: the largest observed step has 7 calls (1-PC step 2);
+the 4-PC maximum is 3. A 25% margin gives `ceil(7 x 1.25) = 9` calls/turn.
+This is provider-call count, not the capture driver's control-request bound.
+
+For resolved request size, the largest receipt `prompt_tokens` value is
+15,211 (4-PC). The largest total message-content size is 62,011 UTF-8 bytes
+among six distinct 4-PC byte-metric observations; these metrics have no call ID
+and do not join one-to-one to all 15 receipts. Applying the same 25% margin
+and rounding upward gives `ceil(15,211 x 1.25) = 19,014` prompt tokens and
+`ceil(62,011 x 1.25) = 77,514` content bytes per request. Neither value
+allocates tokens to individual semantic prompt layers.
+
+For latency, p50 is the median of the five completed step durations for each
+party size. The p95 uses the nearest-rank method; with five observations its
+rank is `ceil(0.95 x 5) = 5`, so it is the maximum observed turn duration.
+The proposed added-latency allowance is 25% of each same-shape baseline
+statistic, rounded upward to 0.01 seconds: for 1-PC, p50 48.01s gives +12.01s
+and p95 96.53s gives +24.14s; for 4-PC, p50 57.39s gives +14.35s and p95
+221.60s gives +55.40s. These five-turn p95 estimates are weak and ratified
+with the single-run caveat above. The 4-PC step 4's 221.60s includes only
+14.331s of linked provider
+receipt time; the remaining approximately 207.27s is unattributed, as detailed
+in `baseline-audit.md` Part D. No cause is assumed.
+
+The captures record provider-reported gameplay costs of $0.01219495 for the
+1-PC reference and $0.0157370745 for the 4-PC reference. Neither run uses the
+proposed memory store or an Archivist worker, so these costs cannot establish
+the per-session memory/worker budget. The other unproposed rows likewise lack
+their named baseline measurements; their evidence requirements are stated in
+the 16-row ledger rather than filled with assumptions.
 
 Numeric references found but explicitly not adopted as caps: the plan says no
 universal "five-pair or 500-token limit" is assumed
@@ -86,10 +140,11 @@ weight, or threshold has been added here.
 > distributions. Lower cost does not compensate for continuity failure."
 > -- `plans/v2-narrator.md:753-757`
 
-All 16 numeric thresholds remain unproposed pending baseline captures and
-overseer ratification, as recorded in the ledger. Baseline and candidate
-settings and distributions must be recorded; a lower cost cannot offset a
-continuity failure.
+Four numeric thresholds are ratified; the other 12 remain unproposed for lack
+of the required baseline observations, as recorded in the ledger. No candidate
+measurement may be made for a dimension whose budget is unratified. Baseline
+and candidate settings and distributions must be recorded; a lower cost
+cannot offset a continuity failure.
 
 ### Non-negotiable release thresholds
 
@@ -163,11 +218,12 @@ phase shown per row.
 
 ### Baseline evidence boundary
 
-The Narrator P0 audit states that it produced no reference prompt, transcript,
-provider/model identity, usage, latency, or cost capture, and that candidate
-measurement remains gated (`plans/v2-narrator-p0/baseline-audit.md:245-253`).
-Accordingly, no observed baseline failure is assigned to any C01-C19 fixture;
-the table records "No baseline run recorded" rather than guessing causes.
+The G4 `narrator-dialogue-travel` references in
+`plans/v2-narrator-p0/baseline-audit.md` measure ordinary dialogue/travel
+turns, not the C01-C19 continuity, retrieval, compaction, and campaign
+portability fixtures. Accordingly, no observed baseline failure or success is
+assigned to any C01-C19 fixture; the table records "No baseline run recorded"
+rather than guessing causes.
 
 Other tracks' similarly named or adjacent evidence is not substituted for these
 fixtures: SP3 is INCONCLUSIVE and SP3b CLOSED BLOCKED

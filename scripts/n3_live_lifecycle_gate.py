@@ -198,6 +198,8 @@ STARTUP_TASKS = ("action_prediction", "dm_main")
 STARTUP_PROFILE = "n3-luna"
 STARTUP_MODEL = "openai/gpt-6-luna"
 PROVIDER_BUDGET = len(STARTUP_TASKS)
+L03_PROVIDER_REFUSAL_VERDICT = "FAIL"
+MANAGED_HOST_LAUNCHER_ENTRY = "import sys, run_web; sys.exit(run_web.main())"
 PROVIDER_COST_CAP_USD = 0.05
 CUMULATIVE_NARRATION_COST_CAP_USD = 1.00
 PROVIDER_LEDGER_NAME = "provider-attempt-ledger.jsonl"
@@ -379,6 +381,7 @@ _DIAGNOSTIC_REASON_CODES = frozenset(
         "provider_ledger_preexisting",
         "provider_ledger_sandbox_invalid",
         "provider_ledger_symlink_rejected",
+        "startup_extra_provider_call_refused",
         "provider_startup_window_invalid",
         "public_exposure_observation_unavailable",
         "public_transport_unavailable",
@@ -2673,6 +2676,7 @@ def _validate_capture_startup_inputs(
         "no_active_combat",
         "no_history_user_messages",
         "provider_free_startup_seed",
+        "n3_start_location_exitless",
     }
     if (
         not isinstance(seed_checks, dict)
@@ -2719,10 +2723,17 @@ def _context_provider_ledger(
     expected_pids = listener_pids if isinstance(listener_pids, (list, tuple)) else None
     if not expected_pids:
         expected_pids = [owner_pid] if type(owner_pid) is int else []
+    owned_pids = getattr(context.host, "owned_pids", None)
+    if not isinstance(owned_pids, (list, tuple)) or not owned_pids:
+        owned_pids = expected_pids
+    elif type(owner_pid) is int and owner_pid not in owned_pids:
+        owned_pids = (*owned_pids, owner_pid)
     return _validate_provider_ledger(
         ledger_path,
         context.run_id,
         expected_pids=expected_pids,
+        owned_pids=owned_pids,
+        host_pid=owner_pid,
         allowed_reservation_window=allowed_window,
     )
 
@@ -2768,6 +2779,42 @@ def _startup_timeout_observation(
     }
 
 
+def _l03_provider_refusal_result(
+    ledger_status: Mapping[str, object],
+    *,
+    event_state: Mapping[str, object] | None = None,
+    startup_receipts: Sequence[_UsageReceipt] = (),
+) -> RowExecutionResult:
+    raw_count = ledger_status.get("refusal_count")
+    refusal_count = (
+        max(1, min(raw_count, MAX_PREFLIGHT_BYTES))
+        if type(raw_count) is int
+        else 1
+    )
+    raw_labels = ledger_status.get("refusal_ownership_labels")
+    allowed_labels = {"host_process", "child_process", "unknown"}
+    labels = sorted(
+        {
+            label
+            for label in raw_labels
+            if type(label) is str and label in allowed_labels
+        }
+    ) if isinstance(raw_labels, (list, tuple)) else ["unknown"]
+    observed: dict[str, object] = {
+        "provider_refusal_count": refusal_count,
+        "provider_refusal_ownership_labels": labels or ["unknown"],
+    }
+    if event_state is not None:
+        observed.update(
+            _startup_timeout_observation(event_state, tuple(startup_receipts))
+        )
+    return RowExecutionResult(
+        L03_PROVIDER_REFUSAL_VERDICT,
+        "startup_extra_provider_call_refused",
+        observed,
+    )
+
+
 def _start_local_game_runtime(
     context: RowContext,
 ) -> tuple[dict[str, object] | None, RowExecutionResult | None]:
@@ -2788,6 +2835,8 @@ def _start_local_game_runtime(
         if local_runtime:
             return None, _failed("startup_runtime_already_running")
         ledger_before = _context_provider_ledger(context)
+        if ledger_before.get("refusal_count", 0):
+            return None, _l03_provider_refusal_result(ledger_before)
         if (
             ledger_before.get("attempt_count") != 0
             or ledger_before.get("reservation_count") != 0
@@ -2878,6 +2927,8 @@ def _start_local_game_runtime(
         if getattr(client, "connected", False) is not True:
             return None, _blocked("host_socket_connection_unavailable")
         ledger_connected = _context_provider_ledger(context)
+        if ledger_connected.get("refusal_count", 0):
+            return None, _l03_provider_refusal_result(ledger_connected)
         if (
             ledger_connected.get("attempt_count") != 0
             or ledger_connected.get("reservation_count") != 0
@@ -2917,6 +2968,30 @@ def _start_local_game_runtime(
                 return None, _failed("game_runtime_start_rejected")
             try:
                 emit("request_status")
+                ledger_during_startup = _context_provider_ledger(
+                    context,
+                    allowed_window=(
+                        started_at,
+                        datetime.now(timezone.utc),
+                    ),
+                )
+                if ledger_during_startup.get("refusal_count", 0):
+                    try:
+                        latest_usage = _read_usage_snapshot(
+                            context.sandbox_root
+                        )
+                        startup_receipts = _usage_receipts_after(
+                            usage_baseline, latest_usage
+                        )
+                    except GateError:
+                        pass
+                    with events_lock:
+                        event_state = dict(events)
+                    return None, _l03_provider_refusal_result(
+                        ledger_during_startup,
+                        event_state=event_state,
+                        startup_receipts=startup_receipts,
+                    )
                 latest_usage = _read_usage_snapshot(context.sandbox_root)
                 startup_receipts = _usage_receipts_after(
                     usage_baseline, latest_usage
@@ -2965,6 +3040,14 @@ def _start_local_game_runtime(
         ledger_after = _context_provider_ledger(
             context, allowed_window=context.provider_attempt_window
         )
+        if ledger_after.get("refusal_count", 0):
+            with events_lock:
+                event_state = dict(events)
+            return None, _l03_provider_refusal_result(
+                ledger_after,
+                event_state=event_state,
+                startup_receipts=startup_receipts,
+            )
         if (
             ledger_after.get("verdict") != "PASS"
             or ledger_after.get("attempt_count") != PROVIDER_BUDGET
@@ -6609,6 +6692,10 @@ def build_host_environment(
     return environment
 
 
+def _managed_host_argv(python_path: str | Path) -> list[str]:
+    return [str(python_path), "-c", MANAGED_HOST_LAUNCHER_ENTRY]
+
+
 class ManagedHostHarness:
     """Own exactly one isolated host process group and its teardown."""
 
@@ -6690,7 +6777,7 @@ class ManagedHostHarness:
             raise GateError("gate_state_root_invalid")
         try:
             child = self._process_factory(
-                [str(python_path), "-c", "import run_web; run_web.main()"],
+                _managed_host_argv(python_path),
                 cwd=str(self.sandbox_root),
                 env=dict(self.environment),
                 stdin=subprocess.DEVNULL,
@@ -8138,20 +8225,48 @@ def _validate_provider_ledger(
     run_id: str,
     *,
     expected_pids: Sequence[int],
+    owned_pids: Sequence[int] | None = None,
+    host_pid: int | None = None,
     allowed_reservation_window: tuple[datetime, datetime] | None = None,
 ) -> dict[str, object]:
-    owned_pids: list[int] = []
+    activation_pids_expected: list[int] = []
     try:
         for pid in expected_pids:
             if (
                 type(pid) is not int
                 or pid <= 0
-                or len(owned_pids) >= FROZEN_CAPS["companion_serve_launches"]
+                or len(activation_pids_expected)
+                >= FROZEN_CAPS["companion_serve_launches"]
             ):
                 raise GateError("provider_ledger_invalid")
-            owned_pids.append(pid)
+            activation_pids_expected.append(pid)
     except TypeError:
         raise GateError("provider_ledger_invalid") from None
+    known_owned_pids: list[int] = []
+    try:
+        selected_owned_pids = (
+            activation_pids_expected if owned_pids is None else owned_pids
+        )
+        for pid in selected_owned_pids:
+            if (
+                type(pid) is not int
+                or pid <= 0
+                or (
+                    pid not in known_owned_pids
+                    and len(known_owned_pids)
+                    >= FROZEN_CAPS["companion_serve_launches"]
+                )
+            ):
+                raise GateError("provider_ledger_invalid")
+            if pid not in known_owned_pids:
+                known_owned_pids.append(pid)
+    except TypeError:
+        raise GateError("provider_ledger_invalid") from None
+    if host_pid is not None and (type(host_pid) is not int or host_pid <= 0):
+        raise GateError("provider_ledger_invalid")
+    trusted_pids = set(activation_pids_expected) | set(known_owned_pids)
+    if type(host_pid) is int:
+        trusted_pids.add(host_pid)
     try:
         raw = _read_bounded_regular_file(
             path, MAX_PREFLIGHT_BYTES, "provider_ledger_invalid"
@@ -8182,14 +8297,41 @@ def _validate_provider_ledger(
         or header.get("run_id") != run_id
     ):
         raise GateError("provider_ledger_identity_mismatch")
+    # A foreign activation is diagnostic context only when that same PID has
+    # a later, fully shaped budget-exhaustion refusal. It never authorizes a
+    # reservation or advances the trusted listener activation sequence.
+    foreign_refusal_indexes_by_pid: dict[int, int] = {}
+    for record_index, candidate in enumerate(records[1:], start=1):
+        if not isinstance(candidate, dict):
+            continue
+        candidate_pid = candidate.get("pid")
+        if (
+            candidate.get("event") == "refusal"
+            and type(candidate.get("schema_version")) is int
+            and candidate.get("schema_version") == 1
+            and type(candidate.get("budget")) is int
+            and candidate.get("budget") == PROVIDER_BUDGET
+            and candidate.get("run_id") == run_id
+            and type(candidate_pid) is int
+            and candidate_pid > 0
+            and candidate_pid not in trusted_pids
+            and type(candidate.get("reservation_number")) is int
+            and candidate.get("reservation_number") == PROVIDER_BUDGET + 1
+            and candidate.get("reason") == "budget_exhausted"
+            and _parse_utc_timestamp(candidate.get("timestamp_utc")) is not None
+        ):
+            foreign_refusal_indexes_by_pid[candidate_pid] = record_index
     activated = False
     activation_pids: set[int] = set()
+    foreign_activation_pids: set[int] = set()
     activation_count = 0
     reservations = 0
     attempts = 0
     attempt_records: list[dict[str, object]] = []
     reservation_timestamps: list[datetime] = []
-    for record in records[1:]:
+    refusal_ownership_labels: set[str] = set()
+    refusal_count = 0
+    for record_index, record in enumerate(records[1:], start=1):
         if (
             not isinstance(record, dict)
             or type(record.get("schema_version")) is not int
@@ -8204,14 +8346,28 @@ def _validate_provider_ledger(
         if (
             type(record_pid) is not int
             or record_pid <= 0
-            or record_pid not in owned_pids
+            or (
+                record_pid not in trusted_pids
+                and record_pid not in foreign_refusal_indexes_by_pid
+            )
         ):
             raise GateError("provider_ledger_invalid")
         if event == "activated":
+            if record_pid not in trusted_pids:
+                if (
+                    record_pid in foreign_activation_pids
+                    or foreign_refusal_indexes_by_pid.get(record_pid, 0)
+                    <= record_index
+                    or record.get("transport_guard")
+                    != "httpx-client-single-request"
+                ):
+                    raise GateError("provider_ledger_invalid")
+                foreign_activation_pids.add(record_pid)
+                continue
             if (
                 activation_count >= FROZEN_CAPS["companion_serve_launches"]
-                or activation_count >= len(owned_pids)
-                or record_pid != owned_pids[activation_count]
+                or activation_count >= len(activation_pids_expected)
+                or record_pid != activation_pids_expected[activation_count]
                 or record.get("transport_guard") != "httpx-client-single-request"
             ):
                 raise GateError("provider_ledger_invalid")
@@ -8235,7 +8391,10 @@ def _validate_provider_ledger(
         elif event == "refusal":
             refused_at = _parse_utc_timestamp(record.get("timestamp_utc"))
             if (
-                record_pid not in activation_pids
+                (
+                    record_pid not in trusted_pids
+                    and record_pid not in foreign_refusal_indexes_by_pid
+                )
                 or reservations < PROVIDER_BUDGET
                 or type(record.get("reservation_number")) is not int
                 or record.get("reservation_number") != PROVIDER_BUDGET + 1
@@ -8245,6 +8404,13 @@ def _validate_provider_ledger(
                 raise GateError("provider_ledger_invalid")
             attempts += 1
             attempt_records.append(record)
+            refusal_count += 1
+            if type(host_pid) is int and record_pid == host_pid:
+                refusal_ownership_labels.add("host_process")
+            elif type(host_pid) is int and record_pid in known_owned_pids:
+                refusal_ownership_labels.add("child_process")
+            else:
+                refusal_ownership_labels.add("unknown")
         else:
             raise GateError("provider_ledger_invalid")
     if not activated:
@@ -8282,6 +8448,8 @@ def _validate_provider_ledger(
         "activation_count": activation_count,
         "reservation_count": reservations,
         "attempt_count": attempts,
+        "refusal_count": refusal_count,
+        "refusal_ownership_labels": sorted(refusal_ownership_labels),
         "attempt_fingerprint": attempt_fingerprint,
         "startup_window_verified": in_window,
         "verdict": verdict,
@@ -9096,6 +9264,31 @@ class LiveGateRunner:
             row["observed"] = selected_observed
             return
 
+    def _apply_l03_provider_refusal(
+        self, status: Mapping[str, object], *, gate_step: str
+    ) -> None:
+        refusal = _l03_provider_refusal_result(status)
+        for row in reversed(self.rows):
+            if row.get("row_id") != "L03":
+                continue
+            observed = row.get("observed")
+            selected_observed = (
+                dict(observed) if isinstance(observed, Mapping) else {}
+            )
+            selected_observed.update(refusal.observed)
+            selected_observed["failure_diagnostic"] = _make_failure_diagnostic(
+                category="row_assertion",
+                gate_step=gate_step,
+                reason=refusal.reason,
+            )
+            row["observed"] = selected_observed
+            row["verdict"] = refusal.verdict
+            row["reason"] = refusal.reason
+            break
+        failure = "row_assertion_failed:L03"
+        if failure not in self.semantic_failures:
+            self.semantic_failures.append(failure)
+
     def _check_provider_ledger_during_run(self, row_id: str) -> None:
         if self.companion_install_root is None or self.context is None:
             self._add_infrastructure("capture_sandbox_path_mismatch")
@@ -9120,6 +9313,11 @@ class LiveGateRunner:
             )
             return
         self.provider_ledger = status
+        if status.get("refusal_count", 0):
+            self._apply_l03_provider_refusal(
+                status, gate_step="provider_ledger_check"
+            )
+            return
         if status.get("verdict") != "PASS":
             self.semantic_failures.append("provider_attempt_policy_violation")
             return
@@ -9202,10 +9400,26 @@ class LiveGateRunner:
             self._add_infrastructure("provider_ledger_path_mismatch")
             return
         try:
+            listener_pids = getattr(self.host, "listener_pids", None)
+            owner_pid = getattr(self.host, "owner_pid", None)
+            expected_pids = (
+                listener_pids
+                if isinstance(listener_pids, (list, tuple)) and listener_pids
+                else [owner_pid]
+                if type(owner_pid) is int
+                else []
+            )
+            owned_pids = getattr(self.host, "owned_pids", None)
+            if not isinstance(owned_pids, (list, tuple)) or not owned_pids:
+                owned_pids = expected_pids
+            elif type(owner_pid) is int and owner_pid not in owned_pids:
+                owned_pids = (*owned_pids, owner_pid)
             status = _validate_provider_ledger(
                 expected_path,
                 self.arguments.run_id,
-                expected_pids=getattr(self.host, "listener_pids", None),
+                expected_pids=expected_pids,
+                owned_pids=owned_pids,
+                host_pid=owner_pid,
                 allowed_reservation_window=(
                     self.context.provider_attempt_window
                     if self.context is not None
@@ -9218,6 +9432,11 @@ class LiveGateRunner:
             self._add_infrastructure(safe_reason)
             return
         self.provider_ledger = status
+        if status.get("refusal_count", 0):
+            self._apply_l03_provider_refusal(
+                status, gate_step="provider_ledger_inspection"
+            )
+            return
         if status.get("verdict") != "PASS":
             self.semantic_failures.append("provider_attempt_policy_violation")
         if self.context is not None and self.context.provider_attempt_window is not None:
@@ -10152,15 +10371,26 @@ _LIVE_SECRET_KEYS = frozenset(
         "access_token",
         "token",
         "host",
+        "hostname",
         "origin",
     }
 )
+
+
+def _is_live_process_identity_key(normalized: str) -> bool:
+    return (
+        normalized in {"pid", "pids", "process_id", "process_ids"}
+        or normalized.endswith(
+            ("_pid", "_pids", "_process_id", "_process_ids")
+        )
+    )
 
 
 def redact_live_evidence(value: object, secrets: Sequence[str] = (), key: str = "") -> object:
     normalized = key.casefold().replace("-", "_")
     if (
         normalized in _LIVE_SECRET_KEYS
+        or _is_live_process_identity_key(normalized)
         or ("tunnel" in normalized and "id" in normalized)
         or "invitation" in normalized
     ):

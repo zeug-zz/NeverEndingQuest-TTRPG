@@ -2757,12 +2757,10 @@
       "kind": "unittest",
       "tier": "quarantine",
       "tripwire_helpers": [],
-      "provider_network_markers": [
-        "together"
-      ],
+      "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": true,
-      "reason": "Narrator location-exclusivity processing recurses until RecursionError.",
+      "reason": "Six tests import core.ai.action_handler through the runtime and require config.py; clean checkouts without the generated local config.py raise ModuleNotFoundError.",
       "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
       "owner": "repo-owner",
       "clean_only": false
@@ -3631,6 +3629,15 @@
       "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
       "owner": "repo-owner",
       "clean_only": false
+    },
+    {
+      "path": "scripts/test_scene_follower_recursion.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
     },
     {
       "path": "scripts/test_scene_follower_transition_sync.py",

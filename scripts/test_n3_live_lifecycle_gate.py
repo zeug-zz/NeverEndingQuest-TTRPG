@@ -60,6 +60,15 @@ TEST_RUN_ID = "n3-20261111-test-run"
 TEST_BOOKING = "n3-booking-test"
 TEST_NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
 REAL_SOCKETIO_CLIENT = gate.socketio.Client
+ATTEMPT22_PROVIDER_LEDGER_FIXTURE = """\
+{"budget":2,"event":"header","run_id":"n3-20261130-attempt22","schema_version":1}
+{"budget":2,"event":"activated","pid":50793,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:06:16Z","transport_guard":"httpx-client-single-request"}
+{"budget":2,"event":"reservation","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reservation_number":1,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:04Z"}
+{"budget":2,"event":"reservation","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reservation_number":2,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:07Z"}
+{"budget":2,"event":"activated","pid":51778,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:11Z","transport_guard":"httpx-client-single-request"}
+{"budget":2,"event":"refusal","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":51778,"reason":"budget_exhausted","reservation_number":3,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:11Z"}
+{"budget":2,"event":"refusal","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reason":"budget_exhausted","reservation_number":3,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:12Z"}
+"""
 RECORDED_ATTEMPT11_STARTUP_TELEMETRY_FIXTURE = (
     Path(__file__).resolve().parent
     / "fixtures"
@@ -981,6 +990,10 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         baseline_cost: float = 0.0,
         reservation_timestamp: str | None = None,
         error_event: bool = False,
+        budget_refusal: bool = False,
+        refusal_pid: int | None = None,
+        refusal_pids: tuple[int, ...] | None = None,
+        foreign_activated_pids: tuple[int, ...] = (),
         use_recorded_fixture_receipts: bool = False,
     ) -> list[FakeHostSocketClient]:
         self._l03_context_counter += 1
@@ -1030,6 +1043,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "no_active_combat": True,
             "no_history_user_messages": True,
             "provider_free_startup_seed": True,
+            "n3_start_location_exitless": True,
         }
         context.startup_input_validator = lambda _root: (checks, usage_baseline)
         # Production-recorded: the real /api/player-sharing/status projection
@@ -1045,6 +1059,52 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
 
         def on_emit(event: str, client: FakeHostSocketClient) -> None:
             if event == "request_status":
+                if budget_refusal:
+                    refusal_timestamp = (
+                        datetime.now(timezone.utc)
+                        .isoformat(timespec="seconds")
+                        .replace("+00:00", "Z")
+                    )
+                    with ledger_path.open("a", encoding="ascii") as stream:
+                        for activated_pid in foreign_activated_pids:
+                            activated = {
+                                "event": "activated",
+                                "schema_version": 1,
+                                "budget": gate.PROVIDER_BUDGET,
+                                "run_id": context.run_id,
+                                "pid": activated_pid,
+                                "timestamp_utc": refusal_timestamp,
+                                "transport_guard": (
+                                    "httpx-client-single-request"
+                                ),
+                            }
+                            stream.write(
+                                json.dumps(activated, sort_keys=True) + "\n"
+                            )
+                        selected_refusal_pids = (
+                            refusal_pids
+                            if refusal_pids is not None
+                            else (
+                                context.host.owner_pid
+                                if refusal_pid is None
+                                else refusal_pid,
+                            )
+                        )
+                        for selected_pid in selected_refusal_pids:
+                            refusal = {
+                                "event": "refusal",
+                                "schema_version": 1,
+                                "budget": gate.PROVIDER_BUDGET,
+                                "run_id": context.run_id,
+                                "reservation_number": gate.PROVIDER_BUDGET + 1,
+                                "pid": selected_pid,
+                                "timestamp_utc": refusal_timestamp,
+                                "reason": "budget_exhausted",
+                                "hostname": "private-hostname-sentinel",
+                            }
+                            stream.write(
+                                json.dumps(refusal, sort_keys=True) + "\n"
+                            )
                 client.trigger(
                     "status_response",
                     self.real_status_response_payload(
@@ -1228,7 +1288,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         ) -> gate.ProcessRecord:
             python = str(self.root / ".venv" / "bin" / "python")
             python_image = self._gate_python_image()
-            argv = (python, "-c", "import run_web; run_web.main()")
+            argv = (python, "-c", "import sys, run_web; sys.exit(run_web.main())")
             command = shlex.join(argv)
             record = gate.ProcessRecord(
                 pid, 1, os.getuid(), started_at, token, command
@@ -1585,7 +1645,11 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                 pid=444,
                 creation_token=host_token,
                 executable_path=python_image,
-                argv=(python, "-c", "import run_web; run_web.main()"),
+                argv=(
+                    python,
+                    "-c",
+                    "import sys, run_web; sys.exit(run_web.main())",
+                ),
                 command_line="python run_web.main()",
             ),
             445: SimpleNamespace(
@@ -1955,6 +2019,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                     "no_active_combat": True,
                     "no_history_user_messages": True,
                     "provider_free_startup_seed": True,
+                    "n3_start_location_exitless": True,
                 },
                 gate._UsageSnapshot(
                     None,
@@ -3124,6 +3189,98 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         )
         self.assert_single_start_game_emission(outside_window_clients[0])
 
+    def test_l03_budget_refusal_fails_promptly_with_safe_owner_labels(
+        self,
+    ) -> None:
+        for refusal_pid, expected_label in (
+            (444, "host_process"),
+            (445, "child_process"),
+        ):
+            with self.subTest(owner=expected_label):
+                api = LifecycleFakeApi()
+                context = self.make_row_context(api=api)
+                if refusal_pid != context.host.owner_pid:
+                    context.host.owned_pids = [context.host.owner_pid, refusal_pid]
+                    context.host.listener_pids = [context.host.owner_pid]
+                clients = self.prepare_l03_startup(
+                    context,
+                    api,
+                    budget_refusal=True,
+                    refusal_pid=refusal_pid,
+                )
+
+                result = gate.L03PublicAccessExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "FAIL")
+                self.assertEqual(
+                    result.reason, "startup_extra_provider_call_refused"
+                )
+                self.assertEqual(result.verdict, gate.L03_PROVIDER_REFUSAL_VERDICT)
+                self.assertIn(
+                    "startup_extra_provider_call_refused",
+                    gate._DIAGNOSTIC_REASON_CODES,
+                )
+                self.assertEqual(
+                    result.observed["provider_refusal_count"], 1
+                )
+                self.assertEqual(
+                    result.observed["provider_refusal_ownership_labels"],
+                    [expected_label],
+                )
+                self.assertEqual(result.observed["receipt_count"], 2)
+                self.assert_single_start_game_emission(clients[0])
+                self.assertFalse(
+                    any(
+                        method == "POST"
+                        for method, _action in api.calls
+                    )
+                )
+                serialized = json.dumps(result.observed, sort_keys=True)
+                self.assertNotIn(str(refusal_pid), serialized)
+                self.assertNotIn(str(context.host.owner_pid), serialized)
+                self.assertNotIn("private-hostname-sentinel", serialized)
+                self.assertNotIn("hostname", result.observed)
+                self.assertNotIn("pid", result.observed)
+                self.assertTrue(serialized.isascii())
+
+        clock = [1000.0]
+        sleeps: list[float] = []
+        api = LifecycleFakeApi()
+        context = self.make_row_context(
+            api=api,
+            monotonic=lambda: clock[0],
+            sleep=lambda seconds: (
+                sleeps.append(seconds),
+                clock.__setitem__(0, clock[0] + seconds),
+            ),
+        )
+        clients = self.prepare_l03_startup(
+            context,
+            api,
+            budget_refusal=True,
+            refusal_pids=(51778, context.host.owner_pid),
+            foreign_activated_pids=(51778,),
+            startup_events=False,
+        )
+
+        result = gate.L03PublicAccessExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "FAIL")
+        self.assertEqual(
+            result.reason, "startup_extra_provider_call_refused"
+        )
+        self.assertEqual(
+            result.observed["provider_refusal_ownership_labels"],
+            ["host_process", "unknown"],
+        )
+        self.assertEqual(result.observed["provider_refusal_count"], 2)
+        self.assertEqual(sleeps, [])
+        self.assert_single_start_game_emission(clients[0])
+        serialized = json.dumps(result.observed, sort_keys=True)
+        self.assertNotIn("51778", serialized)
+        self.assertNotIn(str(context.host.owner_pid), serialized)
+        self.assertNotIn("private-hostname-sentinel", serialized)
+
     def test_l03_startup_cost_failures_preserve_runtime_observations(self) -> None:
         high_cost_api = LifecycleFakeApi()
         high_cost_context = self.make_row_context(api=high_cost_api)
@@ -3371,6 +3528,7 @@ ACTIVE_PROFILE = "n3-luna"
             "no_active_combat": True,
             "no_history_user_messages": True,
             "provider_free_startup_seed": True,
+            "n3_start_location_exitless": True,
         }
         with patch(
             "scripts.n3_start_game_offline_proof.check_capture_seed_provider_free",
@@ -8167,6 +8325,121 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(repeated_attempt["attempt_count"], 3)
         self.assertEqual(repeated_attempt["verdict"], "FAIL")
         self.assertFalse(repeated_attempt["startup_window_verified"])
+        self.assertEqual(repeated_attempt["refusal_count"], 1)
+        self.assertEqual(
+            repeated_attempt["refusal_ownership_labels"], ["unknown"]
+        )
+
+        owned_refusal = gate._validate_provider_ledger(
+            ledger,
+            self.run_id,
+            expected_pids=[444],
+            owned_pids=[444],
+            host_pid=444,
+            allowed_reservation_window=(
+                TEST_NOW,
+                TEST_NOW + timedelta(seconds=5),
+            ),
+        )
+        self.assertEqual(
+            owned_refusal["refusal_ownership_labels"], ["host_process"]
+        )
+
+    def test_late_provider_refusal_downgrades_l03_pass_row(self) -> None:
+        context = self.make_row_context()
+        context.host = SimpleNamespace(
+            owner_pid=444,
+            owned_pids=[444, 445],
+            listener_pids=[444],
+        )
+        context.provider_attempt_window = (
+            TEST_NOW,
+            TEST_NOW + timedelta(seconds=5),
+        )
+        ledger = gate._validate_provider_ledger_target(
+            context.sandbox_root, context.run_id, must_not_exist=True
+        )
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        base = {
+            "schema_version": 1,
+            "budget": gate.PROVIDER_BUDGET,
+            "run_id": context.run_id,
+        }
+        records = [
+            {"event": "header", **base},
+            {
+                "event": "activated",
+                **base,
+                "pid": 444,
+                "transport_guard": "httpx-client-single-request",
+            },
+            {
+                "event": "reservation",
+                **base,
+                "reservation_number": 1,
+                "pid": 444,
+                "timestamp_utc": (TEST_NOW + timedelta(seconds=2)).isoformat(),
+            },
+            {
+                "event": "reservation",
+                **base,
+                "reservation_number": 2,
+                "pid": 444,
+                "timestamp_utc": (TEST_NOW + timedelta(seconds=3)).isoformat(),
+            },
+            {
+                "event": "refusal",
+                **base,
+                "reservation_number": gate.PROVIDER_BUDGET + 1,
+                "pid": 445,
+                "timestamp_utc": (TEST_NOW + timedelta(seconds=4)).isoformat(),
+                "reason": "budget_exhausted",
+                "hostname": "late-private-hostname-sentinel",
+            },
+        ]
+        ledger.write_text(
+            "".join(json.dumps(record, sort_keys=True) + "\n" for record in records),
+            encoding="ascii",
+        )
+
+        runner = gate.LiveGateRunner(self.dependencies, self.arguments)
+        runner.context = context
+        runner.companion_install_root = context.sandbox_root
+        runner.rows.append(
+            {
+                "row_id": "L03",
+                "verdict": "PASS",
+                "reason": "row_passed_before_final_ledger_check",
+                "observed": {"startup_task_receipt_count": 2},
+            }
+        )
+
+        runner._check_provider_ledger_during_run("L03")
+
+        self.assertEqual(runner.rows[0]["verdict"], "FAIL")
+        self.assertEqual(
+            runner.rows[0]["reason"], "startup_extra_provider_call_refused"
+        )
+        observed = runner.rows[0]["observed"]
+        self.assertEqual(
+            observed["failure_diagnostic"]["reason_code"],
+            "startup_extra_provider_call_refused",
+        )
+        self.assertEqual(
+            observed["provider_refusal_ownership_labels"], ["child_process"]
+        )
+        self.assertEqual(observed["startup_task_receipt_count"], 2)
+        self.assertEqual(runner.infrastructure_failures, [])
+        self.assertEqual(
+            runner.semantic_failures, ["row_assertion_failed:L03"]
+        )
+        serialized = json.dumps(runner.rows[0], sort_keys=True)
+        self.assertNotIn("444", serialized)
+        self.assertNotIn("445", serialized)
+        self.assertNotIn("late-private-hostname-sentinel", serialized)
+        self.assertNotIn("hostname", observed)
+        self.assertNotIn("pid", observed)
+        self.assertTrue(serialized.isascii())
 
     def test_provider_ledger_activations_follow_listener_pid_sequence(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE
@@ -8221,6 +8494,200 @@ ACTIVE_PROFILE = "n3-luna"
         )
         self.assertEqual(reused["activation_count"], 2)
 
+    def test_attempt22_foreign_refusal_context_is_fail_closed(self) -> None:
+        run_id = "n3-20261130-attempt22"
+        ledger = self.root / "attempt22-provider-ledger.jsonl"
+        ledger.write_text(
+            ATTEMPT22_PROVIDER_LEDGER_FIXTURE, encoding="ascii"
+        )
+        refusal_window = gate._validate_provider_ledger(
+            ledger,
+            run_id,
+            expected_pids=[50793],
+            owned_pids=[50792, 50793],
+            host_pid=50793,
+        )
+        refusal = gate._l03_provider_refusal_result(refusal_window)
+        self.assertEqual(refusal_window["verdict"], "FAIL")
+        self.assertEqual(refusal_window["reservation_count"], 2)
+        self.assertEqual(refusal_window["refusal_count"], 2)
+        self.assertEqual(refusal.verdict, "FAIL")
+        self.assertEqual(
+            refusal.reason, "startup_extra_provider_call_refused"
+        )
+        self.assertEqual(
+            refusal.observed["provider_refusal_ownership_labels"],
+            ["host_process", "unknown"],
+        )
+        refusal_row = {
+            "row_id": "L03",
+            "verdict": refusal.verdict,
+            "reason": refusal.reason,
+            "observed": refusal.observed,
+        }
+        serialized_row = json.dumps(
+            gate.redact_live_evidence(refusal_row), sort_keys=True
+        )
+        for pid in ("50792", "50793", "51778"):
+            self.assertNotIn(pid, serialized_row)
+        self.assertNotIn("[REDACTED]", serialized_row)
+
+        records = ATTEMPT22_PROVIDER_LEDGER_FIXTURE.splitlines()
+        without_foreign_refusal = [
+            record
+            for record in records
+            if not (
+                '"event":"refusal"' in record and '"pid":51778' in record
+            )
+        ]
+        ledger.write_text(
+            "\n".join(without_foreign_refusal) + "\n", encoding="ascii"
+        )
+        with self.assertRaisesRegex(gate.GateError, "provider_ledger_invalid"):
+            gate._validate_provider_ledger(
+                ledger,
+                run_id,
+                expected_pids=[50793],
+                owned_pids=[50792, 50793],
+                host_pid=50793,
+            )
+
+        records = [
+            json.loads(record)
+            for record in ATTEMPT22_PROVIDER_LEDGER_FIXTURE.splitlines()
+        ]
+        foreign_activation_index = next(
+            index
+            for index, record in enumerate(records)
+            if record.get("event") == "activated"
+            and record.get("pid") == 51778
+        )
+        records.insert(
+            foreign_activation_index + 1,
+            {
+                "budget": gate.PROVIDER_BUDGET,
+                "event": "reservation",
+                "pid": 51778,
+                "reservation_number": gate.PROVIDER_BUDGET + 1,
+                "run_id": run_id,
+                "schema_version": 1,
+                "timestamp_utc": "2026-11-30T07:07:11Z",
+            },
+        )
+        ledger.write_text(
+            "".join(json.dumps(record, sort_keys=True) + "\n" for record in records),
+            encoding="ascii",
+        )
+        with self.assertRaisesRegex(gate.GateError, "provider_ledger_invalid"):
+            gate._validate_provider_ledger(
+                ledger,
+                run_id,
+                expected_pids=[50793],
+                owned_pids=[50792, 50793],
+                host_pid=50793,
+            )
+
+    def test_attempt22_runner_refusal_row_and_evidence_redact_identity(self) -> None:
+        run_id = "n3-20261130-attempt22"
+        context = self.make_row_context(run_id=run_id)
+        context.sandbox_root.mkdir(parents=True, exist_ok=True)
+        state_root = self.state_root_for(run_id)
+        context.host = SimpleNamespace(
+            owner_pid=50793,
+            owned_pids=[50792, 50793],
+            listener_pids=[50793],
+            state_root=state_root,
+            environment=gate.build_host_environment(
+                context.sandbox_root, state_root, run_id
+            ),
+        )
+        context.provider_attempt_window = (
+            datetime(2026, 11, 30, 7, 0, tzinfo=timezone.utc),
+            datetime(2026, 11, 30, 8, 0, tzinfo=timezone.utc),
+        )
+        ledger = gate._validate_provider_ledger_target(
+            context.sandbox_root, run_id, must_not_exist=True
+        )
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(
+            ATTEMPT22_PROVIDER_LEDGER_FIXTURE, encoding="ascii"
+        )
+
+        runner = gate.LiveGateRunner(self.dependencies, self.arguments)
+        runner.arguments = SimpleNamespace(run_id=run_id)
+        runner.context = context
+        runner.host = context.host
+        runner.companion_install_root = context.sandbox_root
+        runner.rows.append(
+            {
+                "row_id": "L03",
+                "verdict": "PASS",
+                "reason": "startup_completed",
+                "observed": {"startup_task_receipt_count": 2},
+            }
+        )
+
+        runner._check_provider_ledger_during_run("L03")
+        runner._inspect_provider_ledger()
+
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertEqual(
+            row["reason"], "startup_extra_provider_call_refused"
+        )
+        self.assertEqual(
+            row["observed"]["provider_refusal_ownership_labels"],
+            ["host_process", "unknown"],
+        )
+        self.assertEqual(runner.infrastructure_failures, [])
+        self.assertEqual(
+            runner.semantic_failures, ["row_assertion_failed:L03"]
+        )
+
+        capture = self.root / "attempt22-evidence"
+        capture.mkdir()
+        runner.capture_dir = capture
+        runner.secrets = []
+        self.assertTrue(runner._copy_provider_ledger())
+        self.assertTrue(
+            gate._write_rows_jsonl(capture / "rows.jsonl", runner.rows, [])
+        )
+        self.assertTrue(
+            gate._write_json_evidence(
+                capture / "run.json",
+                {"provider_ledger": runner.provider_ledger},
+                [],
+            )
+        )
+        self.assertTrue(
+            gate._write_json_evidence(
+                capture / "summary.json",
+                {
+                    "rows": [
+                        {
+                            "row_id": row.get("row_id"),
+                            "verdict": row.get("verdict"),
+                            "reason": row.get("reason"),
+                        }
+                    ],
+                    "semantic_failures": runner.semantic_failures,
+                },
+                [],
+            )
+        )
+        for artifact in capture.iterdir():
+            serialized = artifact.read_text(encoding="ascii")
+            for pid in ("50792", "50793", "51778"):
+                self.assertNotIn(pid, serialized)
+        copied_records = [
+            json.loads(line)
+            for line in (
+                capture / gate.PROVIDER_LEDGER_NAME
+            ).read_text(encoding="ascii").splitlines()
+        ]
+        self.assertEqual(copied_records[1]["pid"], "[REDACTED]")
+        self.assertEqual(copied_records[2]["host"], "[REDACTED]")
+
     def test_provider_ledger_rejects_boolean_counts_and_symlinks(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE
         state = self.root / gate.EVIDENCE_BASE / self.run_id / "state"
@@ -8261,6 +8728,9 @@ ACTIVE_PROFILE = "n3-luna"
             "credential": "credential-secret-sentinel",
             "cookie": "cookie-secret-sentinel",
             "note": "credential=inline-secret-sentinel",
+            "pid": 51778,
+            "listener_pids": [50792, 50793],
+            "hostname": "host-secret-sentinel.invalid",
         }
         redacted = gate.redact_live_evidence(
             evidence,
@@ -8279,6 +8749,10 @@ ACTIVE_PROFILE = "n3-luna"
             "credential-secret-sentinel",
             "cookie-secret-sentinel",
             "inline-secret-sentinel",
+            "51778",
+            "50792",
+            "50793",
+            "host-secret-sentinel.invalid",
         ):
             self.assertNotIn(sentinel, serialized)
 
@@ -8340,7 +8814,11 @@ ACTIVE_PROFILE = "n3-luna"
         command, options = factory_calls[0]
         self.assertEqual(
             command,
-            [str(self.root / ".venv" / "bin" / "python"), "-c", "import run_web; run_web.main()"],
+            [
+                str(self.root / ".venv" / "bin" / "python"),
+                "-c",
+                "import sys, run_web; sys.exit(run_web.main())",
+            ],
         )
         self.assertEqual(options["cwd"], str(sandbox))
         self.assertTrue(options["start_new_session"])
@@ -8881,6 +9359,78 @@ ACTIVE_PROFILE = "n3-luna"
         )
         self.assertFalse(host.start())
         self.assertNotIn(8357, ports.seen)
+
+
+class L03ProviderRefusalContractTests(unittest.TestCase):
+    def test_refusal_has_fail_verdict_and_closed_safe_ownership_labels(self) -> None:
+        refusal = gate._l03_provider_refusal_result(
+            {
+                "refusal_count": 1,
+                "refusal_ownership_labels": [
+                    "child_process",
+                    "host_process",
+                    "private-hostname-sentinel",
+                ],
+                "pid": 445,
+                "hostname": "private-hostname-sentinel",
+            }
+        )
+
+        self.assertEqual(refusal.verdict, "FAIL")
+        self.assertEqual(
+            refusal.reason, "startup_extra_provider_call_refused"
+        )
+        self.assertEqual(
+            refusal.observed["provider_refusal_ownership_labels"],
+            ["child_process", "host_process"],
+        )
+        serialized = json.dumps(refusal.observed, sort_keys=True)
+        self.assertNotIn("445", serialized)
+        self.assertNotIn("private-hostname-sentinel", serialized)
+        self.assertIn(refusal.reason, gate._DIAGNOSTIC_REASON_CODES)
+
+    def test_late_refusal_reclassifies_l03_as_semantic_fail(self) -> None:
+        runner = object.__new__(gate.LiveGateRunner)
+        runner.companion_install_root = Path(".")
+        runner.context = SimpleNamespace(provider_attempt_window=(1, 2))
+        runner.rows = [
+            {
+                "row_id": "L03",
+                "verdict": "PASS",
+                "reason": "row_passed_before_final_ledger_check",
+                "observed": {"startup_task_receipt_count": 2},
+            }
+        ]
+        runner.semantic_failures = []
+        runner.infrastructure_failures = []
+        ledger_status = {
+            "refusal_count": 1,
+            "refusal_ownership_labels": ["child_process"],
+            "pid": 445,
+            "hostname": "private-hostname-sentinel",
+        }
+
+        with patch.object(
+            gate, "_context_provider_ledger", return_value=ledger_status
+        ):
+            runner._check_provider_ledger_during_run("L03")
+
+        row = runner.rows[0]
+        self.assertEqual(row["verdict"], "FAIL")
+        self.assertEqual(
+            row["reason"], "startup_extra_provider_call_refused"
+        )
+        self.assertEqual(
+            row["observed"]["failure_diagnostic"]["reason_code"],
+            "startup_extra_provider_call_refused",
+        )
+        self.assertEqual(runner.infrastructure_failures, [])
+        self.assertEqual(
+            runner.semantic_failures, ["row_assertion_failed:L03"]
+        )
+        serialized = json.dumps(row, sort_keys=True)
+        self.assertNotIn("445", serialized)
+        self.assertNotIn("private-hostname-sentinel", serialized)
 
 
 if __name__ == "__main__":
