@@ -390,6 +390,54 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
 
         self.assertNotIn("--- SCENE FOLLOWERS PRESENT HERE ---", dm_note)
 
+    def test_visible_follower_projection_matches_one_and_four_pc_parties(self):
+        self._write_store(
+            [
+                {
+                    "entity_id": "thorn_touched_dryad_sylara",
+                    "display_name": "Thorn-Touched Dryad Sylara",
+                    "entity_type": "npc",
+                    "source_entity_slug": "thorn_touched_dryad_sylara",
+                    "current_location": "NC05",
+                    "visible_in_strip": True,
+                }
+            ]
+        )
+
+        projected_lines = []
+        for party_members in (
+            ["Acheron"],
+            ["Acheron", "Merisiel", "Kira", "Vitreol"],
+        ):
+            party_state = self._base_party_state()
+            party_state["partyMembers"] = party_members
+            dm_note = build_multi_pc_dm_note(
+                party_tracker_data=party_state,
+                location_data=None,
+                world_conditions=party_state["worldConditions"],
+                date_time_str="1492 Ches 20 08:00",
+                current_season="Spring",
+                current_module_name="Nexus",
+                current_location_name="North Chapel",
+                current_location_id="NC05",
+                current_area_name="Nexus Chapel",
+                plot_points_str="None",
+                side_quests_str="None",
+                monsters_str="None",
+                traps_str="None",
+                connected_locations_str="NC04, NC06",
+            )
+            projected_lines.append(
+                [
+                    line
+                    for line in dm_note.splitlines()
+                    if "Thorn-Touched Dryad Sylara" in line
+                ]
+            )
+
+        self.assertEqual(projected_lines[0], projected_lines[1])
+        self.assertEqual(len(projected_lines[0]), 1)
+
 
 class TestAuthoritativePacketSceneFollowers(unittest.TestCase):
     """Validate scene followers appear in the authoritative state packet."""
@@ -509,6 +557,47 @@ class TestAuthoritativePacketSceneFollowers(unittest.TestCase):
         packet = build_authoritative_state_packet(party_data)
         followers = packet.get("scene_followers", [])
         self.assertFalse(any("hidden_follower" in str(r) for r in followers))
+
+    def test_packet_follower_projection_matches_one_and_four_pc_parties(self):
+        self._write_store(
+            [
+                {
+                    "entity_id": "thorn_touched_dryad_sylara",
+                    "display_name": "Thorn-Touched Dryad Sylara",
+                    "entity_type": "npc",
+                    "source_entity_slug": "thorn_touched_dryad_sylara",
+                    "current_location": "NC02",
+                    "visible_in_strip": True,
+                }
+            ]
+        )
+        from utils.authoritative_state_packet import build_authoritative_state_packet
+
+        projected_followers = []
+        for party_members in (
+            ["Acheron"],
+            ["Acheron", "Merisiel", "Kira", "Vitreol"],
+        ):
+            party_data = {
+                "module": "The_Thornwood_Watch",
+                "partyMembers": party_members,
+                "partyNPCs": [],
+                "worldConditions": {
+                    "currentLocationId": "NC02",
+                    "currentLocation": "Blighted Thornbriar Grove",
+                    "currentAreaId": "NCW001",
+                    "currentArea": "Northern Corrupted Woods",
+                },
+            }
+            packet = build_authoritative_state_packet(party_data)
+            projected_followers.append(packet.get("scene_followers", []))
+
+        self.assertEqual(projected_followers[0], projected_followers[1])
+        self.assertEqual(len(projected_followers[0]), 1)
+        self.assertEqual(
+            projected_followers[0][0]["entity_id"],
+            "thorn_touched_dryad_sylara",
+        )
 
 
 class TestFollowerImportSafety(unittest.TestCase):
