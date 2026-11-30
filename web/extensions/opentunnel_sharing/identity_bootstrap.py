@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Literal, Mapping, Protocol, Sequence
+from typing import Callable, Literal, Mapping, Protocol, Sequence, cast
 
 from web.extensions.opentunnel_sharing import native_process_info as process_info
 from web.extensions.opentunnel_sharing.companion import CompanionResolution
@@ -70,6 +70,18 @@ BootstrapState = Literal[
 ]
 ObservationState = Literal["absent", "present", "unknown"]
 ObservationKind = Literal["service", "process", "helper"]
+PrecheckUnprovenKind = Literal["service", "profile_process", "helper_process"]
+PrecheckUnprovenBasis = Literal[
+    "observed_user_view",
+    "isolated_service_files_checked",
+    "proc_scan_complete",
+    "native_process_info_complete",
+    "ps_snapshot_complete",
+    "unresolvable_on_empty_path",
+    "observation_failed",
+    "invalid_observation",
+    "other",
+]
 StatusParser = Callable[[str], "StatusEvidence"]
 
 _PROFILE_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?\Z")
@@ -109,6 +121,15 @@ _KNOWN_OBSERVATION_BASES = frozenset(
         "invalid_observation",
     }
 )
+PRECHECK_UNPROVEN_KINDS = frozenset(
+    {"service", "profile_process", "helper_process"}
+)
+PRECHECK_UNPROVEN_BASES = _KNOWN_OBSERVATION_BASES | {"other"}
+_PRECHECK_KIND_LABELS: Mapping[ObservationKind, PrecheckUnprovenKind] = {
+    "service": "service",
+    "process": "profile_process",
+    "helper": "helper_process",
+}
 _INSTALL_MARKER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 _LAUNCHCTL_PRINT_ROW_RE = re.compile(
     r"\t\t {1,16}([0-9]{1,10}) {1,16}"
@@ -177,6 +198,8 @@ class BootstrapResult:
     state: BootstrapState
     reason: str
     facts: tuple[str, ...] = ()
+    precheck_unproven_kind: PrecheckUnprovenKind | None = None
+    precheck_unproven_basis: PrecheckUnprovenBasis | None = None
 
     def __repr__(self) -> str:
         return "BootstrapResult(state=%r, reason=%r, facts=%r)" % (
@@ -594,6 +617,16 @@ def bootstrap_identity(
                 "residual_found" if precheck_verdict == "present" else "uncertain"
             )
             reason = "preexisting_owned_resource" if state == "residual_found" else "precheck_unproven"
+            if precheck_verdict == "unknown":
+                # TABLETOP MODE: Attribute uncertainty without changing the refusal.
+                unproven_kind, unproven_basis = _precheck_unproven_attribution(precheck)
+                return _result(
+                    state,
+                    reason,
+                    facts,
+                    precheck_unproven_kind=unproven_kind,
+                    precheck_unproven_basis=unproven_basis,
+                )
             return _result(state, reason, facts)
 
         environment = companion_environment(layout)
@@ -1108,6 +1141,55 @@ def _assess_observations(
                 return "unknown"
         saw_present = True
     return "present" if saw_present else "absent"
+
+
+def _precheck_unproven_attribution(
+    observations: Sequence[tuple[ObservationKind, Observation]],
+) -> tuple[PrecheckUnprovenKind | None, PrecheckUnprovenBasis | None]:
+    """Return the first census that cannot prove absence using closed labels."""
+    for kind, observation in observations:
+        if _observation_proves_absence(kind, observation):
+            continue
+        label = _PRECHECK_KIND_LABELS.get(kind)
+        if label is None:
+            continue
+        raw_basis = observation.basis
+        basis: PrecheckUnprovenBasis = (
+            cast(PrecheckUnprovenBasis, raw_basis)
+            if isinstance(raw_basis, str) and raw_basis in PRECHECK_UNPROVEN_BASES
+            else "other"
+        )
+        return label, basis
+    return None, None
+
+
+def _observation_proves_absence(
+    kind: ObservationKind, observation: Observation
+) -> bool:
+    """Mirror only the accepted empty-census portion of _assess_observations."""
+    if (
+        observation.state != "absent"
+        or type(observation.count) is not int
+        or observation.count != 0
+        or not isinstance(observation.processes, tuple)
+        or observation.processes
+        or not isinstance(observation.basis, str)
+        or observation.basis not in _KNOWN_OBSERVATION_BASES
+    ):
+        return False
+    if kind == "service":
+        return observation.basis in {
+            "observed_user_view",
+            "isolated_service_files_checked",
+            "unresolvable_on_empty_path",
+        }
+    if kind in {"process", "helper"}:
+        return observation.basis in {
+            "proc_scan_complete",
+            "ps_snapshot_complete",
+            "native_process_info_complete",
+        }
+    return False
 
 
 def _observation_fact(
@@ -1705,7 +1787,18 @@ def _bool_fact(value: bool) -> str:
 
 
 def _result(
-    state: BootstrapState, reason: str, facts: Sequence[str] = ()
+    state: BootstrapState,
+    reason: str,
+    facts: Sequence[str] = (),
+    *,
+    precheck_unproven_kind: PrecheckUnprovenKind | None = None,
+    precheck_unproven_basis: PrecheckUnprovenBasis | None = None,
 ) -> BootstrapResult:
     bounded_facts = tuple(str(item)[:128] for item in facts[:MAX_RESULT_FACTS])
-    return BootstrapResult(state=state, reason=reason[:40], facts=bounded_facts)
+    return BootstrapResult(
+        state=state,
+        reason=reason[:40],
+        facts=bounded_facts,
+        precheck_unproven_kind=precheck_unproven_kind,
+        precheck_unproven_basis=precheck_unproven_basis,
+    )

@@ -19,6 +19,10 @@ from urllib.parse import urlsplit
 from flask import Flask, Response, jsonify, request
 
 from web.extensions.player.auth import _parse_public_https_origin
+from web.extensions.opentunnel_sharing.identity_bootstrap import (
+    PRECHECK_UNPROVEN_BASES,
+    PRECHECK_UNPROVEN_KINDS,
+)
 
 
 MAX_REQUEST_BYTES = 4096
@@ -397,7 +401,14 @@ def register_player_sharing_routes(
 
     def _result_response(result: Any) -> Response:
         if getattr(result, "ok", None) is not True:
-            return fail(_safe_reason(getattr(result, "reason", "operation_failed")), 409)
+            reason = _safe_reason(getattr(result, "reason", "operation_failed"))
+            if reason != "precheck_unproven":
+                return fail(reason, 409)
+            # TABLETOP MODE: Expose only the closed census attribution on this refusal.
+            response_payload: dict[str, Any] = {"ok": False, "reason": reason}
+            attribution = _precheck_unproven_attribution(result)
+            response_payload.update(attribution)
+            return respond(response_payload, 409)
         projection = _status_projection(getattr(result, "status", None))
         if projection is None:
             return fail("service_unavailable", 503)
@@ -461,6 +472,22 @@ def _reject_json_constant(_value: str) -> None:
 
 def _safe_reason(value: object) -> str:
     return value if isinstance(value, str) and value in _REASON_CODES else "operation_failed"
+
+
+def _precheck_unproven_attribution(result: object) -> dict[str, str]:
+    kind = getattr(result, "precheck_unproven_kind", None)
+    basis = getattr(result, "precheck_unproven_basis", None)
+    if (
+        type(kind) is str
+        and kind in PRECHECK_UNPROVEN_KINDS
+        and type(basis) is str
+        and basis in PRECHECK_UNPROVEN_BASES
+    ):
+        return {
+            "precheck_unproven_kind": kind,
+            "precheck_unproven_basis": basis,
+        }
+    return {}
 
 
 def _enum_value(value: object) -> object:

@@ -6346,6 +6346,74 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertNotIn("credential-sentinel", repr(post))
         self.assertNotIn("relay.invalid", repr(post))
 
+    def test_host_api_accepts_and_projects_only_closed_precheck_attribution(self) -> None:
+        payload = {
+            "ok": False,
+            "reason": "precheck_unproven",
+            "precheck_unproven_kind": "profile_process",
+            "precheck_unproven_basis": "native_process_info_complete",
+        }
+
+        class Response:
+            status = 409
+
+            def read(self, _limit: int) -> bytes:
+                return json.dumps(payload, sort_keys=True).encode("ascii")
+
+        class Connection:
+            def __init__(self, *_args: object, **_kwargs: object) -> None:
+                return
+
+            def request(self, *_args: object, **_kwargs: object) -> None:
+                return
+
+            def getresponse(self) -> Response:
+                return Response()
+
+            def close(self) -> None:
+                return
+
+        response = gate.HostApiClient(
+            connection_factory=Connection
+        ).post("initialize-identity", {"confirm": True})
+        self.assertEqual(response.status, 409)
+        self.assertEqual(dict(response.payload), payload)
+        self.assertEqual(
+            gate._host_api_observation(response)["precheck_unproven_kind"],
+            "profile_process",
+        )
+        self.assertEqual(
+            gate._host_api_observation(response)["precheck_unproven_basis"],
+            "native_process_info_complete",
+        )
+
+        invalid_kind = gate._host_api_observation(
+            gate.HostApiResponse(
+                409,
+                {
+                    **payload,
+                    "precheck_unproven_kind": "/private/profile/pid-4242",
+                    "precheck_unproven_basis": "raw-observer-output-sentinel",
+                },
+            )
+        )
+        self.assertNotIn("precheck_unproven_kind", invalid_kind)
+        self.assertNotIn("precheck_unproven_basis", invalid_kind)
+        self.assertNotIn("pid-4242", repr(invalid_kind))
+        self.assertNotIn("raw-observer-output-sentinel", repr(invalid_kind))
+
+        other_reason = gate._host_api_observation(
+            gate.HostApiResponse(
+                409,
+                {
+                    **payload,
+                    "reason": "status_unproven",
+                },
+            )
+        )
+        self.assertNotIn("precheck_unproven_kind", other_reason)
+        self.assertNotIn("precheck_unproven_basis", other_reason)
+
     def test_companion_start_posts_use_long_row_scoped_timeout_without_waiting(self) -> None:
         virtual_clock = [0.0]
         timeouts: list[float] = []
@@ -6846,7 +6914,7 @@ ACTIVE_PROFILE = "n3-luna"
 
     def test_l02_409_response_diagnostic_reaches_persisted_observation(self) -> None:
         message_secret = "precheck-message-secret-sentinel"
-        payload_secret = "precheck-payload-secret-sentinel"
+        payload_secret = "/private/profile/pid-4242 raw-observer-output-sentinel"
 
         class PrecheckUnprovenApi:
             def get_status(
@@ -6878,6 +6946,8 @@ ACTIVE_PROFILE = "n3-luna"
                         {
                             "ok": False,
                             "reason": "precheck_unproven",
+                            "precheck_unproven_kind": "profile_process",
+                            "precheck_unproven_basis": "native_process_info_complete",
                             "message": message_secret,
                             "payload": {"private_detail": payload_secret},
                         },
@@ -6932,6 +7002,12 @@ ACTIVE_PROFILE = "n3-luna"
         observed = persisted_l02["observed"]
         self.assertEqual(observed["http_status"], 409)
         self.assertEqual(observed["reason"], "precheck_unproven")
+        self.assertEqual(
+            observed["precheck_unproven_kind"], "profile_process"
+        )
+        self.assertEqual(
+            observed["precheck_unproven_basis"], "native_process_info_complete"
+        )
         diagnostic = observed["failure_diagnostic"]
         self.assertEqual(diagnostic["reason_code"], "precheck_unproven")
         self.assertEqual(diagnostic["http_status"], 409)

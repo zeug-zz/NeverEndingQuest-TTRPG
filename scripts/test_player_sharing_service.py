@@ -148,6 +148,7 @@ class FakeServiceDependencies:
         self.prepare_calls: list[bool] = []
         self.resolve_calls = 0
         self.bootstrap_calls: list[bool] = []
+        self.bootstrap_result: BootstrapResult | None = None
         self.issue_calls = 0
         self.rotate_calls = 0
         self.revoke_calls = 0
@@ -176,6 +177,8 @@ class FakeServiceDependencies:
         confirmed: bool,
     ) -> BootstrapResult:
         self.bootstrap_calls.append(confirmed)
+        if self.bootstrap_result is not None:
+            return self.bootstrap_result
         self.initialized = True
         return BootstrapResult("initialized", "identity_initialized", ())
 
@@ -274,9 +277,47 @@ class PlayerSharingServiceTests(unittest.TestCase):
             initialized = service.initialize_identity(facilitator_confirmed=True)
             self.assertTrue(initialized.ok)
             self.assertEqual(initialized.bootstrap_state, "initialized")
+            self.assertIsNone(initialized.precheck_unproven_kind)
+            self.assertIsNone(initialized.precheck_unproven_basis)
             self.assertEqual(fake.bootstrap_calls, [True])
             self.assertEqual(fake.controller_creations, 0)
             self.assertEqual(initialized.status.lifecycle.state, SharingState.OFF)
+
+    def test_identity_initialization_carries_only_closed_precheck_attribution(self) -> None:
+        with tempfile.TemporaryDirectory(dir="tmp") as scratch:
+            fake = FakeServiceDependencies(Path(scratch))
+            fake.bootstrap_result = BootstrapResult(
+                "uncertain",
+                "precheck_unproven",
+                ("pre.process=unknown:observation_failed:0",),
+                "profile_process",
+                "observation_failed",
+            )
+            result = fake.service().initialize_identity(facilitator_confirmed=True)
+
+            self.assertFalse(result.ok)
+            self.assertEqual(result.reason, "precheck_unproven")
+            self.assertEqual(result.bootstrap_state, "uncertain")
+            self.assertEqual(result.precheck_unproven_kind, "profile_process")
+            self.assertEqual(result.precheck_unproven_basis, "observation_failed")
+
+        with tempfile.TemporaryDirectory(dir="tmp") as scratch:
+            fake = FakeServiceDependencies(Path(scratch))
+            fake.bootstrap_result = BootstrapResult(
+                "uncertain",
+                "precheck_unproven",
+                (),
+                "/private/profile/pid-4242",
+                "raw-observer-output-sentinel",
+            )
+            result = fake.service().initialize_identity(facilitator_confirmed=True)
+
+            self.assertFalse(result.ok)
+            self.assertEqual(result.reason, "precheck_unproven")
+            self.assertIsNone(result.precheck_unproven_kind)
+            self.assertIsNone(result.precheck_unproven_basis)
+            self.assertNotIn("pid-4242", repr(result))
+            self.assertNotIn("raw-observer-output-sentinel", repr(result))
 
     def test_identity_initialization_is_idempotent_for_an_existing_marker(self) -> None:
         with tempfile.TemporaryDirectory(dir="tmp") as scratch:

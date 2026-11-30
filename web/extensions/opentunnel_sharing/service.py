@@ -19,7 +19,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, cast
 
 from web.extensions.opentunnel_sharing.cleanup import (
     CleanupDependencies,
@@ -51,6 +51,10 @@ from web.extensions.opentunnel_sharing.identity_bootstrap import (
     DefaultCommandRunner,
     DefaultIdentityObserver,
     MAX_RESULT_FACTS,
+    PRECHECK_UNPROVEN_BASES,
+    PRECHECK_UNPROVEN_KINDS,
+    PrecheckUnprovenBasis,
+    PrecheckUnprovenKind,
     RunResult,
     _read_marker,
     bootstrap_identity,
@@ -218,6 +222,8 @@ class SharingActionResult:
     sharing_available: bool | None = None
     credential: IssuedCredential | None = None
     invitation: str | None = None
+    precheck_unproven_kind: PrecheckUnprovenKind | None = None
+    precheck_unproven_basis: PrecheckUnprovenBasis | None = None
 
     def __repr__(self) -> str:
         return (
@@ -436,12 +442,22 @@ class PlayerSharingService:
             if bootstrap.reason in _SAFE_BOOTSTRAP_REASONS
             else "identity_initialization_failed"
         )
+        # TABLETOP MODE: Pass only validated labels for the unchanged precheck refusal.
+        unproven_kind: PrecheckUnprovenKind | None = None
+        unproven_basis: PrecheckUnprovenBasis | None = None
+        if reason == "precheck_unproven":
+            unproven_kind, unproven_basis = _safe_precheck_unproven_attribution(
+                bootstrap.precheck_unproven_kind,
+                bootstrap.precheck_unproven_basis,
+            )
         return self._result(
             "initialize_identity",
             success,
             reason,
             self._prepare_profile(create=False),
             bootstrap_state=bootstrap.state,
+            precheck_unproven_kind=unproven_kind,
+            precheck_unproven_basis=unproven_basis,
         )
 
     def start(self) -> SharingActionResult:
@@ -1058,6 +1074,8 @@ class PlayerSharingService:
         sharing_available: bool | None = None,
         credential: IssuedCredential | None = None,
         invitation: str | None = None,
+        precheck_unproven_kind: PrecheckUnprovenKind | None = None,
+        precheck_unproven_basis: PrecheckUnprovenBasis | None = None,
     ) -> SharingActionResult:
         return SharingActionResult(
             operation=operation,
@@ -1069,6 +1087,8 @@ class PlayerSharingService:
             sharing_available=sharing_available,
             credential=credential,
             invitation=invitation,
+            precheck_unproven_kind=precheck_unproven_kind,
+            precheck_unproven_basis=precheck_unproven_basis,
         )
 
 
@@ -1952,6 +1972,19 @@ def _bootstrap_up_invocations(result: BootstrapResult) -> int:
         isinstance(fact, str) and fact.startswith("up=")
         for fact in facts[:MAX_RESULT_FACTS]
     )
+
+
+def _safe_precheck_unproven_attribution(
+    kind: object, basis: object
+) -> tuple[PrecheckUnprovenKind | None, PrecheckUnprovenBasis | None]:
+    if (
+        type(kind) is str
+        and kind in PRECHECK_UNPROVEN_KINDS
+        and type(basis) is str
+        and basis in PRECHECK_UNPROVEN_BASES
+    ):
+        return cast(PrecheckUnprovenKind, kind), cast(PrecheckUnprovenBasis, basis)
+    return None, None
 
 
 def _bounded_service_counter(value: object) -> int:
