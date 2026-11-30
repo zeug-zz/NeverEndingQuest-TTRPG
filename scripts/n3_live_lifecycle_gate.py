@@ -89,7 +89,7 @@ from web.extensions.player.contracts import PROTOCOL_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_ID = "N3-live"
-MANIFEST_ID = "n3-live-lifecycle-v4"
+MANIFEST_ID = "n3-live-lifecycle-v5"
 EVIDENCE_BASE = Path("tmp/router-rollout/v2-network/n3")
 CAPTURE_RELATIVE = Path("tmp/combat_capture")
 HOST_PORT = 8360
@@ -281,6 +281,8 @@ _ROW_COUNTER_OBSERVATION_LABELS = frozenset(
 _L08_STEPS = frozenset(
     {
         "pre_stop",
+        "issue_access",
+        "start_sharing",
         "stop",
         "ports_after_exit",
         "owner_record_after_exit",
@@ -505,18 +507,18 @@ LIVE_ROWS = (
         "Route, port, process, session, or host-health observations cannot be safely established. Any remaining reachability, listener, owned process, or valid session is FAIL.",
     ),
     LiveRow(
-        "L08", "host-exit-restart", 300,
-        "Owned host is running with sharing active and its host PID/process ownership is positively established.",
-        "Send SIGTERM to the owned host with a bounded wait; inspect cleanup; restart the host and inspect sharing state/reconciliation.",
-        "After exit, ports 8360 and 8370 are free, no companion is orphaned, and the owner record is cleared. After restart, sharing is OFF, reconciliation is clean, and sharing does not auto-start.",
-        "The host PID cannot be positively established or the required port/process/owner-state observations cannot be made. Do not signal an uncertain PID. Any orphan, uncleared owner record, occupied port, or automatic sharing start is FAIL.",
-    ),
-    LiveRow(
         "L09", "revoke-access", 300,
         "Identity is already initialized and sharing can be started again without identity bootstrap.",
         "Start sharing again, verify no new up invocation, then revoke access and attempt login/service access.",
         "Start uses the existing identity with no new up; after revoke, login fails closed and no unauthenticated service is available.",
         "Identity/bootstrap counters or post-revoke public authentication/service behavior cannot be observed reliably. A new up, successful revoked login, or unauthenticated service is FAIL.",
+    ),
+    LiveRow(
+        "L08", "host-exit-restart", 300,
+        "After L09 revokes access, the owned host and local game runtime remain running, identity stays initialized, and sharing is off.",
+        "Reissue access and restore sharing with the existing identity (no up, start_game, or provider call); then send SIGTERM to the owned host with a bounded wait, inspect cleanup, restart the host, and inspect sharing state/reconciliation.",
+        "After exit, ports 8360 and 8370 are free, no companion is orphaned, and the owner record is cleared. After restart, sharing is OFF, reconciliation is clean, and sharing does not auto-start.",
+        "The host PID cannot be positively established or the required port/process/owner-state observations cannot be made. Do not signal an uncertain PID. Any orphan, uncleared owner record, occupied port, or automatic sharing start is FAIL.",
     ),
     LiveRow(
         "L10", "clean-teardown", 300,
@@ -658,7 +660,7 @@ def calculate_manifest_digest() -> str:
 
 
 # Updated only as part of a reviewed frozen-contract revision.
-FROZEN_MANIFEST_SHA256 = "b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4"
+FROZEN_MANIFEST_SHA256 = "be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde"
 
 
 def verify_frozen_manifest() -> bool:
@@ -666,7 +668,18 @@ def verify_frozen_manifest() -> bool:
         len(LIVE_ROWS) == 10
         and len({row.row_id for row in LIVE_ROWS}) == len(LIVE_ROWS)
         and tuple(row.row_id for row in LIVE_ROWS)
-        == tuple("L%02d" % number for number in range(1, 11))
+        == (
+            "L01",
+            "L02",
+            "L03",
+            "L04",
+            "L05",
+            "L06",
+            "L07",
+            "L09",
+            "L08",
+            "L10",
+        )
         and all(
             row.timeout_seconds
             == (420 if row.row_id == "L05" else int(FROZEN_CAPS["default_row_wall_clock_seconds"]))
@@ -4241,10 +4254,15 @@ class L08HostExitRestartExecutor:
     def execute(self, context: RowContext) -> RowExecutionResult:
         step = ["pre_stop"]
         stop_mode: list[str | None] = [None]
-        result = self._execute(context, step, stop_mode)
+        counter_sample: list[dict[str, int] | None] = [None]
+        result = self._execute(context, step, stop_mode, counter_sample)
         observed = _with_l08_step(step[0], result.observed)
         if stop_mode[0] in _L08_STOP_MODES:
             observed["host_stop_mode"] = stop_mode[0]
+        if counter_sample[0] is not None:
+            observed["companion_counters_before_host_exit"] = dict(
+                counter_sample[0]
+            )
         return RowExecutionResult(
             result.verdict,
             result.reason,
@@ -4257,6 +4275,7 @@ class L08HostExitRestartExecutor:
         context: RowContext,
         step: list[str],
         stop_mode: list[str | None],
+        counter_sample: list[dict[str, int] | None],
     ) -> RowExecutionResult:
         client = context.public_client
         try:
@@ -4272,6 +4291,14 @@ class L08HostExitRestartExecutor:
                     "initialized_identity_not_available",
                     observed=_host_api_observation(status_response),
                 )
+            up_before_setup = _identity_up_counter(status)
+            if up_before_setup is None:
+                return _blocked(
+                    "identity_up_counter_unavailable",
+                    observed=_host_api_observation(status_response),
+                )
+            credential: str | None = None
+            access_reissued = False
 
             # L07 deliberately stopped sharing. Restore it here to exercise an
             # actual active-host exit, without repeating identity bootstrap.
@@ -4281,6 +4308,30 @@ class L08HostExitRestartExecutor:
                         "sharing_state_invalid_before_host_exit",
                         observed=_host_api_observation(status_response),
                     )
+                step[0] = "issue_access"
+                _mark_step(context, "issue_access")
+                issued = context.host_api.post("issue-access", {})
+                if issued.status != 200 or issued.payload.get("ok") is not True:
+                    return _failed(
+                        "access_reissue_before_host_exit_failed",
+                        observed=_host_api_observation(issued),
+                    )
+                issued_credential = issued.payload.get("credential")
+                if (
+                    not isinstance(issued_credential, str)
+                    or not issued_credential
+                    or len(issued_credential) > 256
+                ):
+                    return _failed(
+                        "reissued_credential_unavailable",
+                        observed=_host_api_observation(issued),
+                    )
+                context.remember_secret(issued_credential)
+                credential = issued_credential
+                access_reissued = True
+
+                step[0] = "start_sharing"
+                _mark_step(context, "start_sharing")
                 started, _recovery, failure = _post_companion_starting_action(
                     context, "start", {}
                 )
@@ -4305,7 +4356,28 @@ class L08HostExitRestartExecutor:
                     observed=_host_api_observation(status_response),
                 )
 
-            credential = _current_credential(client)
+            up_after_setup = _identity_up_counter(status)
+            if up_after_setup is None:
+                return _blocked(
+                    "identity_up_counter_unavailable",
+                    observed=_host_api_observation(status_response),
+                )
+            if up_after_setup != up_before_setup:
+                return _failed(
+                    "identity_reinitialized_before_host_exit",
+                    observed=_host_api_observation(status_response),
+                )
+            try:
+                counter_sample[0] = _status_counters(status_response)
+            except GateError:
+                return _blocked(
+                    "host_counters_unavailable",
+                    observed=_host_api_observation(status_response),
+                )
+
+            step[0] = "pre_stop"
+            if credential is None:
+                credential = _current_credential(client)
             if credential is None:
                 return _blocked("active_credential_unavailable")
             invitation, invitation_response = _bind_current_invitation(
@@ -4465,6 +4537,9 @@ class L08HostExitRestartExecutor:
                     "identity_preserved": True,
                     "sharing_auto_started": False,
                     "reconciliation_clean": True,
+                    "access_reissued": access_reissued,
+                    "identity_up_invocations_before_setup": up_before_setup,
+                    "identity_up_invocations_after_setup": up_after_setup,
                 },
             ))
         except PublicClientError as exc:
@@ -4683,6 +4758,10 @@ class L10CleanTeardownExecutor:
                     "gate_identity_not_initialized",
                     observed=_host_api_observation(current_response),
                 )
+            sharing_stop_noop = current.get("state") in {
+                "off",
+                "initializing_required",
+            }
             up_count = _identity_up_counter(current)
             if up_count is None:
                 return _blocked(
@@ -4827,6 +4906,7 @@ class L10CleanTeardownExecutor:
                 "gate_profile_identity_and_processes_removed",
                 {
                     "sharing_stopped": True,
+                    "sharing_stop_noop": sharing_stop_noop,
                     "host_stopped": True,
                     "identity_deleted_and_absent": True,
                     "identity_up_invocations_before_teardown": up_count,
@@ -9051,6 +9131,8 @@ class LiveGateRunner:
                 )
                 self._append_blocked_rows(index + 1, "fail-fast")
                 return
+            row_counter_owner_pid = self.counter_owner_pid
+            row_counter_owner_generation = self.counter_owner_generation
             row_started = self.dependencies.monotonic()
             remaining = self._remaining_driver_seconds()
             timeout_seconds = min(float(row.timeout_seconds), remaining)
@@ -9099,6 +9181,44 @@ class LiveGateRunner:
                 self.host is not None and self.host.owner_pid is None
             )
             result = _include_companion_post_observation(self.context, result)
+            if row.row_id == "L08":
+                counter_sample = result.observed.get(
+                    "companion_counters_before_host_exit"
+                )
+                if isinstance(counter_sample, Mapping):
+                    try:
+                        self._observe_counter_sample(
+                            counter_sample,
+                            owner_pid=row_counter_owner_pid,
+                            owner_generation=row_counter_owner_generation,
+                        )
+                    except GateError as exc:
+                        self._add_infrastructure("host_counters_unavailable")
+                        if caught_exception is None:
+                            caught_exception = exc
+                            diagnostic_step = "row_counter_observation"
+                        result = RowExecutionResult(
+                            "BLOCKED",
+                            "host_counters_unavailable",
+                            dict(result.observed),
+                            result.recovery_attempts,
+                        )
+                elif (
+                    result.verdict == "PASS"
+                    and not host_stopped_at_row_end
+                    and "l08_step" in result.observed
+                ):
+                    counter_error = GateError("host_counters_invalid")
+                    self._add_infrastructure("host_counters_unavailable")
+                    if caught_exception is None:
+                        caught_exception = counter_error
+                        diagnostic_step = "row_counter_observation"
+                    result = RowExecutionResult(
+                        "BLOCKED",
+                        "host_counters_unavailable",
+                        dict(result.observed),
+                        result.recovery_attempts,
+                    )
             elapsed = max(0.0, self.dependencies.monotonic() - row_started)
             if elapsed > row.timeout_seconds:
                 result = RowExecutionResult(
@@ -9355,11 +9475,18 @@ class LiveGateRunner:
         ):
             self.semantic_failures.append("provider_attempt_ledger_changed")
 
-    def _observe_counter_sample(self, counters: Mapping[str, int]) -> None:
+    def _observe_counter_sample(
+        self,
+        counters: Mapping[str, int],
+        *,
+        owner_pid: int | None = None,
+        owner_generation: int | None = None,
+    ) -> None:
         if self.host is None:
             raise GateError("host_owner_unavailable")
-        owner_pid = self.host.owner_pid
-        owner_generation = getattr(self.host, "process_generation", owner_pid)
+        if owner_pid is None and owner_generation is None:
+            owner_pid = self.host.owner_pid
+            owner_generation = getattr(self.host, "process_generation", owner_pid)
         if (
             type(owner_pid) is not int
             or owner_pid <= 0

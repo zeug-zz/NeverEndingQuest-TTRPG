@@ -12,6 +12,7 @@ import os
 import socket
 import tempfile
 import unittest
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Mapping
@@ -240,6 +241,21 @@ class N3LifecycleGateTests(unittest.TestCase):
         self.assertEqual(gate.FROZEN_CAPS.relay_connections, 0)
         self.assertTrue(gate.verify_frozen_manifest())
         self.assertRegex(gate.SCENARIO_MANIFEST_SHA256, r"^[0-9a-f]{64}$")
+        self.assertEqual(
+            [row.row_id for row in gate.SCENARIO_ROWS],
+            [
+                "sharing-off-local-play",
+                "identity-bootstrap-once",
+                "start-authenticated-entry",
+                "duplicate-start-idempotent",
+                "relay-loss-bounded-recovery",
+                "credential-rotation-revocation",
+                "explicit-stop",
+                "route-session-revocation",
+                "host-exit-restart-sharing-off",
+                "clean-teardown",
+            ],
+        )
 
     def test_all_rows_use_real_service_controller_and_fake_boundaries(self) -> None:
         deps = self.fixture.dependencies()
@@ -259,6 +275,11 @@ class N3LifecycleGateTests(unittest.TestCase):
             [row["row_id"] for row in rows],  # type: ignore[index]
             [row.row_id for row in gate.SCENARIO_ROWS],
         )
+        rows_by_id = {row["row_id"]: row for row in rows}  # type: ignore[index]
+        restart_observed = rows_by_id["host-exit-restart-sharing-off"]["observed"]
+        self.assertTrue(restart_observed["access_reissued"])
+        self.assertTrue(restart_observed["sharing_restored"])
+        self.assertTrue(restart_observed["identity_bootstrap_calls_unchanged"])
         self.assertTrue(all(row["verdict"] == "PASS" for row in rows))  # type: ignore[index]
         self.assertEqual(report["providers_called"], 0)
         self.assertEqual(report["relay_connections"], 0)
@@ -606,6 +627,55 @@ class N3LifecycleGateTests(unittest.TestCase):
         )
         self.assertTrue(report["teardown"]["complete"])  # type: ignore[index]
         self.assertEqual(self.fixture.lock.calls, ["acquire", "release"])
+
+    def test_revoke_failure_blocks_later_host_restart_row(self) -> None:
+        deps = self.fixture.dependencies()
+        executed: list[str] = []
+
+        def fail_revoke(
+            harness: gate.LifecycleHarness,
+        ) -> Mapping[str, Callable[[], Mapping[str, object]]]:
+            actions = dict(harness.actions())
+            original_restart = actions["host-exit-restart-sharing-off"]
+
+            def revoke() -> Mapping[str, object]:
+                executed.append("route-session-revocation")
+                return {"ok": False, "reason": "fixture_revoke_failure"}
+
+            def restart() -> Mapping[str, object]:
+                executed.append("host-exit-restart-sharing-off")
+                return original_restart()
+
+            actions["route-session-revocation"] = revoke
+            actions["host-exit-restart-sharing-off"] = restart
+            return actions
+
+        deps = replace(deps, lifecycle_actions_factory=fail_revoke)  # type: ignore[arg-type]
+        report = gate.run_preflight(
+            deps,
+            run_id="n3-revoke-failure-test",
+            expected_sha=TEST_SHA,
+            command=["test"],
+            cwd=str(self.root),
+            pythonpath=".",
+        )
+
+        expected_ids = [row.row_id for row in gate.SCENARIO_ROWS]
+        revoke_index = expected_ids.index("route-session-revocation")
+        self.assertEqual(executed, ["route-session-revocation"])
+        self.assertEqual(report["preflight_verdict"], "FAIL")
+        self.assertEqual(report["rows"][revoke_index]["verdict"], "FAIL")
+        self.assertEqual(
+            [row["row_id"] for row in report["rows"]],
+            expected_ids,
+        )
+        self.assertTrue(
+            all(
+                row["verdict"] == "BLOCKED"
+                for row in report["rows"][revoke_index + 1 :]
+            )
+        )
+        self.assertTrue(report["teardown"]["complete"])
 
     def test_teardown_failure_preserves_lock_and_blocks(self) -> None:
         deps = self.fixture.dependencies()

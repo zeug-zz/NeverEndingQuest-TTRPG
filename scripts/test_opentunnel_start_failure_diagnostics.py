@@ -416,7 +416,7 @@ class GateEvidenceTests(unittest.TestCase):
     def test_manifest_digest_unchanged(self) -> None:
         self.assertEqual(
             gate.FROZEN_MANIFEST_SHA256,
-            "b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4",
+            "be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde",
         )
         self.assertEqual(gate.calculate_manifest_digest(), gate.FROZEN_MANIFEST_SHA256)
 
