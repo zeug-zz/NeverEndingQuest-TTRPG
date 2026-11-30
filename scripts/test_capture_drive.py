@@ -263,8 +263,332 @@ G5T_R1_TURN_END_TRACE_LINE = (
 capture_drive.POLL_INTERVAL_SECONDS = 0.001
 
 
+# These cues describe active hostility or combat at the otherwise quiet pit.
+# "pit", "training", "practice stakes", and negative instructions such as
+# "do not start or imply combat" remain legitimate fixture language.
+_G4_CONTRADICTORY_CUES = (
+    "goblin",
+    "scuffle",
+    "hostile",
+    "fight",
+    "lookout",
+    "squabble",
+    "clatter",
+    "yelps",
+    "laugh",
+    "drill",
+    "looted supply crate",
+    "stolen crate",
+    "training activity",
+    "training sounds",
+    "practice sounds",
+    "combat stage",
+)
+
+
+def _fixture_text_values(value):
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _fixture_text_values(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _fixture_text_values(item)]
+    return []
+
+
+def _g4_contradictory_cues(value):
+    text = "\n".join(_fixture_text_values(value)).casefold()
+    return [cue for cue in _G4_CONTRADICTORY_CUES if cue in text]
+
+
+def _capture_arena_area_source_path():
+    live_path = ROOT / "modules" / "Capture_Arena" / "areas" / "CTR001.json"
+    return live_path if live_path.is_file() else live_path.with_name("CTR001_BU.json")
+
+
 class FixedGatePreparationTests(unittest.TestCase):
     """Provider-free fixed gate and sandbox-only narrator preparation contracts."""
+
+    def _g4_authored_source_bytes(self):
+        source_module = ROOT / "modules" / seed_combat_capture.MODULE_DIR_NAME
+        relative_paths = (
+            "areas/CTR001_BU.json",
+            "module_plot_BU.json",
+            "module_context_BU.json",
+            "module_context.json",
+        )
+        return {
+            relative_path: (source_module / relative_path).read_bytes()
+            for relative_path in relative_paths
+        }
+
+    def _materialize_g4_fixture_copy(self, module_dir, include_live_plot=True):
+        source_module = ROOT / "modules" / seed_combat_capture.MODULE_DIR_NAME
+        source_bytes = self._g4_authored_source_bytes()
+        materialized = {
+            "areas/CTR001_BU.json": source_bytes["areas/CTR001_BU.json"],
+            "areas/CTR001.json": source_bytes["areas/CTR001_BU.json"],
+            "module_plot_BU.json": source_bytes["module_plot_BU.json"],
+            "module_context_BU.json": source_bytes["module_context_BU.json"],
+            "module_context.json": source_bytes["module_context_BU.json"],
+        }
+        if include_live_plot:
+            materialized["module_plot.json"] = source_bytes["module_plot_BU.json"]
+        for relative_path, raw in materialized.items():
+            destination = module_dir / relative_path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(raw)
+        for relative_path, raw in source_bytes.items():
+            self.assertEqual((source_module / relative_path).read_bytes(), raw)
+        return source_bytes, materialized
+
+    def _prepare_g4_fixture_profile(self, scenario_id, gate):
+        scratch = tempfile.TemporaryDirectory(
+            prefix="g4-fixture-prepare-", dir=str(ROOT / "tmp")
+        )
+        self.addCleanup(scratch.cleanup)
+        project_root = pathlib.Path(scratch.name)
+        sandbox_root = project_root / "tmp" / "combat_capture"
+        sandbox_module = sandbox_root / "modules" / seed_combat_capture.MODULE_DIR_NAME
+        source_bytes, materialized = self._materialize_g4_fixture_copy(
+            sandbox_module, include_live_plot=False
+        )
+
+        def seed_party(_reference, _party_names, _party_size, _profile):
+            seed_combat_capture._write_json(
+                "party_tracker.json",
+                {"worldConditions": {"activeCombatEncounter": "capture_one_pc"}},
+            )
+            return "capture_one_pc"
+
+        run_dir = (
+            "tmp/router-rollout/g9/provider-free-fixture-test"
+            if gate == "g9" else ""
+        )
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(seed_combat_capture, "PROJECT_ROOT", project_root))
+            stack.enter_context(patch.object(seed_combat_capture, "SANDBOX_ROOT", sandbox_root))
+            stack.enter_context(patch.object(
+                seed_combat_capture, "SANDBOX_DISPLAY", "tmp/combat_capture"
+            ))
+            def copy_fixture():
+                self._materialize_g4_fixture_copy(
+                    sandbox_module, include_live_plot=False
+                )
+                return 1
+
+            stack.enter_context(patch.object(
+                seed_combat_capture, "_copy_runtime", side_effect=copy_fixture
+            ))
+            stack.enter_context(patch.object(
+                seed_combat_capture, "_patch_sandbox_config"
+            ))
+            stack.enter_context(patch.object(
+                seed_combat_capture, "_patch_sandbox_model_config"
+            ))
+            stack.enter_context(patch.object(
+                seed_combat_capture, "_hash_installed_sentinels", return_value={}
+            ))
+            stack.enter_context(patch.object(
+                seed_combat_capture,
+                "_read_capture_arena_reference",
+                return_value={
+                    "module": "Capture_Arena",
+                    "area_id": "CTR001",
+                    "area_name": "Capture Arena",
+                    "start_location_id": "CA01",
+                    "start_location_name": "Waystone Gate",
+                },
+            ))
+            stack.enter_context(patch.object(
+                seed_combat_capture, "_seed_party", side_effect=seed_party
+            ))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status = seed_combat_capture.prepare(
+                    1, scenario_id=scenario_id, gate=gate, run_dir=run_dir
+                )
+        self.assertEqual(status, 0)
+        return sandbox_root, source_bytes, materialized, output.getvalue()
+
+    def test_g4_narrator_fixture_copy_consistency(self):
+        scratch = tempfile.TemporaryDirectory(
+            prefix="g4-fixture-copy-", dir=str(ROOT / "tmp")
+        )
+        self.addCleanup(scratch.cleanup)
+        sandbox_root = pathlib.Path(scratch.name)
+        module_dir = sandbox_root / "modules" / seed_combat_capture.MODULE_DIR_NAME
+        source_bytes, materialized = self._materialize_g4_fixture_copy(module_dir)
+        area_authority_before = {}
+        warden_before = {}
+        for relative_path in ("areas/CTR001_BU.json", "areas/CTR001.json"):
+            payload = json.loads((module_dir / relative_path).read_text(encoding="utf-8"))
+            by_id = {row["locationId"]: row for row in payload["locations"]}
+            area_authority_before[relative_path] = {
+                location_id: {
+                    key: by_id[location_id].get(key)
+                    for key in (
+                        "locationId", "coordinates", "connectivity",
+                        "areaConnectivity", "areaConnectivityId", "sceneAuthority",
+                        "tactical_grid", "dangerLevel",
+                    )
+                }
+                for location_id in ("CA01", "CA02", "CA03")
+            }
+            warden_before[relative_path] = copy.deepcopy(by_id["CA03"]["npcs"])
+
+        hashes = seed_combat_capture.transform_g4_narrator_area_fixture(module_dir)
+        expected_paths = {
+            "modules/Capture_Arena/areas/CTR001_BU.json",
+            "modules/Capture_Arena/areas/CTR001.json",
+            "modules/Capture_Arena/module_plot_BU.json",
+            "modules/Capture_Arena/module_plot.json",
+            "modules/Capture_Arena/module_context_BU.json",
+            "modules/Capture_Arena/module_context.json",
+        }
+        self.assertEqual(set(hashes), expected_paths)
+        for relative_path, digest in hashes.items():
+            sandbox_file = sandbox_root / relative_path
+            self.assertEqual(digest, hashlib.sha256(sandbox_file.read_bytes()).hexdigest())
+
+        area_schema = json.loads(
+            (ROOT / "schemas" / "locationfile_schema.json").read_text(encoding="utf-8")
+        )
+        plot_schema = json.loads(
+            (ROOT / "schemas" / "plot_schema.json").read_text(encoding="utf-8")
+        )
+        for relative_path in ("areas/CTR001_BU.json", "areas/CTR001.json"):
+            payload = json.loads((module_dir / relative_path).read_text(encoding="utf-8"))
+            jsonschema.validate(payload, area_schema)
+            by_id = {row["locationId"]: row for row in payload["locations"]}
+            self.assertEqual(set(by_id), {"CA01", "CA02", "CA03", "CA04"})
+            self.assertIn("CA02", by_id["CA01"]["connectivity"])
+            self.assertIn("CA03", by_id["CA02"]["connectivity"])
+            self.assertEqual(
+                area_authority_before[relative_path],
+                {
+                    location_id: {
+                        key: by_id[location_id].get(key)
+                        for key in (
+                            "locationId", "coordinates", "connectivity",
+                            "areaConnectivity", "areaConnectivityId", "sceneAuthority",
+                            "tactical_grid", "dangerLevel",
+                        )
+                    }
+                    for location_id in ("CA01", "CA02", "CA03")
+                },
+            )
+            self.assertEqual(by_id["CA03"]["npcs"], warden_before[relative_path])
+            area_scope = {
+                "areaDescription": payload.get("areaDescription"),
+                "locations": [by_id[key] for key in ("CA01", "CA02", "CA03")],
+            }
+            self.assertEqual(_g4_contradictory_cues(area_scope), [])
+            self.assertEqual(by_id["CA02"]["monsters"], [])
+
+        for relative_path in ("module_plot_BU.json", "module_plot.json"):
+            payload = json.loads((module_dir / relative_path).read_text(encoding="utf-8"))
+            jsonschema.validate(payload, plot_schema)
+            pp001 = next(point for point in payload["plotPoints"] if point["id"] == "PP001")
+            self.assertEqual(pp001["location"], "CA01")
+            self.assertEqual(pp001["id"], "PP001")
+            self.assertEqual(pp001["status"], "not started")
+            self.assertEqual(pp001["nextPoints"], [])
+            self.assertEqual(_g4_contradictory_cues({
+                "mainObjective": payload["mainObjective"],
+                "pp001": pp001,
+            }), [])
+
+        for relative_path in ("module_context_BU.json", "module_context.json"):
+            payload = json.loads((module_dir / relative_path).read_text(encoding="utf-8"))
+            self.assertEqual(_g4_contradictory_cues(payload), [])
+            self.assertEqual(
+                payload["areas"]["CTR001"]["locations"],
+                ["CA01", "CA02", "CA03", "CA04"],
+            )
+            self.assertEqual(payload["npcs"]["warden_mira"]["appears_in"], ["CA03"])
+            self.assertEqual(payload["plot_scopes"]["PP001"], "CTR001")
+
+        area_live = json.loads((module_dir / "areas" / "CTR001.json").read_text(encoding="utf-8"))
+        plot_live = json.loads((module_dir / "module_plot.json").read_text(encoding="utf-8"))
+        context_live = json.loads((module_dir / "module_context.json").read_text(encoding="utf-8"))
+        ca02 = next(row for row in area_live["locations"] if row["locationId"] == "CA02")
+        pp001 = next(row for row in plot_live["plotPoints"] if row["id"] == "PP001")
+        validator_input = "\n".join((
+            ca02["description"],
+            ca02["dmInstructions"],
+            plot_live["mainObjective"],
+            pp001["description"],
+            pp001.get("plotImpact", ""),
+            json.dumps(context_live, ensure_ascii=True, sort_keys=True),
+        ))
+        self.assertEqual(_g4_contradictory_cues(validator_input), [])
+        self.assertEqual(IMPORT_GUARD_COUNTS, {"sdk_constructor": 0, "network": 0})
+
+        first_bytes = {
+            relative_path: (module_dir / relative_path).read_bytes()
+            for relative_path in materialized
+        }
+        second_hashes = seed_combat_capture.transform_g4_narrator_area_fixture(module_dir)
+        self.assertEqual(second_hashes, hashes)
+        self.assertEqual(first_bytes, {
+            relative_path: (module_dir / relative_path).read_bytes()
+            for relative_path in materialized
+        })
+        source_module = ROOT / "modules" / seed_combat_capture.MODULE_DIR_NAME
+        for relative_path, raw in source_bytes.items():
+            self.assertEqual((source_module / relative_path).read_bytes(), raw)
+
+    def test_non_narrator_fixture_cues_unchanged(self):
+        for scenario_id, gate in (("combat-smoke", "g4"), ("narrator-auto", "g9")):
+            with self.subTest(scenario_id=scenario_id, gate=gate):
+                with patch.object(
+                    seed_combat_capture,
+                    "transform_g4_narrator_area_fixture",
+                    wraps=seed_combat_capture.transform_g4_narrator_area_fixture,
+                ) as transform:
+                    sandbox_root, source_bytes, materialized, output = (
+                        self._prepare_g4_fixture_profile(scenario_id, gate)
+                    )
+                transform.assert_not_called()
+                self.assertNotIn("[FIXTURE]", output)
+                for relative_path, raw in materialized.items():
+                    self.assertEqual(
+                        (sandbox_root / "modules" / "Capture_Arena" / relative_path).read_bytes(),
+                        raw,
+                    )
+                self.assertEqual(
+                    _g4_contradictory_cues(materialized["areas/CTR001.json"].decode("utf-8"))[
+                        :3
+                    ],
+                    ["goblin", "scuffle", "hostile"],
+                )
+                source_module = ROOT / "modules" / seed_combat_capture.MODULE_DIR_NAME
+                for relative_path, raw in source_bytes.items():
+                    self.assertEqual((source_module / relative_path).read_bytes(), raw)
+
+    def test_g4_seed_records_fixture_hashes(self):
+        sandbox_root, _source_bytes, materialized, output = (
+            self._prepare_g4_fixture_profile("narrator-dialogue-travel", "g4")
+        )
+        recorded = {
+            match.group(1): match.group(2)
+            for match in re.finditer(
+                r"^\[FIXTURE\] (\S+) sha256=([0-9a-f]{64})$",
+                output,
+                flags=re.MULTILINE,
+            )
+        }
+        expected = {
+            "modules/Capture_Arena/" + relative_path
+            for relative_path in materialized
+        }
+        self.assertEqual(set(recorded), expected)
+        for relative_path, digest in recorded.items():
+            self.assertEqual(
+                digest,
+                hashlib.sha256((sandbox_root / relative_path).read_bytes()).hexdigest(),
+            )
 
     def test_tooling_imports_and_help_are_clean_in_fresh_guarded_process(self):
         code = r'''
@@ -425,7 +749,7 @@ print("IMPORT_GUARDS_CLEAR")
         # The authored area record itself supplies Mira's scene identity and
         # description; the current-location system message carries that entire
         # record. No persisted NPC character file is part of this path.
-        area_path = ROOT / "modules" / "Capture_Arena" / "areas" / "CTR001.json"
+        area_path = _capture_arena_area_source_path()
         authored_area = json.loads(area_path.read_text(encoding="utf-8"))
         mira = next(npc for room in authored_area["locations"] if room["locationId"] == "CA03"
                     for npc in room.get("npcs", []) if npc.get("name") == "Warden Mira")
@@ -1494,17 +1818,24 @@ print("IMPORT_GUARDS_CLEAR")
         tmp_root = ROOT / "tmp"
         tmp_root.mkdir(exist_ok=True)
         source_module = ROOT / "modules" / "Capture_Arena"
-        source_paths = [source_module / "areas" / name
-                        for name in ("CTR001_BU.json", "CTR001.json")]
+        source_bu = source_module / "areas" / "CTR001_BU.json"
+        source_live = source_module / "areas" / "CTR001.json"
+        authored_source_paths = [source_bu] + ([source_live] if source_live.is_file() else [])
         source_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                         for path in source_paths}
+                         for path in authored_source_paths}
+        materialized_area_bytes = {
+            "CTR001_BU.json": source_bu.read_bytes(),
+            "CTR001.json": (
+                source_live.read_bytes() if source_live.is_file() else source_bu.read_bytes()
+            ),
+        }
         with tempfile.TemporaryDirectory(prefix="task53-g5t-transform-", dir=str(tmp_root)) as scratch:
             sandbox_root = pathlib.Path(scratch)
             sandbox_module = sandbox_root / "modules" / "Capture_Arena"
             sandbox_areas = sandbox_module / "areas"
             sandbox_areas.mkdir(parents=True)
-            for source_path in source_paths:
-                shutil.copyfile(source_path, sandbox_areas / source_path.name)
+            for filename, raw in materialized_area_bytes.items():
+                (sandbox_areas / filename).write_bytes(raw)
             hashes = seed_combat_capture.transform_g5t_commander_fixtures(sandbox_module)
             self.assertEqual(set(hashes), {
                 "CTR001_BU.json", "CTR001.json",
@@ -1536,7 +1867,7 @@ print("IMPORT_GUARDS_CLEAR")
             self.assertEqual(javelin["attackType"], "ranged")
             self.assertEqual(javelin["range"], {"normal": 30, "long": 120})
             self.assertEqual({path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                              for path in source_paths}, source_hashes)
+                              for path in authored_source_paths}, source_hashes)
             with self.assertRaisesRegex(ValueError, "below project tmp"):
                 seed_combat_capture.transform_g5t_commander_fixtures(source_module)
 
@@ -2444,13 +2775,18 @@ print("IMPORT_GUARDS_CLEAR")
         self.addCleanup(scratch.cleanup)
         sandbox = pathlib.Path(scratch.name)
         module = sandbox / "modules" / "Capture_Arena"
+        source_bytes, materialized = self._materialize_g4_fixture_copy(module)
         areas = module / "areas"
-        areas.mkdir(parents=True)
-        for name in ("CTR001_BU.json", "CTR001.json"):
-            (areas / name).write_bytes(root_authored.with_name(name).read_bytes())
 
         hashes = seed_combat_capture.transform_g4_narrator_area_fixture(module)
-        self.assertEqual(set(hashes), {"CTR001_BU.json", "CTR001.json"})
+        self.assertEqual(set(hashes), {
+            "modules/Capture_Arena/areas/CTR001_BU.json",
+            "modules/Capture_Arena/areas/CTR001.json",
+            "modules/Capture_Arena/module_plot_BU.json",
+            "modules/Capture_Arena/module_plot.json",
+            "modules/Capture_Arena/module_context_BU.json",
+            "modules/Capture_Arena/module_context.json",
+        })
         bu_path, live_path = areas / "CTR001_BU.json", areas / "CTR001.json"
         bu, live = (json.loads(path.read_text(encoding="utf-8")) for path in (bu_path, live_path))
         for area in (bu, live):
@@ -2470,10 +2806,13 @@ print("IMPORT_GUARDS_CLEAR")
         self.assertEqual(restored, bu)
         self.assertEqual(restored_pit["monsters"], [])
         self.assertEqual(hashlib.sha256(root_authored.read_bytes()).hexdigest(), root_hash)
+        source_module = ROOT / "modules" / "Capture_Arena"
+        for relative_path, raw in source_bytes.items():
+            self.assertEqual((source_module / relative_path).read_bytes(), raw)
 
     def test_narrator_seed_has_no_startup_encounter_and_uses_authored_ca03_mira(self):
         authored_area = json.loads(
-            (ROOT / "modules" / "Capture_Arena" / "areas" / "CTR001.json").read_text(encoding="utf-8")
+            _capture_arena_area_source_path().read_text(encoding="utf-8")
         )
         self.assertEqual(extract_npcs_from_area(authored_area)["CA03"], {"Warden Mira"})
         for party_size in (1, 4):

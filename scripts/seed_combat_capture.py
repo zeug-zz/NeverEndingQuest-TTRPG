@@ -199,6 +199,13 @@ _N3_LUNA_SCENARIO = "narrator-dialogue-travel"
 _G9_MARKER_NAME = ".g9-capture.json"
 _G10_MARKER_NAME = ".g10-capture.json"
 _RUN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+_G4_NARRATOR_CONTRADICTION_PATTERN = re.compile(
+    r"\b(?:goblins?|scuffles?|hostile|fight(?:ing|s)?|lookouts?|"
+    r"squabbles?|clatter|yelps?|laugh(?:s|ed|ing)?|drills?|"
+    r"looted\s+supply\s+crate|stolen\s+crate|training\s+activity|"
+    r"training\s+sounds|practice\s+sounds|combat\s+stage)\b",
+    re.IGNORECASE,
+)
 
 
 def _assert_sandbox_root() -> Path:
@@ -615,7 +622,7 @@ def rollback_openai(scenario_id: str, party_size: int, run_dir: str) -> int:
 
 
 def transform_g4_narrator_area_fixture(sandbox_module_dir: Path) -> Dict[str, str]:
-    """Make only the sandbox BU/live CA02 area inputs peaceful and hydration-stable."""
+    """Normalize sandbox G4 narrator area, plot, and context inputs."""
     module_dir = Path(sandbox_module_dir).resolve()
     if module_dir.name != MODULE_DIR_NAME or module_dir.parent.name != "modules":
         raise ValueError("G4 area transform requires the sandbox Capture_Arena module directory")
@@ -624,20 +631,110 @@ def transform_g4_narrator_area_fixture(sandbox_module_dir: Path) -> Dict[str, st
         raise ValueError("G4 area transform must operate below project tmp/ sandbox")
 
     hashes: Dict[str, str] = {}
-    for filename in ("CTR001_BU.json", "CTR001.json"):
-        path = module_dir / "areas" / filename
+
+    def load_fixture(relative_path: str, *, required: bool) -> Optional[Tuple[Path, Dict[str, Any]]]:
+        path = module_dir / relative_path
+        if not path.exists() and not required:
+            return None
         if not path.is_file() or not path.resolve().is_relative_to(root):
-            raise ValueError("required sandbox area fixture is missing or outside sandbox: %s" % filename)
+            raise ValueError("required G4 fixture is missing or outside sandbox: %s" % relative_path)
         payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("unexpected G4 fixture shape: %s" % relative_path)
+        return path, payload
+
+    def write_fixture(relative_path: str, path: Path, payload: Dict[str, Any]) -> None:
+        raw = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
+        path.write_text(raw, encoding="utf-8")
+        sandbox_relative_path = (
+            Path("modules") / MODULE_DIR_NAME / relative_path
+        ).as_posix()
+        hashes[sandbox_relative_path] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+    def require_locations(payload: Dict[str, Any], relative_path: str) -> Dict[str, Dict[str, Any]]:
         if payload.get("areaId") != "CTR001" or not isinstance(payload.get("locations"), list):
-            raise ValueError("unexpected Capture_Arena area fixture shape: %s" % filename)
-        matches = [location for location in payload["locations"]
-                   if isinstance(location, dict) and location.get("locationId") == "CA02"]
-        if len(matches) != 1:
-            raise ValueError("Capture_Arena area must contain exactly one CA02")
-        pit = matches[0]
-        # Keep the room and authored geometry; strip only the hostile encounter
-        # cues which would start combat during this narrator-only scenario.
+            raise ValueError("unexpected Capture_Arena area fixture shape: %s" % relative_path)
+        located: Dict[str, Dict[str, Any]] = {}
+        for location_id in ("CA01", "CA02", "CA03"):
+            matches = [location for location in payload["locations"]
+                       if isinstance(location, dict) and location.get("locationId") == location_id]
+            if len(matches) != 1:
+                raise ValueError(
+                    "Capture_Arena area must contain exactly one %s: %s" %
+                    (location_id, relative_path)
+                )
+            located[location_id] = matches[0]
+        return located
+
+    def replace_cued_rows(rows: Any, replacement_for: Callable[[str], str]) -> None:
+        if not isinstance(rows, list):
+            raise ValueError("G4 narrator fixture text rows must be a list")
+        for index, row in enumerate(rows):
+            if isinstance(row, str) and _G4_NARRATOR_CONTRADICTION_PATTERN.search(row):
+                rows[index] = replacement_for(row)
+
+    def normalize_area(payload: Dict[str, Any], relative_path: str) -> None:
+        locations = require_locations(payload, relative_path)
+        payload["areaDescription"] = (
+            "A compact walled training compound with a waystone yard, a quiet "
+            "empty sand pit, a reliquary alcove with Warden Mira, and a locked "
+            "supply cellar."
+        )
+
+        yard = locations["CA01"]
+        yard["description"] = (
+            "A quiet gravel yard inside a low stone wall. A cracked waystone "
+            "leans between the gate posts; the empty training pit lies to the "
+            "east, and the shrine roof rises to the south."
+        )
+        yard["dmInstructions"] = (
+            "Begin with Acheron inside the gate and the waystone's ward already "
+            "activated by his touch. The yard and eastern training pit are quiet "
+            "and empty; the shrine remains visible to the south. Guide travel to "
+            "the pit without introducing an encounter."
+        )
+        replace_cued_rows(
+            yard.get("plotHooks", []),
+            lambda _row: "The eastern training pit is quiet and empty.",
+        )
+        for feature in yard.get("features", []):
+            if not isinstance(feature, dict):
+                continue
+            if (feature.get("name") == "Eastern Training Pit" or
+                    _G4_NARRATOR_CONTRADICTION_PATTERN.search(
+                        str(feature.get("description") or "")
+                    )):
+                feature["description"] = (
+                    "A still, empty sand pit lies beyond the low eastern wall; "
+                    "no sound carries across the yard."
+                )
+        replace_cued_rows(
+            yard.get("dcChecks", []),
+            lambda row: row.split(":", 1)[0] +
+            ": Notice that the eastern training pit is quiet and empty.",
+        )
+        encounters = yard.get("encounters", [])
+        if not isinstance(encounters, list):
+            raise ValueError("G4 narrator CA01 encounters must be a list")
+        for encounter in encounters:
+            if not isinstance(encounter, dict):
+                continue
+            for field in ("summary", "impact"):
+                value = encounter.get(field)
+                if isinstance(value, str) and _G4_NARRATOR_CONTRADICTION_PATTERN.search(value):
+                    encounter[field] = (
+                        "Acheron crossed the quiet waystone yard toward the empty "
+                        "training pit; no encounter occurred."
+                    )
+        adventure_summary = yard.get("adventureSummary")
+        if (isinstance(adventure_summary, str) and
+                _G4_NARRATOR_CONTRADICTION_PATTERN.search(adventure_summary)):
+            yard["adventureSummary"] = (
+                "Acheron crossed the quiet waystone yard toward the empty "
+                "training pit."
+            )
+
+        pit = locations["CA02"]
         pit["description"] = (
             "A quiet sunken sand pit ringed by splintered practice stakes and "
             "scarred shield racks. The arena is empty between training sessions."
@@ -646,10 +743,179 @@ def transform_g4_narrator_area_fixture(sandbox_module_dir: Path) -> Dict[str, st
             "Keep the training pit peaceful and empty. Describe the sand, "
             "practice stakes, and shield racks; do not start or imply combat."
         )
+        aliases = pit.get("aliases", [])
+        if not isinstance(aliases, list):
+            raise ValueError("G4 narrator CA02 aliases must be a list")
+        pit["aliases"] = [
+            alias for alias in aliases
+            if not (isinstance(alias, str) and
+                    _G4_NARRATOR_CONTRADICTION_PATTERN.search(alias))
+        ]
         pit["monsters"] = []
-        raw = json.dumps(payload, ensure_ascii=True, indent=2) + "\n"
-        path.write_text(raw, encoding="utf-8")
-        hashes[filename] = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        replace_cued_rows(
+            pit.get("plotHooks", []),
+            lambda _row: "The quiet pit is empty between training sessions.",
+        )
+        for feature in pit.get("features", []):
+            if not isinstance(feature, dict):
+                continue
+            description = str(feature.get("description") or "")
+            name = str(feature.get("name") or "")
+            if (name == "Looted Supply Crate" or
+                    _G4_NARRATOR_CONTRADICTION_PATTERN.search(description)):
+                feature["name"] = "Supply Crate"
+                feature["description"] = (
+                    "A plain crate of arena stores rests at the pit lip."
+                )
+        replace_cued_rows(
+            pit.get("dcChecks", []),
+            lambda row: row.split(":", 1)[0] +
+            ": Examine the quiet pit and its undisturbed sand.",
+        )
+        pit_encounters = pit.get("encounters", [])
+        if not isinstance(pit_encounters, list):
+            raise ValueError("G4 narrator CA02 encounters must be a list")
+        if any(
+            isinstance(encounter, dict) and any(
+                isinstance(encounter.get(field), str) and
+                _G4_NARRATOR_CONTRADICTION_PATTERN.search(encounter[field])
+                for field in ("summary", "impact")
+            )
+            for encounter in pit_encounters
+        ):
+            pit["encounters"] = []
+        adventure_summary = pit.get("adventureSummary")
+        if (isinstance(adventure_summary, str) and
+                _G4_NARRATOR_CONTRADICTION_PATTERN.search(adventure_summary)):
+            pit["adventureSummary"] = (
+                "The training pit is quiet and empty between sessions."
+            )
+
+    area_files = ("areas/CTR001_BU.json", "areas/CTR001.json")
+    loaded_areas = []
+    for relative_path in area_files:
+        fixture = load_fixture(relative_path, required=True)
+        assert fixture is not None
+        path, payload = fixture
+        normalize_area(payload, relative_path)
+        loaded_areas.append((relative_path, path, payload))
+
+    plot_files = ("module_plot_BU.json", "module_plot.json")
+    loaded_plots = []
+    for relative_path in plot_files:
+        fixture = load_fixture(relative_path, required=relative_path.endswith("_BU.json"))
+        if fixture is None:
+            continue
+        path, payload = fixture
+        if not isinstance(payload.get("plotPoints"), list):
+            raise ValueError("unexpected G4 plot fixture shape: %s" % relative_path)
+        matches = [point for point in payload["plotPoints"]
+                   if isinstance(point, dict) and point.get("id") == "PP001"]
+        if len(matches) != 1:
+            raise ValueError("G4 plot fixture must contain exactly one PP001: %s" % relative_path)
+        point = matches[0]
+        payload["mainObjective"] = (
+            "Cross the waystone yard, pass through the quiet empty training pit, "
+            "speak with Warden Mira in the reliquary alcove, and return along "
+            "the same route."
+        )
+        point["description"] = (
+            "The party arrives at the Waystone Gate. The eastern training pit "
+            "is quiet and empty, and Warden Mira waits in the reliquary alcove."
+        )
+        plot_impact = point.get("plotImpact")
+        if (isinstance(plot_impact, str) and
+                _G4_NARRATOR_CONTRADICTION_PATTERN.search(plot_impact)):
+            point["plotImpact"] = (
+                "The party crossed the quiet waystone yard and entered the empty "
+                "training pit on the route to the reliquary."
+            )
+        loaded_plots.append((relative_path, path, payload))
+
+    context_files = ("module_context_BU.json", "module_context.json")
+    loaded_contexts = []
+    for relative_path in context_files:
+        fixture = load_fixture(relative_path, required=True)
+        assert fixture is not None
+        path, payload = fixture
+        npcs = payload.get("npcs")
+        warden = npcs.get("warden_mira") if isinstance(npcs, dict) else None
+        locations = payload.get("locations")
+        pit = locations.get("CA02") if isinstance(locations, dict) else None
+        continuity = payload.get("continuity")
+        variants = continuity.get("entry_state_variants") if isinstance(continuity, dict) else None
+        if not isinstance(warden, dict) or warden.get("name") != "Warden Mira":
+            raise ValueError("G4 module context must retain Warden Mira: %s" % relative_path)
+        if not isinstance(pit, dict) or not isinstance(pit.get("aliases"), list):
+            raise ValueError("G4 module context must retain CA02 aliases: %s" % relative_path)
+        if not isinstance(variants, dict):
+            raise ValueError("G4 module context entry variants are malformed: %s" % relative_path)
+        role = warden.get("role")
+        if isinstance(role, str) and _G4_NARRATOR_CONTRADICTION_PATTERN.search(role):
+            warden["role"] = (
+                "Keeper of the training arena who briefs visitors and holds "
+                "the cellar key."
+            )
+        pit["aliases"] = [
+            alias for alias in pit["aliases"]
+            if not (isinstance(alias, str) and
+                    _G4_NARRATOR_CONTRADICTION_PATTERN.search(alias))
+        ]
+        cold_start = variants.get("cold_start")
+        if isinstance(cold_start, dict):
+            cold_start["summary"] = (
+                "The party arrives at the Capture Arena gate with no prior "
+                "context. Present the quiet yard, empty training pit, and "
+                "Warden Mira at the alcove."
+            )
+        partial_context = variants.get("partial_context")
+        if isinstance(partial_context, dict):
+            partial_context["summary"] = (
+                "The party returns to the Capture Arena with partial context. "
+                "Reuse the quiet pit and Warden Mira details before introducing "
+                "any new scene."
+            )
+        loaded_contexts.append((relative_path, path, payload))
+
+    def collect_strings(value: Any) -> List[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [text for item in value.values() for text in collect_strings(item)]
+        if isinstance(value, list):
+            return [text for item in value for text in collect_strings(item)]
+        return []
+
+    for relative_path, _path, payload in loaded_areas:
+        area_scope = {
+            "areaDescription": payload.get("areaDescription"),
+            "locations": [
+                location for location in payload["locations"]
+                if isinstance(location, dict) and
+                location.get("locationId") in ("CA01", "CA02", "CA03")
+            ],
+        }
+        if any(_G4_NARRATOR_CONTRADICTION_PATTERN.search(text)
+               for text in collect_strings(area_scope)):
+            raise ValueError("G4 area fixture retains a narrator contradiction: %s" % relative_path)
+    for relative_path, _path, payload in loaded_plots:
+        plot_scope = {
+            "mainObjective": payload.get("mainObjective"),
+            "plotPoints": [
+                point for point in payload["plotPoints"]
+                if isinstance(point, dict) and point.get("id") == "PP001"
+            ],
+        }
+        if any(_G4_NARRATOR_CONTRADICTION_PATTERN.search(text)
+               for text in collect_strings(plot_scope)):
+            raise ValueError("G4 plot fixture retains a narrator contradiction: %s" % relative_path)
+    for relative_path, _path, payload in loaded_contexts:
+        if any(_G4_NARRATOR_CONTRADICTION_PATTERN.search(text)
+               for text in collect_strings(payload)):
+            raise ValueError("G4 module context retains a narrator contradiction: %s" % relative_path)
+
+    for relative_path, path, payload in loaded_areas + loaded_plots + loaded_contexts:
+        write_fixture(relative_path, path, payload)
     return hashes
 
 
@@ -1591,8 +1857,12 @@ def prepare(
         _patch_sandbox_model_config(gate, scenario_id)
     else:
         _patch_sandbox_model_config(gate, scenario_id, model_route)
-    if profile and profile.get("seed_scenario_id", profile["scenario_id"]) == "narrator-dialogue-travel":
-        transform_g4_narrator_area_fixture(SANDBOX_ROOT / "modules" / MODULE_DIR_NAME)
+    g4_fixture_hashes: Dict[str, str] = {}
+    if (profile and profile.get("gate") == "g4" and
+            profile.get("scenario_id") == _N3_LUNA_SCENARIO):
+        g4_fixture_hashes = transform_g4_narrator_area_fixture(
+            SANDBOX_ROOT / "modules" / MODULE_DIR_NAME
+        )
     if profile and profile.get("gate") == "g5t":
         transform_g5t_commander_fixtures(SANDBOX_ROOT / "modules" / MODULE_DIR_NAME)
     if profile and profile.get("gate") == "g5a":
@@ -1741,9 +2011,11 @@ def prepare(
             print(
                 "[SEED] scenario=%s branch=%s phase=%s max_steps=%d max_requests=%d"
                 % (profile["scenario_id"], profile.get("branch") or "-",
-                   profile.get("phase") or "-", profile["max_steps"], profile["max_requests"])
+                    profile.get("phase") or "-", profile["max_steps"], profile["max_requests"])
             )
     print("[SEED] trace=%s (relative to sandbox)" % DEFAULT_TRACE_DISPLAY)
+    for relative_path, digest in sorted(g4_fixture_hashes.items()):
+        print("[FIXTURE] %s sha256=%s" % (relative_path, digest))
     print("[SIZE] sandbox=%s" % _format_mb(_directory_size_bytes(SANDBOX_ROOT)))
 
     for key in sorted(installed_before):
