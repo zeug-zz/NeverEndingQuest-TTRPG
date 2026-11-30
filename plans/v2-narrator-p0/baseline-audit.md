@@ -264,3 +264,149 @@ index belongs here when the primary-run capture tasks are authorized.
 
 Task 1.1's amended merge-base and runtime-root checks pass; HEAD is correctly
 recorded as a descendant of the source baseline rather than being equated to it.
+
+## Part D baseline reference capture attempts (2026-11-30)
+
+### Authorization and capture identity
+
+The three G4 `narrator-dialogue-travel` attempts used source SHA
+`f9a3b4e5bda59a398c9216b003265e2261b3f5d5`, matching
+`tmp/router-rollout/live-gate-preflight/fr12-samesha-01/preflight/preflight.json`
+(`preflight_status=READY_FOR_BOOKING`, `pf_status=PASS`,
+`infrastructure_failure_count=0`, source SHA matched). This was a preflight
+only; it does not report a live-gate pass. The booked window was authorized by
+`neq-w1-batch-20261130b`; the 1-PC retry was additionally authorized by
+`neq-w1-fr12-p1-retry-20261130`.
+
+The scratch orchestrator was
+`tmp/fr12-evidence/run_capture.py`. It ran gate `g4` and preserved each capture
+bundle under `tmp/router-rollout/g4/`; this is required by
+`scripts/capture_evidence.py:183-197`. The bundle path below is the manifest's
+`capture_run_dir`. Each orchestrator evidence directory contains its own
+`manifest.json`, `driver-exit.json`, `driver.log`, and preparation evidence.
+
+| Run | Party; booking ID; manifest/driver timestamps (UTC) | Capture bundle; orchestrator evidence | Outcome |
+| --- | --- | --- | --- |
+| `fr12-narr-p1-01` | 1-PC; `fr12-narrator-dialogue-travel-p1-20261130T013320Z`; orchestrator start 01:33:20, driver 01:33:23-01:36:24, evidence preserved 01:36:24 | `tmp/router-rollout/g4/fr12-narr-p1-01/`; `tmp/router-rollout/g4/fr12-narr-p1-01-orchestrator/` | manifest `blocked`; driver 3; automated/primary `BLOCKED`; abort `capture driver exited non-zero (3)` |
+| `fr12-narr-p4-01` | 4-PC; `fr12-narrator-dialogue-travel-p4-20261130T014125Z`; orchestrator start 01:41:25, driver 01:41:29-01:47:40, evidence preserved 01:47:40 | `tmp/router-rollout/g4/fr12-narr-p4-01/`; `tmp/router-rollout/g4/fr12-narr-p4-01-orchestrator/` | manifest `blocked`; driver 3; automated/primary `BLOCKED`; abort `capture driver exited non-zero (3)` |
+| `fr12-narr-p1-02` | 1-PC retry; `fr12-narrator-dialogue-travel-p1-20261130T020156Z`; orchestrator start 02:01:56, driver 02:01:59-02:02:24, evidence preserved 02:02:24 | `tmp/router-rollout/g4/fr12-narr-p1-02/`; `tmp/router-rollout/g4/fr12-narr-p1-02-orchestrator/` | manifest `blocked`; driver 3; automated/primary `BLOCKED`; abort `capture driver exited non-zero (3)` |
+
+All three booking records name the same source SHA and scenario. Each driver
+exit code was 3; the overall `automated_status` and this primary review's
+`primary_verdict` are both `BLOCKED`. The capture `checks.json` files still
+show their automated primary field as `PENDING`; that is not a PASS. No complete
+baseline was obtained, none of these runs is a G4 PASS, and none is a candidate
+measurement.
+
+### Run findings
+
+#### `fr12-narr-p1-01` - 1-PC startup
+
+The server booted and answered its health probe, then made the startup
+`primary_game_response` call. The driver stopped at startup with
+`session not ready within 180s`; the startup trace span is missing and no
+`game_output` readiness event was observed.
+
+The first API capture at
+`tmp/fr12-evidence/sandbox-retained-p1-01/debug/api_captures/api_calls_master.jsonl`
+records model `deepseek/deepseek-v4.1-flash-1017`, 10,042 prompt tokens and
+235 completion tokens. Its 586-character response content parses as a JSON
+object with these 26 top-level keys and value types (key/type classification
+only; response values are intentionally omitted):
+
+```text
+abilities: object; ac: integer; alignment: string; background: string;
+class: string; conditions: array; currency: object; currentLocation: string;
+darkvision: integer; displayName: string; equipment: array; features: array;
+hitDice: integer; hp: integer; level: integer; maxHp: integer; name: string;
+passivePerception: integer; proficiencyBonus: integer; race: string;
+saves: object; skills: object; speed: integer; spells: object; status: string;
+xp: integer
+```
+
+It is a character-state JSON object, not the expected `{narration, actions}`
+response: neither `narration` nor `actions` is a top-level key. The retained
+request structure at
+`tmp/fr12-evidence/sandbox-retained-p1-01/main_conversation_messages_to_api.json`
+contains five system messages and no player-role message. At the recorded SHA,
+normal startup calls `get_ai_response(conversation_history)` and then processes
+the result at `main.py:6573-6582` (call at `main.py:6575`).
+
+#### `fr12-narr-p4-01` - 4-PC travel
+
+Startup was ready. Step 1, travel to CA02, completed in 50.92 seconds. Step 2,
+travel to CA03, produced no new `game_output` for 300 seconds and the named
+scenario fail-stopped (`tmp/router-rollout/g4/fr12-narr-p4-01-orchestrator/driver.log:247-250`).
+The server log records the authored-exit grounding rejection at line 863 and
+the five-attempt exhaustion at line 1299 of
+`tmp/router-rollout/g4/server-fr12-narr-p4-01.log`. The rejected claim described
+a blocked route from CA03 while authored adjacent exits CA02 and CA04 remained
+available; the retry budget then ended with `Failed to generate a valid
+response after 5 attempts. STOPPING to prevent desync`.
+
+At this SHA, the guard call is in `main.py:2212-2291`; its implementation is
+`utils/narrator_location_exclusivity_guard.py:611-655`. A search of `core/ai/`
+does not locate this guard, so that requested source path is not where the
+verified implementation resides.
+
+#### `fr12-narr-p1-02` - authorized 1-PC retry
+
+Startup was ready, so the prior startup failure did not reproduce: one of two
+1-PC startups failed readiness. Step 1, travel to CA02, completed in 10.74
+seconds, but the driver stopped with `G4 persisted location mismatch or missing
+projection` (`tmp/router-rollout/g4/fr12-narr-p1-02-orchestrator/driver.log:39-40`).
+
+The main-DM response's action names were only `updatePlot` and `updateTime`;
+there was no `transitionLocation`. The validation response was invalid and its
+reason referenced `transitionLocation` with `newLocation=CA02`. The before and
+after step snapshots both retained `currentLocationId=CA01`. The structure and
+action names only were read from
+`tmp/fr12-evidence/sandbox-retained-p1-02/debug/api_captures/api_calls_master.jsonl`;
+no response prose is reproduced.
+
+### P0 interpretation and baseline data limits
+
+These findings are product/model/runtime-validation behavior, not evidence of
+an infrastructure failure:
+
+- Startup can return character-state JSON rather than the opening
+  narration/actions contract, preventing the readiness event.
+- A travel narration can omit the authoritative location transition, leaving
+  persisted location unchanged.
+- The authored-exit guard can reject a response and exhaust the bounded retry
+  attempts.
+
+The Overseer direction is to propose a separate fix change for these defects.
+Do not relax the driver startup-readiness condition to accept a missing
+`game_output` event.
+
+Partial measurements available to inform a future task 1.10b decision are:
+
+- API captures contain per-call model and prompt/completion/cached-token usage.
+  The 1-PC startup call above has 10,042/235 prompt/completion tokens. In the
+  retry capture, the travel main-DM call records 10,431/314 and the validation
+  call records 8,734/90. The 4-PC API capture contains 16 call records (12
+  `dm_main`, 4 `dm_validation`), including retries; these must not be treated
+  as a completed-step total without call-to-step attribution.
+- Completed-step wall times are 50.92 seconds for the 4-PC CA02 step and 10.74
+  seconds for the retried 1-PC CA02 step. The associated driver logs and
+  before/after snapshots are retained in each bundle.
+- `trace.jsonl` is present with 1 record for `fr12-narr-p1-01`, 12 for
+  `fr12-narr-p4-01`, and 3 for `fr12-narr-p1-02`. These records provide
+  call-level usage/timing metadata; their presence does not make a run complete.
+
+Per-block byte counts were **not captured**. In all three retained sandboxes,
+`debug_config.py:63` sets `narrator_prompt_metrics` to `False`, and a search of
+their `debug/` trees finds no output for that category. Before any further
+baseline attempt, the orchestrator must enable `narrator_prompt_metrics` in the
+isolated sandbox configuration.
+
+### Overseer decisions still open
+
+1. Approve a separate fix change covering startup response shape, travel
+   transition emission, and authored-exit grounding/retry behavior.
+2. Decide whether to re-attempt both party-shape baselines after those fixes.
+3. Decide whether task 1.10b may use this partial token/latency/trace evidence.
+   Until an explicit decision changes the evidence requirement, task 1.10b
+   remains blocked: these attempts did not obtain complete reference captures
+   for tasks 2.2 and 2.3.
