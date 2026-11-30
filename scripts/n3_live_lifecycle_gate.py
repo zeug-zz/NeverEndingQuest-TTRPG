@@ -65,6 +65,8 @@ from web.extensions.opentunnel_sharing.identity_bootstrap import (
     DefaultIdentityObserver,
     IdentityObserver,
     Observation,
+    PRECHECK_UNPROVEN_BASES,
+    PRECHECK_UNPROVEN_KINDS,
     RunResult,
     parse_identity_status,
 )
@@ -5416,7 +5418,7 @@ def _host_api_observation(response: object) -> dict[str, object]:
     ok = payload.get("ok")
     initialized = status.get("identity_initialized")
     up_invocations = status.get("identity_up_invocations")
-    return {
+    observed: dict[str, object] = {
         "http_status": (
             selected.status
             if selected is not None
@@ -5436,6 +5438,18 @@ def _host_api_observation(response: object) -> dict[str, object]:
             else None
         ),
     }
+    if observed["reason"] == "precheck_unproven":
+        kind = payload.get("precheck_unproven_kind")
+        basis = payload.get("precheck_unproven_basis")
+        if (
+            type(kind) is str
+            and kind in PRECHECK_UNPROVEN_KINDS
+            and type(basis) is str
+            and basis in PRECHECK_UNPROVEN_BASES
+        ):
+            observed["precheck_unproven_kind"] = kind
+            observed["precheck_unproven_basis"] = basis
+    return observed
 
 
 def _host_status(response: HostApiResponse) -> Mapping[str, object] | None:

@@ -78,6 +78,7 @@ class FakeSharingService:
         self.last_credential: IssuedCredential | None = None
         self.invitation_value: str | None = SENTINEL_INVITATION
         self.diagnostics_override: Any | None = None
+        self.initialize_result_override: Any | None = None
 
     def diagnostics(self) -> Any:
         self.calls.append("diagnostics")
@@ -85,6 +86,8 @@ class FakeSharingService:
 
     def initialize_identity(self, *, facilitator_confirmed: bool) -> SharingActionResult:
         self.calls.append("initialize_identity")
+        if self.initialize_result_override is not None:
+            return self.initialize_result_override
         if facilitator_confirmed is not True:
             return self._result(False, "facilitator_confirmation_required")
         self.profile_state = "ready"
@@ -391,6 +394,73 @@ class PlayerSharingControlsTests(unittest.TestCase):
                 self.assertEqual(response.json, {"ok": False, "reason": "confirmation_required"})
         self.assertNotIn("initialize_identity", self.service.calls)
         self.assertEqual(self.provider_calls, 0)
+
+    def test_precheck_409_has_only_closed_attribution_for_that_reason(self) -> None:
+        self.service.initialize_result_override = SharingActionResult(
+            operation="initialize_identity",
+            ok=False,
+            reason="precheck_unproven",
+            status=self.service._status(),
+            precheck_unproven_kind="profile_process",
+            precheck_unproven_basis="native_process_info_complete",
+        )
+        precheck = self.client.post(
+            "/api/player-sharing/initialize-identity",
+            json={"confirm": True},
+            headers=_headers(),
+        )
+        self.assertEqual(precheck.status_code, 409)
+        self.assertEqual(
+            precheck.json,
+            {
+                "ok": False,
+                "reason": "precheck_unproven",
+                "precheck_unproven_kind": "profile_process",
+                "precheck_unproven_basis": "native_process_info_complete",
+            },
+        )
+
+        self.service.initialize_result_override = SharingActionResult(
+            operation="initialize_identity",
+            ok=False,
+            reason="status_unproven",
+            status=self.service._status(),
+            precheck_unproven_kind="service",
+            precheck_unproven_basis="observation_failed",
+        )
+        other_failure = self.client.post(
+            "/api/player-sharing/initialize-identity",
+            json={"confirm": True},
+            headers=_headers(),
+        )
+        self.assertEqual(other_failure.status_code, 409)
+        self.assertEqual(
+            other_failure.json,
+            {"ok": False, "reason": "status_unproven"},
+        )
+
+        raw_kind = "/private/profile/pid-4242"
+        raw_basis = "raw-observer-output-sentinel"
+        self.service.initialize_result_override = SharingActionResult(
+            operation="initialize_identity",
+            ok=False,
+            reason="precheck_unproven",
+            status=self.service._status(),
+            precheck_unproven_kind=raw_kind,  # type: ignore[arg-type]
+            precheck_unproven_basis=raw_basis,  # type: ignore[arg-type]
+        )
+        invalid_attribution = self.client.post(
+            "/api/player-sharing/initialize-identity",
+            json={"confirm": True},
+            headers=_headers(),
+        )
+        self.assertEqual(invalid_attribution.status_code, 409)
+        self.assertEqual(
+            invalid_attribution.json,
+            {"ok": False, "reason": "precheck_unproven"},
+        )
+        self.assertNotIn(raw_kind, invalid_attribution.get_data(as_text=True))
+        self.assertNotIn(raw_basis, invalid_attribution.get_data(as_text=True))
 
     def test_dev_listener_conflict_fails_closed_before_service_construction(self) -> None:
         provider_calls: list[bool] = []
