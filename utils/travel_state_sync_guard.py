@@ -710,6 +710,25 @@ def evaluate_travel_state_sync_decision(
         non_current_mentions = sorted(name for name in user_mentions if name not in current_location_aliases)
 
     if not non_current_mentions:
+        if is_travel_intent and normalized_user_utterance:
+            user_mentions = _extract_location_mentions(
+                normalized_user_utterance, known_names
+            )
+            if user_mentions and all(
+                name in current_location_aliases for name in user_mentions
+            ):
+                return {
+                    "valid": True,
+                    "reason": "",
+                    "inferred_actions": [],
+                    "reconciliation": "same_location_destination",
+                }
+            return {
+                "valid": False,
+                "reason": "travel state sync guard: movement destination could not be resolved to a non-current authored location",
+                "inferred_actions": [],
+                "reconciliation": "none",
+            }
         return {
             "valid": True,
             "reason": "",
@@ -718,6 +737,24 @@ def evaluate_travel_state_sync_decision(
         }
 
     if len(non_current_mentions) > 1:
+        user_mentions = _extract_location_mentions(
+            normalized_user_utterance, known_names
+        )
+        user_non_current_mentions = sorted(
+            name
+            for name in user_mentions
+            if name not in current_location_aliases
+        )
+        if is_travel_intent and (
+            len(user_non_current_mentions) > 1
+            or (arrival_signal and not departure_signal)
+        ):
+            return {
+                "valid": False,
+                "reason": "travel state sync guard: movement destination is ambiguous",
+                "inferred_actions": [],
+                "reconciliation": "none",
+            }
         return {
             "valid": True,
             "reason": "",
