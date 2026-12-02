@@ -149,6 +149,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_atomic_json_single_pass_encode.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_audit_module_gameplay.py",
       "kind": "unittest",
       "tier": "core",
