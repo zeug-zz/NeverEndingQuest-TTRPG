@@ -89,13 +89,14 @@ from web.extensions.player.contracts import PROTOCOL_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_ID = "N3-live"
-MANIFEST_ID = "n3-live-lifecycle-v5"
+MANIFEST_ID = "n3-live-lifecycle-v6"
 EVIDENCE_BASE = Path("tmp/router-rollout/v2-network/n3")
 CAPTURE_RELATIVE = Path("tmp/combat_capture")
 HOST_PORT = 8360
 PLAYER_PORT = 8370
 RUN_ID_PATTERN = re.compile(r"n3-[a-z0-9][a-z0-9-]{0,62}\Z")
 SHA_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 BOOKING_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 MAX_PREFLIGHT_BYTES = 1024 * 1024
 MAX_LOCK_BYTES = 16 * 1024
@@ -149,6 +150,7 @@ _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS = frozenset(
 MAX_PROCESS_TABLE_BYTES = 1024 * 1024
 MAX_PROCESS_ANCESTRY_DEPTH = 128
 MAX_DARWIN_PROCARGS_ENV_BYTES = 64 * 1024
+MAX_LINUX_PROC_ENVIRON_BYTES = 64 * 1024
 _DARWIN_CTL_KERN = 1
 _DARWIN_KERN_PROCARGS2 = 49
 _COMPANION_ENVIRONMENT_KEYS = frozenset(
@@ -547,6 +549,7 @@ FROZEN_CAPS = MappingProxyType(
     }
 )
 APPROVED_PLATFORMS = ("macos-arm64", "linux-arm64")
+SEPARATE_PLATFORM_RUN_REQUIRED = "separate-platform-run-required"
 
 
 def _state_root_id8(run_id: str) -> str:
@@ -623,16 +626,39 @@ def live_manifest() -> dict[str, object]:
             "resolved_model": STARTUP_MODEL,
         },
         "verdict_policy": {
+            "platform_run": {
+                "selection": "verified-workspace-identity",
+                "platforms_per_run": 1,
+                "other_platform": {
+                    "verdict": "BLOCKED",
+                    "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+                },
+                "single_run_gate_verdict": (
+                    "FAIL-if-selected-platform-FAIL-"
+                    "BLOCKED-if-selected-platform-BLOCKED-otherwise-PENDING"
+                ),
+                "single_run_is_gate_pass": False,
+            },
             "macos-arm64": {
                 "pass": "all-required-rows-pass",
                 "blocked": "any-required-row-blocked-or-missing",
                 "fail": "any-observed-unmet-pass-criterion-or-provider-attempt-outside-the-exact-ordered-two-task-L03-startup-window-or-combined-cost-cap-breach",
             },
             "linux-arm64": {
-                "verdict": "BLOCKED",
-                "reason": "owner-run-required",
+                "pass": "all-required-rows-pass",
+                "blocked": "any-required-row-blocked-or-missing",
+                "fail": "any-observed-unmet-pass-criterion-or-provider-attempt-outside-the-exact-ordered-two-task-L03-startup-window-or-combined-cost-cap-breach",
             },
-            "gate_verdict": "pending-until-all-required-platforms-complete",
+            "overall_n3_pass": {
+                "requires_platform_runs": ["macos-arm64", "linux-arm64"],
+                "same_full_sha": True,
+                "same_live_manifest_sha256": True,
+                "same_preflight_manifest_sha256": True,
+                "each_run": "all-10-rows-pass-with-zero-infrastructure-and-semantic-failures",
+                "judged_by": ["primary-orchestrator", "Overseer"],
+                "automated_roll_up": False,
+            },
+            "gate_verdict": "PENDING-until-both-platform-runs-are-independently-reviewed",
         },
         "rows": [
             {
@@ -660,7 +686,7 @@ def calculate_manifest_digest() -> str:
 
 
 # Updated only as part of a reviewed frozen-contract revision.
-FROZEN_MANIFEST_SHA256 = "be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde"
+FROZEN_MANIFEST_SHA256 = "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
 
 
 def verify_frozen_manifest() -> bool:
@@ -2025,6 +2051,7 @@ class RowContext:
     step_checkpoints: list[tuple[str, float]] = field(
         default_factory=list, repr=False
     )
+    platform_key: str = "macos-arm64"
 
     def remember_secret(self, value: object) -> None:
         if isinstance(value, str) and len(value) >= 3 and value not in self.secrets:
@@ -5321,17 +5348,27 @@ def _expected_gate_python_image(context: RowContext) -> Path | None:
         expected_python = (
             context.root / ".venv" / "bin" / "python"
         ).resolve(strict=True)
-        if platform.system() != "Darwin":
-            return expected_python
-
-        running_python = Path(sys.executable).resolve(strict=True)
-        if expected_python != running_python:
+        platform_key = _context_platform_key(context)
+        if platform_key == "macos-arm64":
+            if platform.system() != "Darwin":
+                return expected_python
+            running_python = Path(sys.executable).resolve(strict=True)
+            if expected_python != running_python:
+                return None
+            native_info = process_info.lookup(os.getpid())
+            native_image = getattr(native_info, "executable", None)
+            if not isinstance(native_image, str) or not native_image:
+                return None
+            return Path(native_image).resolve(strict=True)
+        if platform_key != "linux-arm64":
             return None
+
         native_info = process_info.lookup(os.getpid())
         native_image = getattr(native_info, "executable", None)
         if not isinstance(native_image, str) or not native_image:
             return None
-        return Path(native_image).resolve(strict=True)
+        native_path = Path(native_image).resolve(strict=True)
+        return native_path if native_path == expected_python else None
     except (
         process_info.ProcessInfoUnavailable,
         OSError,
@@ -5343,6 +5380,14 @@ def _expected_gate_python_image(context: RowContext) -> Path | None:
         ValueError,
     ):
         return None
+
+
+def _context_platform_key(context: RowContext) -> str:
+    """Keep older/macOS test contexts on the historical default platform."""
+    platform_key = getattr(context, "platform_key", None)
+    if platform_key is None:
+        return "macos-arm64"
+    return platform_key if isinstance(platform_key, str) else ""
 
 
 def _observe_owned_host(context: RowContext) -> ProcessRecord | None:
@@ -5602,7 +5647,7 @@ def _installed_companion_matches(context: RowContext, path: Path) -> bool:
         if not isinstance(context.companion_install_root, Path):
             return False
         installed = verify_installed_companion(
-            context.companion_install_root, "macos-arm64"
+            context.companion_install_root, _context_platform_key(context)
         )
         installed_path = installed.get("path")
         digest = installed.get("sha256")
@@ -6711,6 +6756,214 @@ def _darwin_process_environment_matches(
         return None
 
 
+def _parse_linux_process_environment_matches(
+    raw: bytes, expected_environment: Mapping[str, str]
+) -> bool | None:
+    """Compare only fixed companion keys; unrelated values are never returned."""
+    try:
+        if (
+            not isinstance(raw, bytes)
+            or len(raw) > MAX_LINUX_PROC_ENVIRON_BYTES
+            or set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS
+            or any(
+                not isinstance(value, str) or "\0" in value
+                for value in expected_environment.values()
+            )
+        ):
+            return None
+        if not raw:
+            entries: tuple[bytes, ...] = ()
+        elif raw.endswith(b"\0"):
+            entries = tuple(raw[:-1].split(b"\0"))
+            if any(not entry for entry in entries):
+                return None
+        else:
+            return None
+
+        expected = {
+            os.fsencode(key): os.fsencode(value)
+            for key, value in expected_environment.items()
+        }
+        observed: set[bytes] = set()
+        values_match = True
+        for entry in entries:
+            key, separator, value = entry.partition(b"=")
+            if not separator or not key:
+                return None
+            if key not in expected:
+                continue
+            if key in observed:
+                return None
+            observed.add(key)
+            if value != expected[key]:
+                values_match = False
+        return values_match and observed == set(expected)
+    except (OverflowError, TypeError, UnicodeError, ValueError):
+        return None
+
+
+def _read_linux_proc_bytes(path: Path, maximum: int) -> bytes | None:
+    """Read one procfs file with a strict byte cap and no symlink following."""
+    if type(maximum) is not int or maximum <= 0:
+        return None
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0),
+        )
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > maximum:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while total <= maximum:
+            chunk = os.read(descriptor, min(8192, maximum + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > maximum:
+            return None
+        return b"".join(chunks)
+    except (OSError, OverflowError, TypeError, ValueError):
+        return None
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
+def _linux_proc_status_identity(
+    raw: bytes, expected_pid: int
+) -> tuple[int, int, int, int, int] | None:
+    """Return the PID and all four UIDs from bounded proc status bytes."""
+    try:
+        if not isinstance(raw, bytes) or len(raw) > process_info.MAX_PROC_FILE_BYTES:
+            return None
+        text = raw.decode("ascii")
+        pid_values: list[int] = []
+        uid_values: list[tuple[int, int, int, int]] = []
+        for line in text.splitlines():
+            fields = line.split()
+            if fields and fields[0] == "Pid:":
+                if len(fields) != 2 or not fields[1].isascii() or not fields[1].isdigit():
+                    return None
+                pid_values.append(int(fields[1]))
+            elif fields and fields[0] == "Uid:":
+                if (
+                    len(fields) != 5
+                    or any(not value.isascii() or not value.isdigit() for value in fields[1:])
+                ):
+                    return None
+                values = tuple(int(value) for value in fields[1:])
+                uid_values.append((values[0], values[1], values[2], values[3]))
+        if (
+            len(pid_values) != 1
+            or len(uid_values) != 1
+            or pid_values[0] != expected_pid
+        ):
+            return None
+        return (pid_values[0], *uid_values[0])
+    except (OverflowError, TypeError, UnicodeError, ValueError):
+        return None
+
+
+def _linux_process_environment_matches(
+    pid: int,
+    expected_environment: Mapping[str, str],
+    *,
+    platform_key: str,
+    proc_root: Path = Path("/proc"),
+) -> bool | None:
+    """Verify allowlisted environment values for one current-UID Linux PID."""
+    if (
+        platform_key != "linux-arm64"
+        or type(pid) is not int
+        or pid <= 0
+        or pid > process_info.MAX_PID
+    ):
+        return None
+    try:
+        if set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS:
+            return None
+        current_uid = os.getuid()
+        process_dir = Path(proc_root) / str(pid)
+        before_directory = process_dir.lstat()
+        if (
+            stat.S_ISLNK(before_directory.st_mode)
+            or not stat.S_ISDIR(before_directory.st_mode)
+        ):
+            return None
+        if before_directory.st_uid != current_uid:
+            return False
+        before_stat = _read_linux_proc_bytes(
+            process_dir / "stat", process_info.MAX_PROC_FILE_BYTES
+        )
+        before_status = _read_linux_proc_bytes(
+            process_dir / "status", process_info.MAX_PROC_FILE_BYTES
+        )
+        if before_stat is None or before_status is None:
+            return None
+        before_identity = _linux_proc_status_identity(before_status, pid)
+        if before_identity is None:
+            return None
+        if any(uid != current_uid for uid in before_identity[1:]):
+            return False
+        try:
+            before_process_stat = process_info._parse_linux_stat(
+                before_stat.decode("ascii", "surrogateescape")
+            )
+        except (UnicodeError, TypeError, ValueError):
+            return None
+
+        raw_environment = _read_linux_proc_bytes(
+            process_dir / "environ", MAX_LINUX_PROC_ENVIRON_BYTES
+        )
+        if raw_environment is None:
+            return None
+
+        after_stat = _read_linux_proc_bytes(
+            process_dir / "stat", process_info.MAX_PROC_FILE_BYTES
+        )
+        after_status = _read_linux_proc_bytes(
+            process_dir / "status", process_info.MAX_PROC_FILE_BYTES
+        )
+        after_directory = process_dir.lstat()
+        if (
+            after_stat is None
+            or after_status is None
+            or stat.S_ISLNK(after_directory.st_mode)
+            or not stat.S_ISDIR(after_directory.st_mode)
+            or (before_directory.st_dev, before_directory.st_ino)
+            != (after_directory.st_dev, after_directory.st_ino)
+            or before_directory.st_uid != after_directory.st_uid
+        ):
+            return None
+        after_identity = _linux_proc_status_identity(after_status, pid)
+        if after_identity != before_identity:
+            return None
+        try:
+            after_process_stat = process_info._parse_linux_stat(
+                after_stat.decode("ascii", "surrogateescape")
+            )
+        except (UnicodeError, TypeError, ValueError):
+            return None
+        if after_process_stat != before_process_stat:
+            return None
+        if any(uid != current_uid for uid in after_identity[1:]):
+            return False
+        return _parse_linux_process_environment_matches(
+            raw_environment, expected_environment
+        )
+    except (OSError, OverflowError, RuntimeError, TypeError, ValueError):
+        return None
+
+
 def _validated_owned_companion(
     context: RowContext,
     records: Sequence[ProcessRecord],
@@ -6815,7 +7068,8 @@ def _validated_owned_companion(
     if isinstance(launcher_argv, (tuple, list)):
         launcher_command = " ".join(str(item) for item in launcher_argv)
 
-    if platform.system() == "Darwin":
+    platform_key = _context_platform_key(context)
+    if platform_key in {"macos-arm64", "linux-arm64"}:
         layout = _gate_profile_layout(context)
         if layout is None:
             fail("companion_ownership_environment")
@@ -6823,12 +7077,24 @@ def _validated_owned_companion(
         expected_environment = companion_environment(layout)
         if (
             set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS
-            or _darwin_process_environment_matches(
-                candidate.pid, expected_environment
-            ) is not True
+            or (
+                _darwin_process_environment_matches(
+                    candidate.pid, expected_environment
+                )
+                if platform_key == "macos-arm64"
+                else _linux_process_environment_matches(
+                    candidate.pid,
+                    expected_environment,
+                    platform_key=platform_key,
+                )
+            )
+            is not True
         ):
             fail("companion_ownership_environment")
             return None
+    else:
+        fail("companion_ownership_environment")
+        return None
 
     host_listener = _inspect_port(context, HOST_PORT)
     if "run_web.main()" not in launcher_command:
@@ -7548,21 +7814,6 @@ def load_preflight_report(
     if "head" in document and document.get("head") != expected_sha:
         raise GateError("preflight_report_invalid")
 
-    # Accept the compact preflight receipt emitted by the earlier N2-style
-    # gate as well as the richer N3 provider-free report below. The lock still
-    # binds this exact report path to the booked SHA; the compact receipt must
-    # bind its own head to that same SHA and report zero infrastructure faults.
-    if document.get("gate") != "N3-provider-free-preflight":
-        if (
-            document.get("head") != expected_sha
-            or (
-                "run_id" in document
-                and document.get("run_id") != report_run_id
-            )
-        ):
-            raise GateError("preflight_report_invalid")
-        return document
-
     identity = document.get("identity")
     invocation = document.get("invocation")
     manifest = document.get("manifest")
@@ -7605,7 +7856,7 @@ def load_preflight_report(
         or not isinstance(identity, dict)
         or identity.get("git_sha") != expected_sha
         or identity.get("worktree") != "clean"
-        or identity.get("platform") != "darwin-arm64"
+        or identity.get("platform") not in preflight_gate.APPROVED_PLATFORMS
         or any(
             not isinstance(identity.get(field_name), str)
             or re.fullmatch(r"[0-9a-f]{64}", identity[field_name]) is None
@@ -7838,10 +8089,13 @@ def _valid_lock_caps(value: object, platform_key: str) -> bool:
     }:
         return False
     hours = value.get("window_hours")
+    frozen_platform = value.get("platform")
     return bool(
         type(value.get("party_size")) is int
         and value["party_size"] == 1
-        and value.get("platform") == platform_key
+        and isinstance(frozen_platform, str)
+        and frozen_platform in APPROVED_PLATFORMS
+        and frozen_platform == platform_key
         and type(value.get("provider_dispatch_attempts")) is int
         and value["provider_dispatch_attempts"] == FROZEN_CAPS["provider_attempts"]
         and type(value.get("max_tunnel_creations")) is int
@@ -7997,8 +8251,13 @@ def verify_installed_companion(
     companion_install_root: Path, platform_key: str
 ) -> Mapping[str, object]:
     """Verify the operator-installed companion beneath its validated install root."""
-    if platform_key != "macos-arm64":
+    if platform_key == "macos-arm64":
+        platform_details = ("Darwin", "arm64", "opentunnel-darwin-arm64")
+    elif platform_key == "linux-arm64":
+        platform_details = ("Linux", "aarch64", "opentunnel-linux-arm64")
+    else:
         raise GateError("live_platform_not_supported")
+    system, machine, asset_stem = platform_details
     try:
         from web.extensions.opentunnel_sharing.service import load_companion_manifest
 
@@ -8008,7 +8267,7 @@ def verify_installed_companion(
             raise GateError("companion_not_installed_in_capture_root") from None
         raise GateError("companion_manifest_unavailable") from None
     resolution = resolve_companion(
-        companion_install_root, manifest, system="Darwin", machine="arm64"
+        companion_install_root, manifest, system=system, machine=machine
     )
     if resolution.state == "missing_asset":
         raise GateError("companion_not_installed_in_capture_root")
@@ -8021,7 +8280,12 @@ def verify_installed_companion(
         raise GateError("companion_digest_invalid")
     root = Path(companion_install_root).resolve(strict=True)
     expected = (
-        root / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+        root
+        / "runtime"
+        / "opentunnel"
+        / "v0.6.2"
+        / asset_stem
+        / "opentunnel"
     ).resolve(strict=True)
     if resolution.path.resolve(strict=True) != expected:
         raise GateError("companion_path_mismatch")
@@ -8054,7 +8318,7 @@ def check_workspace_identity(
     if identity.git_sha != arguments.sha:
         raise GateError("sha_mismatch")
     platform_key = _live_platform_key(identity.platform_key)
-    if platform_key != "macos-arm64":
+    if platform_key not in APPROVED_PLATFORMS:
         raise GateError("live_platform_not_supported")
     return identity, platform_key
 
@@ -8824,9 +9088,12 @@ def _validate_provider_ledger(
 def derive_verdicts(
     rows: Sequence[Mapping[str, object]],
     *,
+    platform_key: str = "macos-arm64",
     infrastructure_failures: Sequence[str] = (),
     semantic_failures: Sequence[str] = (),
 ) -> dict[str, object]:
+    if platform_key not in APPROVED_PLATFORMS:
+        raise GateError("live_platform_not_supported")
     expected_ids = [row.row_id for row in LIVE_ROWS]
     complete = (
         len(rows) == len(LIVE_ROWS)
@@ -8838,33 +9105,38 @@ def derive_verdicts(
         for row in rows
     ]
     if "FAIL" in row_verdicts or semantic_failures:
-        macos_verdict = "FAIL"
-        macos_reason = "required-row-or-budget-failed"
+        selected_verdict = "FAIL"
+        selected_reason = "required-row-or-budget-failed"
     elif (
         complete
         and all(verdict == "PASS" for verdict in row_verdicts)
         and not infrastructure_failures
     ):
-        macos_verdict = "PASS"
-        macos_reason = "all-required-rows-pass"
+        selected_verdict = "PASS"
+        selected_reason = "all-required-rows-pass"
     else:
-        macos_verdict = "BLOCKED"
-        macos_reason = "required-row-missing-or-blocked"
+        selected_verdict = "BLOCKED"
+        selected_reason = "required-row-missing-or-blocked"
+    platform_verdicts = {
+        key: (
+            {"verdict": selected_verdict, "reason": selected_reason}
+            if key == platform_key
+            else {
+                "verdict": "BLOCKED",
+                "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+            }
+        )
+        for key in APPROVED_PLATFORMS
+    }
     gate_verdict = (
         "FAIL"
-        if macos_verdict == "FAIL"
+        if selected_verdict == "FAIL"
         else "BLOCKED"
-        if macos_verdict == "BLOCKED"
+        if selected_verdict == "BLOCKED"
         else "PENDING"
     )
     return {
-        "platform_verdicts": {
-            "macos-arm64": {"verdict": macos_verdict, "reason": macos_reason},
-            "linux-arm64": {
-                "verdict": "BLOCKED",
-                "reason": "owner-run-required",
-            },
-        },
+        "platform_verdicts": platform_verdicts,
         "gate_verdict": gate_verdict,
         "is_gate_pass": False,
     }
@@ -8916,7 +9188,8 @@ class LiveGateRunner:
         self.arguments = arguments
         self.started = dependencies.monotonic()
         self.identity: preflight_gate.WorkspaceIdentity | None = None
-        self.platform_key = "macos-arm64"
+        self.platform_key: str | None = None
+        self.preflight_manifest_sha256: str | None = None
         self.run_root: Path | None = None
         self.capture_dir: Path | None = None
         self.state_root: Path | None = None
@@ -9009,6 +9282,7 @@ class LiveGateRunner:
                 self.arguments.run_id,
             )
             self.api = self.dependencies.api_factory()
+            assert self.platform_key is not None
             self.context = RowContext(
                 self.arguments.run_id,
                 self.dependencies.root,
@@ -9035,6 +9309,7 @@ class LiveGateRunner:
                 monotonic=self.dependencies.monotonic,
                 sleep=self._sleep_with_load_check,
                 startup_input_validator=self.dependencies.startup_input_validator,
+                platform_key=self.platform_key,
             )
             self._start_host()
             if not self.infrastructure_failures and not self.semantic_failures:
@@ -9128,18 +9403,38 @@ class LiveGateRunner:
             raise
         except Exception:
             raise GateError("preflight_report_invalid") from None
+        preflight_manifest = (
+            preflight.get("manifest")
+            if isinstance(preflight, Mapping)
+            else None
+        )
+        if isinstance(preflight_manifest, Mapping):
+            digest = preflight_manifest.get("sha256")
+            if isinstance(digest, str) and SHA256_PATTERN.fullmatch(digest):
+                self.preflight_manifest_sha256 = digest
+        if (
+            self.preflight_manifest_sha256
+            != preflight_gate.SCENARIO_MANIFEST_SHA256
+        ):
+            raise GateError("preflight_report_invalid")
         preflight_identity = (
             preflight.get("identity") if isinstance(preflight, Mapping) else None
         )
         if isinstance(preflight_identity, Mapping):
-            identity_matches = all(
-                preflight_identity.get(report_field)
-                == getattr(identity, identity_field)
-                for report_field, identity_field in (
-                    ("source_files_sha256", "source_files_sha256"),
-                    ("dependency_lock_sha256", "dependency_lock_sha256"),
-                    ("route_contract_sha256", "route_contract_sha256"),
-                    ("identity_freeze_sha256", "identity_freeze_sha256"),
+            preflight_platform = preflight_identity.get("platform")
+            identity_matches = (
+                isinstance(preflight_platform, str)
+                and self.platform_key is not None
+                and _live_platform_key(preflight_platform) == self.platform_key
+                and all(
+                    preflight_identity.get(report_field)
+                    == getattr(identity, identity_field)
+                    for report_field, identity_field in (
+                        ("source_files_sha256", "source_files_sha256"),
+                        ("dependency_lock_sha256", "dependency_lock_sha256"),
+                        ("route_contract_sha256", "route_contract_sha256"),
+                        ("identity_freeze_sha256", "identity_freeze_sha256"),
+                    )
                 )
             )
         else:
@@ -10302,6 +10597,7 @@ class LiveGateRunner:
             self._add_infrastructure("provider_ledger_copy_failed")
         verdicts = derive_verdicts(
             self.rows,
+            platform_key=self.platform_key,
             infrastructure_failures=self.infrastructure_failures,
             semantic_failures=self.semantic_failures,
         )
@@ -10328,7 +10624,7 @@ class LiveGateRunner:
             selected_platform_verdicts = verdicts["platform_verdicts"]
             assert isinstance(selected_platform_verdicts, dict)
             selected_platform_verdicts = dict(selected_platform_verdicts)
-            selected_platform_verdicts["macos-arm64"] = {
+            selected_platform_verdicts[self.platform_key] = {
                 "verdict": diagnostic_gate_verdict,
                 "reason": diagnostic_platform_reason,
             }
@@ -10349,7 +10645,7 @@ class LiveGateRunner:
             platform_verdicts = document.get("platform_verdicts")
             if isinstance(platform_verdicts, dict):
                 selected_platform_verdicts = dict(platform_verdicts)
-                selected_platform_verdicts["macos-arm64"] = {
+                selected_platform_verdicts[self.platform_key] = {
                     "verdict": diagnostic_gate_verdict,
                     "reason": diagnostic_platform_reason,
                 }
@@ -10359,6 +10655,7 @@ class LiveGateRunner:
             "schema_version": 1,
             "manifest_id": MANIFEST_ID,
             "manifest_sha256": calculate_manifest_digest(),
+            "preflight_manifest_sha256": self.preflight_manifest_sha256,
             "run_id": self.arguments.run_id,
             "gate_state_root_id8": self.state_root_id8,
             "gate_state_path_sha256": self.state_path_sha256,
@@ -10397,7 +10694,9 @@ class LiveGateRunner:
             "schema_version": 1,
             "manifest_id": MANIFEST_ID,
             "manifest_sha256": calculate_manifest_digest(),
+            "preflight_manifest_sha256": self.preflight_manifest_sha256,
             "run_id": self.arguments.run_id,
+            "platform": self.platform_key,
             "gate_state_root_id8": self.state_root_id8,
             "gate_state_path_sha256": self.state_path_sha256,
             "row_coverage_complete": len(self.rows) == len(LIVE_ROWS)
@@ -10443,18 +10742,19 @@ class LiveGateRunner:
             self._add_infrastructure("evidence_write_failed")
             verdicts = derive_verdicts(
                 self.rows,
+                platform_key=self.platform_key,
                 infrastructure_failures=self.infrastructure_failures,
                 semantic_failures=self.semantic_failures,
             )
             summary.update(verdicts)
             summary["infrastructure_failures"] = list(self.infrastructure_failures)
             summary["semantic_failures"] = list(self.semantic_failures)
-            _force_evidence_blocked(summary)
+            _force_evidence_blocked(summary, self.platform_key)
             apply_diagnostic_marker(summary)
             run_record.update(verdicts)
             run_record["infrastructure_failures"] = list(self.infrastructure_failures)
             run_record["semantic_failures"] = list(self.semantic_failures)
-            _force_evidence_blocked(run_record)
+            _force_evidence_blocked(run_record, self.platform_key)
             apply_diagnostic_marker(run_record)
             _write_json_evidence(
                 self.capture_dir / "run.json", run_record, self.secrets
@@ -10482,6 +10782,7 @@ class LiveGateRunner:
             write_ok = False
         result = {
             "run_id": self.arguments.run_id,
+            "platform": self.platform_key,
             "gate_verdict": summary["gate_verdict"],
             "is_gate_pass": False,
             "platform_verdicts": summary["platform_verdicts"],
@@ -10548,16 +10849,26 @@ class LiveGateRunner:
     def _refusal(self, error: GateError) -> dict[str, object]:
         safe_reason = _safe_row_gate_error_reason(error.reason)
         is_diagnostic = self.arguments.diagnostic_stop_after_row == "L01"
+        selected_platform = (
+            self.platform_key
+            if self.platform_key in APPROVED_PLATFORMS
+            else None
+        )
         result = {
             "run_id": self.arguments.run_id,
             "gate_verdict": "BLOCKED" if is_diagnostic else error.verdict,
             "is_gate_pass": False,
+            "platform": selected_platform,
             "platform_verdicts": {
-                "macos-arm64": {"verdict": "BLOCKED", "reason": safe_reason},
-                "linux-arm64": {
-                    "verdict": "BLOCKED",
-                    "reason": "owner-run-required",
-                },
+                key: (
+                    {"verdict": "BLOCKED", "reason": safe_reason}
+                    if selected_platform is None or key == selected_platform
+                    else {
+                        "verdict": "BLOCKED",
+                        "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+                    }
+                )
+                for key in APPROVED_PLATFORMS
             },
             "infrastructure_failures": [safe_reason],
             "evidence_path": None,
@@ -10578,21 +10889,26 @@ class LiveGateRunner:
         gate_verdict = "FAIL" if diagnostic_row_failed else "BLOCKED"
         result = {
             "run_id": self.arguments.run_id,
+            "platform": self.platform_key,
             "gate_verdict": gate_verdict,
             "is_gate_pass": False,
             "platform_verdicts": {
-                "macos-arm64": {
-                    "verdict": gate_verdict,
-                    "reason": (
-                        "diagnostic-row-failed"
-                        if diagnostic_row_failed
-                        else "evidence-write-failed"
-                    ),
-                },
-                "linux-arm64": {
-                    "verdict": "BLOCKED",
-                    "reason": "owner-run-required",
-                },
+                key: (
+                    {
+                        "verdict": gate_verdict,
+                        "reason": (
+                            "diagnostic-row-failed"
+                            if diagnostic_row_failed
+                            else "evidence-write-failed"
+                        ),
+                    }
+                    if key == self.platform_key
+                    else {
+                        "verdict": "BLOCKED",
+                        "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+                    }
+                )
+                for key in APPROVED_PLATFORMS
             },
             "infrastructure_failures": list(self.infrastructure_failures),
             "semantic_failures": list(self.semantic_failures),
@@ -10913,12 +11229,12 @@ def _write_sha256sums(directory: Path) -> bool:
                 pass
 
 
-def _force_evidence_blocked(summary: dict[str, object]) -> None:
+def _force_evidence_blocked(summary: dict[str, object], platform_key: str) -> None:
     summary["gate_verdict"] = "BLOCKED"
     summary["is_gate_pass"] = False
     platform_verdicts = summary.get("platform_verdicts")
     if isinstance(platform_verdicts, dict):
-        platform_verdicts["macos-arm64"] = {
+        platform_verdicts[platform_key] = {
             "verdict": "BLOCKED",
             "reason": "evidence-write-failed",
         }
@@ -11014,7 +11330,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
     if result.get("gate_verdict") == "FAIL":
         return 1
-    if result.get("gate_verdict") == "PENDING" and result.get("evidence_written") is True:
+    if (
+        result.get("gate_verdict") == "PENDING"
+        and result.get("evidence_written") is True
+    ):
         return 0
     return 2
 

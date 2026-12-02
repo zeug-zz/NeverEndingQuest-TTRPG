@@ -775,8 +775,10 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         python.parent.mkdir(parents=True)
         python.symlink_to(Path(sys.executable).resolve(strict=True))
 
-    def _gate_python_image(self) -> str:
-        image = gate._expected_gate_python_image(SimpleNamespace(root=self.root))
+    def _gate_python_image(self, platform_key: str = "macos-arm64") -> str:
+        image = gate._expected_gate_python_image(
+            SimpleNamespace(root=self.root, platform_key=platform_key)
+        )
         if image is None:
             raise AssertionError("fixture gate interpreter image is unavailable")
         return str(image)
@@ -791,30 +793,49 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         (sandbox / "config.py").write_text("WEB_PORT = 8360\n", encoding="ascii")
         (sandbox / "web" / "frontend" / "index.html").write_text("", encoding="ascii")
 
-    def _prepare_companion(self) -> None:
-        self._write_companion_install(self.root / gate.CAPTURE_RELATIVE)
+    def _prepare_companion(self, platform_key: str = "macos-arm64") -> Path:
+        return self._write_companion_install(
+            self.root / gate.CAPTURE_RELATIVE, platform_key=platform_key
+        )
 
-    def _write_companion_install(self, install_root: Path) -> Path:
+    def _write_companion_install(
+        self, install_root: Path, *, platform_key: str = "macos-arm64"
+    ) -> Path:
+        asset_stems = {
+            "macos-arm64": "opentunnel-darwin-arm64",
+            "linux-arm64": "opentunnel-linux-arm64",
+        }
+        asset_stem = asset_stems[platform_key]
         content = b"fake pinned companion"
         companion = (
             install_root
-            / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+            / "runtime/opentunnel/v0.6.2"
+            / asset_stem
+            / "opentunnel"
         )
         companion.parent.mkdir(parents=True)
         companion.write_bytes(content)
         companion.chmod(0o700)
-        manifest = companion.parent.parent / "manifest.json"
+        manifest = install_root / "runtime/opentunnel/v0.6.2/manifest.json"
+        if manifest.is_file():
+            manifest_document = json.loads(manifest.read_text(encoding="ascii"))
+            platforms = dict(manifest_document["platforms"])
+        else:
+            platforms = {}
+        manifest_platform = {
+            "macos-arm64": "darwin-arm64",
+            "linux-arm64": "linux-arm64",
+        }[platform_key]
+        platforms[manifest_platform] = {
+            "asset_stem": asset_stem,
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
         manifest.write_text(
             json.dumps(
                 {
                     "schema": "neq.opentunnel.runtime_manifest.v1",
                     "version": "0.6.2",
-                    "platforms": {
-                        "darwin-arm64": {
-                            "asset_stem": "opentunnel-darwin-arm64",
-                            "sha256": hashlib.sha256(content).hexdigest(),
-                        }
-                    },
+                    "platforms": platforms,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -838,6 +859,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         identity_observer_factory=None,
         monotonic=None,
         sleep=None,
+        platform_key: str = "macos-arm64",
     ) -> gate.RowContext:
         service = public_service or FakePublicService()
         factory = lambda: gate.PublicUrlClient(
@@ -850,6 +872,10 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             raise AssertionError("executor attempted an uninjected process signal")
 
         selected_run_id = self.run_id if run_id is None else run_id
+        companion_stem = {
+            "macos-arm64": "opentunnel-darwin-arm64",
+            "linux-arm64": "opentunnel-linux-arm64",
+        }[platform_key]
         run_root = self.root / gate.EVIDENCE_BASE / selected_run_id
         run_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         capture_dir = run_root / "executor-capture"
@@ -886,7 +912,9 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             companion_path=(
                 self.root
                 / gate.CAPTURE_RELATIVE
-                / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+                / "runtime/opentunnel/v0.6.2"
+                / companion_stem
+                / "opentunnel"
             ),
             identity_observer_factory=(
                 identity_observer_factory
@@ -894,6 +922,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             ),
             monotonic=monotonic or (lambda: 1000.0),
             sleep=sleep or (lambda _seconds: None),
+            platform_key=platform_key,
         )
 
     def _usage_record(
@@ -1628,12 +1657,21 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         return context, api, ports, table
 
     def companion_process_fixture(
-        self, *, mismatch_child_token: bool = False
+        self,
+        *,
+        mismatch_child_token: bool = False,
+        platform_key: str = "macos-arm64",
     ) -> tuple[tuple[gate.ProcessRecord, ...], dict[int, object]]:
+        asset_stems = {
+            "macos-arm64": "opentunnel-darwin-arm64",
+            "linux-arm64": "opentunnel-linux-arm64",
+        }
         companion = (
             self.root
             / gate.CAPTURE_RELATIVE
-            / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+            / "runtime/opentunnel/v0.6.2"
+            / asset_stems[platform_key]
+            / "opentunnel"
         )
         uid = os.getuid()
         host_started = datetime(2026, 11, 11, 11, 0, 0)
@@ -1649,7 +1687,11 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "python run_web.main()",
         )
         python = str(self.root / ".venv" / "bin" / "python")
-        python_image = self._gate_python_image()
+        python_image = (
+            self._gate_python_image()
+            if platform_key == "macos-arm64"
+            else str((self.root / ".venv" / "bin" / "python").resolve())
+        )
         server_script = str(
             self.root / gate.CAPTURE_RELATIVE / "web" / "web_interface.py"
         )
@@ -1871,8 +1913,11 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         *,
         records: tuple[gate.ProcessRecord, ...] | None = None,
         identities: Mapping[int, object] | None = None,
+        platform_key: str = "macos-arm64",
     ) -> tuple[gate.RowContext, dict[int, object], ProfileLayout]:
-        selected_records, selected_identities = self.companion_process_fixture()
+        selected_records, selected_identities = self.companion_process_fixture(
+            platform_key=platform_key
+        )
         if records is not None:
             selected_records = records
         if identities is not None:
@@ -1906,6 +1951,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             ports=ports,
             process_table=FakeProcessTable(selected_records),
             process_identity_probe=lambda pid: selected_identities.get(pid),
+            platform_key=platform_key,
         )
         context.host = SimpleNamespace(
             owner_pid=445,
@@ -1929,7 +1975,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "identity": {
                 "git_sha": self.sha,
                 "worktree": "clean",
-                "platform": "darwin-arm64",
+                "platform": self.identity.platform_key,
                 "source_files_sha256": self.identity.source_files_sha256,
                 "dependency_lock_sha256": self.identity.dependency_lock_sha256,
                 "route_contract_sha256": self.identity.route_contract_sha256,
@@ -1997,7 +2043,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def lock_record(self) -> dict[str, object]:
+    def lock_record(self, *, platform: str = "macos-arm64") -> dict[str, object]:
         return {
             "booking_id": self.booking_id,
             "holder": "N agent-run",
@@ -2011,7 +2057,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "head": self.sha,
             "frozen_caps": {
                 "party_size": 1,
-                "platform": "macos-arm64",
+                "platform": platform,
                 "provider_dispatch_attempts": gate.PROVIDER_BUDGET,
                 "max_tunnel_creations": 2,
                 "max_companion_launches": 4,
@@ -3872,6 +3918,44 @@ ACTIVE_PROFILE = "n3-luna"
             ):
                 self.assertIsNone(gate._expected_gate_python_image(context))
 
+    def test_expected_linux_python_image_requires_native_venv_evidence(self) -> None:
+        context = self.make_row_context(platform_key="linux-arm64")
+        expected_image = (
+            self.root / ".venv" / "bin" / "python"
+        ).resolve(strict=True)
+        native_image = str(expected_image)
+        with patch.object(
+            gate.process_info,
+            "lookup",
+            return_value=SimpleNamespace(executable=native_image),
+        ):
+            self.assertEqual(
+                gate._expected_gate_python_image(context),
+                expected_image,
+            )
+
+            unrelated_root = self.root / "unrelated-linux-interpreter"
+            unrelated_python = unrelated_root / ".venv" / "bin" / "python"
+            unrelated_python.parent.mkdir(parents=True)
+            unrelated_target = self.root / "unrelated-linux-python-image"
+            unrelated_target.write_text("not the running interpreter", encoding="ascii")
+            unrelated_python.symlink_to(unrelated_target)
+            context.root = unrelated_root
+            self.assertIsNone(gate._expected_gate_python_image(context))
+
+            context.root = self.root
+            with patch.object(
+                gate.process_info,
+                "lookup",
+                return_value=SimpleNamespace(
+                    executable=str(unrelated_target)
+                ),
+            ):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+
+            with patch.object(gate.process_info, "lookup", return_value=None):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+
     def test_darwin_procargs_environment_compares_only_exact_allowlisted_values(self) -> None:
         expected = {
             "HOME": "/state/neq/opentunnel/neq-share/data",
@@ -3933,6 +4017,199 @@ ACTIVE_PROFILE = "n3-luna"
                 raw[: struct.calcsize("@i")], expected
             )
         )
+
+    def _linux_expected_environment(self) -> dict[str, str]:
+        return {
+            "HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_CONFIG_HOME": "/state/neq/opentunnel/neq-share/config",
+            "XDG_DATA_HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_STATE_HOME": "/state/neq/opentunnel/neq-share/state",
+            "XDG_RUNTIME_DIR": "/state/neq/opentunnel/neq-share/run",
+        }
+
+    def _write_linux_proc_fixture(
+        self,
+        expected: Mapping[str, str],
+        *,
+        pid: int = 555,
+        uid_values: tuple[int, int, int, int] | None = None,
+        start_ticks: int = 123,
+    ) -> tuple[Path, Path]:
+        selected_uid_values = uid_values or (os.getuid(),) * 4
+        proc_root = self.root / "proc-fixture"
+        process_dir = proc_root / str(pid)
+        process_dir.mkdir(parents=True, exist_ok=True)
+        stat_fields = ["S", "1", "1"] + ["0"] * 16 + [str(start_ticks)]
+        (process_dir / "stat").write_text(
+            f"{pid} (opentunnel) {' '.join(stat_fields)}\n",
+            encoding="ascii",
+        )
+        uid_text = " ".join(str(value) for value in selected_uid_values)
+        (process_dir / "status").write_text(
+            f"Name:\topentunnel\nPid:\t{pid}\nUid:\t{uid_text}\n",
+            encoding="ascii",
+        )
+        entries = [
+            os.fsencode(key) + b"=" + os.fsencode(value)
+            for key, value in expected.items()
+        ]
+        entries.append(b"UNRELATED_SECRET=private-sentinel")
+        (process_dir / "environ").write_bytes(b"\0".join(entries) + b"\0")
+        return proc_root, process_dir
+
+    def test_linux_environment_parser_is_bounded_exact_and_secret_free(self) -> None:
+        expected = self._linux_expected_environment()
+        entries = [
+            os.fsencode(key) + b"=" + os.fsencode(value)
+            for key, value in expected.items()
+        ]
+        entries.append(b"UNRELATED_SECRET=private-sentinel")
+        raw = b"\0".join(entries) + b"\0"
+
+        self.assertIs(
+            gate._parse_linux_process_environment_matches(raw, expected), True
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(
+                raw + entries[0] + b"\0", expected
+            )
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(
+                raw.replace(entries[0] + b"\0", b"", 1)
+                .replace(b"XDG_CONFIG_HOME=", b"XDG_CONFIG_HOME", 1),
+                expected,
+            )
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(raw[:-1], expected)
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(
+                b"x" * (gate.MAX_LINUX_PROC_ENVIRON_BYTES + 1), expected
+            )
+        )
+        self.assertIs(
+            gate._parse_linux_process_environment_matches(
+                b"HOME=/foreign/home\0", expected
+            ),
+            False,
+        )
+        observation = gate._parse_linux_process_environment_matches(raw, expected)
+        self.assertNotIn("private-sentinel", repr(observation))
+
+    def test_linux_proc_environment_requires_current_uid_and_stable_process(self) -> None:
+        expected = self._linux_expected_environment()
+        proc_root, process_dir = self._write_linux_proc_fixture(expected)
+
+        self.assertIs(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            ),
+            True,
+        )
+        self.assertIsNone(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="macos-arm64",
+                proc_root=proc_root,
+            )
+        )
+
+        other_uid = os.getuid() + 1
+        (process_dir / "status").write_text(
+            f"Name:\topentunnel\nPid:\t555\n"
+            f"Uid:\t{other_uid} {other_uid} {other_uid} {other_uid}\n",
+            encoding="ascii",
+        )
+        self.assertIs(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            ),
+            False,
+        )
+
+        (process_dir / "status").write_text(
+            f"Name:\topentunnel\nPid:\t555\n"
+            f"Uid:\t{os.getuid()} {os.getuid()} {os.getuid()} {os.getuid()}\n",
+            encoding="ascii",
+        )
+        (process_dir / "environ").write_bytes(
+            b"HOME=/only-one-required-value\0"
+        )
+        self.assertIs(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            ),
+            False,
+        )
+
+        self._write_linux_proc_fixture(expected)
+        original_read = gate._read_linux_proc_bytes
+        (process_dir / "environ").write_bytes(
+            b"X=" * (gate.MAX_LINUX_PROC_ENVIRON_BYTES // 2 + 1)
+        )
+        self.assertIsNone(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            )
+        )
+        self._write_linux_proc_fixture(expected)
+
+        def unreadable_environment(path: Path, maximum: int) -> bytes | None:
+            if Path(path).name == "environ":
+                return None
+            return original_read(path, maximum)
+
+        with patch.object(
+            gate, "_read_linux_proc_bytes", side_effect=unreadable_environment
+        ):
+            self.assertIsNone(
+                gate._linux_process_environment_matches(
+                    555,
+                    expected,
+                    platform_key="linux-arm64",
+                    proc_root=proc_root,
+                )
+            )
+
+        race_calls = 0
+
+        def process_exit_race(path: Path, maximum: int) -> bytes | None:
+            nonlocal race_calls
+            if Path(path).name == "stat":
+                race_calls += 1
+                if race_calls == 2:
+                    fields = ["S", "1", "1"] + ["0"] * 16 + ["124"]
+                    return f"555 (opentunnel) {' '.join(fields)}\n".encode(
+                        "ascii"
+                    )
+            return original_read(path, maximum)
+
+        with patch.object(
+            gate, "_read_linux_proc_bytes", side_effect=process_exit_race
+        ):
+            self.assertIsNone(
+                gate._linux_process_environment_matches(
+                    555,
+                    expected,
+                    platform_key="linux-arm64",
+                    proc_root=proc_root,
+                )
+            )
 
     def test_darwin_owned_companion_requires_exact_environment_and_lineage(self) -> None:
         records, identities = self.companion_process_fixture()
@@ -4050,6 +4327,70 @@ ACTIVE_PROFILE = "n3-luna"
                 self.assertEqual(
                     failure, ["companion_ownership_environment"]
                 )
+
+    def test_linux_owned_companion_uses_linux_environment_ownership_probe(self) -> None:
+        self._prepare_companion("linux-arm64")
+        records, identities = self.companion_process_fixture(
+            platform_key="linux-arm64"
+        )
+        context, _identities, layout = self._make_l04_companion_context(
+            records=records,
+            identities=identities,
+            platform_key="linux-arm64",
+        )
+        expected_environment = gate.companion_environment(layout)
+        fixture_image = (
+            self.root / ".venv" / "bin" / "python"
+        ).resolve(strict=True)
+        environment_calls: list[tuple[int, Mapping[str, str], str]] = []
+
+        def exact_environment(
+            pid: int,
+            environment: Mapping[str, str],
+            *,
+            platform_key: str,
+        ) -> bool:
+            environment_calls.append(
+                (pid, dict(environment), platform_key)
+            )
+            return (
+                pid == 555
+                and dict(environment) == expected_environment
+                and platform_key == "linux-arm64"
+            )
+
+        with patch.object(
+            gate, "_expected_gate_python_image", return_value=fixture_image
+        ), patch.object(
+            gate,
+            "_linux_process_environment_matches",
+            side_effect=exact_environment,
+        ), patch.object(
+            gate,
+            "_darwin_process_environment_matches",
+            side_effect=AssertionError("Darwin environment probe must not run"),
+        ):
+            accepted = gate._owned_profile_companions(context)
+
+        self.assertIsNotNone(accepted)
+        self.assertEqual(len(accepted or ()), 1)
+        self.assertEqual(
+            environment_calls,
+            [(555, expected_environment, "linux-arm64")],
+        )
+
+        failure: list[str] = []
+        with patch.object(
+            gate, "_expected_gate_python_image", return_value=fixture_image
+        ), patch.object(
+            gate, "_linux_process_environment_matches", return_value=None
+        ):
+            self.assertIsNone(
+                gate._owned_profile_companions(
+                    context, failure_recorder=failure
+                )
+            )
+        self.assertEqual(failure, ["companion_ownership_environment"])
 
     def test_l04_observation_failure_labels_are_closed_and_redacted(self) -> None:
         records, identities = self.companion_process_fixture()
@@ -5987,11 +6328,60 @@ ACTIVE_PROFILE = "n3-luna"
             all("precondition" in row and "expected" in row for row in manifest["rows"])
         )
         self.assertEqual(
-            manifest["verdict_policy"]["linux-arm64"]["reason"],
-            "owner-run-required",
+            manifest["verdict_policy"]["platform_run"]["selection"],
+            "verified-workspace-identity",
+        )
+        self.assertEqual(
+            manifest["verdict_policy"]["platform_run"]["platforms_per_run"], 1
+        )
+        self.assertEqual(
+            manifest["verdict_policy"]["platform_run"]["other_platform"],
+            {
+                "verdict": "BLOCKED",
+                "reason": "separate-platform-run-required",
+            },
+        )
+        self.assertEqual(
+            manifest["verdict_policy"]["platform_run"]["single_run_gate_verdict"],
+            (
+                "FAIL-if-selected-platform-FAIL-"
+                "BLOCKED-if-selected-platform-BLOCKED-otherwise-PENDING"
+            ),
+        )
+        self.assertFalse(
+            manifest["verdict_policy"]["platform_run"]["single_run_is_gate_pass"]
+        )
+        self.assertEqual(
+            manifest["verdict_policy"]["overall_n3_pass"]["requires_platform_runs"],
+            ["macos-arm64", "linux-arm64"],
+        )
+        self.assertEqual(
+            manifest["verdict_policy"]["gate_verdict"],
+            "PENDING-until-both-platform-runs-are-independently-reviewed",
+        )
+        self.assertFalse(
+            manifest["verdict_policy"]["overall_n3_pass"]["automated_roll_up"]
         )
         self.assertEqual(manifest["provider_budget_ceiling"], 2)
-        self.assertEqual(manifest["manifest_id"], "n3-live-lifecycle-v5")
+        self.assertEqual(manifest["manifest_id"], "n3-live-lifecycle-v6")
+        self.assertEqual(
+            gate.FROZEN_MANIFEST_SHA256,
+            "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9",
+        )
+        self.assertEqual(
+            preflight_gate.SCENARIO_MANIFEST_SHA256,
+            "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648",
+        )
+        self.assertEqual(
+            preflight_gate.calculate_manifest_sha256(),
+            "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648",
+        )
+        with patch.object(
+            gate,
+            "FROZEN_MANIFEST_SHA256",
+            "be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde",
+        ):
+            self.assertFalse(gate.verify_frozen_manifest())
         self.assertIn("emit start_game once", manifest["rows"][2]["action"])
         self.assertIn(
             "no up, start_game, or provider call", manifest["rows"][8]["action"]
@@ -6033,10 +6423,31 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertTrue(plan["plan_only"])
         self.assertFalse(plan["side_effects"])
         self.assertEqual(plan["gate_verdict"], "PENDING")
+        self.assertFalse(plan["is_gate_pass"])
         self.assertEqual(plan["companion_install_root"], "tmp/combat_capture")
         self.assertEqual(
             plan["companion_missing_refusal"],
             "companion_not_installed_in_capture_root",
+        )
+        self.assertEqual(
+            plan["manifest"]["manifest_id"], "n3-live-lifecycle-v6"
+        )
+        self.assertEqual(
+            plan["manifest_sha256"],
+            "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9",
+        )
+        self.assertTrue(
+            {
+                "manifest",
+                "manifest_sha256",
+                "companion_install_root",
+                "companion_installation",
+                "companion_missing_refusal",
+                "plan_only",
+                "side_effects",
+                "gate_verdict",
+                "is_gate_pass",
+            }.issubset(plan)
         )
         after = sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*"))
         self.assertEqual(before, after)
@@ -6275,22 +6686,21 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertTrue(state_root.is_dir())
         self.assertTrue(original_root.is_dir())
 
-    def test_preflight_report_accepts_frozen_n3_and_compact_n2_shapes(self) -> None:
+    def test_preflight_report_requires_frozen_n3_manifest_shape(self) -> None:
         n3_path = self.write_preflight()
         self.assertEqual(
             gate.load_preflight_report(self.root, self.report_argument, self.sha)["gate"],
             "N3-provider-free-preflight",
         )
-        n2 = {"head": self.sha, "infrastructure_failures": []}
-        n3_path.write_text(json.dumps(n2), encoding="utf-8")
-        self.assertEqual(
-            gate.load_preflight_report(self.root, self.report_argument, self.sha), n2
-        )
+        compact_receipt = {"head": self.sha, "infrastructure_failures": []}
+        n3_path.write_text(json.dumps(compact_receipt), encoding="ascii")
+        with self.assertRaisesRegex(gate.GateError, "preflight_report_invalid"):
+            gate.load_preflight_report(self.root, self.report_argument, self.sha)
+
         result = gate.run_live_gate(self.dependencies, self.arguments)
-        self.assertNotIn(
-            "preflight_identity_mismatch", result["infrastructure_failures"]
-        )
-        self.assertEqual(self.host_factory_calls, 1)
+        self.assertIn("preflight_report_invalid", result["infrastructure_failures"])
+        self.assertIsNone(result["evidence_path"])
+        self.assertEqual(self.host_factory_calls, 0)
 
     def test_compact_n2_preflight_binds_sha_and_rejects_infrastructure_failures(self) -> None:
         path = self.write_preflight(
@@ -6371,7 +6781,8 @@ ACTIVE_PROFILE = "n3-luna"
         cases = (
             (False, self.sha, "darwin-arm64", "worktree_dirty"),
             (True, "b" * 40, "darwin-arm64", "sha_mismatch"),
-            (True, self.sha, "linux-arm64", "live_platform_not_supported"),
+            (True, self.sha, "linux-x86_64", "live_platform_not_supported"),
+            (True, self.sha, "windows-arm64", "live_platform_not_supported"),
         )
         for clean, sha, platform_key, expected in cases:
             identity = preflight_gate.WorkspaceIdentity(
@@ -6390,6 +6801,14 @@ ACTIVE_PROFILE = "n3-luna"
             self.assertIn(expected, result["infrastructure_failures"])
             self.assertIsNone(result["evidence_path"])
             self.assertEqual(self.host_factory_calls, 0)
+            if platform_key in {"linux-x86_64", "windows-arm64"}:
+                self.assertIsNone(result["platform"])
+                self.assertTrue(
+                    all(
+                        outcome["reason"] == "live_platform_not_supported"
+                        for outcome in result["platform_verdicts"].values()
+                    )
+                )
         invalid_party = gate.RunArguments(
             run_id=self.run_id,
             sha=self.sha,
@@ -6399,6 +6818,72 @@ ACTIVE_PROFILE = "n3-luna"
         )
         result = gate.run_live_gate(self.dependencies, invalid_party)
         self.assertIn("party_size_unsupported", result["infrastructure_failures"])
+        self.assertEqual(self.host_factory_calls, 0)
+
+    def test_linux_run_accepts_matching_preflight_lock_and_companion(self) -> None:
+        linux_identity = dataclasses.replace(
+            self.identity, platform_key="linux-arm64"
+        )
+        self.identity = linux_identity
+        linux_companion = self._prepare_companion("linux-arm64")
+        self.write_preflight()
+        self.write_lock(self.lock_record(platform="linux-arm64"))
+
+        installed = gate.verify_installed_companion(
+            self.root / gate.CAPTURE_RELATIVE, "linux-arm64"
+        )
+        self.assertEqual(installed["platform"], "linux-arm64")
+        self.assertEqual(Path(installed["path"]), linux_companion.resolve())
+        self.assertEqual(
+            installed["sha256"],
+            hashlib.sha256(b"fake pinned companion").hexdigest(),
+        )
+
+        result = gate.run_live_gate(
+            self.make_dependencies(identity=linux_identity), self.arguments
+        )
+
+        self.assertEqual(result["platform"], "linux-arm64")
+        self.assertEqual(result["gate_verdict"], "PENDING")
+        self.assertFalse(result["is_gate_pass"])
+        self.assertEqual(
+            result["platform_verdicts"]["linux-arm64"]["verdict"], "PASS"
+        )
+        self.assertEqual(
+            result["platform_verdicts"]["macos-arm64"],
+            {
+                "verdict": "BLOCKED",
+                "reason": "separate-platform-run-required",
+            },
+        )
+        self.assertEqual(self.host_factory_calls, 1)
+        assert self.fake_host is not None
+        self.assertTrue(self.fake_host.stopped)
+
+    def test_linux_run_rejects_macos_preflight_before_side_effects(self) -> None:
+        linux_identity = dataclasses.replace(
+            self.identity, platform_key="linux-arm64"
+        )
+        # The current fixture report remains Darwin-bound.
+        result = gate.run_live_gate(
+            self.make_dependencies(identity=linux_identity), self.arguments
+        )
+
+        self.assertEqual(result["platform"], "linux-arm64")
+        self.assertEqual(
+            result["infrastructure_failures"], ["preflight_identity_mismatch"]
+        )
+        self.assertEqual(
+            result["platform_verdicts"]["linux-arm64"],
+            {"verdict": "BLOCKED", "reason": "preflight_identity_mismatch"},
+        )
+        self.assertEqual(
+            result["platform_verdicts"]["macos-arm64"],
+            {
+                "verdict": "BLOCKED",
+                "reason": "separate-platform-run-required",
+            },
+        )
         self.assertEqual(self.host_factory_calls, 0)
 
     def test_preflight_identity_hashes_must_match_live_workspace(self) -> None:
@@ -6466,6 +6951,55 @@ ACTIVE_PROFILE = "n3-luna"
                     platform_key="macos-arm64",
                     now=TEST_NOW,
                 )
+
+    def test_lock_platform_is_approved_and_bound_to_the_run(self) -> None:
+        lock = self.write_lock()
+        for platform_key in gate.APPROVED_PLATFORMS:
+            record = self.lock_record(platform=platform_key)
+            self.write_lock(record)
+            accepted = gate.verify_lock_record(
+                lock,
+                root=self.root,
+                arguments=self.arguments,
+                platform_key=platform_key,
+                now=TEST_NOW,
+            )
+            self.assertEqual(accepted["frozen_caps"]["platform"], platform_key)
+
+            other_platform = next(
+                candidate
+                for candidate in gate.APPROVED_PLATFORMS
+                if candidate != platform_key
+            )
+            mismatched = self.lock_record(platform=other_platform)
+            self.write_lock(mismatched)
+            with self.subTest(run_platform=platform_key, lock_platform=other_platform):
+                with self.assertRaisesRegex(gate.GateError, "lock_caps_mismatch"):
+                    gate.verify_lock_record(
+                        lock,
+                        root=self.root,
+                        arguments=self.arguments,
+                        platform_key=platform_key,
+                        now=TEST_NOW,
+                    )
+
+        invalid_platform = self.lock_record(platform="windows-x64")
+        self.write_lock(invalid_platform)
+        with self.assertRaisesRegex(gate.GateError, "lock_caps_mismatch"):
+            gate.verify_lock_record(
+                lock,
+                root=self.root,
+                arguments=self.arguments,
+                platform_key="windows-x64",
+                now=TEST_NOW,
+            )
+
+        self.write_lock(self.lock_record(platform="linux-arm64"))
+        result = gate.run_live_gate(self.dependencies, self.arguments)
+        self.assertEqual(result["gate_verdict"], "BLOCKED")
+        self.assertIn("lock_caps_mismatch", result["infrastructure_failures"])
+        self.assertEqual(self.host_factory_calls, 0)
+        self.assertIsNone(result["evidence_path"])
 
     def test_lock_window_expired_and_over_three_hours_refuse(self) -> None:
         lock = self.write_lock()
@@ -6681,6 +7215,7 @@ ACTIVE_PROFILE = "n3-luna"
             self.make_dependencies(executors=registry), self.arguments
         )
         self.assertEqual(result["gate_verdict"], "FAIL")
+        self.assertEqual(result["platform_verdicts"]["macos-arm64"]["verdict"], "FAIL")
         self.assertEqual([row["verdict"] for row in result["rows"][:5]], ["PASS"] * 5)
         self.assertEqual(result["rows"][5]["verdict"], "FAIL")
         self.assertEqual(
@@ -6817,6 +7352,10 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertFalse(run_record["is_gate_pass"])
         self.assertEqual(summary_record["gate_verdict"], "BLOCKED")
         self.assertFalse(summary_record["is_gate_pass"])
+        self.assertEqual(
+            summary_record["platform_verdicts"]["macos-arm64"]["verdict"],
+            "BLOCKED",
+        )
         self.assertTrue(summary_record["row_coverage_complete"])
         self.assertTrue(summary_record["teardown_complete"])
 
@@ -6852,6 +7391,7 @@ ACTIVE_PROFILE = "n3-luna"
 
         self.assertEqual(executed, ["L01"])
         self.assertEqual(result["gate_verdict"], "FAIL")
+        self.assertEqual(result["platform_verdicts"]["macos-arm64"]["verdict"], "FAIL")
         self.assertFalse(result["is_gate_pass"])
         self.assertEqual(result["diagnostic_stop_after_row"], "L01")
         self.assertEqual(result["rows"][0]["verdict"], "FAIL")
@@ -6910,7 +7450,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         self.assertEqual(
             result["platform_verdicts"]["linux-arm64"]["reason"],
-            "owner-run-required",
+            "separate-platform-run-required",
         )
         self.assertEqual(
             [row["row_id"] for row in result["rows"]],
@@ -6922,6 +7462,21 @@ ACTIVE_PROFILE = "n3-luna"
         summary_record = json.loads(
             (evidence / "summary.json").read_text(encoding="utf-8")
         )
+        self.assertEqual(result["platform"], "macos-arm64")
+        self.assertEqual(run_record["platform"], "macos-arm64")
+        self.assertEqual(summary_record["platform"], "macos-arm64")
+        self.assertEqual(
+            run_record["preflight_manifest_sha256"],
+            preflight_gate.SCENARIO_MANIFEST_SHA256,
+        )
+        self.assertEqual(
+            summary_record["preflight_manifest_sha256"],
+            preflight_gate.SCENARIO_MANIFEST_SHA256,
+        )
+        self.assertEqual(run_record["gate_verdict"], "PENDING")
+        self.assertEqual(summary_record["gate_verdict"], "PENDING")
+        self.assertFalse(run_record["is_gate_pass"])
+        self.assertFalse(summary_record["is_gate_pass"])
         self.assertNotIn("diagnostic_stop_after_row", run_record)
         self.assertNotIn("diagnostic_stop_after_row", summary_record)
         for artifact in evidence.iterdir():
@@ -7438,28 +7993,127 @@ ACTIVE_PROFILE = "n3-luna"
         ):
             client.bind_ownership_guard(lambda: True)
 
-    def test_verdict_derivation_never_passes_gate_with_linux_blocked(self) -> None:
+    def test_verdict_derivation_attributes_only_the_selected_platform(self) -> None:
         all_pass = [{"row_id": row.row_id, "verdict": "PASS"} for row in gate.LIVE_ROWS]
-        result = gate.derive_verdicts(all_pass)
-        self.assertEqual(result["platform_verdicts"]["macos-arm64"]["verdict"], "PASS")
-        self.assertEqual(result["platform_verdicts"]["linux-arm64"]["reason"], "owner-run-required")
-        self.assertEqual(result["gate_verdict"], "PENDING")
-        self.assertFalse(result["is_gate_pass"])
-        blocked = list(all_pass)
-        blocked[0] = {"row_id": "L01", "verdict": "BLOCKED"}
-        self.assertEqual(
-            gate.derive_verdicts(blocked)["platform_verdicts"]["macos-arm64"]["verdict"],
-            "BLOCKED",
-        )
-        failed = list(all_pass)
-        failed[0] = {"row_id": "L01", "verdict": "FAIL"}
-        self.assertEqual(gate.derive_verdicts(failed)["gate_verdict"], "FAIL")
-        duplicate_failure = list(all_pass)
-        duplicate_failure[0] = {"row_id": "L01", "verdict": "PASS"}
-        duplicate_failure.append({"row_id": "L01", "verdict": "FAIL"})
-        self.assertEqual(
-            gate.derive_verdicts(duplicate_failure)["gate_verdict"], "FAIL"
-        )
+        for platform_key, other_platform in (
+            ("macos-arm64", "linux-arm64"),
+            ("linux-arm64", "macos-arm64"),
+        ):
+            with self.subTest(platform=platform_key):
+                result = gate.derive_verdicts(
+                    all_pass, platform_key=platform_key
+                )
+                self.assertEqual(
+                    result["platform_verdicts"][platform_key]["verdict"], "PASS"
+                )
+                self.assertEqual(
+                    result["platform_verdicts"][other_platform],
+                    {
+                        "verdict": "BLOCKED",
+                        "reason": "separate-platform-run-required",
+                    },
+                )
+                self.assertEqual(result["gate_verdict"], "PENDING")
+                self.assertFalse(result["is_gate_pass"])
+
+                blocked = list(all_pass)
+                blocked[0] = {"row_id": "L01", "verdict": "BLOCKED"}
+                blocked_result = gate.derive_verdicts(
+                    blocked, platform_key=platform_key
+                )
+                self.assertEqual(
+                    blocked_result["platform_verdicts"][platform_key]["verdict"],
+                    "BLOCKED",
+                )
+                self.assertEqual(blocked_result["gate_verdict"], "BLOCKED")
+                self.assertFalse(blocked_result["is_gate_pass"])
+                self.assertEqual(
+                    blocked_result["platform_verdicts"][other_platform],
+                    {
+                        "verdict": "BLOCKED",
+                        "reason": "separate-platform-run-required",
+                    },
+                )
+
+                failed = list(all_pass)
+                failed[0] = {"row_id": "L01", "verdict": "FAIL"}
+                failed_result = gate.derive_verdicts(
+                    failed, platform_key=platform_key
+                )
+                self.assertEqual(
+                    failed_result["platform_verdicts"][platform_key]["verdict"],
+                    "FAIL",
+                )
+                self.assertEqual(failed_result["gate_verdict"], "FAIL")
+                self.assertFalse(failed_result["is_gate_pass"])
+                self.assertEqual(
+                    failed_result["platform_verdicts"][other_platform],
+                    {
+                        "verdict": "BLOCKED",
+                        "reason": "separate-platform-run-required",
+                    },
+                )
+
+                infrastructure_result = gate.derive_verdicts(
+                    all_pass,
+                    platform_key=platform_key,
+                    infrastructure_failures=["evidence_write_failed"],
+                )
+                self.assertEqual(
+                    infrastructure_result["platform_verdicts"][platform_key][
+                        "verdict"
+                    ],
+                    "BLOCKED",
+                )
+                self.assertEqual(infrastructure_result["gate_verdict"], "BLOCKED")
+                self.assertFalse(infrastructure_result["is_gate_pass"])
+                self.assertEqual(
+                    infrastructure_result["platform_verdicts"][other_platform],
+                    {
+                        "verdict": "BLOCKED",
+                        "reason": "separate-platform-run-required",
+                    },
+                )
+
+                semantic_result = gate.derive_verdicts(
+                    all_pass,
+                    platform_key=platform_key,
+                    semantic_failures=["row_assertion_failed:L01"],
+                )
+                self.assertEqual(
+                    semantic_result["platform_verdicts"][platform_key]["verdict"],
+                    "FAIL",
+                )
+                self.assertEqual(semantic_result["gate_verdict"], "FAIL")
+                self.assertFalse(semantic_result["is_gate_pass"])
+                self.assertEqual(
+                    semantic_result["platform_verdicts"][other_platform],
+                    {
+                        "verdict": "BLOCKED",
+                        "reason": "separate-platform-run-required",
+                    },
+                )
+
+                duplicate_failure = list(all_pass)
+                duplicate_failure[0] = {"row_id": "L01", "verdict": "PASS"}
+                duplicate_failure.append({"row_id": "L01", "verdict": "FAIL"})
+                duplicate_result = gate.derive_verdicts(
+                    duplicate_failure, platform_key=platform_key
+                )
+                self.assertEqual(
+                    duplicate_result["platform_verdicts"][platform_key]["verdict"],
+                    "FAIL",
+                )
+                self.assertEqual(duplicate_result["gate_verdict"], "FAIL")
+                self.assertFalse(duplicate_result["is_gate_pass"])
+                self.assertEqual(
+                    duplicate_result["platform_verdicts"][other_platform],
+                    {
+                        "verdict": "BLOCKED",
+                        "reason": "separate-platform-run-required",
+                    },
+                )
+
         self.assertFalse(gate._bounded_json({"number": float("inf")}))
 
     def test_all_rows_have_concrete_executors_and_driver_summary_is_not_pass(self) -> None:
@@ -7492,6 +8146,42 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertTrue((capture / "provider-attempt-ledger.jsonl").is_file())
         self.assertTrue((capture / "SHA256SUMS").is_file())
         run_record = json.loads((capture / "run.json").read_text(encoding="utf-8"))
+        summary_record = json.loads(
+            (capture / "summary.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(run_record["platform"], "macos-arm64")
+        self.assertEqual(summary_record["platform"], "macos-arm64")
+        self.assertTrue(
+            {
+                "schema_version",
+                "manifest_id",
+                "manifest_sha256",
+                "preflight_manifest_sha256",
+                "run_id",
+                "platform",
+                "gate_state_root_id8",
+                "gate_state_path_sha256",
+                "row_coverage_complete",
+                "rows",
+                "infrastructure_failures",
+                "semantic_failures",
+                "provider_attempts",
+                "teardown_complete",
+                "platform_verdicts",
+                "gate_verdict",
+                "is_gate_pass",
+            }.issubset(summary_record)
+        )
+        self.assertEqual(summary_record["manifest_id"], "n3-live-lifecycle-v6")
+        self.assertEqual(summary_record["manifest_sha256"], gate.FROZEN_MANIFEST_SHA256)
+        self.assertEqual(
+            run_record["preflight_manifest_sha256"],
+            preflight_gate.SCENARIO_MANIFEST_SHA256,
+        )
+        self.assertEqual(
+            summary_record["preflight_manifest_sha256"],
+            preflight_gate.SCENARIO_MANIFEST_SHA256,
+        )
         self.assertEqual(
             run_record["gate_state_root_id8"], gate._state_root_id8(self.run_id)
         )
@@ -7682,6 +8372,7 @@ ACTIVE_PROFILE = "n3-luna"
             result = gate.run_live_gate(dependencies, self.arguments)
 
         self.assertEqual(result["gate_verdict"], "FAIL")
+        self.assertEqual(result["platform_verdicts"]["macos-arm64"]["verdict"], "FAIL")
         l02_result = result["rows"][1]
         self.assertEqual(l02_result["row_id"], "L02")
         self.assertEqual(l02_result["verdict"], "FAIL")
@@ -7946,6 +8637,7 @@ ACTIVE_PROFILE = "n3-luna"
             self.make_dependencies(executors=registry, api=api), self.arguments
         )
         self.assertEqual(result["gate_verdict"], "FAIL")
+        self.assertEqual(result["platform_verdicts"]["macos-arm64"]["verdict"], "FAIL")
         self.assertEqual(result["rows"][0]["row_id"], "L01")
         self.assertEqual(result["rows"][0]["verdict"], "FAIL")
         self.assertEqual(result["rows"][0]["reason"], "unexpected_initial_companion_counters")

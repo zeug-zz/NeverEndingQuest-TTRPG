@@ -2,9 +2,27 @@
 
 ## Authority and freeze
 
-This report is the authoritative frozen contract for the primary-owned N3 live lifecycle gate (Tasks 6.2-6.6). Its live manifest id is `n3-live-lifecycle-v5`. The driver manifest and its digest MUST identify exactly the row definitions, frozen limits, state-root policy, and safety boundaries below. A change to a row, cap, platform verdict rule, or safety boundary requires a reviewed contract revision and a new manifest identity/digest; a builder MUST NOT silently reinterpret this report.
+This report is the authoritative frozen contract for the primary-owned N3 live lifecycle gate (Tasks 6.2-6.6). Its current live manifest id is `n3-live-lifecycle-v6`, with SHA-256 `482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9`. The driver manifest and its digest MUST identify exactly the row definitions, frozen limits, state-root policy, platform-run/evidence policy, and safety boundaries below. A change to a row, cap, platform verdict rule, or safety boundary requires a reviewed contract revision and a new manifest identity/digest; a builder MUST NOT silently reinterpret this report.
 
 The authorized L01/L02 and L03/L05 observation clarifications were frozen as `n3-live-lifecycle-v1` with manifest SHA-256 `5c17c8e9187140b5d662bdb07e2e13704fef637ae45a6d71e4689ea1d790cde1`. The reviewed v2 contract moved gate state outside the repository/evidence tree and constrained L10 cleanup; its manifest SHA-256 was `a9bb1f3f23df1cd216f627dd1974f7a4702da6d533e7f39a4603ca0d30ca3693`. The reviewed v3 revision enabled one L03 start over host-side Socket.IO polling with a single `dm_main` provider-attempt allowance; its manifest SHA-256 was `01750d7e32a8140985a51ad8e0bc8616179c03a1930bcb280f9beb13fdb1acfc`. The reviewed v4 revision changed only L03 startup task, attempt, receipt, and combined-cost enforcement; its manifest SHA-256 was `b754bb6fe3fdd206fb96d68ea972c741fc524f0477db71a523792459772b8ee4`. This v5 revision changes only execution order and the L08 setup needed after L09: execute L01-L07, L09, L08, L10; L08 reissues access and starts sharing with the initialized identity before its existing owned-host exit checks. This sequencing follows ruling `neq-n3-attempt25-l09-sequencing-20261201` and report `a-report-097`. It does not change row IDs, names, pass criteria, platform requirements, or any cap. Its exact manifest SHA-256 is `be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde`.
+
+### Revision note (2026-12-03): contract v6
+
+Reviewed under ruling `neq-n3-linux-leg-d1-d5-20261202`, corroborated by
+`a-report-105` and based on
+[`n3-linux-leg-design.md`](n3-linux-leg-design.md). Contract v6 changes only
+the platform-run policy, platform-bound lock values, evidence schema/verdict
+attribution, and Linux procedure. It preserves the v5 row IDs, names, order
+(L01-L07, L09, L08, L10), deadlines, retries, provider/tunnel/companion caps,
+ports, safety boundaries, and state-root/redaction rules. The v6 live manifest
+is `n3-live-lifecycle-v6` /
+`482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9`; the
+v5 digest `be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde`
+is superseded and rejected by the driver. The OD-6 preflight manifest remains
+`d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648`.
+Contract v6 accepts only the full current OD-6 provider-free report carrying
+that manifest digest; a compact legacy preflight receipt is refused before
+side effects.
 
 L03 permits exactly one host-side polling `start_game` event. Within that startup window, the exact ordered provider task list is `action_prediction` then `dm_main`; each task must have exactly one attempt using profile `n3-luna` and requested/resolved model `openai/gpt-6-luna`. Fallbacks and retries are disabled and any fallback receipt, retry, missing/duplicate/extra/out-of-list task, reversed order, refusal, or attempt outside L03 is FAIL. Both task receipts must be complete and priced. Their combined cost is subject to the unchanged USD 0.05 per-run cap. The unchanged USD 1.00 cumulative narration cap sums priced `dm_main` receipts only.
 
@@ -12,8 +30,25 @@ Rows execute and are recorded in manifest order: L01-L07, L09, L08, L10. Fail-fa
 
 ## Platform and run environment
 
-- This live run covers macOS arm64 only. Party size is 1.
-- Linux arm64 rows are recorded `BLOCKED` with reason `owner-run-required` until a separate owner-run Linux leg is completed. The gate-level N3 verdict remains pending/not PASS while any required platform is BLOCKED.
+- Each live invocation executes on exactly one approved platform, selected by
+  the verified workspace identity: `macos-arm64` or `linux-arm64`. Party size is
+  1 for each run.
+- `platform_verdicts` attributes the observed ten rows only to that run's
+  platform. The other platform is
+  `{"verdict":"BLOCKED","reason":"separate-platform-run-required"}`.
+- A single-platform run reports `gate_verdict=FAIL` when its selected-platform
+  verdict is FAIL, `BLOCKED` when it is BLOCKED, and `PENDING` when it is PASS.
+  `is_gate_pass` is always false for one-platform runs, and there is no
+  automated cross-run roll-up.
+- Overall N3 PASS requires one macOS arm64 run and one Linux arm64 run under
+  v6 at the same full SHA, with the same live manifest digest and OD-6
+  preflight manifest digest. Each run must PASS all ten rows with zero
+  infrastructure and semantic failures. The primary orchestrator and Overseer
+  judge the two evidence directories together; no carry-forward is allowed.
+  Attempt 28 remains historical v5 evidence, so a macOS v6 rerun at the final
+  SHA is required.
+- The Linux result counts only from a native Linux arm64 owner host. Docker on
+  a Mac is rehearsal only and never counts toward N3 PASS.
 - Use an isolated Capture_Arena copy at `tmp/combat_capture`, prepared with `scripts/seed_combat_capture.py --prepare --party 1` and validated as the N2 managed host does: the copy is non-symlink and `WEB_PORT == 8360`.
 - The host binds `127.0.0.1:8360`; the player listener binds `127.0.0.1:8370`; set `NEQ_OPEN_BROWSER=0`.
 - Never run port 8357 or the installed campaign. The facilitator's real profile MUST NOT be touched.
@@ -35,7 +70,9 @@ The live run requires a separate approved authorization/booking and a clean OD-6
 | Cumulative narration cost | At most USD 1.00, summing priced `dm_main` receipts in the isolated capture's bounded usage telemetry before and after L03. |
 | Automatic retries | 0 |
 
-Fail fast on the first FAIL or infrastructure BLOCKED and guarantee teardown. The known Linux `owner-run-required` platform leg is recorded as BLOCKED and keeps the gate-level verdict pending; it does not authorize a PASS for the macOS leg or overall N3.
+Fail fast on the first FAIL or infrastructure BLOCKED and guarantee teardown. A
+single run reports only its selected platform result; it cannot authorize
+overall N3 PASS without the independently booked and judged other-platform run.
 
 ## Shared live-window lock protocol
 
@@ -46,7 +83,7 @@ The shared lock is `git-common-dir/neq-coordination/live-window.lock`, a directo
 | Field | Required value/meaning |
 | --- | --- |
 | `booking_id` | Booking identity; must match `--booking-id` |
-| `holder` | Exactly `N agent-run` |
+| `holder` | Exactly `N agent-run`; the owner authorizes/signs the booking and owns the Linux run |
 | `gate` | Exactly `N3-live` |
 | `authorizing_ruling` | The ruling authorizing this booking |
 | `window_start` | Authorized live-window start |
@@ -55,9 +92,16 @@ The shared lock is `git-common-dir/neq-coordination/live-window.lock`, a directo
 | `evidence` | Exactly `<run>/capture` for this run |
 | `preflight_report` | Must match `--preflight-report` |
 | `head` | Full commit SHA; must match `--sha` |
-| `frozen_caps` | `{party_size: 1, platform: "macos-arm64", provider_dispatch_attempts: 2, max_tunnel_creations: 2, max_companion_launches: 4, window_hours: <= 3}`; both provider attempts are reserved for the exact ordered L03 startup tasks only |
+| `frozen_caps` | `{party_size: 1, platform: <the selected run key: "macos-arm64" or "linux-arm64">, provider_dispatch_attempts: 2, max_tunnel_creations: 2, max_companion_launches: 4, window_hours: <= 3}`; `platform` MUST equal the verified workspace identity for this run; both provider attempts are reserved for the exact ordered L03 startup tasks only |
 
 Before side effects and between rows, the driver verifies the record against the CLI arguments (`--booking-id`, `--run-id`, `--sha`, and `--preflight-report`), the fixed contract values, the approved booking, and the active window. The window MUST NOT be expired. A mismatch or expired window is refused/BLOCKED before proceeding; the driver does not modify the lock.
+
+For the Linux arm64 leg, the owner-signed record has the same booking fields as
+the macOS record: `booking_id`, `authorizing_ruling`, `head`, `run_id`,
+`preflight_report`, `window_start`, `window_end`, `holder` (the owner-authorized
+`N agent-run` holder), and `frozen_caps` with `platform: "linux-arm64"`.
+Increment C defines the owner command that creates it; the driver verifies it
+with the same checks as a macOS lock. There is no unbooked-live mode.
 
 ## Approved relay-loss injection
 
@@ -179,21 +223,32 @@ Write evidence under `<run>/capture` with these artifacts:
 
 - `run.json`
 - `rows.jsonl`
-- `summary.json` with per-platform verdicts
+- `summary.json` with `platform` equal to the run's platform key and
+  per-platform verdicts
 - A provider ledger copy
 - Managed-host output counters only; never raw managed-host output
 - `SHA256SUMS`
 
-The state tree is not stored under the evidence directory. `run.json` records
-`gate_state_root_id8` and `gate_state_path_sha256`; the raw cache path is not
-written to any evidence artifact. On macOS, the default path is
-`~/Library/Caches/neq-n3g/<id8>`; Linux remains owner-run-only and uses
+The state tree is not stored under the evidence directory. `run.json` and
+`summary.json` record `platform` as the run's selected platform key and
+`preflight_manifest_sha256` from the validated OD-6 report, allowing the
+two-run identity comparison to be made from the retained evidence. `run.json`
+also records `gate_state_root_id8` and `gate_state_path_sha256`; the raw cache
+path is not written to any evidence artifact. On macOS, the default path is
+`~/Library/Caches/neq-n3g/<id8>`; Linux uses
 `$XDG_CACHE_HOME/neq-n3g/<id8>` or `~/.cache/neq-n3g/<id8>`. Symlinked or
 wrong-owner roots, a pre-existing `<id8>` root, repository/venv containment,
 or a profile socket path at least 104 bytes long are refused before side
 effects. Teardown deletes only `<id8>` and removes `neq-n3g` only when empty.
 
-Redact invitation host/URL, tunnel IDs, credentials, cookies, and CSRF tokens. Evidence MUST NOT contain raw managed-host output or secret values. PASS is allowed only when all required rows PASS on that platform; a BLOCKED row prevents platform PASS. A process exit code never establishes PASS. Since Linux arm64 remains `owner-run-required` BLOCKED until a separate owner-run leg, N3 remains pending/not PASS until every required platform is complete.
+Redact invitation host/URL, tunnel IDs, credentials, cookies, and CSRF tokens.
+Evidence MUST NOT contain raw managed-host output or secret values. A selected
+platform is PASS only when all ten required rows PASS and infrastructure and
+semantic failure lists are empty; a BLOCKED row prevents platform PASS. A
+process exit code never establishes PASS. Single-run `gate_verdict` remains
+`PENDING`, and N3 remains pending/not PASS until the primary orchestrator and
+Overseer judge both same-SHA v6 platform evidence directories under the
+two-run rule above.
 
 ## Iteration policy
 
