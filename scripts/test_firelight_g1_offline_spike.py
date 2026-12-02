@@ -435,6 +435,113 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
     def _fake_gap_engine_info(self) -> dict[str, Any]:
         return spike._verified_engine(self.engine_path)
 
+    def _write_gap_report_with_failed_probes(self, run_root: Path) -> dict[str, Any]:
+        engine_info = self._fake_gap_engine_info()
+        with (
+            mock.patch.object(
+                spike,
+                "_verified_smoke_engine",
+                return_value=(engine_info, None),
+            ),
+            mock.patch.object(
+                spike.subprocess,
+                "run",
+                side_effect=OSError("simulated offline probe failure"),
+            ),
+        ):
+            return spike.report_gaps(run_root)
+
+    def _measure_synthetic_corpus(
+        self, run_root: Path, *, budget_miss: bool
+    ) -> dict[str, Any]:
+        engine_info = {
+            "engine_name": self.engine_path.name,
+            "engine_path": self.engine_path,
+            "engine_sha256": "a" * 64,
+            "release_sha256sums_sha256": "b" * 64,
+            "source_commit": spike.FIRELIGHT_COMMIT,
+            "platform": spike._host_platform(),
+        }
+        manifest = spike.verify_corpus(run_root)
+        stress_world = manifest["stress_world"]["world_source"]
+
+        def measured_observation(
+            _root: Path,
+            _engine_info: dict[str, Any],
+            world_name: str,
+            project_world: Callable[[], tuple[str, int]],
+        ) -> dict[str, Any]:
+            world_source, item_count = project_world()
+            if budget_miss and world_name == stress_world:
+                timings = {
+                    "projection": 10_000_000,
+                    "process_call": 53_810_000,
+                    "writeback_document": 30_090_000,
+                    "total": 100_000_000,
+                }
+            else:
+                timings = {
+                    "projection": 10_000_000,
+                    "process_call": 20_000_000,
+                    "writeback_document": 5_000_000,
+                    "total": 35_000_000,
+                }
+            source_bytes = world_source.encode("utf-8")
+            return {
+                "timings_ns": timings,
+                "item_count": item_count,
+                "world_source_size_utf8_bytes": len(source_bytes),
+                "world_source_sha256": hashlib.sha256(source_bytes).hexdigest(),
+            }
+
+        with (
+            mock.patch.object(spike, "_verified_engine", return_value=engine_info),
+            mock.patch.object(
+                spike,
+                "_staged_engine_for_run",
+                return_value=contextlib.nullcontext(engine_info),
+            ),
+            mock.patch.object(
+                spike, "_run_measured_call", side_effect=measured_observation
+            ),
+        ):
+            return spike.measure_corpus(run_root, self.engine_path)
+
+    def _prepare_measured_report_run(
+        self, run_id: str, *, budget_miss: bool
+    ) -> tuple[Path, dict[str, Any], bytes]:
+        run_root = self._copy_run(run_id)
+        for party_size in (1, 4):
+            spike.replay_session(
+                run_root,
+                spike.BASELINE_SOURCE_ROOT / spike.BASELINE_IDS[party_size],
+            )
+        self._write_gap_report_with_failed_probes(run_root)
+        gap_report_bytes = (run_root / "gap-report.json").read_bytes()
+        spike.freeze_method(run_root, sample_count=2, warmup_count=1)
+        measurement = self._measure_synthetic_corpus(
+            run_root, budget_miss=budget_miss
+        )
+        self.assertEqual((run_root / "gap-report.json").read_bytes(), gap_report_bytes)
+        return run_root, measurement, gap_report_bytes
+
+    def _rewrite_gap_report_snapshot(
+        self,
+        run_root: Path,
+        mutate: Callable[[dict[str, Any]], None],
+    ) -> None:
+        report_path = run_root / "gap-report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        mutate(report)
+        spike._write_json(report_path, report)
+
+        manifest_path = run_root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        report_sha256 = spike._sha256(report_path)
+        manifest["artifact_sha256"]["gap-report.json"] = report_sha256
+        manifest["gap_report"]["sha256"] = report_sha256
+        spike._write_json(manifest_path, manifest)
+
     def _run_local_engine_bundle(self, run_root: Path) -> tuple[Path, str]:
         engine_name = "firelight-apply-" + spike._host_platform().replace("/", "-")
         staged_root = run_root / "build" / "test-verified-build"
@@ -618,6 +725,57 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
                 spike._run_engine(
                     [str(engine_path)], run_root, input_text="{}"
                 )
+
+    def test_checksum_mismatch_blocks_run_local_engine_staging_before_copy(
+        self,
+    ) -> None:
+        run_root = self._copy_run("run-engine-stage-checksum")
+        engine_path, sums_hash = self._fake_engine_bundle(matching=False)
+        run_build = run_root / "build"
+        self.assertFalse(run_build.exists())
+
+        with (
+            mock.patch.object(
+                spike, "FIRELIGHT_SOURCE_ROOT", engine_path.parents[2]
+            ),
+            mock.patch.object(spike, "RELEASE_SHA256SUMS_SHA256", sums_hash),
+        ):
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                with spike._staged_engine_for_run(
+                    {"engine_path": engine_path}, run_root
+                ):
+                    self.fail("mismatched engine reached the staging context")
+
+        self.assertFalse(run_build.exists())
+
+    def test_run_local_engine_staging_uses_and_cleans_an_isolated_copy(self) -> None:
+        run_root = self._copy_run("run-engine-stage-isolation")
+        engine_path, sums_hash = self._fake_engine_bundle(matching=True)
+        source_root = engine_path.parents[2]
+        source_before = _hash_tree(source_root)
+
+        with (
+            mock.patch.object(
+                spike, "FIRELIGHT_SOURCE_ROOT", source_root
+            ),
+            mock.patch.object(spike, "RELEASE_SHA256SUMS_SHA256", sums_hash),
+        ):
+            engine_info = spike._verified_engine(engine_path)
+            with spike._staged_engine_for_run(engine_info, run_root) as staged:
+                staged_path = Path(staged["engine_path"])
+                self.assertNotEqual(staged_path, engine_path.resolve())
+                staged_parts = staged_path.relative_to(
+                    run_root / "build"
+                ).parts
+                self.assertTrue(staged_parts[0].startswith(".firelight-build-"))
+                self.assertEqual(staged_parts[1], "build")
+                self.assertEqual(
+                    spike._sha256(staged_path), engine_info["engine_sha256"]
+                )
+                self.assertEqual(_hash_tree(source_root), source_before)
+
+        self.assertEqual(_hash_tree(source_root), source_before)
+        self.assertEqual(list((run_root / "build").iterdir()), [])
 
     def test_gap_report_cli_records_evidence_probe_states_and_is_write_once(
         self,
@@ -815,6 +973,100 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         )
         self.assertEqual(spike.verify_corpus(run_root)["gap_report"]["status"], "PENDING")
 
+    def test_gap_report_snapshot_remains_valid_after_method_freeze(self) -> None:
+        run_root = self._copy_run("gap-report-before-freeze")
+        self._write_gap_report_with_failed_probes(run_root)
+        report_path = run_root / "gap-report.json"
+        report_bytes = report_path.read_bytes()
+        report = json.loads(report_bytes)
+        self.assertEqual(
+            report["frozen_method_status"]["status"], "NOT_FIXED_BY_RULING"
+        )
+
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        verified = spike.verify_corpus(run_root)
+        self.assertEqual(verified["sampling_method"]["status"], "FROZEN")
+        self.assertEqual(
+            verified["gap_report"]["sha256"], hashlib.sha256(report_bytes).hexdigest()
+        )
+
+    def test_gap_report_created_after_freeze_pins_frozen_method(self) -> None:
+        run_root = self._copy_run("gap-report-after-freeze")
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+
+        report = self._write_gap_report_with_failed_probes(run_root)
+
+        self.assertEqual(report["frozen_method_status"]["status"], "FROZEN")
+        self.assertEqual(report["frozen_method_status"]["sample_count"], 200)
+        self.assertEqual(report["frozen_method_status"]["warmup_count"], 20)
+        self.assertEqual(spike.verify_corpus(run_root)["sampling_method"]["status"], "FROZEN")
+
+    def test_measurement_verification_accepts_pre_freeze_gap_report_snapshot(self) -> None:
+        run_root = self._copy_run("measurement-after-gap-report-freeze")
+        self._write_gap_report_with_failed_probes(run_root)
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+
+        manifest = spike.verify_corpus_for_measurement(run_root)
+
+        self.assertEqual(manifest["sampling_method"]["status"], "FROZEN")
+        self.assertEqual(manifest["measurement_status"], "NOT_STARTED")
+
+    def test_gap_report_cannot_claim_frozen_method_before_manifest_freeze(self) -> None:
+        run_root = self._copy_run("gap-report-false-frozen-claim")
+        self._write_gap_report_with_failed_probes(run_root)
+
+        def claim_frozen(report: dict[str, Any]) -> None:
+            report["frozen_method_status"].update({
+                "status": "FROZEN",
+                "frozen": True,
+                "sample_count": 200,
+                "warmup_count": 20,
+                "path": "frozen-method.json",
+                "sha256": "0" * 64,
+            })
+
+        self._rewrite_gap_report_snapshot(run_root, claim_frozen)
+        with self.assertRaisesRegex(
+            ValueError, "gap report frozen-method status differs"
+        ):
+            spike.verify_corpus(run_root)
+
+    def test_gap_report_frozen_method_sample_count_must_match_manifest(self) -> None:
+        run_root = self._copy_run("gap-report-wrong-frozen-sample-count")
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+        self._write_gap_report_with_failed_probes(run_root)
+
+        self._rewrite_gap_report_snapshot(
+            run_root,
+            lambda report: report["frozen_method_status"].__setitem__(
+                "sample_count", 201
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError, "gap report frozen-method status differs"
+        ):
+            spike.verify_corpus(run_root)
+
+    def test_gap_report_cannot_claim_measurement_when_manifest_is_not_started(
+        self,
+    ) -> None:
+        run_root = self._copy_run("gap-report-false-measurement-claim")
+        self._write_gap_report_with_failed_probes(run_root)
+
+        def claim_measurement(report: dict[str, Any]) -> None:
+            report["measurement_status"].update({
+                "status": "BUDGET_MISS",
+                "report_path": "measurement-report.json",
+            })
+
+        self._rewrite_gap_report_snapshot(run_root, claim_measurement)
+        with self.assertRaisesRegex(
+            ValueError, "gap report measurement status differs"
+        ):
+            spike.verify_corpus(run_root)
+
     def _copy_run(self, run_id: str) -> Path:
         run_root = self.test_root / run_id
         shutil.copytree(self.corpus_root, run_root)
@@ -979,6 +1231,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
     ) -> None:
         run_root = self._copy_run("replay-synthetic")
         source_root = self._make_synthetic_replay_baseline(run_root)
+        source_tree_before = _hash_tree(source_root)
         engine_path, sums_hash = self._fake_engine_bundle(matching=True)
         fake_response = json.dumps({
             "ok": True,
@@ -1032,6 +1285,7 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         self.assertIn("create item", request["actions"])
         self.assertIn("heal", request["actions"])
         self.assertEqual(run_engine.call_args.kwargs["cwd"], str(run_root.resolve()))
+        self.assertEqual(_hash_tree(source_root), source_tree_before)
         self.assertEqual(
             set(run_engine.call_args.kwargs["env"]),
             {"HOME", "TMPDIR", "LANG", "LC_ALL"},
@@ -1249,6 +1503,158 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
         verified = spike.verify_corpus(run_root)
         self.assertEqual(verified["measurement_status"], "BUDGET_MISS")
         self.assertEqual(verified["measurement_report"], "measurement-report.json")
+
+    def test_run_report_refuses_corpus_without_recorded_measurement(self) -> None:
+        run_root = self._copy_run("run-report-without-measurement")
+
+        with self.assertRaisesRegex(ValueError, "requires a recorded measurement"):
+            spike.write_run_report(run_root)
+
+        self.assertFalse((run_root / "run-report.json").exists())
+        self.assertNotIn(
+            "run-report.json",
+            spike.verify_corpus(run_root)["artifact_sha256"],
+        )
+
+    def test_run_report_cli_preserves_budget_miss_evidence_and_is_write_once(
+        self,
+    ) -> None:
+        run_root, measurement, gap_report_bytes = self._prepare_measured_report_run(
+            "run-report-budget-miss", budget_miss=True
+        )
+        relative_run = run_root.relative_to(spike.PROJECT_ROOT).as_posix()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status = spike.main(["--run-report", "--run-dir", relative_run])
+
+        report_path = run_root / "run-report.json"
+        report_bytes = report_path.read_bytes()
+        report = json.loads(report_bytes)
+        frozen_method = json.loads(
+            (run_root / "frozen-method.json").read_text(encoding="utf-8")
+        )
+        manifest = spike.verify_corpus(run_root)
+        self.assertEqual(status, 0)
+        self.assertIn("[RUN REPORT] evidence handoff written", output.getvalue())
+        self.assertEqual(report["run_id"], run_root.name)
+        self.assertEqual(report["gate_status"], "PENDING_OWNER_REVIEW")
+        self.assertEqual(report["latency_condition"], "BUDGET_MISS")
+        self.assertEqual(
+            report["frozen_method"],
+            {
+                "path": manifest["frozen_method"]["path"],
+                "sha256": manifest["frozen_method"]["sha256"],
+                "sample_count": frozen_method["sample_count"],
+                "warmup_count": frozen_method["warmup_count"],
+                "budget_ms_p50_p95": frozen_method["budget_ms_p50_p95"],
+            },
+        )
+        self.assertEqual(
+            report["measurement_report"],
+            {
+                "path": manifest["measurement_report"],
+                "sha256": manifest["artifact_sha256"][
+                    manifest["measurement_report"]
+                ],
+                "status": measurement["status"],
+            },
+        )
+        self.assertEqual(
+            report["latency_by_shape"],
+            [
+                {"shape": world["shape"], "stages": world["latency_ms"]}
+                for world in measurement["worlds"]
+            ],
+        )
+        self.assertEqual(report["misses"], measurement["budget_comparison"]["misses"])
+        self.assertEqual(
+            [
+                (miss["shape"], miss["stage"])
+                for miss in report["misses"]
+            ],
+            [
+                ("stress-10000", "process_call"),
+                ("stress-10000", "writeback_document"),
+            ],
+        )
+        self.assertEqual(report["engine_identity"], measurement["engine"])
+        gap_report = json.loads(gap_report_bytes)
+        self.assertEqual(
+            report["gap_report"],
+            {
+                "path": manifest["gap_report"]["path"],
+                "sha256": manifest["gap_report"]["sha256"],
+                "gaps": [
+                    {"id": gap["id"], "disposition": gap["disposition"]}
+                    for gap in gap_report["gaps"]
+                ],
+            },
+        )
+        self.assertEqual(
+            report["replay_reports"],
+            [
+                {
+                    "source_id": source_id,
+                    "path": replay_record["path"],
+                    "sha256": replay_record["sha256"],
+                    "status": replay_record["status"],
+                }
+                for source_id, replay_record in sorted(
+                    manifest["replay_reports"].items()
+                )
+            ],
+        )
+        self.assertEqual(
+            report["owner_review"],
+            {"reviewed": False, "verdict": None, "owner_action": None},
+        )
+        self.assertIn("harness does not decide", report["gate_statement"])
+        self.assertEqual(
+            manifest["run_report"],
+            {
+                "path": "run-report.json",
+                "sha256": hashlib.sha256(report_bytes).hexdigest(),
+                "status": "PENDING_OWNER_REVIEW",
+            },
+        )
+
+        with self.assertRaisesRegex(FileExistsError, "overwrite"):
+            spike.write_run_report(run_root)
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        self.assertEqual((run_root / "gap-report.json").read_bytes(), gap_report_bytes)
+        self.assertEqual(
+            spike.verify_corpus(run_root)["artifact_sha256"]["run-report.json"],
+            hashlib.sha256(report_bytes).hexdigest(),
+        )
+
+    def test_run_report_within_budget_keeps_owner_review_pending(self) -> None:
+        run_root, measurement, _ = self._prepare_measured_report_run(
+            "run-report-within-budget", budget_miss=False
+        )
+
+        report = spike.write_run_report(run_root)
+
+        self.assertEqual(measurement["status"], "COMPLETE")
+        self.assertEqual(report["latency_condition"], "WITHIN_BUDGET")
+        self.assertEqual(report["misses"], [])
+        self.assertEqual(
+            report["owner_review"],
+            {"reviewed": False, "verdict": None, "owner_action": None},
+        )
+        self.assertEqual(report["gate_status"], "PENDING_OWNER_REVIEW")
+
+    def test_tampered_run_report_is_rejected_by_corpus_verification(self) -> None:
+        run_root, _, _ = self._prepare_measured_report_run(
+            "run-report-tampering", budget_miss=True
+        )
+        report_path = run_root / "run-report.json"
+        spike.write_run_report(run_root)
+        report_path.write_bytes(report_path.read_bytes() + b" ")
+
+        with self.assertRaisesRegex(
+            ValueError, "corpus artifact checksum mismatch: run-report.json"
+        ):
+            spike.verify_corpus(run_root)
 
     def test_manifest_traversal_path_is_rejected(self) -> None:
         def add_traversal(manifest: dict[str, Any]) -> None:
