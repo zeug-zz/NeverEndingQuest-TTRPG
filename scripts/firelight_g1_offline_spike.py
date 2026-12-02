@@ -1167,6 +1167,219 @@ def _verify_frozen_method(
     return payload
 
 
+def _run_report_payload(root: Path, manifest: Mapping[str, Any]) -> Dict[str, Any]:
+    """Build a strict report projection from the immutable measured evidence."""
+    measurement_status = manifest.get("measurement_status")
+    latency_condition_by_status = {
+        "COMPLETE": "WITHIN_BUDGET",
+        "BUDGET_MISS": "BUDGET_MISS",
+    }
+    if measurement_status not in latency_condition_by_status:
+        raise ValueError("run report requires a recorded measurement")
+
+    frozen_record = manifest.get("frozen_method")
+    frozen_method = _verify_frozen_method(root, manifest)
+    if not isinstance(frozen_record, dict) or frozen_method is None:
+        raise ValueError("run report requires a verified frozen method")
+
+    measurement_path_value = manifest.get("measurement_report")
+    measurement_path = _manifest_path(root, measurement_path_value)
+    measurement_report = _read_json(measurement_path)
+    if (
+        measurement_report.get("run_id") != root.name
+        or measurement_report.get("status") != measurement_status
+    ):
+        raise ValueError("measurement report status or run identity is invalid")
+    measurement_sha256 = manifest.get("artifact_sha256", {}).get(
+        measurement_path_value
+    )
+    if (
+        not isinstance(measurement_sha256, str)
+        or not _SHA256_PATTERN.fullmatch(measurement_sha256)
+    ):
+        raise ValueError("run report measurement checksum is unavailable")
+
+    budget = frozen_method.get("budget_ms_p50_p95")
+    if measurement_report.get("budget_ms_p50_p95") != budget:
+        raise ValueError("measurement report budget differs from the frozen method")
+    expected_shapes = {"party-1", "party-4", "stress-10000"}
+    stage_names = ("projection", "process_call", "writeback_document", "total")
+    measurement_worlds = measurement_report.get("worlds")
+    if not isinstance(measurement_worlds, list) or len(measurement_worlds) != 3:
+        raise ValueError("measurement report does not cover all required world shapes")
+    observed_shapes = [
+        world.get("shape") for world in measurement_worlds
+        if isinstance(world, dict)
+    ]
+    if len(observed_shapes) != len(measurement_worlds) or set(
+        observed_shapes
+    ) != expected_shapes:
+        raise ValueError("measurement report does not cover all required world shapes")
+
+    latency_by_shape = []
+    required_summary_fields = {
+        "p50_ms",
+        "p95_ms",
+        "budget_p50_ms",
+        "budget_p95_ms",
+        "disposition",
+        "within_budget",
+    }
+    for world in measurement_worlds:
+        stage_data = world.get("latency_ms")
+        if not isinstance(stage_data, dict) or set(stage_data) != set(stage_names):
+            raise ValueError("measurement report has an incomplete stage summary")
+        copied_stages = {}
+        for stage in stage_names:
+            summary = stage_data.get(stage)
+            if (
+                not isinstance(summary, dict)
+                or not required_summary_fields.issubset(summary)
+                or summary.get("disposition")
+                not in ("WITHIN_BUDGET", "BUDGET_MISS")
+                or type(summary.get("within_budget")) is not bool
+                or summary["within_budget"]
+                != (summary["disposition"] == "WITHIN_BUDGET")
+                or summary.get("budget_p50_ms") != budget[stage][0]
+                or summary.get("budget_p95_ms") != budget[stage][1]
+            ):
+                raise ValueError("measurement report has an invalid stage summary")
+            # Copy the pinned summary without recalculating rounded percentiles.
+            copied_stages[stage] = dict(summary)
+        latency_by_shape.append({
+            "shape": world["shape"],
+            "stages": copied_stages,
+        })
+
+    budget_comparison = measurement_report.get("budget_comparison")
+    expected_latency_condition = latency_condition_by_status[measurement_status]
+    if (
+        not isinstance(budget_comparison, dict)
+        or budget_comparison.get("status") != expected_latency_condition
+        or not isinstance(budget_comparison.get("misses"), list)
+        or any(not isinstance(miss, dict) for miss in budget_comparison["misses"])
+    ):
+        raise ValueError("measurement report budget comparison is invalid")
+    engine_identity = measurement_report.get("engine")
+    engine_fields = {
+        "name",
+        "path",
+        "sha256",
+        "release_sha256sums_sha256",
+        "source_commit",
+        "platform",
+    }
+    if not isinstance(engine_identity, dict) or not engine_fields.issubset(
+        engine_identity
+    ):
+        raise ValueError("measurement report engine identity is incomplete")
+
+    gap_record = manifest.get("gap_report")
+    if not isinstance(gap_record, dict) or gap_record.get("path") != "gap-report.json":
+        raise ValueError("run report requires a verified gap report")
+    gap_report = _read_json(_manifest_path(root, gap_record["path"]))
+    gap_rows = gap_report.get("gaps")
+    if not isinstance(gap_rows, list) or len(gap_rows) != len(_G0_GAP_IDS):
+        raise ValueError("gap report does not contain the complete G0 gap matrix")
+    gaps = []
+    for gap in gap_rows:
+        if (
+            not isinstance(gap, dict)
+            or gap.get("id") not in _G0_GAP_IDS
+            or gap.get("disposition") not in _G0_GAP_DISPOSITIONS
+        ):
+            raise ValueError("gap report contains an invalid gap summary")
+        gaps.append({
+            "id": gap["id"],
+            "disposition": gap["disposition"],
+        })
+    if {gap["id"] for gap in gaps} != set(_G0_GAP_IDS):
+        raise ValueError("gap report does not contain all seven G0 gaps")
+
+    replay_records = manifest.get("replay_reports", {})
+    if not isinstance(replay_records, dict):
+        raise ValueError("corpus replay_reports must be an object")
+    replay_statuses = []
+    for source_id, record in sorted(replay_records.items()):
+        replay = _read_json(_manifest_path(root, record["path"]))
+        replay_statuses.append({
+            "source_id": source_id,
+            "path": record["path"],
+            "sha256": record["sha256"],
+            "status": replay["status"],
+        })
+
+    return {
+        "schema_version": 1,
+        "run_id": root.name,
+        "frozen_method": {
+            "path": frozen_record["path"],
+            "sha256": frozen_record["sha256"],
+            "sample_count": frozen_method["sample_count"],
+            "warmup_count": frozen_method["warmup_count"],
+            "budget_ms_p50_p95": {
+                key: value.copy() if isinstance(value, list) else value
+                for key, value in budget.items()
+            },
+        },
+        "measurement_report": {
+            "path": measurement_path_value,
+            "sha256": measurement_sha256,
+            "status": measurement_status,
+        },
+        "latency_by_shape": latency_by_shape,
+        "misses": [dict(miss) for miss in budget_comparison["misses"]],
+        "engine_identity": dict(engine_identity),
+        "gap_report": {
+            "path": gap_record["path"],
+            "sha256": gap_record["sha256"],
+            "gaps": gaps,
+        },
+        "replay_reports": replay_statuses,
+        "gate_status": "PENDING_OWNER_REVIEW",
+        "latency_condition": expected_latency_condition,
+        "owner_review": {
+            "reviewed": False,
+            "verdict": None,
+            "owner_action": None,
+        },
+        "gate_statement": (
+            "The harness does not decide the G1 gate; an owner must review "
+            "the evidence and record the gate verdict."
+        ),
+    }
+
+
+def _verify_run_report(root: Path, manifest: Mapping[str, Any]) -> None:
+    """Verify the write-once run report and its evidence-derived contents."""
+    record = manifest.get("run_report")
+    report_listed = "run-report.json" in manifest.get("artifact_sha256", {})
+    if record is None:
+        if report_listed:
+            raise ValueError("run report artifact has no manifest record")
+        return
+    if (
+        not isinstance(record, dict)
+        or set(record) != {"path", "sha256", "status"}
+        or record.get("path") != "run-report.json"
+        or record.get("status") != "PENDING_OWNER_REVIEW"
+    ):
+        raise ValueError("corpus run report has an unexpected manifest record")
+
+    report_path = _manifest_path(root, record["path"])
+    report_sha256 = _sha256(report_path) if report_path.is_file() else None
+    if (
+        report_sha256 is None
+        or record.get("sha256") != report_sha256
+        or manifest.get("artifact_sha256", {}).get(record["path"]) != report_sha256
+    ):
+        raise ValueError("corpus run report checksum mismatch")
+
+    report = _read_json(report_path)
+    if report != _run_report_payload(root, manifest):
+        raise ValueError("corpus run report content differs from verified evidence")
+
+
 def verify_corpus(run_dir: str | Path) -> Dict[str, Any]:
     """Validate corpus hashes, source identities, party shapes, and path bounds."""
     root = _run_directory(run_dir)
@@ -1305,6 +1518,7 @@ def verify_corpus(run_dir: str | Path) -> Dict[str, Any]:
             raise ValueError("corpus smoke report is not marked passed")
     _verify_replay_reports(root, manifest)
     _verify_gap_report(root, manifest)
+    _verify_run_report(root, manifest)
     return manifest
 
 
@@ -3863,6 +4077,34 @@ def report_gaps(run_dir: str | Path) -> Dict[str, Any]:
     return report
 
 
+def write_run_report(run_dir: str | Path) -> Dict[str, Any]:
+    """Write the write-once post-measurement evidence and owner-review handoff."""
+    root = _run_directory(run_dir)
+    report_path = root / "run-report.json"
+    if report_path.exists() or report_path.is_symlink():
+        raise FileExistsError("refusing to overwrite existing run-report.json")
+
+    manifest = verify_corpus(root)
+    if manifest.get("measurement_status") not in ("COMPLETE", "BUDGET_MISS"):
+        raise ValueError("run report requires a recorded measurement")
+    report = _run_report_payload(root, manifest)
+    _write_json_once(report_path, report)
+    report_sha256 = _sha256(report_path)
+
+    updated_manifest = dict(manifest)
+    updated_artifacts = dict(manifest["artifact_sha256"])
+    updated_artifacts["run-report.json"] = report_sha256
+    updated_manifest["artifact_sha256"] = updated_artifacts
+    updated_manifest["run_report"] = {
+        "path": "run-report.json",
+        "sha256": report_sha256,
+        "status": report["gate_status"],
+    }
+    _write_json(root / "manifest.json", updated_manifest)
+    verify_corpus(root)
+    return report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Prepare the offline Firelight G1 corpus")
     parser.add_argument("--run-dir", required=True, help="project-local tmp/ run directory")
@@ -3875,6 +4117,7 @@ def build_parser() -> argparse.ArgumentParser:
     action_group.add_argument("--measure", action="store_true")
     action_group.add_argument("--replay", action="store_true")
     action_group.add_argument("--report", action="store_true")
+    action_group.add_argument("--run-report", action="store_true")
     parser.add_argument("--samples", type=int, help="owner-ratified measurement sample count")
     parser.add_argument("--warmup", type=int, help="owner-ratified measurement warm-up count")
     parser.add_argument("--engine", help="checksum-verified local Firelight apply build")
@@ -3967,6 +4210,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "[REPORT] G0 gap matrix written: gap-report.json "
                 "(gate=%s probe_failures=%d)"
                 % (report["gate_status"], len(report["probe_failures"]))
+            )
+        elif args.run_report:
+            report = write_run_report(args.run_dir)
+            print(
+                "[RUN REPORT] evidence handoff written: run-report.json "
+                "(gate=%s latency=%s)"
+                % (report["gate_status"], report["latency_condition"])
             )
     except NotImplementedError as exc:
         print("[BLOCKED] %s" % exc, file=sys.stderr)
