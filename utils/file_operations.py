@@ -323,6 +323,17 @@ class AtomicFileWriter:
                 data = data_transformer(
                     filepath, data, current_data, current_exists
                 )
+
+            dump_kwargs = {
+                'indent': 2,
+                'ensure_ascii': False,
+            }
+            if json_kwargs:
+                dump_kwargs.update(json_kwargs)
+
+            # TABLETOP MODE: Encode the transformed payload once
+            # before backups or temporary-file creation can mutate the path.
+            serialized_json = json.dumps(data, **dump_kwargs) + '\n'
             
             # Create backup if requested and file exists
             if create_backup and os.path.exists(filepath):
@@ -332,18 +343,10 @@ class AtomicFileWriter:
             dir_path = os.path.dirname(filepath)
             if dir_path:  # Only create directory if dirname is not empty
                 os.makedirs(dir_path, exist_ok=True)
-            
-            dump_kwargs = {
-                'indent': 2,
-                'ensure_ascii': False,
-            }
-            if json_kwargs:
-                dump_kwargs.update(json_kwargs)
 
             # Write to temporary file
             with open(temp_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, **dump_kwargs)
-                f.write('\n')  # Add newline at end of file
+                f.write(serialized_json)
                 f.flush()
                 # Force write to disk
                 try:
