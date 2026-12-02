@@ -1678,7 +1678,7 @@ def _make_failure_diagnostic(
     else:
         reason_code = _safe_diagnostic_reason(reason)
     raising_frame, frame_available = _diagnostic_project_frame(exception)
-    return {
+    diagnostic: dict[str, object] = {
         "category": selected_category,
         "exception_class": _diagnostic_exception_class(exception),
         "gate_step": selected_step,
@@ -1687,10 +1687,28 @@ def _make_failure_diagnostic(
         "raising_frame": raising_frame,
         "raising_frame_available": frame_available,
     }
+    if (
+        isinstance(exception, PublicClientError)
+        and type(exception.transport_class) is str
+        and exception.transport_class in _PUBLIC_TRANSPORT_CLASS_LABELS
+    ):
+        diagnostic["transport_class"] = exception.transport_class
+    return diagnostic
 
 
 def _valid_failure_diagnostic(value: object) -> bool:
-    if type(value) is not dict or set(value) != _DIAGNOSTIC_RECORD_KEYS:
+    if type(value) is not dict:
+        return False
+    value_keys = frozenset(value)
+    if value_keys not in {
+        frozenset(_DIAGNOSTIC_RECORD_KEYS),
+        frozenset(_DIAGNOSTIC_RECORD_KEYS | {"transport_class"}),
+    }:
+        return False
+    if "transport_class" in value and (
+        type(value["transport_class"]) is not str
+        or value["transport_class"] not in _PUBLIC_TRANSPORT_CLASS_LABELS
+    ):
         return False
     category = value.get("category")
     exception_class = value.get("exception_class")
@@ -4565,6 +4583,43 @@ class L08HostExitRestartExecutor:
 class L09RevokeAccessExecutor:
     def execute(self, context: RowContext) -> RowExecutionResult:
         client = context.public_client
+
+        def observe_public(
+            probe: Callable[[], object],
+        ) -> tuple[object | None, list[str], PublicClientError | None]:
+            try:
+                return probe(), [], None
+            except PublicClientError as first_error:
+                if not (
+                    first_error.reason == "public_transport_unavailable"
+                    and first_error.transport_class
+                    in _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+                ):
+                    return None, [], first_error
+                unreachable_classes = [first_error.transport_class]
+                if not _wait_for_public_stop_observation(context):
+                    return None, unreachable_classes, first_error
+                try:
+                    return probe(), [], None
+                except PublicClientError as second_error:
+                    if not (
+                        second_error.reason == "public_transport_unavailable"
+                        and second_error.transport_class
+                        in _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+                    ):
+                        return None, unreachable_classes, second_error
+                    unreachable_classes.append(second_error.transport_class)
+                    return None, unreachable_classes, None
+
+        def public_observation_failure(
+            error: PublicClientError,
+        ) -> RowExecutionResult:
+            return _result_with_failure_diagnostic(
+                _blocked("l09_public_observation_unavailable"),
+                gate_step="l09_revoke_access",
+                exception=error,
+            )
+
         try:
             before_response = context.host_api.get_status()
             before = _host_status(before_response)
@@ -4656,31 +4711,198 @@ class L09RevokeAccessExecutor:
                     observed=_host_api_observation(revoked),
                 )
 
-            old_session = client.authenticated_snapshot(session)
+            def finish_unreachable(
+                unreachable_classes: list[str],
+                additional_observed: Mapping[str, object],
+            ) -> RowExecutionResult:
+                current_response = context.host_api.get_status()
+                current = _host_status(current_response)
+                current_observed = _host_api_observation(current_response)
+                if current is None:
+                    return _blocked(
+                        "host_status_unavailable",
+                        observed=current_observed,
+                    )
+                if current.get("state") != "off":
+                    return _failed(
+                        "access_revocation_state_changed",
+                        observed=current_observed,
+                    )
+                if current.get("identity_initialized") is not True:
+                    return _failed(
+                        "identity_not_initialized_after_revoke",
+                        observed=current_observed,
+                    )
+                current_up = _identity_up_counter(current)
+                if current_up is None:
+                    return _blocked(
+                        "identity_up_counter_unavailable",
+                        observed=current_observed,
+                    )
+                if current_up != up_after_revoke:
+                    return _failed(
+                        "identity_reinitialized_during_revoke",
+                        observed=current_observed,
+                    )
+
+                unavailable_invitation = context.host_api.post(
+                    "copy-invitation", {}
+                )
+                if (
+                    unavailable_invitation.status != 409
+                    or unavailable_invitation.payload.get("ok") is not False
+                    or unavailable_invitation.payload.get("reason")
+                    != "invitation_unavailable"
+                ):
+                    return _failed(
+                        "invitation_available_after_revoke",
+                        observed=_host_api_observation(unavailable_invitation),
+                    )
+                observed: dict[str, object] = {
+                    "identity_up_invocations_before": up_before,
+                    "identity_up_invocations_after_start": up_after_start,
+                    "identity_up_invocations_after_revoke": up_after_revoke,
+                    "state_after_revoke_status": "off",
+                    "identity_initialized_after_revoke_status": True,
+                    "identity_up_invocations_after_revoke_status": current_up,
+                    "public_unreachable_after_revoke": True,
+                    "public_unreachable_classes": list(unreachable_classes),
+                    "public_unreachable_observations": len(unreachable_classes),
+                    "invitation_unavailable": True,
+                    **dict(additional_observed),
+                }
+                return _include_companion_post_observation(
+                    context,
+                    RowExecutionResult(
+                        "PASS",
+                        "access_revoked_without_identity_rebootstrap",
+                        observed,
+                    ),
+                )
+
+            old_session_observation, unreachable_classes, observation_error = (
+                observe_public(lambda: client.authenticated_snapshot(session))
+            )
+            if observation_error is not None:
+                return public_observation_failure(observation_error)
+            if unreachable_classes:
+                return finish_unreachable(
+                    unreachable_classes,
+                    {"unauthenticated_service_unavailable": True},
+                )
+            if not isinstance(old_session_observation, PublicHttpResponse):
+                return _blocked("l09_public_observation_unavailable")
+            old_session = old_session_observation
             if not _data_free_protected_refusal(old_session):
                 return _failed("session_accepted_after_revoke")
-            challenge_response, challenge = client.login_challenge()
-            if challenge is None:
-                if not _data_free_protected_refusal(challenge_response):
-                    if 200 <= challenge_response.status < 400:
-                        return _failed("revoked_login_shell_invalid")
-                    return _blocked("revoked_login_probe_unavailable")
-                old_login_status = challenge_response.status
+
+            public_unreachable_classes: list[str] | None = None
+            revoked_login_unavailable = False
+            old_login_status: int | None = None
+            challenge_observation, challenge_unreachable, observation_error = (
+                observe_public(client.login_challenge)
+            )
+            if observation_error is not None:
+                return public_observation_failure(observation_error)
+            if challenge_unreachable:
+                public_unreachable_classes = challenge_unreachable
+                revoked_login_unavailable = True
             else:
-                if challenge_response.status != 200:
-                    return _blocked("revoked_login_probe_unavailable")
-                context.remember_secret(challenge.csrf_nonce)
-                context.remember_secret(challenge.prelogin_cookie)
-                old_login, _revoked_session = client.login(challenge, credential)
-                if old_login.status not in {400, 401, 403}:
-                    if 200 <= old_login.status < 400:
-                        return _failed("revoked_credential_accepted")
-                    return _blocked("revoked_login_probe_unavailable")
-                old_login_status = old_login.status
-            unauthenticated = client.unauthenticated_snapshot()
-            if not _data_free_protected_refusal(unauthenticated):
-                return _failed("unauthenticated_service_available_after_revoke")
-            unavailable_invitation = context.host_api.post("copy-invitation", {})
+                if (
+                    not isinstance(challenge_observation, tuple)
+                    or len(challenge_observation) != 2
+                    or not isinstance(challenge_observation[0], PublicHttpResponse)
+                ):
+                    return _blocked("l09_public_observation_unavailable")
+                challenge_response, challenge = challenge_observation
+                if challenge is None:
+                    if not _data_free_protected_refusal(challenge_response):
+                        if 200 <= challenge_response.status < 400:
+                            return _failed("revoked_login_shell_invalid")
+                        return _blocked("revoked_login_probe_unavailable")
+                    old_login_status = challenge_response.status
+                else:
+                    if challenge_response.status != 200:
+                        return _blocked("revoked_login_probe_unavailable")
+                    context.remember_secret(challenge.csrf_nonce)
+                    context.remember_secret(challenge.prelogin_cookie)
+                    login_observation, login_unreachable, observation_error = (
+                        observe_public(
+                            lambda: client.login(challenge, credential)
+                        )
+                    )
+                    if observation_error is not None:
+                        return public_observation_failure(observation_error)
+                    if login_unreachable:
+                        public_unreachable_classes = login_unreachable
+                        revoked_login_unavailable = True
+                    else:
+                        if (
+                            not isinstance(login_observation, tuple)
+                            or len(login_observation) != 2
+                            or not isinstance(
+                                login_observation[0], PublicHttpResponse
+                            )
+                        ):
+                            return _blocked("l09_public_observation_unavailable")
+                        old_login, _revoked_session = login_observation
+                        if old_login.status not in {400, 401, 403}:
+                            if 200 <= old_login.status < 400:
+                                return _failed("revoked_credential_accepted")
+                            return _blocked("revoked_login_probe_unavailable")
+                        old_login_status = old_login.status
+
+            unauthenticated_observation, unauthenticated_unreachable, observation_error = (
+                observe_public(client.unauthenticated_snapshot)
+            )
+            if observation_error is not None:
+                return public_observation_failure(observation_error)
+            if unauthenticated_unreachable:
+                public_unreachable_classes = unauthenticated_unreachable
+                unauthenticated_status: int | None = None
+                unauthenticated_data_free = False
+            else:
+                if not isinstance(
+                    unauthenticated_observation, PublicHttpResponse
+                ):
+                    return _blocked("l09_public_observation_unavailable")
+                unauthenticated = unauthenticated_observation
+                if not _data_free_protected_refusal(unauthenticated):
+                    return _failed(
+                        "unauthenticated_service_available_after_revoke"
+                    )
+                unauthenticated_status = unauthenticated.status
+                unauthenticated_data_free = True
+
+            if public_unreachable_classes is not None:
+                additional_observed: dict[str, object] = {
+                    "revoked_session_status": old_session.status,
+                }
+                if old_login_status is not None:
+                    additional_observed["revoked_login_status"] = (
+                        old_login_status
+                    )
+                if revoked_login_unavailable:
+                    additional_observed["revoked_login_unavailable"] = True
+                if unauthenticated_status is not None:
+                    additional_observed["unauthenticated_status"] = (
+                        unauthenticated_status
+                    )
+                    additional_observed["unauthenticated_data_free"] = (
+                        unauthenticated_data_free
+                    )
+                else:
+                    additional_observed[
+                        "unauthenticated_service_unavailable"
+                    ] = True
+                return finish_unreachable(
+                    public_unreachable_classes,
+                    additional_observed,
+                )
+
+            unavailable_invitation = context.host_api.post(
+                "copy-invitation", {}
+            )
             if (
                 unavailable_invitation.status != 409
                 or unavailable_invitation.payload.get("ok") is not False
@@ -4691,20 +4913,23 @@ class L09RevokeAccessExecutor:
                     "invitation_available_after_revoke",
                     observed=_host_api_observation(unavailable_invitation),
                 )
-            return _include_companion_post_observation(context, RowExecutionResult(
-                "PASS",
-                "access_revoked_without_identity_rebootstrap",
-                {
-                    "identity_up_invocations_before": up_before,
-                    "identity_up_invocations_after_start": up_after_start,
-                    "identity_up_invocations_after_revoke": up_after_revoke,
-                    "revoked_session_status": old_session.status,
-                    "revoked_login_status": old_login_status,
-                    "unauthenticated_status": unauthenticated.status,
-                    "unauthenticated_data_free": True,
-                    "invitation_unavailable": True,
-                },
-            ))
+            return _include_companion_post_observation(
+                context,
+                RowExecutionResult(
+                    "PASS",
+                    "access_revoked_without_identity_rebootstrap",
+                    {
+                        "identity_up_invocations_before": up_before,
+                        "identity_up_invocations_after_start": up_after_start,
+                        "identity_up_invocations_after_revoke": up_after_revoke,
+                        "revoked_session_status": old_session.status,
+                        "revoked_login_status": old_login_status,
+                        "unauthenticated_status": unauthenticated_status,
+                        "unauthenticated_data_free": True,
+                        "invitation_unavailable": True,
+                    },
+                ),
+            )
         except PublicClientError as exc:
             if _is_observed_public_contract_failure(exc.reason):
                 return _result_with_failure_diagnostic(

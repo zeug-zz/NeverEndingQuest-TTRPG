@@ -2274,6 +2274,29 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         )
         self.assertNotIn("row-reason-secret-sentinel", repr(result.observed))
 
+    def test_transport_class_diagnostic_is_optional_and_closed_labelled(self) -> None:
+        diagnostic = gate._make_failure_diagnostic(
+            category="caught_exception",
+            gate_step="l09_revoke_access",
+            exception=gate.PublicClientError(
+                "public_transport_unavailable",
+                transport_class="remote_disconnected",
+            ),
+        )
+
+        self.assertEqual(
+            diagnostic["transport_class"], "remote_disconnected"
+        )
+        self.assertTrue(gate._valid_failure_diagnostic(diagnostic))
+        self.assertFalse(
+            gate._valid_failure_diagnostic(
+                {
+                    **diagnostic,
+                    "transport_class": "/private/pid-4242-secret",
+                }
+            )
+        )
+
     def test_diagnostic_exception_class_uses_deepest_allowlisted_cause(self) -> None:
         for expected in (
             (
@@ -4535,6 +4558,82 @@ ACTIVE_PROFILE = "n3-luna"
         clock = self._install_l07_fixture_clock(context)
         return context, api, service, clock
 
+    def _prepare_l09_context(
+        self,
+    ) -> tuple[gate.RowContext, LifecycleFakeApi, FakePublicService, list[float]]:
+        service = FakePublicService()
+        context, api, _ports, _table = self.make_owned_lifecycle_context(service)
+        self.prepare_public_client(context, service)
+        clock = self._install_l07_fixture_clock(context)
+        return context, api, service, clock
+
+    def _set_l09_authenticated_observations(
+        self,
+        context: gate.RowContext,
+        service: FakePublicService,
+        observations: list[object],
+    ) -> list[float]:
+        original_requester = context.public_client._requester
+        remaining_observations = iter(observations)
+        observation_times: list[float] = []
+
+        def deliver(value: object) -> gate.PublicHttpResponse:
+            if isinstance(value, BaseException):
+                raise value
+            if not isinstance(value, gate.PublicHttpResponse):
+                raise AssertionError("invalid L09 public response fixture")
+            return value
+
+        def requester(
+            hostname: str,
+            port: int,
+            method: str,
+            path: str,
+            headers: Mapping[str, str],
+            body: bytes | None,
+            timeout: float,
+        ) -> gate.PublicHttpResponse:
+            if (
+                not service.route_reachable
+                and method == "GET"
+                and path == "/api/player/snapshot"
+                and "Cookie" in headers
+            ):
+                observation_times.append(context.monotonic())
+                try:
+                    selected = next(remaining_observations)
+                except StopIteration:
+                    pass
+                else:
+                    return deliver(selected)
+            return original_requester(
+                hostname, port, method, path, headers, body, timeout
+            )
+
+        context.public_client._requester = requester
+        return observation_times
+
+    def _keep_l09_public_route_after_revoke(
+        self,
+        api: LifecycleFakeApi,
+        service: FakePublicService,
+        *,
+        accept_invalid_credentials: bool,
+    ) -> None:
+        revoke_handler = api.post_handlers["revoke"]
+        if not callable(revoke_handler):
+            raise AssertionError("fake L09 revoke handler is missing")
+
+        def revoke_but_keep_route(
+            payload: Mapping[str, object],
+        ) -> gate.HostApiResponse:
+            response = revoke_handler(payload)
+            service.route_reachable = True
+            service.accept_invalid_credentials = accept_invalid_credentials
+            return response
+
+        api.post_handlers["revoke"] = revoke_but_keep_route
+
     def _set_l07_observations(
         self,
         context: gate.RowContext,
@@ -5166,6 +5265,264 @@ ACTIVE_PROFILE = "n3-luna"
         blocked = gate.L09RevokeAccessExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "identity_up_counter_unavailable")
+
+    def test_l09_accepts_two_closed_transport_unreachable_observations(self) -> None:
+        for transport_class in sorted(
+            gate._PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+        ):
+            with self.subTest(transport_class=transport_class):
+                context, _api, service, _clock = self._prepare_l09_context()
+                transport_failure = gate.PublicClientError(
+                    "public_transport_unavailable",
+                    transport_class=transport_class,
+                )
+                observed_at = self._set_l09_authenticated_observations(
+                    context,
+                    service,
+                    [transport_failure, transport_failure],
+                )
+
+                result = gate.L09RevokeAccessExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "PASS")
+                self.assertEqual(
+                    result.reason, "access_revoked_without_identity_rebootstrap"
+                )
+                self.assertTrue(
+                    result.observed["public_unreachable_after_revoke"]
+                )
+                self.assertEqual(
+                    result.observed["public_unreachable_classes"],
+                    [transport_class, transport_class],
+                )
+                self.assertEqual(
+                    result.observed["public_unreachable_observations"], 2
+                )
+                self.assertNotIn("revoked_session_status", result.observed)
+                self.assertNotIn("revoked_login_status", result.observed)
+                self.assertNotIn("unauthenticated_status", result.observed)
+                self.assertEqual(
+                    result.observed["identity_up_invocations_after_revoke_status"],
+                    result.observed["identity_up_invocations_after_revoke"],
+                )
+                self.assertEqual(
+                    result.observed["state_after_revoke_status"], "off"
+                )
+                self.assertTrue(
+                    result.observed["identity_initialized_after_revoke_status"]
+                )
+                self.assertTrue(result.observed["invitation_unavailable"])
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(
+                    observed_at[1] - observed_at[0], 3.0
+                )
+
+    def test_l09_blocks_unknown_or_mixed_transport_observations(self) -> None:
+        accepted = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        blocked_cases = (
+            (
+                "accepted_then_timeout",
+                [
+                    accepted,
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="timeout",
+                    ),
+                ],
+                "timeout",
+            ),
+            (
+                "accepted_then_other",
+                [
+                    accepted,
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="other",
+                    ),
+                ],
+                "other",
+            ),
+            (
+                "other_class",
+                [
+                    gate.PublicClientError(
+                        "public_transport_unavailable",
+                        transport_class="other",
+                    )
+                ],
+                "other",
+            ),
+            (
+                "other_reason",
+                [gate.PublicClientError("public_socket_observation_unavailable")],
+                None,
+            ),
+        )
+        for case_name, observations, expected_class in blocked_cases:
+            with self.subTest(case=case_name):
+                context, _api, service, _clock = self._prepare_l09_context()
+                observed_at = self._set_l09_authenticated_observations(
+                    context, service, observations
+                )
+
+                result = gate.L09RevokeAccessExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "BLOCKED")
+                self.assertEqual(
+                    result.reason, "l09_public_observation_unavailable"
+                )
+                diagnostic = result.observed["failure_diagnostic"]
+                self.assertEqual(
+                    diagnostic.get("transport_class"), expected_class
+                )
+                self.assertTrue(gate._valid_failure_diagnostic(diagnostic))
+                if len(observations) == 2:
+                    self.assertEqual(len(observed_at), 2)
+                    self.assertGreaterEqual(
+                        observed_at[1] - observed_at[0], 3.0
+                    )
+
+    def test_l09_unreachable_pass_requires_current_host_and_invitation_state(
+        self,
+    ) -> None:
+        unreachable = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="tls_eof_or_ssl_error",
+        )
+        for field_name, changed_value, expected_reason in (
+            ("state", "ready", "access_revocation_state_changed"),
+            (
+                "identity_initialized",
+                False,
+                "identity_not_initialized_after_revoke",
+            ),
+            (
+                "identity_up_invocations",
+                2,
+                "identity_reinitialized_during_revoke",
+            ),
+        ):
+            with self.subTest(field=field_name):
+                context, api, service, _clock = self._prepare_l09_context()
+                self._set_l09_authenticated_observations(
+                    context, service, [unreachable, unreachable]
+                )
+
+                def change_final_status(
+                    selected: Mapping[str, object], call_number: int
+                ) -> None:
+                    if call_number == 2 and isinstance(selected, dict):
+                        selected[field_name] = changed_value
+
+                api.on_status = change_final_status
+                result = gate.L09RevokeAccessExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "FAIL")
+                self.assertEqual(result.reason, expected_reason)
+
+        context, api, service, _clock = self._prepare_l09_context()
+        self._set_l09_authenticated_observations(
+            context, service, [unreachable, unreachable]
+        )
+        copy_handler = api.post_handlers["copy-invitation"]
+        if not callable(copy_handler):
+            raise AssertionError("fake invitation handler is missing")
+        invitation_calls = 0
+
+        def leave_invitation_available(
+            payload: Mapping[str, object],
+        ) -> gate.HostApiResponse:
+            nonlocal invitation_calls
+            invitation_calls += 1
+            if invitation_calls == 1:
+                return copy_handler(payload)
+            return gate.HostApiResponse(
+                200, {"ok": True, "reason": "invitation_created"}
+            )
+
+        api.post_handlers["copy-invitation"] = leave_invitation_available
+        invitation_result = gate.L09RevokeAccessExecutor().execute(context)
+        self.assertEqual(invitation_result.verdict, "FAIL")
+        self.assertEqual(
+            invitation_result.reason, "invitation_available_after_revoke"
+        )
+
+    def test_l09_reachable_login_success_fails_and_401_still_passes(self) -> None:
+        successful_service = FakePublicService()
+        successful_context, successful_api, _ports, _table = (
+            self.make_owned_lifecycle_context(successful_service)
+        )
+        self.prepare_public_client(successful_context, successful_service)
+        self._keep_l09_public_route_after_revoke(
+            successful_api,
+            successful_service,
+            accept_invalid_credentials=True,
+        )
+        accepted = gate.L09RevokeAccessExecutor().execute(successful_context)
+        self.assertEqual(accepted.verdict, "FAIL")
+        self.assertEqual(accepted.reason, "revoked_credential_accepted")
+
+        refused_context, refused_api, refused_service, _clock = (
+            self._prepare_l09_context()
+        )
+        self._keep_l09_public_route_after_revoke(
+            refused_api, refused_service, accept_invalid_credentials=False
+        )
+        refused = gate.L09RevokeAccessExecutor().execute(refused_context)
+        self.assertEqual(refused.verdict, "PASS")
+        self.assertEqual(refused.observed["revoked_login_status"], 401)
+        self.assertEqual(refused.observed["revoked_session_status"], 404)
+        self.assertEqual(refused.observed["unauthenticated_status"], 404)
+        self.assertNotIn("public_unreachable_after_revoke", refused.observed)
+
+    def test_l09_later_unreachable_probe_preserves_observed_refusals(self) -> None:
+        context, api, service, _clock = self._prepare_l09_context()
+        self._keep_l09_public_route_after_revoke(
+            api, service, accept_invalid_credentials=False
+        )
+        unreachable = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        unauthenticated_times: list[float] = []
+        remaining = iter([unreachable, unreachable])
+
+        def unavailable_unauthenticated_snapshot() -> gate.PublicHttpResponse:
+            unauthenticated_times.append(context.monotonic())
+            selected = next(remaining)
+            if isinstance(selected, BaseException):
+                raise selected
+            return selected
+
+        context.public_client.unauthenticated_snapshot = (
+            unavailable_unauthenticated_snapshot
+        )
+
+        result = gate.L09RevokeAccessExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "PASS")
+        self.assertEqual(
+            result.reason, "access_revoked_without_identity_rebootstrap"
+        )
+        self.assertEqual(result.observed["revoked_session_status"], 404)
+        self.assertEqual(result.observed["revoked_login_status"], 401)
+        self.assertNotIn("unauthenticated_status", result.observed)
+        self.assertTrue(
+            result.observed["unauthenticated_service_unavailable"]
+        )
+        self.assertTrue(result.observed["public_unreachable_after_revoke"])
+        self.assertEqual(
+            result.observed["public_unreachable_classes"],
+            ["remote_disconnected", "remote_disconnected"],
+        )
+        self.assertEqual(result.observed["public_unreachable_observations"], 2)
+        self.assertEqual(len(unauthenticated_times), 2)
+        self.assertGreaterEqual(
+            unauthenticated_times[1] - unauthenticated_times[0], 3.0
+        )
 
     def test_l10_teardown_deletes_only_verified_gate_identity(self) -> None:
         service = FakePublicService()
