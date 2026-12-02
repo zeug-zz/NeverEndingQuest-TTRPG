@@ -47,6 +47,7 @@ Each numbered task is assigned to one builder at a time. Task 1.1 records the re
 
   - Revision note: reviewed v4 supersedes v3 only for L03's exact ordered startup tasks, two in-window provider attempts/receipts, and combined per-run receipt cost. It does not authorize the builder to run the live gate or change L01-L02, L04-L10, remaining platform requirements, safety, teardown, or unchanged cost caps.
   - Revision note: reviewed sequencing ruling `neq-n3-attempt25-l09-sequencing-20261201`, corroborated by `a-report-097`, supersedes v4 only for the order L01-L07, L09, L08, L10 and the L08 access-reissue/start setup required after revocation. Row IDs, names, pass criteria, platform requirements, safety, provider budget, time limits, and all other caps remain unchanged. A fresh exact-SHA preflight and matching booking are required; Task 6.2 remains unchecked.
+  - Revision note: macOS arm64 live leg PASSED at attempt 28 (run n3-20261202-attempt28, SHA 5f048e4f9f82e557de9be02f4df4f5ed3b25d1f5, all ten rows PASS, 2 provider attempts) as recorded in reports/n3-macos-leg-verdict.md and judged by the Overseer under ruling neq-n3-macos-pass-linux-leg-20261202; task 6.2 and the overall N3 gate remain pending until the owner-run Linux arm64 leg completes (reports/n3-linux-leg-design.md); nothing is waived.
 
 ## Workflow follow-up
 
