@@ -435,6 +435,39 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
     def _fake_gap_engine_info(self) -> dict[str, Any]:
         return spike._verified_engine(self.engine_path)
 
+    def _write_gap_report_with_failed_probes(self, run_root: Path) -> dict[str, Any]:
+        engine_info = self._fake_gap_engine_info()
+        with (
+            mock.patch.object(
+                spike,
+                "_verified_smoke_engine",
+                return_value=(engine_info, None),
+            ),
+            mock.patch.object(
+                spike.subprocess,
+                "run",
+                side_effect=OSError("simulated offline probe failure"),
+            ),
+        ):
+            return spike.report_gaps(run_root)
+
+    def _rewrite_gap_report_snapshot(
+        self,
+        run_root: Path,
+        mutate: Callable[[dict[str, Any]], None],
+    ) -> None:
+        report_path = run_root / "gap-report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        mutate(report)
+        spike._write_json(report_path, report)
+
+        manifest_path = run_root / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        report_sha256 = spike._sha256(report_path)
+        manifest["artifact_sha256"]["gap-report.json"] = report_sha256
+        manifest["gap_report"]["sha256"] = report_sha256
+        spike._write_json(manifest_path, manifest)
+
     def _run_local_engine_bundle(self, run_root: Path) -> tuple[Path, str]:
         engine_name = "firelight-apply-" + spike._host_platform().replace("/", "-")
         staged_root = run_root / "build" / "test-verified-build"
@@ -814,6 +847,100 @@ class FirelightG1OfflineSpikeTests(unittest.TestCase):
             },
         )
         self.assertEqual(spike.verify_corpus(run_root)["gap_report"]["status"], "PENDING")
+
+    def test_gap_report_snapshot_remains_valid_after_method_freeze(self) -> None:
+        run_root = self._copy_run("gap-report-before-freeze")
+        self._write_gap_report_with_failed_probes(run_root)
+        report_path = run_root / "gap-report.json"
+        report_bytes = report_path.read_bytes()
+        report = json.loads(report_bytes)
+        self.assertEqual(
+            report["frozen_method_status"]["status"], "NOT_FIXED_BY_RULING"
+        )
+
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+
+        self.assertEqual(report_path.read_bytes(), report_bytes)
+        verified = spike.verify_corpus(run_root)
+        self.assertEqual(verified["sampling_method"]["status"], "FROZEN")
+        self.assertEqual(
+            verified["gap_report"]["sha256"], hashlib.sha256(report_bytes).hexdigest()
+        )
+
+    def test_gap_report_created_after_freeze_pins_frozen_method(self) -> None:
+        run_root = self._copy_run("gap-report-after-freeze")
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+
+        report = self._write_gap_report_with_failed_probes(run_root)
+
+        self.assertEqual(report["frozen_method_status"]["status"], "FROZEN")
+        self.assertEqual(report["frozen_method_status"]["sample_count"], 200)
+        self.assertEqual(report["frozen_method_status"]["warmup_count"], 20)
+        self.assertEqual(spike.verify_corpus(run_root)["sampling_method"]["status"], "FROZEN")
+
+    def test_measurement_verification_accepts_pre_freeze_gap_report_snapshot(self) -> None:
+        run_root = self._copy_run("measurement-after-gap-report-freeze")
+        self._write_gap_report_with_failed_probes(run_root)
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+
+        manifest = spike.verify_corpus_for_measurement(run_root)
+
+        self.assertEqual(manifest["sampling_method"]["status"], "FROZEN")
+        self.assertEqual(manifest["measurement_status"], "NOT_STARTED")
+
+    def test_gap_report_cannot_claim_frozen_method_before_manifest_freeze(self) -> None:
+        run_root = self._copy_run("gap-report-false-frozen-claim")
+        self._write_gap_report_with_failed_probes(run_root)
+
+        def claim_frozen(report: dict[str, Any]) -> None:
+            report["frozen_method_status"].update({
+                "status": "FROZEN",
+                "frozen": True,
+                "sample_count": 200,
+                "warmup_count": 20,
+                "path": "frozen-method.json",
+                "sha256": "0" * 64,
+            })
+
+        self._rewrite_gap_report_snapshot(run_root, claim_frozen)
+        with self.assertRaisesRegex(
+            ValueError, "gap report frozen-method status differs"
+        ):
+            spike.verify_corpus(run_root)
+
+    def test_gap_report_frozen_method_sample_count_must_match_manifest(self) -> None:
+        run_root = self._copy_run("gap-report-wrong-frozen-sample-count")
+        spike.freeze_method(run_root, sample_count=200, warmup_count=20)
+        self._write_gap_report_with_failed_probes(run_root)
+
+        self._rewrite_gap_report_snapshot(
+            run_root,
+            lambda report: report["frozen_method_status"].__setitem__(
+                "sample_count", 201
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError, "gap report frozen-method status differs"
+        ):
+            spike.verify_corpus(run_root)
+
+    def test_gap_report_cannot_claim_measurement_when_manifest_is_not_started(
+        self,
+    ) -> None:
+        run_root = self._copy_run("gap-report-false-measurement-claim")
+        self._write_gap_report_with_failed_probes(run_root)
+
+        def claim_measurement(report: dict[str, Any]) -> None:
+            report["measurement_status"].update({
+                "status": "BUDGET_MISS",
+                "report_path": "measurement-report.json",
+            })
+
+        self._rewrite_gap_report_snapshot(run_root, claim_measurement)
+        with self.assertRaisesRegex(
+            ValueError, "gap report measurement status differs"
+        ):
+            spike.verify_corpus(run_root)
 
     def _copy_run(self, run_id: str) -> Path:
         run_root = self.test_root / run_id

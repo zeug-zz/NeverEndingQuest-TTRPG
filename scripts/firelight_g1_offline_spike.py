@@ -1016,20 +1016,47 @@ def _verify_gap_report(root: Path, manifest: Mapping[str, Any]) -> None:
                 )
 
     measurement = report.get("measurement_status")
-    if (
-        not isinstance(measurement, dict)
-        or measurement.get("status") != manifest.get("measurement_status")
+    if not isinstance(measurement, dict):
+        raise ValueError("gap report measurement status differs from the manifest")
+    reported_measurement_status = measurement.get("status")
+    if reported_measurement_status != "NOT_STARTED" and (
+        reported_measurement_status != manifest.get("measurement_status")
         or measurement.get("report_path") != manifest.get("measurement_report")
     ):
         raise ValueError("gap report measurement status differs from the manifest")
+
     frozen_method = report.get("frozen_method_status")
     sampling_method = manifest.get("sampling_method")
+    if not isinstance(frozen_method, dict) or not isinstance(sampling_method, dict):
+        raise ValueError("gap report frozen-method status differs from the manifest")
+    reported_frozen_status = frozen_method.get("status")
     if (
-        not isinstance(frozen_method, dict)
-        or not isinstance(sampling_method, dict)
-        or frozen_method.get("status") != sampling_method.get("status")
-        or frozen_method.get("frozen") != (sampling_method.get("frozen") is True)
+        reported_frozen_status == "NOT_FIXED_BY_RULING"
+        and frozen_method.get("frozen") is False
     ):
+        if sampling_method.get("status") not in ("NOT_FIXED_BY_RULING", "FROZEN"):
+            raise ValueError(
+                "gap report frozen-method status differs from the manifest"
+            )
+    elif reported_frozen_status == "FROZEN" and frozen_method.get("frozen") is True:
+        manifest_frozen_method = manifest.get("frozen_method")
+        if (
+            sampling_method.get("status") != "FROZEN"
+            or sampling_method.get("frozen") is not True
+            or frozen_method.get("sample_count")
+            != sampling_method.get("sample_count")
+            or frozen_method.get("warmup_count")
+            != sampling_method.get("warmup_count")
+            or not isinstance(manifest_frozen_method, dict)
+            or frozen_method.get("path") != manifest_frozen_method.get("path")
+            or frozen_method.get("sha256") != manifest_frozen_method.get("sha256")
+        ):
+            raise ValueError(
+                "gap report frozen-method status differs from the manifest"
+            )
+        # The report pins frozen-method.json by file hash. Its verified contents
+        # bind method_sha256 to the manifest's FROZEN sampling details.
+    else:
         raise ValueError("gap report frozen-method status differs from the manifest")
     owner_review = report.get("owner_review_status")
     if (
