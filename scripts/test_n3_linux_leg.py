@@ -40,7 +40,11 @@ from scripts.n3_linux_leg import (
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _LEG_DIR = _REPO_ROOT / "scripts" / "n3_linux_leg"
 _TEMPLATE = _REPO_ROOT / "config_template.py"
-_FAKE_SECRET = "sk-or-v1-" + ("a" * 37) + "+%="
+_PLANTED_MARKER = "sk-or-v1-" + ("a" * 37) + "+%="
+
+
+def _plant(path: Path, payload: bytes) -> None:
+    path.write_bytes(payload)
 
 
 class N3LinuxLegTests(unittest.TestCase):
@@ -53,7 +57,7 @@ class N3LinuxLegTests(unittest.TestCase):
         )
         self.out_dir = self.scratch / "private-out"
         self.out_dir.mkdir(mode=0o700)
-        self.secret_file = self._write_secret(_FAKE_SECRET.encode("ascii"))
+        self.secret_file = self._write_secret(_PLANTED_MARKER.encode("ascii"))
 
     def tearDown(self) -> None:
         shutil.rmtree(self.scratch, ignore_errors=True)
@@ -123,13 +127,13 @@ class N3LinuxLegTests(unittest.TestCase):
             "TMPDIR": str(_REPO_ROOT / "tmp"),
         }
 
-    def _assert_no_fake_secret(self, value: str | bytes) -> None:
+    def _assert_no_planted_marker(self, value: str | bytes) -> None:
         raw = value.encode("utf-8") if isinstance(value, str) else value
-        if _FAKE_SECRET.encode("ascii") in raw:
+        if _PLANTED_MARKER.encode("ascii") in raw:
             self.fail("fake secret appeared in a command result")
 
     def _assert_no_needles(self, value: bytes) -> None:
-        for needle in leak_check._build_needles(_FAKE_SECRET.encode("ascii")):
+        for needle in leak_check._build_needles(_PLANTED_MARKER.encode("ascii")):
             if needle in value:
                 self.fail("derived secret material appeared in leak-check output")
 
@@ -243,7 +247,7 @@ class N3LinuxLegTests(unittest.TestCase):
         output = self.out_dir / "minimal-config.py"
         result = self._minimal_command(self.secret_file, output)
         self.assertEqual(result.returncode, 0)
-        self._assert_no_fake_secret(result.stdout + result.stderr)
+        self._assert_no_planted_marker(result.stdout + result.stderr)
         self.assertEqual(
             stat.S_IMODE(output.stat().st_mode),
             0o600,
@@ -263,7 +267,7 @@ class N3LinuxLegTests(unittest.TestCase):
         ]
         if changed != ["OPENROUTER_API_KEY"]:
             self.fail("minimal config changed an unexpected credential assignment")
-        if output_values["OPENROUTER_API_KEY"] != _FAKE_SECRET:
+        if output_values["OPENROUTER_API_KEY"] != _PLANTED_MARKER:
             self.fail("minimal config did not set the selected provider credential")
         self.assertEqual(
             output_values["OPENAI_API_KEY"],
@@ -289,7 +293,7 @@ class N3LinuxLegTests(unittest.TestCase):
             self.secret_file, output, "--check-only"
         )
         self.assertEqual(check_result.returncode, 0)
-        self._assert_no_fake_secret(check_result.stdout + check_result.stderr)
+        self._assert_no_planted_marker(check_result.stdout + check_result.stderr)
         self.assertEqual(self._read_config_result(check_result.stdout), "checked")
 
         output.chmod(0o644)
@@ -298,7 +302,7 @@ class N3LinuxLegTests(unittest.TestCase):
         )
         self.assertEqual(insecure_check.returncode, 8)
         self.assertEqual(json.loads(insecure_check.stdout)["reason"], "output_invalid")
-        self._assert_no_fake_secret(insecure_check.stdout + insecure_check.stderr)
+        self._assert_no_planted_marker(insecure_check.stdout + insecure_check.stderr)
 
     def test_minimal_config_rejects_extra_credential_rebindings(self) -> None:
         template = _TEMPLATE.read_text(encoding="utf-8")
@@ -328,7 +332,7 @@ class N3LinuxLegTests(unittest.TestCase):
         second = self._minimal_command(self.secret_file, output)
         self.assertEqual(second.returncode, 7)
         self.assertEqual(json.loads(second.stdout)["reason"], "output_exists")
-        self._assert_no_fake_secret(second.stdout + second.stderr)
+        self._assert_no_planted_marker(second.stdout + second.stderr)
         self.assertEqual(output.read_bytes(), original)
 
         symlink_target = self.out_dir / "symlink-target.py"
@@ -340,16 +344,16 @@ class N3LinuxLegTests(unittest.TestCase):
         self.assertEqual(
             json.loads(symlink_result.stdout)["reason"], "output_exists"
         )
-        self._assert_no_fake_secret(symlink_result.stdout + symlink_result.stderr)
+        self._assert_no_planted_marker(symlink_result.stdout + symlink_result.stderr)
         self.assertEqual(symlink_target.read_text(encoding="ascii"), "do not replace\n")
 
     def test_minimal_config_reject_matrix_is_closed_and_redacted(self) -> None:
         candidates: list[tuple[str, bytes, int]] = [
             ("wrong-mode", b"sk-or-v1-" + b"a" * 40, 0o644),
-            ("read-only-mode", _FAKE_SECRET.encode("ascii"), 0o400),
+            ("read-only-mode", _PLANTED_MARKER.encode("ascii"), 0o400),
             ("too-short", b"a" * 15, 0o600),
             ("too-long", b"a" * 513, 0o600),
-            ("multi-line", _FAKE_SECRET.encode("ascii") + b"\n", 0o600),
+            ("multi-line", _PLANTED_MARKER.encode("ascii") + b"\n", 0o600),
             ("non-ascii", b"a" * 16 + b"\xc3\xa9", 0o600),
             ("whitespace", b"a" * 8 + b" " + b"a" * 8, 0o600),
         ]
@@ -361,17 +365,17 @@ class N3LinuxLegTests(unittest.TestCase):
                 result = self._minimal_command(candidate, output)
                 self.assertEqual(result.returncode, 4)
                 self.assertEqual(json.loads(result.stdout)["reason"], "secret_file_invalid")
-                self._assert_no_fake_secret(result.stdout + result.stderr)
+                self._assert_no_planted_marker(result.stdout + result.stderr)
                 self.assertFalse(output.exists())
 
-        target = self._write_secret(_FAKE_SECRET.encode("ascii"), "symlink-target")
+        target = self._write_secret(_PLANTED_MARKER.encode("ascii"), "symlink-target")
         link = self.scratch / "secret-link"
         link.symlink_to(target)
         output = self.out_dir / "symlink-config.py"
         result = self._minimal_command(link, output)
         self.assertEqual(result.returncode, 4)
         self.assertEqual(json.loads(result.stdout)["reason"], "secret_file_invalid")
-        self._assert_no_fake_secret(result.stdout + result.stderr)
+        self._assert_no_planted_marker(result.stdout + result.stderr)
         self.assertFalse(output.exists())
 
     def test_minimal_config_sanitizes_unexpected_exception_text(self) -> None:
@@ -389,7 +393,7 @@ class N3LinuxLegTests(unittest.TestCase):
             patch.object(
                 make_minimal_config,
                 "_read_secret_once",
-                side_effect=RuntimeError(_FAKE_SECRET),
+                side_effect=RuntimeError(_PLANTED_MARKER),
             ),
             contextlib.redirect_stdout(stdout),
             contextlib.redirect_stderr(stderr),
@@ -397,7 +401,7 @@ class N3LinuxLegTests(unittest.TestCase):
             result = make_minimal_config.main(arguments)
         self.assertEqual(result, 11)
         self.assertNotIn("Traceback", stderr.getvalue())
-        self._assert_no_fake_secret(stdout.getvalue() + stderr.getvalue())
+        self._assert_no_planted_marker(stdout.getvalue() + stderr.getvalue())
 
     def test_leak_check_clean_tree_passes_and_report_is_limited(self) -> None:
         scan_root = self.scratch / "clean-evidence"
@@ -408,14 +412,14 @@ class N3LinuxLegTests(unittest.TestCase):
         output = self.scratch / "clean-report.json"
         result = self._leak_command([scan_root], output)
         self.assertEqual(result.returncode, 0)
-        self._assert_no_fake_secret(result.stdout + result.stderr)
+        self._assert_no_planted_marker(result.stdout + result.stderr)
         report_bytes = output.read_bytes()
         self._assert_no_needles(report_bytes)
         report = self._read_report(output)
         self.assertEqual(report["result"], "PASS")
         self.assertEqual(report["files_scanned"], 1)
         self.assertEqual(report["needle_count"], len(leak_check._build_needles(
-            _FAKE_SECRET.encode("ascii")
+            _PLANTED_MARKER.encode("ascii")
         )))
         self.assertEqual(report["scan_targets"][0]["label"], "scan-1")
         self.assertEqual(
@@ -424,34 +428,34 @@ class N3LinuxLegTests(unittest.TestCase):
         )
 
     def test_leak_check_detects_full_fragments_and_encoded_forms(self) -> None:
-        key = _FAKE_SECRET.encode("ascii")
-        standard = base64.b64encode(key)
-        urlsafe = base64.urlsafe_b64encode(key)
-        quoted = quote(_FAKE_SECRET, safe="").encode("ascii")
-        quoted_plus = quote_plus(_FAKE_SECRET, safe="").encode("ascii")
+        marker_bytes = _PLANTED_MARKER.encode("ascii")
+        marker_b64 = base64.b64encode(marker_bytes)
+        marker_b64url = base64.urlsafe_b64encode(marker_bytes)
+        marker_quoted = quote(_PLANTED_MARKER, safe="").encode("ascii")
+        marker_quoted_plus = quote_plus(_PLANTED_MARKER, safe="").encode("ascii")
         variants = (
-            ("full", key),
-            ("prefix", key[:16]),
-            ("suffix", key[-16:]),
-            ("base64-padded", standard),
-            ("base64-unpadded", standard.rstrip(b"=")),
-            ("base64url-padded", urlsafe),
-            ("base64url-unpadded", urlsafe.rstrip(b"=")),
-            ("hex", key.hex().encode("ascii")),
-            ("hex-upper", key.hex().upper().encode("ascii")),
-            ("url-quoted", quoted),
-            ("url-quoted-lower", quoted.lower()),
-            ("url-plus", quoted_plus),
+            ("full", marker_bytes),
+            ("prefix", marker_bytes[:16]),
+            ("suffix", marker_bytes[-16:]),
+            ("base64-padded", marker_b64),
+            ("base64-unpadded", marker_b64.rstrip(b"=")),
+            ("base64url-padded", marker_b64url),
+            ("base64url-unpadded", marker_b64url.rstrip(b"=")),
+            ("hex", marker_bytes.hex().encode("ascii")),
+            ("hex-upper", marker_bytes.hex().upper().encode("ascii")),
+            ("url-quoted", marker_quoted),
+            ("url-quoted-lower", marker_quoted.lower()),
+            ("url-plus", marker_quoted_plus),
         )
         for label, payload in variants:
             with self.subTest(variant=label):
                 scan_root = self.scratch / ("evidence-" + label)
                 scan_root.mkdir()
-                (scan_root / "log.txt").write_bytes(b"prefix " + payload + b" suffix")
+                _plant(scan_root / "log.txt", b"prefix " + payload + b" suffix")
                 output = self.scratch / ("report-" + label + ".json")
                 result = self._leak_command([scan_root], output)
                 self.assertEqual(result.returncode, 1)
-                self._assert_no_fake_secret(result.stdout + result.stderr)
+                self._assert_no_planted_marker(result.stdout + result.stderr)
                 report_bytes = output.read_bytes()
                 self._assert_no_needles(report_bytes)
                 report = self._read_report(output)
@@ -464,18 +468,18 @@ class N3LinuxLegTests(unittest.TestCase):
         scan_root.mkdir()
         start = leak_check._CHUNK_SIZE - 9
         boundary_file = scan_root / "boundary.bin"
-        boundary_file.write_bytes(b"x" * start + _FAKE_SECRET.encode("ascii"))
+        _plant(boundary_file, b"x" * start + _PLANTED_MARKER.encode("ascii"))
         output = self.scratch / "boundary-report.json"
         result = self._leak_command([scan_root], output)
         self.assertEqual(result.returncode, 1)
-        self._assert_no_fake_secret(result.stdout + result.stderr)
+        self._assert_no_planted_marker(result.stdout + result.stderr)
         self._assert_no_needles(output.read_bytes())
         self.assertIn("scan-1/boundary.bin", self._read_report(output)["hits"])
 
         nested_root = self.scratch / "nested-evidence"
         nested_log = nested_root / "one" / "two" / "container.log"
         nested_log.parent.mkdir(parents=True)
-        nested_log.write_bytes(b"private: " + _FAKE_SECRET.encode("ascii"))
+        _plant(nested_log, b"private: " + _PLANTED_MARKER.encode("ascii"))
         nested_output = self.scratch / "nested-report.json"
         nested_result = self._leak_command([nested_root], nested_output)
         self.assertEqual(nested_result.returncode, 1)
@@ -486,11 +490,11 @@ class N3LinuxLegTests(unittest.TestCase):
         )
 
         image_history = self.scratch / "image-history.txt"
-        image_history.write_bytes(b"layer command: " + _FAKE_SECRET.encode("ascii"))
+        _plant(image_history, b"layer command: " + _PLANTED_MARKER.encode("ascii"))
         history_output = self.scratch / "history-report.json"
         history_result = self._leak_command([image_history], history_output)
         self.assertEqual(history_result.returncode, 1)
-        self._assert_no_fake_secret(history_result.stdout + history_result.stderr)
+        self._assert_no_planted_marker(history_result.stdout + history_result.stderr)
         self._assert_no_needles(history_output.read_bytes())
         self.assertEqual(
             self._read_report(history_output)["hits"],
@@ -499,11 +503,11 @@ class N3LinuxLegTests(unittest.TestCase):
 
         name_root = self.scratch / "name-evidence"
         name_root.mkdir()
-        (name_root / _FAKE_SECRET).write_bytes(b"clean content")
+        (name_root / _PLANTED_MARKER).write_bytes(b"clean content")
         name_output = self.scratch / "name-report.json"
         name_result = self._leak_command([name_root], name_output)
         self.assertEqual(name_result.returncode, 1)
-        self._assert_no_fake_secret(name_result.stdout + name_result.stderr)
+        self._assert_no_planted_marker(name_result.stdout + name_result.stderr)
         self._assert_no_needles(name_output.read_bytes())
         name_report = self._read_report(name_output)
         self.assertIn("needle_found", name_report["closed_reasons"])
@@ -514,10 +518,10 @@ class N3LinuxLegTests(unittest.TestCase):
         scan_root.mkdir()
         (scan_root / "run.json").write_text('{"status":"clean"}\n', encoding="ascii")
         invalid_secrets: list[tuple[str, bytes, int]] = [
-            ("read-only", _FAKE_SECRET.encode("ascii"), 0o400),
+            ("read-only", _PLANTED_MARKER.encode("ascii"), 0o400),
             ("too-short", b"a" * 15, 0o600),
             ("too-long", b"a" * 513, 0o600),
-            ("multi-line", _FAKE_SECRET.encode("ascii") + b"\n", 0o600),
+            ("multi-line", _PLANTED_MARKER.encode("ascii") + b"\n", 0o600),
             ("non-ascii", b"a" * 16 + b"\xc3\xa9", 0o600),
             ("whitespace", b"a" * 8 + b" " + b"a" * 8, 0o600),
         ]
@@ -537,13 +541,13 @@ class N3LinuxLegTests(unittest.TestCase):
                     "secret_file_invalid", invalid_report["closed_reasons"]
                 )
                 self.assertEqual(invalid_report["files_scanned"], 0)
-                self._assert_no_fake_secret(
+                self._assert_no_planted_marker(
                     invalid_result.stdout + invalid_result.stderr
                 )
                 self._assert_no_needles(invalid_output.read_bytes())
 
         secret_target = self._write_secret(
-            _FAKE_SECRET.encode("ascii"), "leak-symlink-target.secret"
+            _PLANTED_MARKER.encode("ascii"), "leak-symlink-target.secret"
         )
         secret_link = self.scratch / "leak-secret-link"
         secret_link.symlink_to(secret_target)
@@ -556,7 +560,7 @@ class N3LinuxLegTests(unittest.TestCase):
             "secret_file_invalid",
             self._read_report(symlink_secret_output)["closed_reasons"],
         )
-        self._assert_no_fake_secret(
+        self._assert_no_planted_marker(
             symlink_secret_result.stdout + symlink_secret_result.stderr
         )
         self._assert_no_needles(symlink_secret_output.read_bytes())
@@ -627,7 +631,7 @@ class N3LinuxLegTests(unittest.TestCase):
             patch.object(
                 leak_check,
                 "_scan_file_descriptor",
-                side_effect=PermissionError(_FAKE_SECRET),
+                side_effect=PermissionError(_PLANTED_MARKER),
             ),
             contextlib.redirect_stdout(stdout),
         ):
@@ -646,7 +650,7 @@ class N3LinuxLegTests(unittest.TestCase):
             "scan_io_error",
             self._read_report(unreadable_output)["closed_reasons"],
         )
-        self._assert_no_fake_secret(stdout.getvalue())
+        self._assert_no_planted_marker(stdout.getvalue())
         self._assert_no_needles(unreadable_output.read_bytes())
 
     def test_offline_companion_installer_uses_only_private_local_inputs(self) -> None:
@@ -906,8 +910,8 @@ class N3LinuxLegTests(unittest.TestCase):
         staged = secret_dir / "provider_key"
         runner_protocol.stage_secret(self.secret_file, staged)
         self.assertTrue(self.secret_file.is_file())
-        self.assertEqual(self.secret_file.read_bytes(), _FAKE_SECRET.encode("ascii"))
-        self.assertEqual(staged.read_bytes(), _FAKE_SECRET.encode("ascii"))
+        self.assertEqual(self.secret_file.read_bytes(), _PLANTED_MARKER.encode("ascii"))
+        self.assertEqual(staged.read_bytes(), _PLANTED_MARKER.encode("ascii"))
         self.assertEqual(stat.S_IMODE(staged.stat().st_mode), 0o600)
         staged.unlink()
         self.assertFalse(staged.exists())
