@@ -52,6 +52,8 @@ candidate measurement may be made for a dimension whose budget is unratified.
 The final four rows are hard rules RATIFIED by the Overseer under the owner's
 standing instruction; they are not numeric budgets.
 
+Disposition: Overseer ruling `neq-w1-fr13-verdict-audit-20261202` item 3 (2026-12-02T05:46:44Z) closes this ledger with 4 of 16 budgets ratified (`neq-w1-fr12-budgets-ratified-20261130`); the 12 unproposed budgets are DEFERRED to the Narrator P1 change that introduces the memory/retrieval/worker capabilities they measure, which must propose and get them ratified before its own candidate measurement.
+
 | Budget or rubric item | Class | Proposed value / derivation or evidence gap | Plan citation | Status | Ratified value | Date | Ratifier |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Request count per gameplay turn | Numeric budget 1/16 | 9 provider calls/turn: max observed 7 in p1 step 2 (p4 max 3); ceil(7 x 1.25)=9. Excludes startup. | `plans/v2-narrator.md:398-401`; baseline audit Part D | RATIFIED | 9 provider calls/turn, startup excluded | 2026-11-30 | Overseer (ruling `neq-w1-fr12-budgets-ratified-20261130`) |
