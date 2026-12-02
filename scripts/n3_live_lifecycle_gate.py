@@ -150,6 +150,7 @@ _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS = frozenset(
 MAX_PROCESS_TABLE_BYTES = 1024 * 1024
 MAX_PROCESS_ANCESTRY_DEPTH = 128
 MAX_DARWIN_PROCARGS_ENV_BYTES = 64 * 1024
+MAX_LINUX_PROC_ENVIRON_BYTES = 64 * 1024
 _DARWIN_CTL_KERN = 1
 _DARWIN_KERN_PROCARGS2 = 49
 _COMPANION_ENVIRONMENT_KEYS = frozenset(
@@ -2050,6 +2051,7 @@ class RowContext:
     step_checkpoints: list[tuple[str, float]] = field(
         default_factory=list, repr=False
     )
+    platform_key: str = "macos-arm64"
 
     def remember_secret(self, value: object) -> None:
         if isinstance(value, str) and len(value) >= 3 and value not in self.secrets:
@@ -5346,17 +5348,27 @@ def _expected_gate_python_image(context: RowContext) -> Path | None:
         expected_python = (
             context.root / ".venv" / "bin" / "python"
         ).resolve(strict=True)
-        if platform.system() != "Darwin":
-            return expected_python
-
-        running_python = Path(sys.executable).resolve(strict=True)
-        if expected_python != running_python:
+        platform_key = _context_platform_key(context)
+        if platform_key == "macos-arm64":
+            if platform.system() != "Darwin":
+                return expected_python
+            running_python = Path(sys.executable).resolve(strict=True)
+            if expected_python != running_python:
+                return None
+            native_info = process_info.lookup(os.getpid())
+            native_image = getattr(native_info, "executable", None)
+            if not isinstance(native_image, str) or not native_image:
+                return None
+            return Path(native_image).resolve(strict=True)
+        if platform_key != "linux-arm64":
             return None
+
         native_info = process_info.lookup(os.getpid())
         native_image = getattr(native_info, "executable", None)
         if not isinstance(native_image, str) or not native_image:
             return None
-        return Path(native_image).resolve(strict=True)
+        native_path = Path(native_image).resolve(strict=True)
+        return native_path if native_path == expected_python else None
     except (
         process_info.ProcessInfoUnavailable,
         OSError,
@@ -5368,6 +5380,14 @@ def _expected_gate_python_image(context: RowContext) -> Path | None:
         ValueError,
     ):
         return None
+
+
+def _context_platform_key(context: RowContext) -> str:
+    """Keep older/macOS test contexts on the historical default platform."""
+    platform_key = getattr(context, "platform_key", None)
+    if platform_key is None:
+        return "macos-arm64"
+    return platform_key if isinstance(platform_key, str) else ""
 
 
 def _observe_owned_host(context: RowContext) -> ProcessRecord | None:
@@ -5627,7 +5647,7 @@ def _installed_companion_matches(context: RowContext, path: Path) -> bool:
         if not isinstance(context.companion_install_root, Path):
             return False
         installed = verify_installed_companion(
-            context.companion_install_root, "macos-arm64"
+            context.companion_install_root, _context_platform_key(context)
         )
         installed_path = installed.get("path")
         digest = installed.get("sha256")
@@ -6736,6 +6756,214 @@ def _darwin_process_environment_matches(
         return None
 
 
+def _parse_linux_process_environment_matches(
+    raw: bytes, expected_environment: Mapping[str, str]
+) -> bool | None:
+    """Compare only fixed companion keys; unrelated values are never returned."""
+    try:
+        if (
+            not isinstance(raw, bytes)
+            or len(raw) > MAX_LINUX_PROC_ENVIRON_BYTES
+            or set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS
+            or any(
+                not isinstance(value, str) or "\0" in value
+                for value in expected_environment.values()
+            )
+        ):
+            return None
+        if not raw:
+            entries: tuple[bytes, ...] = ()
+        elif raw.endswith(b"\0"):
+            entries = tuple(raw[:-1].split(b"\0"))
+            if any(not entry for entry in entries):
+                return None
+        else:
+            return None
+
+        expected = {
+            os.fsencode(key): os.fsencode(value)
+            for key, value in expected_environment.items()
+        }
+        observed: set[bytes] = set()
+        values_match = True
+        for entry in entries:
+            key, separator, value = entry.partition(b"=")
+            if not separator or not key:
+                return None
+            if key not in expected:
+                continue
+            if key in observed:
+                return None
+            observed.add(key)
+            if value != expected[key]:
+                values_match = False
+        return values_match and observed == set(expected)
+    except (OverflowError, TypeError, UnicodeError, ValueError):
+        return None
+
+
+def _read_linux_proc_bytes(path: Path, maximum: int) -> bytes | None:
+    """Read one procfs file with a strict byte cap and no symlink following."""
+    if type(maximum) is not int or maximum <= 0:
+        return None
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            path,
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_NOFOLLOW", 0),
+        )
+        metadata = os.fstat(descriptor)
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > maximum:
+            return None
+        chunks: list[bytes] = []
+        total = 0
+        while total <= maximum:
+            chunk = os.read(descriptor, min(8192, maximum + 1 - total))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+        if total > maximum:
+            return None
+        return b"".join(chunks)
+    except (OSError, OverflowError, TypeError, ValueError):
+        return None
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
+def _linux_proc_status_identity(
+    raw: bytes, expected_pid: int
+) -> tuple[int, int, int, int, int] | None:
+    """Return the PID and all four UIDs from bounded proc status bytes."""
+    try:
+        if not isinstance(raw, bytes) or len(raw) > process_info.MAX_PROC_FILE_BYTES:
+            return None
+        text = raw.decode("ascii")
+        pid_values: list[int] = []
+        uid_values: list[tuple[int, int, int, int]] = []
+        for line in text.splitlines():
+            fields = line.split()
+            if fields and fields[0] == "Pid:":
+                if len(fields) != 2 or not fields[1].isascii() or not fields[1].isdigit():
+                    return None
+                pid_values.append(int(fields[1]))
+            elif fields and fields[0] == "Uid:":
+                if (
+                    len(fields) != 5
+                    or any(not value.isascii() or not value.isdigit() for value in fields[1:])
+                ):
+                    return None
+                values = tuple(int(value) for value in fields[1:])
+                uid_values.append((values[0], values[1], values[2], values[3]))
+        if (
+            len(pid_values) != 1
+            or len(uid_values) != 1
+            or pid_values[0] != expected_pid
+        ):
+            return None
+        return (pid_values[0], *uid_values[0])
+    except (OverflowError, TypeError, UnicodeError, ValueError):
+        return None
+
+
+def _linux_process_environment_matches(
+    pid: int,
+    expected_environment: Mapping[str, str],
+    *,
+    platform_key: str,
+    proc_root: Path = Path("/proc"),
+) -> bool | None:
+    """Verify allowlisted environment values for one current-UID Linux PID."""
+    if (
+        platform_key != "linux-arm64"
+        or type(pid) is not int
+        or pid <= 0
+        or pid > process_info.MAX_PID
+    ):
+        return None
+    try:
+        if set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS:
+            return None
+        current_uid = os.getuid()
+        process_dir = Path(proc_root) / str(pid)
+        before_directory = process_dir.lstat()
+        if (
+            stat.S_ISLNK(before_directory.st_mode)
+            or not stat.S_ISDIR(before_directory.st_mode)
+        ):
+            return None
+        if before_directory.st_uid != current_uid:
+            return False
+        before_stat = _read_linux_proc_bytes(
+            process_dir / "stat", process_info.MAX_PROC_FILE_BYTES
+        )
+        before_status = _read_linux_proc_bytes(
+            process_dir / "status", process_info.MAX_PROC_FILE_BYTES
+        )
+        if before_stat is None or before_status is None:
+            return None
+        before_identity = _linux_proc_status_identity(before_status, pid)
+        if before_identity is None:
+            return None
+        if any(uid != current_uid for uid in before_identity[1:]):
+            return False
+        try:
+            before_process_stat = process_info._parse_linux_stat(
+                before_stat.decode("ascii", "surrogateescape")
+            )
+        except (UnicodeError, TypeError, ValueError):
+            return None
+
+        raw_environment = _read_linux_proc_bytes(
+            process_dir / "environ", MAX_LINUX_PROC_ENVIRON_BYTES
+        )
+        if raw_environment is None:
+            return None
+
+        after_stat = _read_linux_proc_bytes(
+            process_dir / "stat", process_info.MAX_PROC_FILE_BYTES
+        )
+        after_status = _read_linux_proc_bytes(
+            process_dir / "status", process_info.MAX_PROC_FILE_BYTES
+        )
+        after_directory = process_dir.lstat()
+        if (
+            after_stat is None
+            or after_status is None
+            or stat.S_ISLNK(after_directory.st_mode)
+            or not stat.S_ISDIR(after_directory.st_mode)
+            or (before_directory.st_dev, before_directory.st_ino)
+            != (after_directory.st_dev, after_directory.st_ino)
+            or before_directory.st_uid != after_directory.st_uid
+        ):
+            return None
+        after_identity = _linux_proc_status_identity(after_status, pid)
+        if after_identity != before_identity:
+            return None
+        try:
+            after_process_stat = process_info._parse_linux_stat(
+                after_stat.decode("ascii", "surrogateescape")
+            )
+        except (UnicodeError, TypeError, ValueError):
+            return None
+        if after_process_stat != before_process_stat:
+            return None
+        if any(uid != current_uid for uid in after_identity[1:]):
+            return False
+        return _parse_linux_process_environment_matches(
+            raw_environment, expected_environment
+        )
+    except (OSError, OverflowError, RuntimeError, TypeError, ValueError):
+        return None
+
+
 def _validated_owned_companion(
     context: RowContext,
     records: Sequence[ProcessRecord],
@@ -6840,7 +7068,8 @@ def _validated_owned_companion(
     if isinstance(launcher_argv, (tuple, list)):
         launcher_command = " ".join(str(item) for item in launcher_argv)
 
-    if platform.system() == "Darwin":
+    platform_key = _context_platform_key(context)
+    if platform_key in {"macos-arm64", "linux-arm64"}:
         layout = _gate_profile_layout(context)
         if layout is None:
             fail("companion_ownership_environment")
@@ -6848,12 +7077,24 @@ def _validated_owned_companion(
         expected_environment = companion_environment(layout)
         if (
             set(expected_environment) != _COMPANION_ENVIRONMENT_KEYS
-            or _darwin_process_environment_matches(
-                candidate.pid, expected_environment
-            ) is not True
+            or (
+                _darwin_process_environment_matches(
+                    candidate.pid, expected_environment
+                )
+                if platform_key == "macos-arm64"
+                else _linux_process_environment_matches(
+                    candidate.pid,
+                    expected_environment,
+                    platform_key=platform_key,
+                )
+            )
+            is not True
         ):
             fail("companion_ownership_environment")
             return None
+    else:
+        fail("companion_ownership_environment")
+        return None
 
     host_listener = _inspect_port(context, HOST_PORT)
     if "run_web.main()" not in launcher_command:
@@ -7615,7 +7856,7 @@ def load_preflight_report(
         or not isinstance(identity, dict)
         or identity.get("git_sha") != expected_sha
         or identity.get("worktree") != "clean"
-        or identity.get("platform") != "darwin-arm64"
+        or identity.get("platform") not in preflight_gate.APPROVED_PLATFORMS
         or any(
             not isinstance(identity.get(field_name), str)
             or re.fullmatch(r"[0-9a-f]{64}", identity[field_name]) is None
@@ -8010,8 +8251,13 @@ def verify_installed_companion(
     companion_install_root: Path, platform_key: str
 ) -> Mapping[str, object]:
     """Verify the operator-installed companion beneath its validated install root."""
-    if platform_key != "macos-arm64":
+    if platform_key == "macos-arm64":
+        platform_details = ("Darwin", "arm64", "opentunnel-darwin-arm64")
+    elif platform_key == "linux-arm64":
+        platform_details = ("Linux", "aarch64", "opentunnel-linux-arm64")
+    else:
         raise GateError("live_platform_not_supported")
+    system, machine, asset_stem = platform_details
     try:
         from web.extensions.opentunnel_sharing.service import load_companion_manifest
 
@@ -8021,7 +8267,7 @@ def verify_installed_companion(
             raise GateError("companion_not_installed_in_capture_root") from None
         raise GateError("companion_manifest_unavailable") from None
     resolution = resolve_companion(
-        companion_install_root, manifest, system="Darwin", machine="arm64"
+        companion_install_root, manifest, system=system, machine=machine
     )
     if resolution.state == "missing_asset":
         raise GateError("companion_not_installed_in_capture_root")
@@ -8034,7 +8280,12 @@ def verify_installed_companion(
         raise GateError("companion_digest_invalid")
     root = Path(companion_install_root).resolve(strict=True)
     expected = (
-        root / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+        root
+        / "runtime"
+        / "opentunnel"
+        / "v0.6.2"
+        / asset_stem
+        / "opentunnel"
     ).resolve(strict=True)
     if resolution.path.resolve(strict=True) != expected:
         raise GateError("companion_path_mismatch")
@@ -9031,6 +9282,7 @@ class LiveGateRunner:
                 self.arguments.run_id,
             )
             self.api = self.dependencies.api_factory()
+            assert self.platform_key is not None
             self.context = RowContext(
                 self.arguments.run_id,
                 self.dependencies.root,
@@ -9057,6 +9309,7 @@ class LiveGateRunner:
                 monotonic=self.dependencies.monotonic,
                 sleep=self._sleep_with_load_check,
                 startup_input_validator=self.dependencies.startup_input_validator,
+                platform_key=self.platform_key,
             )
             self._start_host()
             if not self.infrastructure_failures and not self.semantic_failures:
@@ -9138,8 +9391,6 @@ class LiveGateRunner:
         )
         self.identity = identity
         self.platform_key = platform_key
-        if platform_key != "macos-arm64":
-            raise GateError("live_platform_not_supported")
         if not self.dependencies.root.is_dir() or self.dependencies.root.is_symlink():
             raise GateError("repository_root_invalid")
         try:
@@ -9170,14 +9421,20 @@ class LiveGateRunner:
             preflight.get("identity") if isinstance(preflight, Mapping) else None
         )
         if isinstance(preflight_identity, Mapping):
-            identity_matches = all(
-                preflight_identity.get(report_field)
-                == getattr(identity, identity_field)
-                for report_field, identity_field in (
-                    ("source_files_sha256", "source_files_sha256"),
-                    ("dependency_lock_sha256", "dependency_lock_sha256"),
-                    ("route_contract_sha256", "route_contract_sha256"),
-                    ("identity_freeze_sha256", "identity_freeze_sha256"),
+            preflight_platform = preflight_identity.get("platform")
+            identity_matches = (
+                isinstance(preflight_platform, str)
+                and self.platform_key is not None
+                and _live_platform_key(preflight_platform) == self.platform_key
+                and all(
+                    preflight_identity.get(report_field)
+                    == getattr(identity, identity_field)
+                    for report_field, identity_field in (
+                        ("source_files_sha256", "source_files_sha256"),
+                        ("dependency_lock_sha256", "dependency_lock_sha256"),
+                        ("route_contract_sha256", "route_contract_sha256"),
+                        ("identity_freeze_sha256", "identity_freeze_sha256"),
+                    )
                 )
             )
         else:
