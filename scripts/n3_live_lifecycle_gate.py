@@ -89,13 +89,14 @@ from web.extensions.player.contracts import PROTOCOL_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_ID = "N3-live"
-MANIFEST_ID = "n3-live-lifecycle-v5"
+MANIFEST_ID = "n3-live-lifecycle-v6"
 EVIDENCE_BASE = Path("tmp/router-rollout/v2-network/n3")
 CAPTURE_RELATIVE = Path("tmp/combat_capture")
 HOST_PORT = 8360
 PLAYER_PORT = 8370
 RUN_ID_PATTERN = re.compile(r"n3-[a-z0-9][a-z0-9-]{0,62}\Z")
 SHA_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+SHA256_PATTERN = re.compile(r"[0-9a-f]{64}\Z")
 BOOKING_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 MAX_PREFLIGHT_BYTES = 1024 * 1024
 MAX_LOCK_BYTES = 16 * 1024
@@ -547,6 +548,7 @@ FROZEN_CAPS = MappingProxyType(
     }
 )
 APPROVED_PLATFORMS = ("macos-arm64", "linux-arm64")
+SEPARATE_PLATFORM_RUN_REQUIRED = "separate-platform-run-required"
 
 
 def _state_root_id8(run_id: str) -> str:
@@ -623,16 +625,39 @@ def live_manifest() -> dict[str, object]:
             "resolved_model": STARTUP_MODEL,
         },
         "verdict_policy": {
+            "platform_run": {
+                "selection": "verified-workspace-identity",
+                "platforms_per_run": 1,
+                "other_platform": {
+                    "verdict": "BLOCKED",
+                    "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+                },
+                "single_run_gate_verdict": (
+                    "FAIL-if-selected-platform-FAIL-"
+                    "BLOCKED-if-selected-platform-BLOCKED-otherwise-PENDING"
+                ),
+                "single_run_is_gate_pass": False,
+            },
             "macos-arm64": {
                 "pass": "all-required-rows-pass",
                 "blocked": "any-required-row-blocked-or-missing",
                 "fail": "any-observed-unmet-pass-criterion-or-provider-attempt-outside-the-exact-ordered-two-task-L03-startup-window-or-combined-cost-cap-breach",
             },
             "linux-arm64": {
-                "verdict": "BLOCKED",
-                "reason": "owner-run-required",
+                "pass": "all-required-rows-pass",
+                "blocked": "any-required-row-blocked-or-missing",
+                "fail": "any-observed-unmet-pass-criterion-or-provider-attempt-outside-the-exact-ordered-two-task-L03-startup-window-or-combined-cost-cap-breach",
             },
-            "gate_verdict": "pending-until-all-required-platforms-complete",
+            "overall_n3_pass": {
+                "requires_platform_runs": ["macos-arm64", "linux-arm64"],
+                "same_full_sha": True,
+                "same_live_manifest_sha256": True,
+                "same_preflight_manifest_sha256": True,
+                "each_run": "all-10-rows-pass-with-zero-infrastructure-and-semantic-failures",
+                "judged_by": ["primary-orchestrator", "Overseer"],
+                "automated_roll_up": False,
+            },
+            "gate_verdict": "PENDING-until-both-platform-runs-are-independently-reviewed",
         },
         "rows": [
             {
@@ -660,7 +685,7 @@ def calculate_manifest_digest() -> str:
 
 
 # Updated only as part of a reviewed frozen-contract revision.
-FROZEN_MANIFEST_SHA256 = "be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde"
+FROZEN_MANIFEST_SHA256 = "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
 
 
 def verify_frozen_manifest() -> bool:
@@ -7548,21 +7573,6 @@ def load_preflight_report(
     if "head" in document and document.get("head") != expected_sha:
         raise GateError("preflight_report_invalid")
 
-    # Accept the compact preflight receipt emitted by the earlier N2-style
-    # gate as well as the richer N3 provider-free report below. The lock still
-    # binds this exact report path to the booked SHA; the compact receipt must
-    # bind its own head to that same SHA and report zero infrastructure faults.
-    if document.get("gate") != "N3-provider-free-preflight":
-        if (
-            document.get("head") != expected_sha
-            or (
-                "run_id" in document
-                and document.get("run_id") != report_run_id
-            )
-        ):
-            raise GateError("preflight_report_invalid")
-        return document
-
     identity = document.get("identity")
     invocation = document.get("invocation")
     manifest = document.get("manifest")
@@ -7838,10 +7848,13 @@ def _valid_lock_caps(value: object, platform_key: str) -> bool:
     }:
         return False
     hours = value.get("window_hours")
+    frozen_platform = value.get("platform")
     return bool(
         type(value.get("party_size")) is int
         and value["party_size"] == 1
-        and value.get("platform") == platform_key
+        and isinstance(frozen_platform, str)
+        and frozen_platform in APPROVED_PLATFORMS
+        and frozen_platform == platform_key
         and type(value.get("provider_dispatch_attempts")) is int
         and value["provider_dispatch_attempts"] == FROZEN_CAPS["provider_attempts"]
         and type(value.get("max_tunnel_creations")) is int
@@ -8054,7 +8067,7 @@ def check_workspace_identity(
     if identity.git_sha != arguments.sha:
         raise GateError("sha_mismatch")
     platform_key = _live_platform_key(identity.platform_key)
-    if platform_key != "macos-arm64":
+    if platform_key not in APPROVED_PLATFORMS:
         raise GateError("live_platform_not_supported")
     return identity, platform_key
 
@@ -8824,9 +8837,12 @@ def _validate_provider_ledger(
 def derive_verdicts(
     rows: Sequence[Mapping[str, object]],
     *,
+    platform_key: str = "macos-arm64",
     infrastructure_failures: Sequence[str] = (),
     semantic_failures: Sequence[str] = (),
 ) -> dict[str, object]:
+    if platform_key not in APPROVED_PLATFORMS:
+        raise GateError("live_platform_not_supported")
     expected_ids = [row.row_id for row in LIVE_ROWS]
     complete = (
         len(rows) == len(LIVE_ROWS)
@@ -8838,33 +8854,38 @@ def derive_verdicts(
         for row in rows
     ]
     if "FAIL" in row_verdicts or semantic_failures:
-        macos_verdict = "FAIL"
-        macos_reason = "required-row-or-budget-failed"
+        selected_verdict = "FAIL"
+        selected_reason = "required-row-or-budget-failed"
     elif (
         complete
         and all(verdict == "PASS" for verdict in row_verdicts)
         and not infrastructure_failures
     ):
-        macos_verdict = "PASS"
-        macos_reason = "all-required-rows-pass"
+        selected_verdict = "PASS"
+        selected_reason = "all-required-rows-pass"
     else:
-        macos_verdict = "BLOCKED"
-        macos_reason = "required-row-missing-or-blocked"
+        selected_verdict = "BLOCKED"
+        selected_reason = "required-row-missing-or-blocked"
+    platform_verdicts = {
+        key: (
+            {"verdict": selected_verdict, "reason": selected_reason}
+            if key == platform_key
+            else {
+                "verdict": "BLOCKED",
+                "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+            }
+        )
+        for key in APPROVED_PLATFORMS
+    }
     gate_verdict = (
         "FAIL"
-        if macos_verdict == "FAIL"
+        if selected_verdict == "FAIL"
         else "BLOCKED"
-        if macos_verdict == "BLOCKED"
+        if selected_verdict == "BLOCKED"
         else "PENDING"
     )
     return {
-        "platform_verdicts": {
-            "macos-arm64": {"verdict": macos_verdict, "reason": macos_reason},
-            "linux-arm64": {
-                "verdict": "BLOCKED",
-                "reason": "owner-run-required",
-            },
-        },
+        "platform_verdicts": platform_verdicts,
         "gate_verdict": gate_verdict,
         "is_gate_pass": False,
     }
@@ -8916,7 +8937,8 @@ class LiveGateRunner:
         self.arguments = arguments
         self.started = dependencies.monotonic()
         self.identity: preflight_gate.WorkspaceIdentity | None = None
-        self.platform_key = "macos-arm64"
+        self.platform_key: str | None = None
+        self.preflight_manifest_sha256: str | None = None
         self.run_root: Path | None = None
         self.capture_dir: Path | None = None
         self.state_root: Path | None = None
@@ -9116,6 +9138,8 @@ class LiveGateRunner:
         )
         self.identity = identity
         self.platform_key = platform_key
+        if platform_key != "macos-arm64":
+            raise GateError("live_platform_not_supported")
         if not self.dependencies.root.is_dir() or self.dependencies.root.is_symlink():
             raise GateError("repository_root_invalid")
         try:
@@ -9128,6 +9152,20 @@ class LiveGateRunner:
             raise
         except Exception:
             raise GateError("preflight_report_invalid") from None
+        preflight_manifest = (
+            preflight.get("manifest")
+            if isinstance(preflight, Mapping)
+            else None
+        )
+        if isinstance(preflight_manifest, Mapping):
+            digest = preflight_manifest.get("sha256")
+            if isinstance(digest, str) and SHA256_PATTERN.fullmatch(digest):
+                self.preflight_manifest_sha256 = digest
+        if (
+            self.preflight_manifest_sha256
+            != preflight_gate.SCENARIO_MANIFEST_SHA256
+        ):
+            raise GateError("preflight_report_invalid")
         preflight_identity = (
             preflight.get("identity") if isinstance(preflight, Mapping) else None
         )
@@ -10302,6 +10340,7 @@ class LiveGateRunner:
             self._add_infrastructure("provider_ledger_copy_failed")
         verdicts = derive_verdicts(
             self.rows,
+            platform_key=self.platform_key,
             infrastructure_failures=self.infrastructure_failures,
             semantic_failures=self.semantic_failures,
         )
@@ -10328,7 +10367,7 @@ class LiveGateRunner:
             selected_platform_verdicts = verdicts["platform_verdicts"]
             assert isinstance(selected_platform_verdicts, dict)
             selected_platform_verdicts = dict(selected_platform_verdicts)
-            selected_platform_verdicts["macos-arm64"] = {
+            selected_platform_verdicts[self.platform_key] = {
                 "verdict": diagnostic_gate_verdict,
                 "reason": diagnostic_platform_reason,
             }
@@ -10349,7 +10388,7 @@ class LiveGateRunner:
             platform_verdicts = document.get("platform_verdicts")
             if isinstance(platform_verdicts, dict):
                 selected_platform_verdicts = dict(platform_verdicts)
-                selected_platform_verdicts["macos-arm64"] = {
+                selected_platform_verdicts[self.platform_key] = {
                     "verdict": diagnostic_gate_verdict,
                     "reason": diagnostic_platform_reason,
                 }
@@ -10359,6 +10398,7 @@ class LiveGateRunner:
             "schema_version": 1,
             "manifest_id": MANIFEST_ID,
             "manifest_sha256": calculate_manifest_digest(),
+            "preflight_manifest_sha256": self.preflight_manifest_sha256,
             "run_id": self.arguments.run_id,
             "gate_state_root_id8": self.state_root_id8,
             "gate_state_path_sha256": self.state_path_sha256,
@@ -10397,7 +10437,9 @@ class LiveGateRunner:
             "schema_version": 1,
             "manifest_id": MANIFEST_ID,
             "manifest_sha256": calculate_manifest_digest(),
+            "preflight_manifest_sha256": self.preflight_manifest_sha256,
             "run_id": self.arguments.run_id,
+            "platform": self.platform_key,
             "gate_state_root_id8": self.state_root_id8,
             "gate_state_path_sha256": self.state_path_sha256,
             "row_coverage_complete": len(self.rows) == len(LIVE_ROWS)
@@ -10443,18 +10485,19 @@ class LiveGateRunner:
             self._add_infrastructure("evidence_write_failed")
             verdicts = derive_verdicts(
                 self.rows,
+                platform_key=self.platform_key,
                 infrastructure_failures=self.infrastructure_failures,
                 semantic_failures=self.semantic_failures,
             )
             summary.update(verdicts)
             summary["infrastructure_failures"] = list(self.infrastructure_failures)
             summary["semantic_failures"] = list(self.semantic_failures)
-            _force_evidence_blocked(summary)
+            _force_evidence_blocked(summary, self.platform_key)
             apply_diagnostic_marker(summary)
             run_record.update(verdicts)
             run_record["infrastructure_failures"] = list(self.infrastructure_failures)
             run_record["semantic_failures"] = list(self.semantic_failures)
-            _force_evidence_blocked(run_record)
+            _force_evidence_blocked(run_record, self.platform_key)
             apply_diagnostic_marker(run_record)
             _write_json_evidence(
                 self.capture_dir / "run.json", run_record, self.secrets
@@ -10482,6 +10525,7 @@ class LiveGateRunner:
             write_ok = False
         result = {
             "run_id": self.arguments.run_id,
+            "platform": self.platform_key,
             "gate_verdict": summary["gate_verdict"],
             "is_gate_pass": False,
             "platform_verdicts": summary["platform_verdicts"],
@@ -10548,16 +10592,26 @@ class LiveGateRunner:
     def _refusal(self, error: GateError) -> dict[str, object]:
         safe_reason = _safe_row_gate_error_reason(error.reason)
         is_diagnostic = self.arguments.diagnostic_stop_after_row == "L01"
+        selected_platform = (
+            self.platform_key
+            if self.platform_key in APPROVED_PLATFORMS
+            else None
+        )
         result = {
             "run_id": self.arguments.run_id,
             "gate_verdict": "BLOCKED" if is_diagnostic else error.verdict,
             "is_gate_pass": False,
+            "platform": selected_platform,
             "platform_verdicts": {
-                "macos-arm64": {"verdict": "BLOCKED", "reason": safe_reason},
-                "linux-arm64": {
-                    "verdict": "BLOCKED",
-                    "reason": "owner-run-required",
-                },
+                key: (
+                    {"verdict": "BLOCKED", "reason": safe_reason}
+                    if selected_platform is None or key == selected_platform
+                    else {
+                        "verdict": "BLOCKED",
+                        "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+                    }
+                )
+                for key in APPROVED_PLATFORMS
             },
             "infrastructure_failures": [safe_reason],
             "evidence_path": None,
@@ -10578,21 +10632,26 @@ class LiveGateRunner:
         gate_verdict = "FAIL" if diagnostic_row_failed else "BLOCKED"
         result = {
             "run_id": self.arguments.run_id,
+            "platform": self.platform_key,
             "gate_verdict": gate_verdict,
             "is_gate_pass": False,
             "platform_verdicts": {
-                "macos-arm64": {
-                    "verdict": gate_verdict,
-                    "reason": (
-                        "diagnostic-row-failed"
-                        if diagnostic_row_failed
-                        else "evidence-write-failed"
-                    ),
-                },
-                "linux-arm64": {
-                    "verdict": "BLOCKED",
-                    "reason": "owner-run-required",
-                },
+                key: (
+                    {
+                        "verdict": gate_verdict,
+                        "reason": (
+                            "diagnostic-row-failed"
+                            if diagnostic_row_failed
+                            else "evidence-write-failed"
+                        ),
+                    }
+                    if key == self.platform_key
+                    else {
+                        "verdict": "BLOCKED",
+                        "reason": SEPARATE_PLATFORM_RUN_REQUIRED,
+                    }
+                )
+                for key in APPROVED_PLATFORMS
             },
             "infrastructure_failures": list(self.infrastructure_failures),
             "semantic_failures": list(self.semantic_failures),
@@ -10913,12 +10972,12 @@ def _write_sha256sums(directory: Path) -> bool:
                 pass
 
 
-def _force_evidence_blocked(summary: dict[str, object]) -> None:
+def _force_evidence_blocked(summary: dict[str, object], platform_key: str) -> None:
     summary["gate_verdict"] = "BLOCKED"
     summary["is_gate_pass"] = False
     platform_verdicts = summary.get("platform_verdicts")
     if isinstance(platform_verdicts, dict):
-        platform_verdicts["macos-arm64"] = {
+        platform_verdicts[platform_key] = {
             "verdict": "BLOCKED",
             "reason": "evidence-write-failed",
         }
@@ -11014,7 +11073,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(json.dumps(result, ensure_ascii=True, sort_keys=True))
     if result.get("gate_verdict") == "FAIL":
         return 1
-    if result.get("gate_verdict") == "PENDING" and result.get("evidence_written") is True:
+    if (
+        result.get("gate_verdict") == "PENDING"
+        and result.get("evidence_written") is True
+    ):
         return 0
     return 2
 
