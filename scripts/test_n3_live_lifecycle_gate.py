@@ -4548,6 +4548,54 @@ ACTIVE_PROFILE = "n3-luna"
         context.row_deadline_at = clock[0] + 600.0
         return clock
 
+    def _set_l10_root_observations(
+        self,
+        context: gate.RowContext,
+        observations: list[object],
+    ) -> list[float]:
+        original_request = context.public_client.request
+        remaining = list(observations)
+        observation_times: list[float] = []
+
+        def request(
+            method: str,
+            path: str,
+            *,
+            headers: Mapping[str, str] | None = None,
+            body: bytes | None = None,
+        ) -> gate.PublicHttpResponse:
+            if method == "GET" and path == "/":
+                observation_times.append(context.monotonic())
+                if remaining:
+                    selected = remaining.pop(0)
+                    if isinstance(selected, BaseException):
+                        raise selected
+                    if not isinstance(selected, gate.PublicHttpResponse):
+                        raise AssertionError("invalid L10 public response fixture")
+                    return selected
+            return original_request(
+                method, path, headers=headers, body=body
+            )
+
+        context.public_client.request = request
+        return observation_times
+
+    def _prepare_l10_context(
+        self,
+        observations: list[object],
+    ) -> tuple[gate.RowContext, FakePublicService, FakeIdentityCommandRunner, list[float]]:
+        service = FakePublicService()
+        runner = FakeIdentityCommandRunner()
+        context, _api, _ports, _table = self.make_owned_lifecycle_context(
+            service, companion_runner=runner
+        )
+        context.public_client.bind_invitation(service.accepted_origin)
+        self._install_l07_fixture_clock(context)
+        observation_times = self._set_l10_root_observations(
+            context, observations
+        )
+        return context, service, runner, observation_times
+
     def _prepare_l07_context(
         self,
     ) -> tuple[gate.RowContext, LifecycleFakeApi, FakePublicService, list[float]]:
@@ -5531,9 +5579,17 @@ ACTIVE_PROFILE = "n3-luna"
             service, companion_runner=runner
         )
         context.public_client.bind_invitation(service.accepted_origin)
+        self._install_l07_fixture_clock(context)
         result = gate.L10CleanTeardownExecutor().execute(context)
         self.assertEqual(result.verdict, "PASS")
         self.assertTrue(result.observed["gate_state_root_removed"])
+        self.assertTrue(result.observed["public_url_unreachable"])
+        self.assertEqual(result.observed["public_unreachable_observations"], 2)
+        self.assertEqual(
+            result.observed["public_unreachable_classes"],
+            ["http_404_not_found", "http_404_not_found"],
+        )
+        self.assertEqual(result.observed["public_status"], 404)
         self.assertTrue(result.observed["gate_state_parent_removed_if_empty"])
         self.assertEqual(
             result.observed["gate_state_root_id8"],
@@ -5569,6 +5625,7 @@ ACTIVE_PROFILE = "n3-luna"
         sibling_context.public_client.bind_invitation(
             sibling_service.accepted_origin
         )
+        self._install_l07_fixture_clock(sibling_context)
         sibling_result = gate.L10CleanTeardownExecutor().execute(sibling_context)
         self.assertEqual(sibling_result.verdict, "PASS")
         self.assertFalse(
@@ -5599,6 +5656,143 @@ ACTIVE_PROFILE = "n3-luna"
         blocked = gate.L10CleanTeardownExecutor().execute(blocked_context)
         self.assertEqual(blocked.verdict, "BLOCKED")
         self.assertEqual(blocked.reason, "identity_status_before_delete_invalid")
+
+    def test_l10_accepts_two_closed_transport_unreachable_observations(self) -> None:
+        transport = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="tls_eof_or_ssl_error",
+        )
+        context, service, _runner, observed_at = self._prepare_l10_context(
+            [transport, transport]
+        )
+
+        result = gate.L10CleanTeardownExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "PASS")
+        self.assertTrue(result.observed["public_url_unreachable"])
+        self.assertEqual(
+            result.observed["public_unreachable_classes"],
+            ["tls_eof_or_ssl_error", "tls_eof_or_ssl_error"],
+        )
+        self.assertEqual(result.observed["public_unreachable_observations"], 2)
+        self.assertNotIn("public_status", result.observed)
+        self.assertEqual(len(observed_at), 2)
+        self.assertGreaterEqual(observed_at[1] - observed_at[0], 3.0)
+        self.assertNotIn(service.accepted_origin, repr(result.observed))
+
+    def test_l10_accepts_data_free_404_and_mixed_404_transport_observations(
+        self,
+    ) -> None:
+        not_found = FakePublicService._json(404, {"error": "not_found"})
+        transport = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        for observations, expected_classes in (
+            (
+                [not_found, not_found],
+                ["http_404_not_found", "http_404_not_found"],
+            ),
+            ([not_found, transport], ["http_404_not_found", "remote_disconnected"]),
+        ):
+            with self.subTest(expected_classes=expected_classes):
+                context, _service, _runner, observed_at = (
+                    self._prepare_l10_context(observations)
+                )
+
+                result = gate.L10CleanTeardownExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "PASS")
+                self.assertEqual(
+                    result.observed["public_unreachable_classes"],
+                    expected_classes,
+                )
+                self.assertEqual(
+                    result.observed["public_unreachable_observations"], 2
+                )
+                self.assertEqual(result.observed["public_status"], 404)
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(
+                    observed_at[1] - observed_at[0], 3.0
+                )
+
+    def test_l10_blocks_mixed_unreachable_and_nonclosed_transport_errors(self) -> None:
+        closed = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        for unavailable in (
+            gate.PublicClientError(
+                "public_transport_unavailable",
+                transport_class="timeout",
+            ),
+            gate.PublicClientError(
+                "public_transport_unavailable",
+                transport_class="other",
+            ),
+        ):
+            with self.subTest(transport_class=unavailable.transport_class):
+                context, _service, _runner, observed_at = (
+                    self._prepare_l10_context([closed, unavailable])
+                )
+
+                result = gate.L10CleanTeardownExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "BLOCKED")
+                self.assertEqual(
+                    result.reason, "public_teardown_observation_unavailable"
+                )
+                self.assertEqual(
+                    result.observed["failure_diagnostic"]["transport_class"],
+                    unavailable.transport_class,
+                )
+                self.assertEqual(len(observed_at), 2)
+                self.assertGreaterEqual(
+                    observed_at[1] - observed_at[0], 3.0
+                )
+
+    def test_l10_fails_reachable_non404_or_data_bearing_404(self) -> None:
+        reachable = gate.PublicHttpResponse(
+            200,
+            (("content-type", "text/html"),),
+            b"<html>player shell</html>",
+        )
+        data_bearing_404 = FakePublicService._json(
+            404, {"error": "not_found", "player": True}
+        )
+        for response in (reachable, data_bearing_404):
+            with self.subTest(status=response.status, body=response.body):
+                context, _service, _runner, observed_at = (
+                    self._prepare_l10_context([response, response])
+                )
+
+                result = gate.L10CleanTeardownExecutor().execute(context)
+
+                self.assertEqual(result.verdict, "FAIL")
+                self.assertEqual(
+                    result.reason, "public_player_reachable_after_teardown"
+                )
+                self.assertEqual(len(observed_at), 2)
+
+    def test_l10_blocks_when_public_stop_observation_wait_cannot_complete(self) -> None:
+        closed = gate.PublicClientError(
+            "public_transport_unavailable",
+            transport_class="remote_disconnected",
+        )
+        context, _service, _runner, observed_at = self._prepare_l10_context(
+            [closed, closed]
+        )
+        with patch.object(
+            gate, "_wait_for_public_stop_observation", return_value=False
+        ) as wait:
+            result = gate.L10CleanTeardownExecutor().execute(context)
+
+        self.assertEqual(result.verdict, "BLOCKED")
+        self.assertEqual(
+            result.reason, "public_teardown_observation_unavailable"
+        )
+        wait.assert_called_once_with(context)
+        self.assertEqual(len(observed_at), 1)
 
     def test_lifecycle_rows_l06_through_l10_complete_in_one_offline_simulation(self) -> None:
         service = FakePublicService()

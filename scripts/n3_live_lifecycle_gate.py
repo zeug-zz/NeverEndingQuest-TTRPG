@@ -5109,22 +5109,62 @@ class L10CleanTeardownExecutor:
             if not state_root_removed:
                 return _failed("gate_state_root_removal_failed")
 
-            try:
-                public_after = client.request("GET", "/")
-            except PublicClientError as exc:
+            public_unreachable_classes: list[str] = []
+            public_status: int | None = None
+            public_reachable = False
+            public_observation_error: PublicClientError | None = None
+            for observation_index in range(2):
+                if observation_index and not _wait_for_public_stop_observation(
+                    context
+                ):
+                    if public_reachable:
+                        return _failed("public_player_reachable_after_teardown")
+                    if public_observation_error is not None:
+                        _remember_caught_row_exception(
+                            context,
+                            public_observation_error,
+                            gate_step="l10_clean_teardown",
+                            reason=public_observation_error.reason,
+                        )
+                        return _result_with_failure_diagnostic(
+                            _blocked("public_teardown_observation_unavailable"),
+                            gate_step="l10_clean_teardown",
+                            exception=public_observation_error,
+                        )
+                    return _blocked("public_teardown_observation_unavailable")
+                try:
+                    public_after = client.request("GET", "/")
+                except PublicClientError as exc:
+                    if (
+                        exc.reason == "public_transport_unavailable"
+                        and exc.transport_class
+                        in _PUBLIC_UNREACHABLE_TRANSPORT_CLASS_LABELS
+                    ):
+                        public_unreachable_classes.append(exc.transport_class)
+                    else:
+                        public_observation_error = exc
+                else:
+                    public_status = public_after.status
+                    if _public_root_unreachable(public_after):
+                        public_unreachable_classes.append("http_404_not_found")
+                    else:
+                        public_reachable = True
+            if public_reachable:
+                return _failed("public_player_reachable_after_teardown")
+            if public_observation_error is not None:
                 _remember_caught_row_exception(
                     context,
-                    exc,
+                    public_observation_error,
                     gate_step="l10_clean_teardown",
-                    reason=exc.reason,
+                    reason=public_observation_error.reason,
                 )
                 return _result_with_failure_diagnostic(
                     _blocked("public_teardown_observation_unavailable"),
                     gate_step="l10_clean_teardown",
-                    exception=exc,
+                    exception=public_observation_error,
                 )
-            if not _public_root_unreachable(public_after):
-                return _failed("public_player_reachable_after_teardown")
+            if len(public_unreachable_classes) != 2:
+                return _blocked("public_teardown_observation_unavailable")
             client.disconnect()
             return RowExecutionResult(
                 "PASS",
@@ -5142,8 +5182,14 @@ class L10CleanTeardownExecutor:
                     "gate_state_path_sha256": state_path_sha256,
                     "gate_state_parent_removed_if_empty": parent_removed,
                     "public_url_unreachable": True,
+                    "public_unreachable_classes": public_unreachable_classes,
+                    "public_unreachable_observations": 2,
                     "installed_companion_preserved": True,
-                    "public_status": public_after.status,
+                    **(
+                        {"public_status": public_status}
+                        if public_status is not None
+                        else {}
+                    ),
                 },
             )
         except PublicClientError as exc:
