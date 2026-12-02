@@ -36,8 +36,10 @@ import argparse
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import stat
 import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -299,6 +301,75 @@ def _copy_file(relative_path: str, *, required: bool) -> None:
     shutil.copy2(source, destination)
 
 
+def _validate_private_config_source(path: Path) -> Path:
+    """Validate the private config input without reading its contents."""
+    try:
+        candidate = Path(path).expanduser()
+        metadata = candidate.lstat()
+        permissions = stat.S_IMODE(metadata.st_mode)
+        if (
+            stat.S_ISLNK(metadata.st_mode)
+            or not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != os.getuid()
+            or permissions != 0o600
+        ):
+            raise ValueError(
+                "--config-source must be a current-user-owned private regular file"
+            )
+        return candidate
+    except (OSError, TypeError):
+        raise ValueError(
+            "--config-source must be a current-user-owned private regular file"
+        ) from None
+
+
+def _copy_private_config_source(path: Path) -> None:
+    """Copy a checked config input to the sandbox without following a symlink."""
+    source = _validate_private_config_source(path)
+    try:
+        before = source.lstat()
+        descriptor = os.open(
+            source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        )
+        with os.fdopen(descriptor, "rb") as input_file:
+            opened = os.fstat(input_file.fileno())
+            permissions = stat.S_IMODE(opened.st_mode)
+            if (
+                not stat.S_ISREG(opened.st_mode)
+                or opened.st_uid != os.getuid()
+                or permissions != 0o600
+                or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)
+                or opened.st_size != before.st_size
+            ):
+                raise ValueError(
+                    "--config-source must be a current-user-owned private regular file"
+                )
+            destination = _assert_sandbox_path(SANDBOX_ROOT / "config.py")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            output_fd = os.open(
+                destination,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            try:
+                with os.fdopen(output_fd, "wb") as output_file:
+                    shutil.copyfileobj(input_file, output_file)
+                    output_file.flush()
+                    os.fsync(output_file.fileno())
+            except BaseException:
+                try:
+                    destination.unlink()
+                except OSError:
+                    pass
+                raise
+    except ValueError:
+        raise
+    except (OSError, TypeError):
+        raise ValueError(
+            "--config-source could not be copied as a private regular file"
+        ) from None
+
+
 def _copy_tree(relative_path: str, *, extra_ignores: Sequence[str], required: bool) -> None:
     source = PROJECT_ROOT / relative_path
     if not source.is_dir():
@@ -311,10 +382,14 @@ def _copy_tree(relative_path: str, *, extra_ignores: Sequence[str], required: bo
     shutil.copytree(source, destination, ignore=ignore)
 
 
-def _copy_runtime() -> int:
+def _copy_runtime(config_source: Optional[Path] = None) -> int:
     """Copy the app code, the capture module, and the runtime data subset."""
     copied = 0
     for relative_path in _CODE_FILES:
+        if relative_path == "config.py" and config_source is not None:
+            _copy_private_config_source(config_source)
+            copied += 1
+            continue
         required = relative_path in _REQUIRED_CODE_FILES
         _copy_file(relative_path, required=required)
         copied += 1
@@ -1864,9 +1939,11 @@ def _seed_mapping_pilot(
     return reference, encounter_id, metadata
 
 
-def _hash_installed_sentinels() -> Dict[str, str]:
+def _hash_installed_sentinels(include_config: bool = True) -> Dict[str, str]:
     hashes: Dict[str, str] = {}
     for relative_path in _INSTALLED_SENTINELS:
+        if relative_path == "config.py" and not include_config:
+            continue
         path = PROJECT_ROOT / relative_path
         if path.is_file():
             hashes[relative_path] = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -1907,6 +1984,7 @@ def prepare(
     path: str = "", boundary: str = "", run_dir: str = "", chain_id: str = "",
     mapping_pilot_plan: Optional[Dict[str, Any]] = None,
     model_route: Optional[str] = None,
+    config_source: Optional[str] = None,
 ) -> int:
     """Rebuild the sandbox from scratch and seed it for the capture run."""
     logging.getLogger("utils.file_operations").setLevel(logging.WARNING)
@@ -1925,6 +2003,11 @@ def prepare(
             raise ValueError("n3-luna route requires the G4 narrator-dialogue-travel scenario")
         if mapping_pilot_plan is not None:
             raise ValueError("n3-luna route cannot be combined with mapping-pilot preparation")
+    validated_config_source: Optional[Path] = None
+    if config_source is not None:
+        if model_route != _N3_LUNA_ROUTE:
+            raise ValueError("--config-source requires the n3-luna model route")
+        validated_config_source = _validate_private_config_source(Path(config_source))
     g9_run_dir: Optional[Path] = None
     if gate == "g9":
         if phase:
@@ -1953,13 +2036,19 @@ def prepare(
         raise ValueError("G7 --phase %s uses retained state; do not prepare or reseed" % phase)
     if profile is None and (branch or phase or path or boundary):
         raise ValueError("--branch/--phase/--path/--boundary require --scenario")
-    installed_before = _hash_installed_sentinels()
+    if validated_config_source is None:
+        installed_before = _hash_installed_sentinels()
+    else:
+        installed_before = _hash_installed_sentinels(include_config=False)
 
     if SANDBOX_ROOT.exists():
         shutil.rmtree(_assert_sandbox_root())
     SANDBOX_ROOT.mkdir(parents=True, exist_ok=False)
 
-    copied = _copy_runtime()
+    if validated_config_source is None:
+        copied = _copy_runtime()
+    else:
+        copied = _copy_runtime(config_source=validated_config_source)
     _hydrate_capture_arena_area_file()
     _patch_sandbox_config()
     if model_route is None:
@@ -2032,7 +2121,10 @@ def prepare(
     if trackers.get("worldConditions", {}).get("activeCombatEncounter") != encounter_id:
         raise RuntimeError("seeded party_tracker.json did not set activeCombatEncounter")
 
-    installed_after = _hash_installed_sentinels()
+    if validated_config_source is None:
+        installed_after = _hash_installed_sentinels()
+    else:
+        installed_after = _hash_installed_sentinels(include_config=False)
     changed = sorted(
         key for key in installed_before if installed_before[key] != installed_after[key]
     )
@@ -2205,6 +2297,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         help="opt-in sandbox-only N3 narration route (G4 narrator-dialogue-travel only)",
     )
     parser.add_argument(
+        "--config-source",
+        default=None,
+        help="private config file source for the opt-in n3-luna N3 route only",
+    )
+    parser.add_argument(
         "--branch", choices=capture_fixtures.CAPTURE_BRANCHES,
         help="required for surrender-exit; the two branches are separate runs",
     )
@@ -2251,12 +2348,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     mapping_pilot_requested = any(value is not None for value in mapping_pilot_values)
     if args.model_route and not args.prepare:
         parser.error("--model-route applies only with --prepare")
+    if args.config_source is not None and not args.prepare:
+        parser.error("--config-source applies only with --prepare")
     if args.model_route and (
         gate != "g4"
         or args.scenario != _N3_LUNA_SCENARIO
         or mapping_pilot_requested
     ):
         parser.error("--model-route n3-luna requires --gate g4 --scenario narrator-dialogue-travel")
+    if args.config_source is not None and args.model_route != _N3_LUNA_ROUTE:
+        parser.error("--config-source requires --model-route n3-luna")
     if mapping_pilot_requested and not args.prepare:
         parser.error("mapping-pilot options apply only with --prepare")
     if args.prepare:
@@ -2337,6 +2438,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if args.model_route is not None
                 else {}
             )
+            if args.config_source is not None:
+                prepare_options["config_source"] = args.config_source
             return prepare(
                 args.party,
                 args.scenario or "",
@@ -2361,9 +2464,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.run_dir or "",
             args.chain_id or "",
         )
-        if args.model_route is None:
+        if args.model_route is None and args.config_source is None:
             return prepare(*prepare_args)
-        return prepare(*prepare_args, model_route=args.model_route)
+        prepare_options = {}
+        if args.model_route is not None:
+            prepare_options["model_route"] = args.model_route
+        if args.config_source is not None:
+            prepare_options["config_source"] = args.config_source
+        return prepare(*prepare_args, **prepare_options)
     if args.rollback_openai:
         if gate != "g9":
             parser.error("--rollback-openai requires --gate g9")
@@ -2380,7 +2488,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
     if (args.scenario or args.branch or args.phase or args.path or args.boundary or
-            args.run_dir or args.chain_id or args.model_route):
+            args.run_dir or args.chain_id or args.model_route or
+            args.config_source is not None):
         parser.error("--scenario/--branch/--phase/--path/--boundary apply only with --prepare")
     if gate != "g3":
         parser.error("--gate applies only with --prepare")

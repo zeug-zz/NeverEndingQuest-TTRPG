@@ -317,11 +317,96 @@ this gate.
 
 ## Linux leg
 
-Linux fail-closed driver parity (increment B), the runner image/provider-free
-OD-6 wiring and key-minimal ephemeral config (increment C), and owner
-instructions plus evidence checksum/return (increment D) are pending. No Linux
-live run is authorized by this procedure until those increments are reviewed
-and the native-host owner booking is active.
+The Linux arm64 runner (increment C) provides a digest-identified image build,
+network-isolated rehearsal, and a native-Linux-only booked-run path. The host
+copies the owner-supplied 0600 provider key to a private per-run staging file
+and mounts only that copy read-only; it never mounts the owner's `config.py` or
+changes the supplied key. The container exports only the selected key into a
+generated mode-0600 minimal config. After container removal, the runner deletes
+the staged copy and verifies its absence. It installs the pinned Linux
+companion only from owner-supplied local archive/checksum files through the
+repository installer, not from a downloader.
+
+Before container creation in `run` mode, the host creates two per-run
+user-defined bridge networks carrying `neq.n3.run=<run-id>`: an internal
+`neq-n3-<run-id>-offline` network and a normal `neq-n3-<run-id>-online`
+network. It attaches the container only to the internal offline network. This
+keeps the provider-free OD-6 preflight without external routing; `rehearse`
+instead uses plain `--network none` and never creates or connects networks.
+Before starting the container, the host captures and leak-scans the pinned
+image inspect/history and container inspect output. The entrypoint verifies its
+exact preflight manifest and zero-infrastructure-failure result, performs its
+own redacted preflight leak check, and pauses for a host handoff with the full
+report and bounded preflight command outputs copied to the private host-mounted
+evidence area. The host scans that complete snapshot, confirms the shared live
+lock is absent before and after the scan, and binds its approval to the exact
+preflight-report SHA-256. Only then may the entrypoint create the owner lock
+from the explicit booking and window inputs.
+
+After the `network-ready` signal and independent shared-lock validation, the
+host pauses the container, connects only the per-run online network, and
+inspects the paused container. The inspection must show exactly the offline
+and online networks and no published ports or other network attachments. The
+host then disconnects the offline network and inspects again; exactly the
+online network must remain. It leak-scans while the container is still paused
+and unpauses only after every check passes. On teardown it removes the
+container with `docker rm -v`, removes both per-run networks by the run label,
+and postchecks that the container and networks are gone and the pinned image
+ID is unchanged. Failures are closed reasons. The host mounts the real Git
+common directory read-only and its shared `neq-coordination` directory
+writable, so preflight and live locks use the same cross-worktree coordination
+location as the owner checkout.
+
+The supported interfaces are:
+
+```sh
+scripts/n3_linux_leg/run_n3_linux_leg.sh build \
+  --run-id n3-linux-image-<unique-suffix> --sha <full-sha>
+
+scripts/n3_linux_leg/run_n3_linux_leg.sh rehearse \
+  --run-id n3-linux-rehearsal-<unique-suffix> --sha <full-sha> \
+  --image-id sha256:<64-hex-image-id>
+
+scripts/n3_linux_leg/run_n3_linux_leg.sh run \
+  --run-id <unique-linux-run-id> --sha <full-sha> \
+  --image-id sha256:<64-hex-image-id> \
+  --secret-file <private-provider-key-file> \
+  --companion-archive <private-pinned-linux-asset> \
+  --companion-sums <private-pinned-SHA256SUMS> \
+  --booking-id <approved-booking-id> \
+  --authorizing-ruling <approved-ruling-id> \
+  --window-start <UTC-ISO8601> --window-end <UTC-ISO8601> \
+  --window-hours <1-3> \
+  --confirm LINUX-N3-<unique-linux-run-id>-<first-12-sha-hex>
+```
+
+The build and rehearsal commands require the same clean exact-SHA checkout.
+Rehearsal uses Docker's `none` network, creates no owner lock, and records
+`counts_for_gate=false`; it is never Linux gate evidence. A booked run requires
+a native Linux arm64 host, matching Docker kernel/architecture, the private
+0600 key and companion inputs, an unused run/evidence path, and the separate
+owner authorization. The runner rejects a dirty or mismatched checkout, reused
+evidence, a non-native host, invalid booking window, image mismatch, failed
+preflight, leaked key material, uncleared shared lock, or failed container
+postcheck. It preserves the original driver capture together with container
+steps, runner/runtime identities, host postcheck, and checksums under
+`tmp/router-rollout/v2-network/n3/<run-id>/`; it also returns a checksummed tar
+and sidecar. The top-level checksums cover nested runner and capture artifacts.
+
+The owner verifies returned evidence with:
+
+```sh
+scripts/n3_linux_leg/run_n3_linux_leg.sh verify-evidence \
+  --evidence tmp/router-rollout/v2-network/n3/<run-id>.tar \
+  --secret-file <same-private-provider-key-file>
+```
+
+Linux fail-closed driver parity (increment B) and the owner instruction sheet
+plus evidence review/return workflow (increment D) remain separate prerequisites.
+No Linux live run is authorized by this procedure until both are reviewed and
+the native-host owner booking is active. Do not build, rehearse, book, or run
+Docker as part of ordinary implementation verification; those operations belong
+to the owner at the reviewed exact SHA.
 
 ## Provider-free L03 startup wait proof
 
