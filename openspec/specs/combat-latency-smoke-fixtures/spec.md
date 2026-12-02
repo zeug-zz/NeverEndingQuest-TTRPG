@@ -198,20 +198,24 @@ Adding G5A SHALL NOT change the identities or byte-level outputs of G1, G3, G4, 
 
 ### Requirement: G5 SHALL add an isolated capture gate without changing defaults
 
-The existing capture rig SHALL accept `g5` as an added gate and SHALL continue to default to `g3`; G3 and G4 selectors, fixture behavior, evidence paths, and evaluators SHALL remain unchanged.
+The existing capture rig SHALL accept `g5` as an added gate and SHALL continue to default to `g3`. G3 and G4 per-run prompt identity validation SHALL accept the complete current prompt inventory emitted by the capture manifest builder and SHALL continue to block missing, incomplete, wrong-keyed, or malformed identities. Apart from this shared prompt-inventory correction and the G4 `narrator-dialogue-travel` timeout/matrix-key compatibility checks, G3/G4 evaluator behavior SHALL remain unchanged.
 
 #### Scenario: Capture runs without a gate argument
+
 - **WHEN** the existing capture driver is invoked without `--gate`
 - **THEN** it SHALL retain the existing G3 default and output contract
 
 #### Scenario: G5 capture is selected
+
 - **WHEN** an authorized capture is invoked with `--gate g5`
 - **THEN** its evidence SHALL be written beneath `tmp/router-rollout/g5/<run-id>/`
 - **AND** it SHALL NOT write into G1, G3, or G4 evidence roots
 
 #### Scenario: Existing G3 and G4 evaluators run
-- **WHEN** the existing G3 or G4 evidence is evaluated
-- **THEN** its evaluator behavior and output SHALL remain byte-for-byte unchanged
+
+- **WHEN** G3 evidence or G4 `combat-smoke` evidence is evaluated
+- **THEN** non-prompt evaluator behavior SHALL remain unchanged
+- **AND** prompt identity behavior SHALL follow the G3/G4 inventory requirements below
 
 ### Requirement: G5 SHALL use the fixed 4-PC and 1-PC fixtures
 
@@ -334,3 +338,118 @@ Each named commander capture SHALL include an eligible per-creature flight choic
 - **THEN** its applied action SHALL be Disengage and it SHALL make no attack that turn
 - **AND** its encounter status SHALL be `defeated` with `defeatReason=fled`
 - **AND** it SHALL be absent from subsequent actor and target menus while the remaining encounter state stays coherent
+
+### Requirement: Enemy-hit smoke variant SHALL seed first-round Goblin attack prerolls
+
+The capture tooling SHALL expose `combat-smoke-enemy-hit` for 1-PC and 4-PC parties using the existing combat-smoke action sequence and provider-backed G3 path. It SHALL preserve PC AC 14 and the authored Goblin attack bonus +4, and use fixed seeds 39 for 1-PC and 852 for 4-PC to provide natural-20 first-round attack prerolls for every Goblin.
+
+#### Scenario: The 1-PC enemy-hit variant is seeded
+
+- **WHEN** the seeder prepares `combat-smoke-enemy-hit` for a 1-PC party
+- **THEN** Acheron's seeded AC SHALL remain 14
+- **AND** the Goblin's authored Scimitar attack bonus SHALL remain +4
+- **AND** the fixed preroll seed SHALL be 39 and the Goblin's first-round attack preroll SHALL be a natural 20
+- **AND** the existing `combat-smoke` and `combat-smoke-allied-inactive` profiles SHALL remain unchanged
+
+#### Scenario: The 4-PC enemy-hit variant is seeded
+
+- **WHEN** the seeder prepares `combat-smoke-enemy-hit` for a 4-PC party
+- **THEN** all four PCs' seeded AC SHALL remain 14
+- **AND** the Goblins' authored Scimitar attack bonuses SHALL remain +4
+- **AND** the fixed preroll seed SHALL be 852 and both Goblins' first-round attack prerolls SHALL be natural 20s
+- **AND** the existing `combat-smoke` and `combat-smoke-allied-inactive` profiles SHALL remain unchanged
+
+### Requirement: Enemy-hit smoke evidence SHALL retain the existing combat-smoke checks
+
+The evidence checker SHALL recognize `combat-smoke-enemy-hit` as a named combat-smoke candidate while preserving the existing 18-row required matrix.
+
+#### Scenario: The named variant is checked
+
+- **WHEN** a provider-backed `combat-smoke-enemy-hit` bundle is evaluated
+- **THEN** the checker SHALL require and evaluate the same 13 checks as `combat-smoke`, including `hp_delta_snapshot_reconciliation`
+- **AND** no required check SHALL be waived or marked not applicable
+- **AND** the variant SHALL NOT be added to the existing 18-row required matrix
+
+### Requirement: Enemy-hit live evidence SHALL require a reconciled enemy-phase PC HP change
+
+The live variant SHALL remain a primary-owned provider-backed capture and SHALL pass only when an enemy phase changes PC HP and every captured HP delta is reconciled to successful `normal_commit_hp` evidence.
+
+#### Scenario: The authorized 4-PC run exercises the normal commit evidence
+
+- **WHEN** the primary runs one 4-PC variant at its exact candidate SHA after a clean provider-free preflight with zero infrastructure failures and matching dependency-lock identity
+- **THEN** the run SHALL use the existing provider-backed G3 model call path under ruling `neq-w1-batch-20261130b` item 2, without requiring a fresh Overseer booking
+- **AND** all 13 required checks SHALL pass, including an enemy-phase PC HP change with every HP delta reconciled to `normal_commit_hp`
+- **AND** only then may the primary record evidence supporting closure of HP-trace task 5.1 and FR-16 task 4.2
+
+#### Scenario: The enemy phase does not produce a PC HP change
+
+- **WHEN** the authorized live run completes without an enemy-phase PC HP change
+- **THEN** the result SHALL be recorded as NOT EXERCISED and SHALL NOT pass or close either parent task
+
+#### Scenario: An HP delta lacks normal-commit evidence
+
+- **WHEN** any HP delta is missing, contradictory, or not reconciled to `normal_commit_hp`, or any required check fails or is blocked
+- **THEN** the run SHALL be recorded as FAIL or BLOCKED according to the evidence
+- **AND** neither parent task SHALL be closed
+
+### Requirement: G3 and G4 prompt identity SHALL match the capture inventory
+
+For every G3 and G4 profile, the per-run evaluator SHALL recognize a complete prompt identity map for the current `prompts/combat/*.txt` inventory recorded by the capture manifest builder. The map SHALL contain exactly the current inventory's relative-path keys and well-formed SHA-256 values. A missing, empty, incomplete, wrong-keyed, or malformed identity SHALL remain blocking. No corresponding prompt-inventory behavior change is required for G5, G7, G9, or G10.
+
+#### Scenario: Complete G3 P4 combat prompt inventory is accepted
+
+- **WHEN** otherwise complete G3 `combat-smoke-enemy-hit` or `combat-smoke` P4 evidence contains the full current prompt inventory with valid SHA-256 values
+- **THEN** the evaluator SHALL NOT report `prompt_identity_missing`
+- **AND** the per-run result SHALL be `READY_FOR_PRIMARY_REVIEW`
+- **AND** its `primary_verdict` SHALL remain `PENDING`
+
+#### Scenario: Complete G4 combat-smoke prompt inventory is accepted
+
+- **WHEN** otherwise complete G4 `combat-smoke` evidence contains the full current prompt inventory with valid SHA-256 values
+- **THEN** the evaluator SHALL NOT report `prompt_identity_missing`
+
+#### Scenario: G3 or G4 prompt identity is missing, incomplete, wrong-keyed, or malformed
+
+- **WHEN** G3 or G4 evidence omits the prompt identity, supplies an empty or incomplete inventory, substitutes a wrong inventory key, or contains a malformed SHA-256 value
+- **THEN** the evaluator SHALL report `prompt_identity_missing`
+- **AND** the per-run `automated_status` SHALL NOT be `READY_FOR_PRIMARY_REVIEW`
+
+### Requirement: G4 narrator per-run evaluation SHALL accept complete profile-valid evidence
+
+The evaluator SHALL accept only complete G4 `narrator-dialogue-travel` evidence that matches its profile and exact per-run matrix key, and has complete prompt identity under the G3/G4 inventory requirement; missing or malformed evidence SHALL remain blocked.
+
+#### Scenario: Complete G4 narrator evidence is ready for primary review
+
+- **WHEN** a G4 narrator P1 or P4 bundle has all required checks passing, every required count and bound present and valid, the profile-authorized 300-second turn bound, its exact `narrator-dialogue-travel:p1` or `narrator-dialogue-travel:p4` matrix key, the complete current prompt identity inventory with valid SHA-256 values, and otherwise valid required evidence
+- **THEN** its per-run `automated_status` SHALL be `READY_FOR_PRIMARY_REVIEW`
+- **AND** its `primary_verdict` SHALL remain `PENDING`
+- **AND** the evaluator SHALL NOT report a gate PASS
+
+#### Scenario: A required count or bound is missing or malformed
+
+- **WHEN** a G4 narrator bundle omits or supplies a non-finite or invalid value for any required count or bound
+- **THEN** its per-run `automated_status` SHALL NOT be `READY_FOR_PRIMARY_REVIEW`
+- **AND** the evaluator SHALL report the malformed count or bound
+
+#### Scenario: The G4 narrator matrix key is wrong or missing
+
+- **WHEN** a G4 narrator bundle's `artifacts.matrix_keys` is absent or is not exactly the matrix key derived from its narrator scenario and party size
+- **THEN** its per-run `automated_status` SHALL NOT be `READY_FOR_PRIMARY_REVIEW`
+- **AND** the evaluator SHALL report the matrix-key problem
+
+#### Scenario: G4 narrator prompt identity is missing or incomplete
+
+- **WHEN** a G4 narrator bundle's `prompt_identity_sha256` field is absent, empty, malformed, or omits or substitutes an entry from the current prompt identity inventory
+- **THEN** its per-run `automated_status` SHALL NOT be `READY_FOR_PRIMARY_REVIEW`
+- **AND** the evaluator SHALL report the prompt-identity problem
+
+#### Scenario: A blocked required P4 narrator check remains blocking
+
+- **WHEN** an otherwise complete G4 narrator P4 bundle marks `g4_narrator_route_and_actor_observations` as `BLOCKED`
+- **THEN** its per-run `automated_status` SHALL be `BLOCKED`
+- **AND** its `primary_verdict` SHALL remain `PENDING`
+
+#### Scenario: Non-target gate evaluator output remains byte-identical
+
+- **WHEN** equivalent G5, G7, G9, or G10 evidence is evaluated before and after the G3/G4 evaluator corrections
+- **THEN** each gate's serialized evaluator output SHALL remain byte-for-byte identical
