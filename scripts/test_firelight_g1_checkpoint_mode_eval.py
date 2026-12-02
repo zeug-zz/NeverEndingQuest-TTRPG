@@ -147,6 +147,7 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
         self,
         *,
         mismatch_live_state: bool = False,
+        reset_live_response_revision: bool = False,
     ):
         def run_engine(argv, run_dir, *, input_text, timeout=90):
             request = json.loads(input_text)
@@ -186,11 +187,14 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
                 request_id = request["request"]
                 if is_live_state:
                     old_state = self._fresh_state(request["live_state"])
-                    revision = old_state["revision"] + 1
-                    old_state["revision"] = revision
+                    state_revision = old_state["revision"] + 1
+                    old_state["revision"] = state_revision
                     old_state["requests"].append({"id": request_id})
                     old_state["journal"].append(request["actions"])
                     state = old_state
+                    revision = (
+                        1 if reset_live_response_revision else state_revision
+                    )
                 else:
                     old_state = self._fresh_state(request["checkpoint"])
                     revision = old_state["Head"] + 1
@@ -241,6 +245,7 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
         output_root: Path,
         *,
         mismatch_live_state: bool = False,
+        reset_live_response_revision: bool = False,
         sample_count: int | None = None,
         warmup_count: int | None = None,
     ):
@@ -251,7 +256,8 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
             method["warmup_count"] = warmup_count
         run_engine = mock.Mock(
             side_effect=self._fake_engine(
-                mismatch_live_state=mismatch_live_state
+                mismatch_live_state=mismatch_live_state,
+                reset_live_response_revision=reset_live_response_revision,
             )
         )
         load_averages = ([0.25, 0.5, 0.75], [0.30, 0.55, 0.80])
@@ -292,6 +298,44 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
             )
         return report, verify_corpus, run_engine, subprocess_run
 
+    def _response_at_revision(
+        self,
+        revision: int,
+        *,
+        state_key: str,
+        expected_revision: int = 0,
+        body_after: int = 11,
+    ) -> Dict[str, Any]:
+        event = {
+            "id": "event:%d:1" % revision,
+            "revision": revision,
+            "request_id": "req-1",
+            "actor": {"kind": "character", "id": "char:test/pc-1"},
+            "operation": 0,
+            "kind": "JournalRecorded",
+            "body": {
+                "place": "loc:test/A01",
+                "before": {"seq": 0},
+                "after": {"seq": body_after},
+            },
+        }
+        response = {
+            "ok": True,
+            "phase": "executed",
+            "revision": revision,
+            "answers": {"place": "loc:test/A01"},
+            "receipt": {
+                "revision": revision,
+                "request": {
+                    "id": "req-1",
+                    "expected_revision": expected_revision,
+                },
+                "events": [event],
+            },
+        }
+        response[state_key] = {"revision": revision}
+        return response
+
     def test_evaluates_frozen_depths_and_keeps_run_tree_unchanged(self) -> None:
         output_root = self.test_root / "evaluation-output"
         run_hash_before = harness._tree_sha256(self.run_root)
@@ -311,6 +355,12 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
         self.assertEqual(report["correctness_equivalence"]["status"], "PASS")
         self.assertEqual(report["correctness_equivalence"]["pairs_compared"], 180)
         self.assertEqual(report["correctness_equivalence"]["mismatch_count"], 0)
+        self.assertEqual(
+            report["correctness_equivalence"]["raw_revision_mismatch_count"],
+            0,
+        )
+        self.assertEqual(report["revision_numbering"]["status"], "PASS")
+        self.assertEqual(report["schema_version"], 2)
         self.assertEqual(report["budget_summary"]["configuration_count"], 18)
         self.assertEqual(
             report["summary"]["sample_runtime_estimate"]["engine_calls_measured"],
@@ -531,6 +581,133 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
         self.assertFalse(mismatch["equivalent"])
         self.assertEqual(
             mismatch["checkpoint_only_or_changed_fields"],
+            ["receipt"],
+        )
+
+    def test_constant_revision_offset_normalizes_and_preserves_raw_count(self) -> None:
+        offsets: Dict[str, int | None] = {}
+        observations = []
+        for checkpoint_revision, live_revision in ((4, 3), (7, 6)):
+            observations.append(evaluator._equivalence_observation(
+                self._response_at_revision(
+                    checkpoint_revision,
+                    state_key="checkpoint",
+                ),
+                self._response_at_revision(
+                    live_revision,
+                    state_key="live_state",
+                ),
+                shape="party-1",
+                prior_actions=0,
+                label="constant-offset-%d" % checkpoint_revision,
+                revision_offsets=offsets,
+            ))
+
+        correctness = evaluator._correctness_equivalence_report(observations)
+        numbering = evaluator._revision_numbering_report(observations)
+        self.assertEqual(correctness["status"], "PASS")
+        self.assertEqual(correctness["mismatch_count"], 0)
+        self.assertEqual(correctness["raw_revision_mismatch_count"], 2)
+        self.assertEqual(numbering["status"], "PASS")
+        self.assertEqual(
+            numbering["offsets_by_shape"]["party-1"]["observed_offsets"],
+            [1],
+        )
+
+    def test_nonconstant_revision_offset_fails_shape_numbering(self) -> None:
+        offsets: Dict[str, int | None] = {}
+        first = evaluator._equivalence_observation(
+            self._response_at_revision(4, state_key="checkpoint"),
+            self._response_at_revision(3, state_key="live_state"),
+            shape="party-1",
+            prior_actions=0,
+            label="offset-one",
+            revision_offsets=offsets,
+        )
+        second = evaluator._equivalence_observation(
+            self._response_at_revision(7, state_key="checkpoint"),
+            self._response_at_revision(5, state_key="live_state"),
+            shape="party-1",
+            prior_actions=10,
+            label="offset-two",
+            revision_offsets=offsets,
+        )
+        correctness = evaluator._correctness_equivalence_report([first, second])
+        numbering = evaluator._revision_numbering_report([first, second])
+        self.assertFalse(second["equivalent"])
+        self.assertFalse(second["revision_numbering_consistent"])
+        self.assertEqual(correctness["status"], "FAIL")
+        self.assertEqual(correctness["raw_revision_mismatch_count"], 2)
+        self.assertEqual(correctness["mismatch_count"], 1)
+        self.assertEqual(numbering["status"], "FAIL")
+
+    def test_evaluation_report_rejects_offsets_that_change_with_history_depth(self) -> None:
+        output_root = self.test_root / "depth-varying-revision-output"
+        with mock.patch.object(evaluator, "HISTORY_DEPTHS", (0, 1)):
+            report, _, _, _ = self._run_evaluation(
+                output_root,
+                reset_live_response_revision=True,
+                sample_count=1,
+                warmup_count=0,
+            )
+        self.assertEqual(report["revision_numbering"]["status"], "FAIL")
+        self.assertEqual(
+            report["revision_numbering"]["offsets_by_shape"]["party-1"][
+                "observed_offsets"
+            ],
+            [0, 1],
+        )
+        self.assertEqual(
+            report["correctness_equivalence"]["raw_revision_mismatch_count"],
+            3,
+        )
+        self.assertEqual(report["correctness_equivalence"]["status"], "FAIL")
+
+    def test_nonrevision_event_body_difference_remains_a_mismatch(self) -> None:
+        offsets: Dict[str, int | None] = {}
+        observation = evaluator._equivalence_observation(
+            self._response_at_revision(
+                4,
+                state_key="checkpoint",
+                body_after=11,
+            ),
+            self._response_at_revision(
+                3,
+                state_key="live_state",
+                body_after=12,
+            ),
+            shape="party-1",
+            prior_actions=0,
+            label="changed-event-body",
+            revision_offsets=offsets,
+        )
+        self.assertFalse(observation["equivalent"])
+        self.assertTrue(observation["revision_numbering_consistent"])
+        self.assertEqual(
+            observation["checkpoint_only_or_changed_fields"],
+            ["receipt"],
+        )
+
+    def test_other_revision_like_receipt_fields_are_not_normalized(self) -> None:
+        observation = evaluator._equivalence_observation(
+            self._response_at_revision(
+                4,
+                state_key="checkpoint",
+                expected_revision=3,
+            ),
+            self._response_at_revision(
+                3,
+                state_key="live_state",
+                expected_revision=0,
+            ),
+            shape="party-1",
+            prior_actions=0,
+            label="expected-revision-remains-compared",
+            revision_offsets={},
+        )
+        self.assertFalse(observation["equivalent"])
+        self.assertEqual(
+            observation["checkpoint_only_or_changed_fields"],
             ["receipt"],
         )
 

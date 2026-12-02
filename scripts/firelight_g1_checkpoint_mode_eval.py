@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import os
@@ -42,6 +43,7 @@ _CHARACTER_LOCATION_PATTERN = (
     r'^\s*character\s+"([^"]+)"\s+named\s+"[^"]*"\s+at\s+"([^"]+)"'
 )
 _LOCATION_PATTERN = r'^\s*location\s+"([^"]+)"'
+_EVENT_ID_PATTERN = re.compile(r"^event:(\d+):(.+)$")
 
 
 def _load_average() -> List[float]:
@@ -174,19 +176,201 @@ def _semantic_response(response: Mapping[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _normalize_revision_numbers(
+    response: Mapping[str, Any],
+    checkpoint_offset: int,
+) -> Dict[str, Any]:
+    """Map only the documented response and event revision numbers."""
+    normalized = copy.deepcopy(_semantic_response(response))
+    if type(normalized.get("revision")) is int:
+        normalized["revision"] -= checkpoint_offset
+    receipt = normalized.get("receipt")
+    if not isinstance(receipt, dict):
+        return normalized
+    if type(receipt.get("revision")) is int:
+        receipt["revision"] -= checkpoint_offset
+    events = receipt.get("events")
+    if not isinstance(events, list):
+        return normalized
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        if type(event.get("revision")) is int:
+            event["revision"] -= checkpoint_offset
+        event_id = event.get("id")
+        if isinstance(event_id, str):
+            match = _EVENT_ID_PATTERN.fullmatch(event_id)
+            if match:
+                event["id"] = "event:%d:%s" % (
+                    int(match.group(1)) - checkpoint_offset,
+                    match.group(2),
+                )
+    return normalized
+
+
+def _observed_revision_offset(
+    checkpoint_response: Mapping[str, Any],
+    live_state_response: Mapping[str, Any],
+) -> int | None:
+    checkpoint_revision = checkpoint_response.get("revision")
+    live_state_revision = live_state_response.get("revision")
+    if type(checkpoint_revision) is not int or type(live_state_revision) is not int:
+        return None
+    return checkpoint_revision - live_state_revision
+
+
+def _revision_numbering_errors(
+    checkpoint_response: Mapping[str, Any],
+    live_state_response: Mapping[str, Any],
+    expected_offset: int,
+) -> List[str]:
+    """Check that every permitted revision path uses the shape's same offset."""
+    errors: List[str] = []
+
+    def check_delta(path: str, checkpoint_value: Any, live_state_value: Any) -> None:
+        if type(checkpoint_value) is not int or type(live_state_value) is not int:
+            errors.append("%s is not an integer in both responses" % path)
+        elif checkpoint_value - live_state_value != expected_offset:
+            errors.append(
+                "%s offset %d does not match shape offset %d"
+                % (
+                    path,
+                    checkpoint_value - live_state_value,
+                    expected_offset,
+                )
+            )
+
+    check_delta(
+        "response.revision",
+        checkpoint_response.get("revision"),
+        live_state_response.get("revision"),
+    )
+    checkpoint_receipt = checkpoint_response.get("receipt")
+    live_state_receipt = live_state_response.get("receipt")
+    if checkpoint_receipt is None and live_state_receipt is None:
+        return errors
+    if not isinstance(checkpoint_receipt, Mapping) or not isinstance(
+        live_state_receipt, Mapping
+    ):
+        errors.append("receipt is not present as an object in both responses")
+        return errors
+
+    checkpoint_receipt_revision = checkpoint_receipt.get("revision")
+    live_state_receipt_revision = live_state_receipt.get("revision")
+    check_delta(
+        "receipt.revision",
+        checkpoint_receipt_revision,
+        live_state_receipt_revision,
+    )
+    if (
+        type(checkpoint_receipt_revision) is int
+        and type(checkpoint_response.get("revision")) is int
+        and checkpoint_receipt_revision != checkpoint_response["revision"]
+    ):
+        errors.append("checkpoint receipt.revision differs from response.revision")
+    if (
+        type(live_state_receipt_revision) is int
+        and type(live_state_response.get("revision")) is int
+        and live_state_receipt_revision != live_state_response["revision"]
+    ):
+        errors.append("live_state receipt.revision differs from response.revision")
+
+    checkpoint_events = checkpoint_receipt.get("events")
+    live_state_events = live_state_receipt.get("events")
+    if not isinstance(checkpoint_events, list) or not isinstance(
+        live_state_events, list
+    ):
+        errors.append("receipt.events is not a list in both responses")
+        return errors
+    if len(checkpoint_events) != len(live_state_events):
+        errors.append("receipt.events length differs between modes")
+
+    for index, (checkpoint_event, live_state_event) in enumerate(
+        zip(checkpoint_events, live_state_events)
+    ):
+        path = "receipt.events[%d]" % index
+        if not isinstance(checkpoint_event, Mapping) or not isinstance(
+            live_state_event, Mapping
+        ):
+            errors.append("%s is not an object in both responses" % path)
+            continue
+        checkpoint_event_revision = checkpoint_event.get("revision")
+        live_state_event_revision = live_state_event.get("revision")
+        check_delta(
+            path + ".revision",
+            checkpoint_event_revision,
+            live_state_event_revision,
+        )
+        for mode, event, receipt_revision in (
+            ("checkpoint", checkpoint_event, checkpoint_receipt_revision),
+            ("live_state", live_state_event, live_state_receipt_revision),
+        ):
+            if (
+                type(event.get("revision")) is int
+                and type(receipt_revision) is int
+                and event["revision"] != receipt_revision
+            ):
+                errors.append(
+                    "%s %s.revision differs from receipt.revision"
+                    % (mode, path)
+                )
+
+        checkpoint_id = checkpoint_event.get("id")
+        live_state_id = live_state_event.get("id")
+        checkpoint_match = (
+            _EVENT_ID_PATTERN.fullmatch(checkpoint_id)
+            if isinstance(checkpoint_id, str)
+            else None
+        )
+        live_state_match = (
+            _EVENT_ID_PATTERN.fullmatch(live_state_id)
+            if isinstance(live_state_id, str)
+            else None
+        )
+        if checkpoint_match is None or live_state_match is None:
+            errors.append("%s.id is not a revision-bearing event ID" % path)
+            continue
+        checkpoint_id_revision = int(checkpoint_match.group(1))
+        live_state_id_revision = int(live_state_match.group(1))
+        check_delta(
+            path + ".id revision",
+            checkpoint_id_revision,
+            live_state_id_revision,
+        )
+        if (
+            type(checkpoint_event_revision) is int
+            and checkpoint_id_revision != checkpoint_event_revision
+        ):
+            errors.append("checkpoint %s.id revision differs from event.revision" % path)
+        if (
+            type(live_state_event_revision) is int
+            and live_state_id_revision != live_state_event_revision
+        ):
+            errors.append("live_state %s.id revision differs from event.revision" % path)
+    return errors
+
+
 def _responses_equivalent(
     checkpoint_response: Mapping[str, Any],
     live_state_response: Mapping[str, Any],
+    *,
+    revision_offset: int = 0,
 ) -> bool:
-    """Compare answers and event receipts while excluding persisted state."""
-    return _semantic_response(checkpoint_response) == _semantic_response(
-        live_state_response
-    )
+    """Compare semantic responses with only the supplied revision map."""
+    return _normalize_revision_numbers(
+        checkpoint_response, revision_offset
+    ) == _semantic_response(live_state_response)
 
 
-def _semantic_sha256(response: Mapping[str, Any]) -> str:
+def _semantic_sha256(
+    response: Mapping[str, Any],
+    *,
+    checkpoint_offset: int = 0,
+) -> str:
     return hashlib.sha256(
-        harness._json_bytes(_semantic_response(response))
+        harness._json_bytes(
+            _normalize_revision_numbers(response, checkpoint_offset)
+        )
     ).hexdigest()
 
 
@@ -198,33 +382,235 @@ def _equivalence_observation(
     prior_actions: int | None,
     label: str,
     request_id: str | None = None,
+    revision_offsets: Dict[str, int | None] | None = None,
 ) -> Dict[str, Any]:
     checkpoint_semantics = _semantic_response(checkpoint_response)
     live_semantics = _semantic_response(live_state_response)
-    matching = checkpoint_semantics == live_semantics
+    raw_changed_fields = sorted(
+        key
+        for key in set(checkpoint_semantics) | set(live_semantics)
+        if (
+            key not in checkpoint_semantics
+            or key not in live_semantics
+            or checkpoint_semantics[key] != live_semantics[key]
+        )
+    )
+    offsets = revision_offsets if revision_offsets is not None else {}
+    observed_offset = _observed_revision_offset(
+        checkpoint_response, live_state_response
+    )
+    if shape not in offsets:
+        offsets[shape] = observed_offset
+    expected_offset = offsets[shape]
+    revision_errors: List[str] = []
+    if observed_offset is None:
+        revision_errors.append(
+            "response.revision is not an integer in both responses"
+        )
+    elif expected_offset is None:
+        revision_errors.append("no valid first-pair offset exists for this shape")
+    elif observed_offset != expected_offset:
+        revision_errors.append(
+            "observed offset %d differs from first-pair shape offset %d"
+            % (observed_offset, expected_offset)
+        )
+    if expected_offset is not None:
+        revision_errors.extend(_revision_numbering_errors(
+            checkpoint_response,
+            live_state_response,
+            expected_offset,
+        ))
+
+    normalization_offset = expected_offset if expected_offset is not None else 0
+    checkpoint_normalized = _normalize_revision_numbers(
+        checkpoint_response, normalization_offset
+    )
+    live_normalized = _semantic_response(live_state_response)
+    normalized_changed_fields = sorted(
+        key
+        for key in set(checkpoint_normalized) | set(live_normalized)
+        if (
+            key not in checkpoint_normalized
+            or key not in live_normalized
+            or checkpoint_normalized[key] != live_normalized[key]
+        )
+    )
+    matching = not normalized_changed_fields and not revision_errors
     observation: Dict[str, Any] = {
         "shape": shape,
         "prior_accepted_actions": prior_actions,
         "case": label,
         "equivalent": matching,
+        "raw_equivalent": not raw_changed_fields,
+        "revision_offset_observed": observed_offset,
+        "revision_offset_expected": expected_offset,
+        "revision_numbering_consistent": not revision_errors,
+        "revision_numbering_errors": revision_errors,
     }
     if request_id is not None:
         observation["request_id"] = request_id
     if not matching:
         observation.update({
-            "checkpoint_semantic_sha256": _semantic_sha256(checkpoint_response),
-            "live_state_semantic_sha256": _semantic_sha256(live_state_response),
-            "checkpoint_only_or_changed_fields": sorted(
-                key
-                for key in set(checkpoint_semantics) | set(live_semantics)
-                if (
-                    key not in checkpoint_semantics
-                    or key not in live_semantics
-                    or checkpoint_semantics[key] != live_semantics[key]
-                )
+            "checkpoint_normalized_semantic_sha256": _semantic_sha256(
+                checkpoint_response,
+                checkpoint_offset=normalization_offset,
             ),
+            "live_state_semantic_sha256": _semantic_sha256(live_state_response),
+            "checkpoint_only_or_changed_fields": normalized_changed_fields,
         })
+    if raw_changed_fields:
+        observation["raw_checkpoint_only_or_changed_fields"] = raw_changed_fields
     return observation
+
+
+def _correctness_equivalence_report(
+    observations: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    mismatches = [
+        dict(item) for item in observations if not item.get("equivalent", False)
+    ]
+    return {
+        "status": "PASS" if not mismatches else "FAIL",
+        "pairs_compared": len(observations),
+        "mismatch_count": len(mismatches),
+        "raw_revision_mismatch_count": sum(
+            not item.get("raw_equivalent", False) for item in observations
+        ),
+        "comparison_basis": (
+            "Normalized response comparison; raw_revision_mismatch_count counts "
+            "pairs that differed before revision normalization."
+        ),
+        "mismatches": mismatches,
+    }
+
+
+def _revision_numbering_report(
+    observations: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    observations_by_shape: Dict[str, List[Mapping[str, Any]]] = {}
+    for observation in observations:
+        shape = str(observation["shape"])
+        observations_by_shape.setdefault(shape, []).append(observation)
+
+    offsets_by_shape: Dict[str, Dict[str, Any]] = {}
+    for shape, shape_observations in observations_by_shape.items():
+        first_offset = shape_observations[0].get("revision_offset_expected")
+        observed_offsets = sorted({
+            item["revision_offset_observed"]
+            for item in shape_observations
+            if type(item.get("revision_offset_observed")) is int
+        })
+        inconsistent = [
+            item
+            for item in shape_observations
+            if not item.get("revision_numbering_consistent", False)
+        ]
+        constant = (
+            first_offset is not None
+            and not inconsistent
+            and all(
+                item.get("revision_offset_observed") == first_offset
+                for item in shape_observations
+            )
+        )
+        first_inconsistent = inconsistent[0] if inconsistent else None
+        offsets_by_shape[shape] = {
+            "checkpoint_minus_live_state_first_pair_offset": first_offset,
+            "observed_offsets": observed_offsets,
+            "pairs_compared": len(shape_observations),
+            "pairs_with_consistent_offset": (
+                len(shape_observations) - len(inconsistent)
+            ),
+            "constant_across_all_pairs": constant,
+            "status": "PASS" if constant else "FAIL",
+            "first_inconsistent_case": (
+                {
+                    "case": first_inconsistent.get("case"),
+                    "prior_accepted_actions": first_inconsistent.get(
+                        "prior_accepted_actions"
+                    ),
+                    "observed_offset": first_inconsistent.get(
+                        "revision_offset_observed"
+                    ),
+                    "errors": first_inconsistent.get(
+                        "revision_numbering_errors", []
+                    ),
+                }
+                if first_inconsistent is not None
+                else None
+            ),
+        }
+
+    passed = bool(offsets_by_shape) and all(
+        item["constant_across_all_pairs"]
+        for item in offsets_by_shape.values()
+    )
+    has_nonzero_offset = any(
+        offset != 0
+        for item in offsets_by_shape.values()
+        for offset in item["observed_offsets"]
+    )
+    if not passed:
+        interpretation = (
+            "Revision numbering differs by design across the paired protocol "
+            "paths: checkpoint replay accumulates world revisions, while "
+            "live_state requests rebuild the world and its document has a separate "
+            "changed-request count. The observed checkpoint-minus-live_state "
+            "offset is not constant across every pair for each shape, so strict "
+            "shape-level normalization fails."
+        )
+    elif has_nonzero_offset:
+        interpretation = (
+            "Revision numbering differs by a constant observed offset per shape. "
+            "This is consistent with PROTOCOL.md counting the built world's "
+            "revision and LIVE_STATE.md counting requests that changed the held "
+            "document."
+        )
+    else:
+        interpretation = (
+            "No numerical revision offset was observed. PROTOCOL.md and "
+            "LIVE_STATE.md still define different revision meanings."
+        )
+
+    return {
+        "status": "PASS" if passed else "FAIL",
+        "offset_definition": (
+            "checkpoint response.revision minus live_state response.revision"
+        ),
+        "normalization_scope": [
+            "response.revision",
+            "receipt.revision",
+            "receipt.events[*].revision",
+            "the numeric revision prefix in receipt.events[*].id",
+        ],
+        "not_normalized": [
+            "receipt.request.expected_revision and every other revision-like "
+            "field outside the four listed paths remain part of semantic comparison."
+        ],
+        "offsets_by_shape": offsets_by_shape,
+        "references": [
+            {
+                "document": "Firelight source/docs/PROTOCOL.md",
+                "sections": ["Response", "Versioning > Revision"],
+                "line_references": [52, 84],
+                "claim": (
+                    "Response revision is the world's revision after the call; "
+                    "every committed request advances the world by one revision "
+                    "and all its events share it."
+                ),
+            },
+            {
+                "document": "Firelight source/docs/LIVE_STATE.md",
+                "sections": ["Facts and totals > revision"],
+                "line_references": [298],
+                "claim": (
+                    "The live_state document revision is how many requests have "
+                    "changed what the document holds."
+                ),
+            },
+        ],
+        "interpretation": interpretation,
+    }
 
 
 def _validate_response(
@@ -431,6 +817,7 @@ def _setup_prefixes(
     output_root: Path,
     initial_states: Mapping[str, Mapping[str, Any]],
     equivalence_observations: List[Dict[str, Any]],
+    revision_offsets: Dict[str, int | None],
 ) -> Dict[str, Dict[int, Mapping[str, Any]]]:
     shape = str(world["shape"])
     item_count = int(world["expected_item_count"])
@@ -490,6 +877,7 @@ def _setup_prefixes(
             prior_actions=prior_actions - 1,
             label="prefix-%03d" % prior_actions,
             request_id=request_id,
+            revision_offsets=revision_offsets,
         ))
         if prior_actions in HISTORY_DEPTHS:
             for mode in MODES:
@@ -744,8 +1132,9 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
         "persists the returned live_state document.",
         "- Both modes use one deterministic `record journal ... note` action per "
         "turn, with an explicit existing character and place. Every action must "
-        "commit in both modes; answers and receipts are compared after excluding "
-        "only the mode-specific returned state payload.",
+        "commit in both modes; semantic responses are compared after excluding "
+        "only the mode-specific returned state payload and applying the recorded "
+        "revision-numbering check.",
         "- History depth N is exactly N preceding accepted one-action requests. "
         "Each measured trial starts from a frozen depth-N state snapshot; the "
         "trial result is not used by the next sample.",
@@ -826,6 +1215,41 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
                 )
     lines.extend([
         "",
+        "## Correctness and revision numbering",
+        "",
+        "- Normalized semantic equivalence: **%s** (%d mismatches); raw "
+        "pre-normalization differing pairs: %d."
+        % (
+            report["correctness_equivalence"]["status"],
+            report["correctness_equivalence"]["mismatch_count"],
+            report["correctness_equivalence"]["raw_revision_mismatch_count"],
+        ),
+        "- Revision numbering: **%s**. %s"
+        % (
+            report["revision_numbering"]["status"],
+            report["revision_numbering"]["interpretation"],
+        ),
+    ])
+    for shape, offsets in report["revision_numbering"]["offsets_by_shape"].items():
+        lines.append(
+            "- `%s` checkpoint-minus-live_state first-pair offset: `%s`; "
+            "observed offsets: `%s`."
+            % (
+                shape,
+                offsets["checkpoint_minus_live_state_first_pair_offset"],
+                offsets["observed_offsets"],
+            )
+        )
+    lines.extend([
+        "",
+        "Revision references: PROTOCOL.md Response/Versioning defines the "
+        "world's post-call revision and one increment per committed request; "
+        "LIVE_STATE.md Facts and totals defines document revision as the count "
+        "of requests that changed the held document. Only response.revision, "
+        "receipt.revision, event.revision, and the numeric event-ID prefix are "
+        "normalized. `receipt.request.expected_revision` and all other fields "
+        "remain compared.",
+        "",
         "## Summary",
         "",
         "- Configurations meeting all four ratified stage budgets: %d / %d."
@@ -840,10 +1264,14 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
             report["summary"]["stress_engine_call_floor_ms"]["checkpoint"],
             report["summary"]["stress_engine_call_floor_ms"]["live_state"],
         ),
-        "- Correctness pairs compared: %d; mismatches: %d."
+        "- Correctness pairs compared: %d; normalized mismatches: %d; "
+        "raw revision mismatches: %d."
         % (
             report["correctness_equivalence"]["pairs_compared"],
             report["correctness_equivalence"]["mismatch_count"],
+            report["correctness_equivalence"][
+                "raw_revision_mismatch_count"
+            ],
         ),
         "- Engine calls: %d measured, %d prefix setup, %d initialization; "
         "evaluation elapsed %.1f seconds."
@@ -1016,6 +1444,7 @@ def evaluate_checkpoint_modes(
     output_root.mkdir()
     measurement_started_utc = _timestamp_utc()
     equivalence_observations: List[Dict[str, Any]] = []
+    revision_offsets: Dict[str, int | None] = {}
     world_reports: List[Dict[str, Any]] = []
     with _stage_verified_engine(engine_info, output_root) as staged_engine:
         for world in harness._measurement_worlds(run_root, manifest):
@@ -1058,6 +1487,7 @@ def evaluate_checkpoint_modes(
                 shape=str(world["shape"]),
                 prior_actions=0,
                 label="genesis",
+                revision_offsets=revision_offsets,
             ))
 
             snapshots = _setup_prefixes(
@@ -1070,6 +1500,7 @@ def evaluate_checkpoint_modes(
                 output_root,
                 initial_states,
                 equivalence_observations,
+                revision_offsets,
             )
             depth_reports_by_mode: Dict[str, List[Dict[str, Any]]] = {
                 mode: [] for mode in MODES
@@ -1132,6 +1563,7 @@ def evaluate_checkpoint_modes(
                             )
                         ),
                         request_id=request_id,
+                        revision_offsets=revision_offsets,
                     ))
                     if iteration >= frozen_method["warmup_count"]:
                         for mode in MODES:
@@ -1187,9 +1619,10 @@ def evaluate_checkpoint_modes(
     if corpus_hash_after != corpus_hash_before:
         raise ValueError("read-only evaluation changed the frozen corpus tree")
 
-    mismatches = [
-        item for item in equivalence_observations if not item["equivalent"]
-    ]
+    correctness_equivalence = _correctness_equivalence_report(
+        equivalence_observations
+    )
+    revision_numbering = _revision_numbering_report(equivalence_observations)
     budget_configurations = []
     for world in world_reports:
         for mode in world["modes"]:
@@ -1232,7 +1665,7 @@ def evaluate_checkpoint_modes(
                 })
 
     report: Dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "report_kind": "firelight-g1-checkpoint-mode-evaluation",
         "status": "COMPLETE",
         "measurement_started_utc": measurement_started_utc,
@@ -1311,7 +1744,9 @@ def evaluate_checkpoint_modes(
             ),
             "equivalence_fields": (
                 "All response fields except the mode-specific checkpoint and "
-                "live_state payloads, including receipt and events."
+                "live_state payloads, including receipt and events. Only the "
+                "four paths listed in revision_numbering.normalization_scope "
+                "may be normalized; all other fields remain compared."
             ),
             "max_engine_calls_per_player_turn": 2,
             "calls_per_measured_turn": 1,
@@ -1320,12 +1755,8 @@ def evaluate_checkpoint_modes(
             "checkpoint_replay_limit_exceeded": False,
         },
         "worlds": world_reports,
-        "correctness_equivalence": {
-            "status": "PASS" if not mismatches else "FAIL",
-            "pairs_compared": len(equivalence_observations),
-            "mismatch_count": len(mismatches),
-            "mismatches": mismatches,
-        },
+        "correctness_equivalence": correctness_equivalence,
+        "revision_numbering": revision_numbering,
         "budget_summary": {
             "status": (
                 "PASS"
