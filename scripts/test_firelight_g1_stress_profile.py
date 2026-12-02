@@ -103,6 +103,24 @@ class FirelightG1StressProfileTests(unittest.TestCase):
         stress_path = self.run_root / "stress-10000" / "world.nql"
         stress_path.parent.mkdir(parents=True)
         stress_path.write_text(self.world_source, encoding="utf-8")
+        measurement_report = {
+            "run_id": self.run_root.name,
+            "status": "BUDGET_MISS",
+            "worlds": [{
+                "shape": "stress-10000",
+                "latency_ms": {
+                    "writeback_document": {
+                        "p50_ns": 30_089_916,
+                        "p50_ms": 30.09,
+                        "sample_count": 200,
+                    },
+                },
+            }],
+        }
+        harness._write_json(
+            self.run_root / "measurement-report.json",
+            measurement_report,
+        )
         self.manifest = {
             "run_id": self.run_root.name,
             "stress_world": {
@@ -198,7 +216,7 @@ class FirelightG1StressProfileTests(unittest.TestCase):
         input_hash_after = harness._tree_sha256(self.run_root)
 
         verify_corpus.assert_called_once_with(self.run_root)
-        self.assertEqual(run_engine.call_count, 9)
+        self.assertEqual(run_engine.call_count, 12)
         subprocess_run.assert_not_called()
         self.assertEqual(input_hash_before, input_hash_after)
         self.assertEqual(report["source_measurement"]["status"], "BUDGET_MISS")
@@ -223,20 +241,34 @@ class FirelightG1StressProfileTests(unittest.TestCase):
                 "response_decode_validation",
             },
         )
+        self.assertIn(
+            "response_bytes_encode",
+            report["measurements"]["response_decode_variant"]["stages"][
+                "process_call"
+            ]["sub_stages"],
+        )
         self.assertEqual(
             set(report["measurements"]["baseline"]["stages"][
                 "writeback_document"
             ]["sub_stages"]),
             {
                 "tempdir_create",
-                "checkpoint_json_serialization",
-                "checkpoint_atomic_write",
+                "checkpoint_json_dump_file",
+                "checkpoint_flush",
+                "checkpoint_fsync",
+                "checkpoint_atomic_replace",
+                "checkpoint_writer_other",
                 "document_json_serialization",
                 "document_json_write",
                 "tempdir_cleanup",
             },
         )
         self.assertTrue(report["timing_reconciliation"]["within_tolerance"])
+        self.assertTrue(
+            report["measurements"]["baseline"]["timing_reconciliation"][
+                "within_tolerance"
+            ]
+        )
         self.assertEqual(
             report["measurements"]["baseline"]["stages"]["total"][
                 "budget_ms_p50_p95"
@@ -245,11 +277,48 @@ class FirelightG1StressProfileTests(unittest.TestCase):
         )
         self.assertEqual(
             report["variants"]["writeback_document"]["decision"],
-            "REQUIRES_OWNER_DECISION",
+            "CANDIDATE",
         )
-        self.assertLess(
-            report["payload_sizes_bytes"]["checkpoint_json_compact"]["p50_bytes"],
-            report["payload_sizes_bytes"]["checkpoint_json_pretty"]["p50_bytes"],
+        self.assertEqual(
+            report["variants"]["response_decode"]["shape_validation_passes"],
+            1,
+        )
+        self.assertGreater(
+            report["measurements"]["baseline"]["diagnostic_stages"][
+                "checkpoint_json_dump_stringio"
+            ]["p50_ns"],
+            0,
+        )
+        self.assertTrue(
+            report["equivalence_checks"][
+                "checkpoint_json_sha256_matches_real_write_json"
+            ]
+        )
+        self.assertEqual(
+            report["equivalence_checks"]["checkpoint_json_sha256"][
+                "real_write_json"
+            ],
+            report["equivalence_checks"]["checkpoint_json_sha256"][
+                "pre_serialized_candidate"
+            ],
+        )
+        self.assertTrue(
+            report["equivalence_checks"]["response_decode_raw_stdout_bytes_equal"]
+        )
+        fidelity = report["fidelity_vs_official_measurement"]
+        self.assertEqual(fidelity["status"], "FAIL")
+        self.assertFalse(fidelity["within_tolerance"])
+        self.assertEqual(
+            fidelity["official_writeback_document_p50_ns"],
+            30_089_916,
+        )
+        self.assertGreater(
+            fidelity["profiler_baseline_writeback_document_p50_ns"],
+            0,
+        )
+        self.assertIn(
+            "Official writeback fidelity",
+            (out_dir / "profile-report.md").read_text(encoding="utf-8"),
         )
         self.assertTrue(
             (out_dir / "profile-report.json").is_file()
@@ -257,10 +326,9 @@ class FirelightG1StressProfileTests(unittest.TestCase):
         self.assertTrue(
             (out_dir / "profile-report.md").is_file()
         )
-        self.assertIn(
-            "REQUIRES OWNER DECISION",
-            (out_dir / "profile-report.md").read_text(encoding="utf-8"),
-        )
+        self.assertIn("result: **FAIL**", (out_dir / "profile-report.md").read_text(
+            encoding="utf-8"
+        ))
 
         with self.assertRaises(FileExistsError):
             profiler.profile_stress_world(
@@ -330,7 +398,7 @@ class FirelightG1StressProfileTests(unittest.TestCase):
             allow_load=True,
             load_averages=load_values,
         )
-        self.assertEqual(run_engine.call_count, 9)
+        self.assertEqual(run_engine.call_count, 12)
         self.assertTrue(report["host"]["load_guard_overridden"])
         self.assertEqual(report["host"]["load_average_start"], load_values[0])
         self.assertEqual(report["host"]["load_average_end"], load_values[1])
@@ -352,6 +420,45 @@ class FirelightG1StressProfileTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             profiler._write_text_once(report_path, "replacement\n")
         self.assertEqual(report_path.read_text(encoding="utf-8"), "first\n")
+
+    def test_fidelity_assessment_passes_at_exact_tolerance(self):
+        fidelity = profiler._fidelity_assessment(
+            125,
+            {
+                "report_path": "measurement-report.json",
+                "report_sha256": "f" * 64,
+                "p50_ns": 100,
+                "p50_ms": 0.0001,
+            },
+        )
+        self.assertEqual(fidelity["status"], "PASS")
+        self.assertTrue(fidelity["within_tolerance"])
+        self.assertEqual(fidelity["absolute_difference_percent"], 25.0)
+
+    def test_main_returns_failure_when_profile_fidelity_fails(self):
+        report = {
+            "frozen_method": {
+                "sample_count": 200,
+                "warmup_count": 20,
+            },
+            "fidelity_vs_official_measurement": {"status": "FAIL"},
+        }
+        with mock.patch.object(
+            profiler,
+            "profile_stress_world",
+            return_value=report,
+        ):
+            self.assertEqual(
+                profiler.main([
+                    "--run-dir",
+                    "tmp/run",
+                    "--engine",
+                    "tmp/engine",
+                    "--out-dir",
+                    "tmp/output",
+                ]),
+                1,
+            )
 
     def test_variant_response_mismatch_fails_closed_without_input_mutation(self):
         out_dir = self.test_root / "mismatch-output"

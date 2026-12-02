@@ -5,14 +5,16 @@
 # Architecture:
 # - Profile only the disposable stress-world path from a verified G1 corpus.
 # - Execute through the harness's verified engine runner without touching the corpus.
-# - Compare one request-cache candidate and one atomic compact-JSON candidate.
+# - Compare host-only process variants and a byte-identical atomic checkpoint write.
 
 """Profile Firelight G1 stress-world host stages without mutating the corpus."""
 
 from __future__ import annotations
 
 import argparse
+import builtins
 import hashlib
+import io
 import json
 import os
 import platform
@@ -35,17 +37,25 @@ _PROCESS_VARIANT = {
         "stress-world source and world name."
     ),
 }
-_WRITEBACK_VARIANT = {
-    "id": "compact-sorted-checkpoint-json",
+_RESPONSE_DECODE_VARIANT = {
+    "id": "json-loads-utf8-bytes",
     "description": (
-        "Use compact, sorted JSON for the disposable checkpoint while keeping "
-        "the same atomic fsync-and-replace write."
+        "Re-encode the harness text stdout as UTF-8 bytes and pass those bytes "
+        "to json.loads, retaining the same response checks."
     ),
-    "decision": "REQUIRES_OWNER_DECISION",
-    "decision_reason": (
-        "The JSON remains semantically equivalent and atomic, but its bytes "
-        "differ from the harness's indented checkpoint output."
+    "selection_rationale": (
+        "The prior real profile measured 4.114 ms p50 response decode for a "
+        "1,330,835-byte p50 stdout payload."
     ),
+}
+_WRITEBACK_VARIANT = {
+    "id": "pre-serialized-byte-identical-checkpoint-json",
+    "description": (
+        "Serialize the checkpoint once with json.dumps and write the exact "
+        "same indented, sorted JSON bytes through atomic fsync-and-replace."
+    ),
+    "decision": "CANDIDATE",
+    "bytes_identical_to_harness_write_json": True,
 }
 _MEASURED_STAGES = (
     "projection",
@@ -86,20 +96,42 @@ def _size_summary(values: Sequence[int]) -> Dict[str, Any]:
     }
 
 
-def _atomic_write_bytes(path: Path, content: bytes) -> None:
+def _atomic_write_bytes(
+    path: Path,
+    content: bytes,
+    stage_timings_ns: Dict[str, int] | None = None,
+) -> None:
     """Mirror the harness JSON atomic-write durability for pre-serialized bytes."""
     temporary_path = path.with_name(path.name + ".tmp")
     try:
         with temporary_path.open("wb") as stream:
+            write_started_ns = time.perf_counter_ns()
             stream.write(content)
+            if stage_timings_ns is not None:
+                stage_timings_ns["checkpoint_bytes_write"] = (
+                    time.perf_counter_ns() - write_started_ns
+                )
+            flush_started_ns = time.perf_counter_ns()
             stream.flush()
+            if stage_timings_ns is not None:
+                stage_timings_ns["checkpoint_flush"] = (
+                    time.perf_counter_ns() - flush_started_ns
+                )
+            fsync_started_ns = time.perf_counter_ns()
             try:
                 os.fsync(stream.fileno())
-            except OSError:
+            except Exception:
                 pass
-        harness.atomic_writer._atomic_replace(
-            str(temporary_path), str(path)
-        )
+            if stage_timings_ns is not None:
+                stage_timings_ns["checkpoint_fsync"] = (
+                    time.perf_counter_ns() - fsync_started_ns
+                )
+        replace_started_ns = time.perf_counter_ns()
+        harness.atomic_writer._atomic_replace(str(temporary_path), str(path))
+        if stage_timings_ns is not None:
+            stage_timings_ns["checkpoint_atomic_replace"] = (
+                time.perf_counter_ns() - replace_started_ns
+            )
     finally:
         if temporary_path.exists():
             temporary_path.unlink()
@@ -143,7 +175,12 @@ def _request_text(world_source: str, world_name: str) -> str:
     )
 
 
-def _validated_response(completed: Any, world_name: str) -> Dict[str, Any]:
+def _validated_response(
+    completed: Any,
+    world_name: str,
+    *,
+    response_payload: str | bytes | None = None,
+) -> Dict[str, Any]:
     if completed.returncode != 0:
         raise RuntimeError(
             "Firelight profile engine failed for %s (exit %d): %s" % (
@@ -153,7 +190,9 @@ def _validated_response(completed: Any, world_name: str) -> Dict[str, Any]:
             )
         )
     try:
-        response = json.loads(completed.stdout)
+        response = json.loads(
+            completed.stdout if response_payload is None else response_payload
+        )
     except json.JSONDecodeError as exc:
         raise RuntimeError(
             "Firelight profile engine returned invalid JSON for %s" % world_name
@@ -179,6 +218,7 @@ def _profile_process_call(
     output_root: Path,
     *,
     cached_request_text: str | None = None,
+    decode_response_as_bytes: bool = False,
 ) -> Dict[str, Any]:
     process_started_ns = time.perf_counter_ns()
     sub_stages_ns: Dict[str, int] = {}
@@ -209,33 +249,192 @@ def _profile_process_call(
         ) from exc
     sub_stages_ns["engine_call"] = time.perf_counter_ns() - engine_started_ns
 
+    response_payload = completed.stdout
+    if decode_response_as_bytes:
+        encode_started_ns = time.perf_counter_ns()
+        response_payload = completed.stdout.encode("utf-8")
+        sub_stages_ns["response_bytes_encode"] = (
+            time.perf_counter_ns() - encode_started_ns
+        )
     decode_started_ns = time.perf_counter_ns()
-    response = _validated_response(completed, world_name)
+    response = _validated_response(
+        completed,
+        world_name,
+        response_payload=response_payload,
+    )
     sub_stages_ns["response_decode_validation"] = (
         time.perf_counter_ns() - decode_started_ns
     )
     total_ns = time.perf_counter_ns() - process_started_ns
+    response_hash_started_ns = time.perf_counter_ns()
+    response_stdout_sha256 = hashlib.sha256(
+        completed.stdout.encode("utf-8")
+    ).hexdigest()
+    response_hash_ns = time.perf_counter_ns() - response_hash_started_ns
     return {
         "total_ns": total_ns,
         "sub_stages_ns": sub_stages_ns,
+        "diagnostic_ns": {
+            "response_stdout_sha256": response_hash_ns,
+        },
         "response": response,
         "request_text": request_text,
         "response_stdout": completed.stdout,
+        "response_stdout_sha256": response_stdout_sha256,
     }
 
 
-def _checkpoint_json_bytes(checkpoint: Mapping[str, Any], *, compact: bool) -> bytes:
-    if not compact:
-        return harness._json_bytes(checkpoint)
+def _checkpoint_json_bytes(checkpoint: Mapping[str, Any]) -> bytes:
     return (
         json.dumps(
             checkpoint,
+            indent=2,
             ensure_ascii=True,
             sort_keys=True,
-            separators=(",", ":"),
         )
         + "\n"
     ).encode("utf-8")
+
+
+class _TimedTextStream:
+    """Delegate a text stream while timing only its explicit flush call."""
+
+    def __init__(self, stream: Any, timings_ns: Dict[str, int]) -> None:
+        self._stream = stream
+        self._timings_ns = timings_ns
+        self.write = stream.write
+        self.fileno = stream.fileno
+
+    def __enter__(self) -> "_TimedTextStream":
+        self._stream.__enter__()
+        return self
+
+    def __exit__(self, *args: Any) -> Any:
+        return self._stream.__exit__(*args)
+
+    def flush(self) -> Any:
+        started_ns = time.perf_counter_ns()
+        try:
+            return self._stream.flush()
+        finally:
+            self._timings_ns["checkpoint_flush"] = (
+                self._timings_ns.get("checkpoint_flush", 0)
+                + time.perf_counter_ns()
+                - started_ns
+            )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+class _ModuleProxy:
+    """Delegate module attributes while replacing selected operations."""
+
+    def __init__(self, module: Any, **overrides: Any) -> None:
+        self._module = module
+        self._overrides = overrides
+
+    def __getattr__(self, name: str) -> Any:
+        if name in self._overrides:
+            return self._overrides[name]
+        return getattr(self._module, name)
+
+
+def _profile_harness_json_write(
+    path: Path,
+    payload: Mapping[str, Any],
+) -> Tuple[int, Dict[str, int]]:
+    """Time the real harness _write_json path and its major internal stages."""
+    timings_ns: Dict[str, int] = {
+        "checkpoint_json_dump_file": 0,
+        "checkpoint_flush": 0,
+        "checkpoint_fsync": 0,
+        "checkpoint_atomic_replace": 0,
+    }
+    writer = harness.atomic_writer
+    writer_globals = writer.write_json.__func__.__globals__
+    original_json = writer_globals["json"]
+    original_os = writer_globals["os"]
+    original_open_existed = "open" in writer_globals
+    original_open = writer_globals.get("open")
+    previous_replace_existed = "_atomic_replace" in vars(writer)
+    previous_replace = vars(writer).get("_atomic_replace")
+
+    def timed_dump(*args: Any, **kwargs: Any) -> Any:
+        started_ns = time.perf_counter_ns()
+        try:
+            return original_json.dump(*args, **kwargs)
+        finally:
+            timings_ns["checkpoint_json_dump_file"] += (
+                time.perf_counter_ns() - started_ns
+            )
+
+    def timed_fsync(descriptor: int) -> Any:
+        started_ns = time.perf_counter_ns()
+        try:
+            return original_os.fsync(descriptor)
+        finally:
+            timings_ns["checkpoint_fsync"] += (
+                time.perf_counter_ns() - started_ns
+            )
+
+    def timed_open(file: Any, *args: Any, **kwargs: Any) -> Any:
+        stream = builtins.open(file, *args, **kwargs)
+        if os.fspath(file) == str(path) + ".tmp":
+            return _TimedTextStream(stream, timings_ns)
+        return stream
+
+    def timed_replace(*args: Any, **kwargs: Any) -> Any:
+        started_ns = time.perf_counter_ns()
+        try:
+            return previous_replace_fn(*args, **kwargs)
+        finally:
+            timings_ns["checkpoint_atomic_replace"] += (
+                time.perf_counter_ns() - started_ns
+            )
+
+    previous_replace_fn = writer._atomic_replace
+    writer_globals["json"] = _ModuleProxy(original_json, dump=timed_dump)
+    writer_globals["os"] = _ModuleProxy(original_os, fsync=timed_fsync)
+    writer_globals["open"] = timed_open
+    writer._atomic_replace = timed_replace
+    write_started_ns = time.perf_counter_ns()
+    try:
+        harness._write_json(path, payload)
+    finally:
+        write_total_ns = time.perf_counter_ns() - write_started_ns
+        if original_open_existed:
+            writer_globals["open"] = original_open
+        else:
+            writer_globals.pop("open", None)
+        writer_globals["json"] = original_json
+        writer_globals["os"] = original_os
+        if previous_replace_existed:
+            writer._atomic_replace = previous_replace
+        else:
+            del writer._atomic_replace
+
+    measured_ns = sum(timings_ns.values())
+    if measured_ns > write_total_ns:
+        raise ValueError(
+            "instrumented JSON write stages exceed _write_json duration"
+        )
+    timings_ns["checkpoint_writer_other"] = write_total_ns - measured_ns
+    return write_total_ns, timings_ns
+
+
+def _time_json_dump_to_stringio(payload: Mapping[str, Any]) -> int:
+    """Measure json.dump streaming encode+write without a filesystem sink."""
+    sink = io.StringIO()
+    started_ns = time.perf_counter_ns()
+    json.dump(
+        payload,
+        sink,
+        ensure_ascii=True,
+        indent=2,
+        sort_keys=True,
+    )
+    return time.perf_counter_ns() - started_ns
 
 
 def _profile_writeback(
@@ -243,7 +442,8 @@ def _profile_writeback(
     world_name: str,
     output_root: Path,
     *,
-    compact_checkpoint: bool,
+    pre_serialize_checkpoint: bool,
+    collect_dump_diagnostic: bool,
 ) -> Dict[str, Any]:
     writeback_started_ns = time.perf_counter_ns()
     sub_stages_ns: Dict[str, int] = {}
@@ -260,20 +460,47 @@ def _profile_writeback(
 
     checkpoint = response["checkpoint"]
     checkpoint_path = writeback_root / "canonical-checkpoint.json"
-    checkpoint_started_ns = time.perf_counter_ns()
-    checkpoint_bytes = _checkpoint_json_bytes(
-        checkpoint, compact=compact_checkpoint
-    )
-    sub_stages_ns["checkpoint_json_serialization"] = (
-        time.perf_counter_ns() - checkpoint_started_ns
-    )
 
+    measurement_overhead_ns = 0
     try:
-        atomic_write_started_ns = time.perf_counter_ns()
-        _atomic_write_bytes(checkpoint_path, checkpoint_bytes)
-        sub_stages_ns["checkpoint_atomic_write"] = (
-            time.perf_counter_ns() - atomic_write_started_ns
-        )
+        if pre_serialize_checkpoint:
+            checkpoint_started_ns = time.perf_counter_ns()
+            checkpoint_bytes = _checkpoint_json_bytes(checkpoint)
+            sub_stages_ns["checkpoint_json_serialization"] = (
+                time.perf_counter_ns() - checkpoint_started_ns
+            )
+            atomic_write_started_ns = time.perf_counter_ns()
+            _atomic_write_bytes(
+                checkpoint_path,
+                checkpoint_bytes,
+                stage_timings_ns=sub_stages_ns,
+            )
+            atomic_write_total_ns = time.perf_counter_ns() - atomic_write_started_ns
+            byte_write_stages_ns = sum(sub_stages_ns[name] for name in (
+                "checkpoint_bytes_write",
+                "checkpoint_flush",
+                "checkpoint_fsync",
+                "checkpoint_atomic_replace",
+            ))
+            if byte_write_stages_ns > atomic_write_total_ns:
+                raise ValueError(
+                    "instrumented byte-write stages exceed atomic write duration"
+                )
+            sub_stages_ns["checkpoint_atomic_writer_other"] = (
+                atomic_write_total_ns - byte_write_stages_ns
+            )
+        else:
+            _, writer_stages_ns = _profile_harness_json_write(
+                checkpoint_path,
+                checkpoint,
+            )
+            sub_stages_ns.update(writer_stages_ns)
+            measurement_overhead_started_ns = time.perf_counter_ns()
+            checkpoint_bytes = checkpoint_path.read_bytes()
+            checkpoint_json_sha256 = hashlib.sha256(checkpoint_bytes).hexdigest()
+            measurement_overhead_ns = (
+                time.perf_counter_ns() - measurement_overhead_started_ns
+            )
 
         document_payload = {
             "world_name": world_name,
@@ -306,12 +533,33 @@ def _profile_writeback(
             time.perf_counter_ns() - cleanup_started_ns
         )
 
-    total_ns = time.perf_counter_ns() - writeback_started_ns
+    raw_total_ns = time.perf_counter_ns() - writeback_started_ns
+    total_ns = raw_total_ns - measurement_overhead_ns
+    if pre_serialize_checkpoint:
+        measurement_overhead_started_ns = time.perf_counter_ns()
+        checkpoint_json_sha256 = hashlib.sha256(checkpoint_bytes).hexdigest()
+        measurement_overhead_ns = (
+            time.perf_counter_ns() - measurement_overhead_started_ns
+        )
+    stringio_dump_ns = (
+        _time_json_dump_to_stringio(checkpoint)
+        if collect_dump_diagnostic
+        else None
+    )
     return {
         "total_ns": total_ns,
         "sub_stages_ns": sub_stages_ns,
         "checkpoint_json_bytes": checkpoint_bytes,
+        "checkpoint_json_sha256": checkpoint_json_sha256,
         "document_json_text": document_text,
+        "diagnostic_ns": {
+            "checkpoint_json_dump_measurement_overhead": measurement_overhead_ns,
+            **(
+                {"checkpoint_json_dump_stringio": stringio_dump_ns}
+                if stringio_dump_ns is not None
+                else {}
+            ),
+        },
     }
 
 
@@ -321,7 +569,9 @@ def _profile_iteration(
     world_name: str,
     *,
     cached_request_text: str | None = None,
-    compact_checkpoint: bool = False,
+    decode_response_as_bytes: bool = False,
+    pre_serialize_checkpoint: bool = False,
+    collect_dump_diagnostic: bool = False,
 ) -> Dict[str, Any]:
     total_started_ns = time.perf_counter_ns()
     projection_started_ns = total_started_ns
@@ -334,17 +584,23 @@ def _profile_iteration(
         engine_info,
         output_root,
         cached_request_text=cached_request_text,
+        decode_response_as_bytes=decode_response_as_bytes,
     )
     writeback_result = _profile_writeback(
         process_result["response"],
         world_name,
         output_root,
-        compact_checkpoint=compact_checkpoint,
+        pre_serialize_checkpoint=pre_serialize_checkpoint,
+        collect_dump_diagnostic=collect_dump_diagnostic,
     )
     total_ns = time.perf_counter_ns() - total_started_ns
+    total_ns -= sum(process_result["diagnostic_ns"].values())
+    total_ns -= sum(writeback_result["diagnostic_ns"].values())
     request_text = process_result.pop("request_text")
     response_stdout = process_result.pop("response_stdout")
+    response_stdout_sha256 = process_result.pop("response_stdout_sha256")
     checkpoint_bytes = writeback_result.pop("checkpoint_json_bytes")
+    checkpoint_json_sha256 = writeback_result["checkpoint_json_sha256"]
     document_text = writeback_result.pop("document_json_text")
     try:
         checkpoint_equivalent = (
@@ -360,6 +616,7 @@ def _profile_iteration(
     # the timed call to keep profiling overhead out of stage durations.
     process_result["request_size_bytes"] = len(request_text)
     process_result["response_size_bytes"] = len(response_stdout.encode("utf-8"))
+    process_result["response_stdout_sha256"] = response_stdout_sha256
     writeback_result["checkpoint_json_size_bytes"] = len(checkpoint_bytes)
     writeback_result["document_json_size_bytes"] = len(
         document_text.encode("utf-8")
@@ -395,6 +652,7 @@ def _profile_iteration(
         "projection_ns": projection_ns,
         "process_call": process_result,
         "writeback_document": writeback_result,
+        "checkpoint_json_sha256": checkpoint_json_sha256,
         "total_ns": total_ns,
         "timing_reconciliation_ns": reconciliation,
         "world_source_size_utf8_bytes": len(source_bytes),
@@ -449,22 +707,26 @@ def _measurement_result(
             "sample": sample_index,
             "total_ns": process["total_ns"],
             "sub_stages_ns": dict(process["sub_stages_ns"]),
+            "diagnostic_ns": dict(process["diagnostic_ns"]),
             "unaccounted_ns": record["timing_reconciliation_ns"][
                 "process_call_unaccounted_ns"
             ],
             "request_size_bytes": process["request_size_bytes"],
             "response_size_bytes": process["response_size_bytes"],
+            "response_stdout_sha256": process["response_stdout_sha256"],
         })
         writeback_samples.append({
             "sample": sample_index,
             "total_ns": writeback["total_ns"],
             "sub_stages_ns": dict(writeback["sub_stages_ns"]),
+            "diagnostic_ns": dict(writeback["diagnostic_ns"]),
             "unaccounted_ns": record["timing_reconciliation_ns"][
                 "writeback_document_unaccounted_ns"
             ],
             "checkpoint_json_size_bytes": writeback[
                 "checkpoint_json_size_bytes"
             ],
+            "checkpoint_json_sha256": writeback["checkpoint_json_sha256"],
             "document_json_size_bytes": writeback["document_json_size_bytes"],
             "checkpoint_semantically_equivalent": writeback[
                 "checkpoint_semantically_equivalent"
@@ -485,6 +747,45 @@ def _measurement_result(
     process_values = [sample["total_ns"] for sample in process_samples]
     writeback_values = [sample["total_ns"] for sample in writeback_samples]
     total_values = [sample["total_ns"] for sample in full_samples]
+    json_dump_stringio_values = [
+        sample["diagnostic_ns"].get("checkpoint_json_dump_stringio", 0)
+        for sample in writeback_samples
+    ]
+    file_dump_delta_values = [
+        sample["sub_stages_ns"].get("checkpoint_json_dump_file")
+        for sample in writeback_samples
+    ]
+    diagnostic_stages: Dict[str, Any] = {
+        "response_stdout_sha256_measurement_overhead": _summary_ns([
+            sample["diagnostic_ns"]["response_stdout_sha256"]
+            for sample in process_samples
+        ]),
+        "checkpoint_json_hash_measurement_overhead": _summary_ns([
+            sample["diagnostic_ns"][
+                "checkpoint_json_dump_measurement_overhead"
+            ]
+            for sample in writeback_samples
+        ]),
+    }
+    if any(value > 0 for value in json_dump_stringio_values):
+        diagnostic_stages["checkpoint_json_dump_stringio"] = _summary_ns(
+            json_dump_stringio_values
+        )
+        if all(value is not None for value in file_dump_delta_values):
+            diagnostic_stages[
+                "checkpoint_json_dump_file_minus_stringio_p50_ns"
+            ] = harness._percentile_nearest_rank(
+                [
+                    file_dump_ns
+                    - sample["diagnostic_ns"][
+                        "checkpoint_json_dump_stringio"
+                    ]
+                    for sample, file_dump_ns in zip(
+                        writeback_samples, file_dump_delta_values
+                    )
+                ],
+                50,
+            )
     return {
         "sample_count": len(records),
         "warmup_count": warmup_count,
@@ -532,6 +833,7 @@ def _measurement_result(
                 sample["unaccounted_ns"] for sample in writeback_samples
             ]),
         },
+        "diagnostic_stages": diagnostic_stages,
         "full_call_samples_ns": full_samples,
     }
 
@@ -566,10 +868,82 @@ def _variant_effect(
     }
 
 
+def _official_writeback_p50(
+    run_root: Path,
+    manifest: Mapping[str, Any],
+) -> Dict[str, Any]:
+    report_value = manifest.get("measurement_report")
+    report_path = harness._manifest_path(run_root, report_value)
+    official_report = harness._read_json(report_path)
+    if (
+        official_report.get("run_id") != manifest.get("run_id")
+        or official_report.get("status") != manifest.get("measurement_status")
+    ):
+        raise ValueError("official measurement report does not match its corpus")
+    stress_worlds = [
+        world
+        for world in official_report.get("worlds", [])
+        if isinstance(world, dict) and world.get("shape") == "stress-10000"
+    ]
+    if len(stress_worlds) != 1:
+        raise ValueError(
+            "official measurement report must contain one stress-10000 world"
+        )
+    latency = stress_worlds[0].get("latency_ms", {})
+    writeback = latency.get("writeback_document", {})
+    p50_ns = writeback.get("p50_ns")
+    if type(p50_ns) is not int or p50_ns <= 0:
+        raise ValueError(
+            "official stress-10000 writeback p50_ns is missing or invalid"
+        )
+    return {
+        "report_path": report_value,
+        "report_sha256": manifest.get("artifact_sha256", {}).get(report_value),
+        "p50_ns": p50_ns,
+        "p50_ms": writeback.get("p50_ms", round(p50_ns / 1_000_000.0, 3)),
+        "sample_count": writeback.get("sample_count"),
+        "status": official_report.get("status"),
+    }
+
+
+def _fidelity_assessment(
+    profiler_p50_ns: int,
+    official: Mapping[str, Any],
+    *,
+    tolerance_percent: float = 25.0,
+) -> Dict[str, Any]:
+    official_p50_ns = official["p50_ns"]
+    difference_percent = (
+        abs(profiler_p50_ns - official_p50_ns) * 100.0 / official_p50_ns
+    )
+    within_tolerance = difference_percent <= tolerance_percent
+    return {
+        "assertion": (
+            "baseline writeback_document p50 is within 25 percent of the "
+            "official stress-10000 measurement"
+        ),
+        "official_measurement_report": official["report_path"],
+        "official_report_sha256": official["report_sha256"],
+        "official_writeback_document_p50_ns": official_p50_ns,
+        "official_writeback_document_p50_ms": official["p50_ms"],
+        "profiler_baseline_writeback_document_p50_ns": profiler_p50_ns,
+        "profiler_baseline_writeback_document_p50_ms": round(
+            profiler_p50_ns / 1_000_000.0, 3
+        ),
+        "absolute_difference_percent": round(difference_percent, 3),
+        "tolerance_percent": tolerance_percent,
+        "within_tolerance": within_tolerance,
+        "status": "PASS" if within_tolerance else "FAIL",
+    }
+
+
 def _render_markdown(report: Mapping[str, Any]) -> str:
     baseline = report["measurements"]["baseline"]
     process_variant = report["measurements"]["process_call_variant"]
+    decode_variant = report["measurements"]["response_decode_variant"]
     writeback_variant = report["measurements"]["writeback_document_variant"]
+    fidelity = report["fidelity_vs_official_measurement"]
+    engine_floor = report["process_call_engine_floor"]
     lines = [
         "# Firelight G1 stress-world profile",
         "",
@@ -602,11 +976,40 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
             report["host"]["load_average_end"],
         ),
         "- Frozen-budget assessment: baseline=%s, request-cache=%s, "
-        "compact-checkpoint=%s."
+        "bytes-decode=%s, byte-identical-checkpoint=%s."
         % (
             report["budget_assessment"]["baseline"],
             report["budget_assessment"]["process_call_variant"],
+            report["budget_assessment"]["response_decode_variant"],
             report["budget_assessment"]["writeback_document_variant"],
+        ),
+        "- Official-measurement fidelity: **%s** (%0.3f ms profiler vs "
+        "%0.3f ms official; tolerance %0.1f%%)."
+        % (
+            fidelity["status"],
+            fidelity["profiler_baseline_writeback_document_p50_ms"],
+            fidelity["official_writeback_document_p50_ms"],
+            fidelity["tolerance_percent"],
+        ),
+        "",
+        "## Official writeback fidelity",
+        "",
+        "- `%s`: %0.3f ms (p50_ns=%d)."
+        % (
+            fidelity["official_measurement_report"],
+            fidelity["official_writeback_document_p50_ms"],
+            fidelity["official_writeback_document_p50_ns"],
+        ),
+        "- Profiler baseline writeback_document p50: %0.3f ms (p50_ns=%d)."
+        % (
+            fidelity["profiler_baseline_writeback_document_p50_ms"],
+            fidelity["profiler_baseline_writeback_document_p50_ns"],
+        ),
+        "- Difference: %0.3f%%; required maximum: %0.1f%%; result: **%s**."
+        % (
+            fidelity["absolute_difference_percent"],
+            fidelity["tolerance_percent"],
+            fidelity["status"],
         ),
         "",
         "## Baseline time breakdown",
@@ -652,8 +1055,57 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
             % (name, summary["p50_ms"], summary["p95_ms"])
         )
 
+    dump_stringio = baseline["diagnostic_stages"][
+        "checkpoint_json_dump_stringio"
+    ]
+    dump_file = baseline["stages"]["writeback_document"]["sub_stages"][
+        "checkpoint_json_dump_file"
+    ]
+    dump_file_delta_ns = baseline["diagnostic_stages"].get(
+        "checkpoint_json_dump_file_minus_stringio_p50_ns"
+    )
+    lines.extend([
+        "- `json.dump` to io.StringIO, outside the measured writeback interval: "
+        "%0.3f / %0.3f ms; actual-file json.dump: %0.3f / %0.3f ms."
+        % (
+            dump_stringio["p50_ms"],
+            dump_stringio["p95_ms"],
+            dump_file["p50_ms"],
+            dump_file["p95_ms"],
+        ),
+        "- Actual-file minus StringIO json.dump p50: %s ms (diagnostic only)."
+        % (
+            "n/a"
+            if dump_file_delta_ns is None
+            else "%0.3f" % (dump_file_delta_ns / 1_000_000.0)
+        ),
+        "",
+        "## Process-call floor",
+        "",
+        "- Pinned engine_call p50: %0.3f ms; process p50 budget: %0.3f ms; "
+        "remaining host-side headroom at that floor: %0.3f ms."
+        % (
+            engine_floor["engine_call_p50_ms"],
+            engine_floor["process_call_p50_budget_ms"],
+            engine_floor["remaining_budget_headroom_ms"],
+        ),
+        "- Engine_call is an unchangeable floor for host-side variants; process "
+        "p50 cannot be lower than this engine p50. Response decode p50 is "
+        "%0.3f ms for %d-byte p50 stdout."
+        % (
+            baseline["stages"]["process_call"]["sub_stages"][
+                "response_decode_validation"
+            ]["p50_ms"],
+            report["payload_sizes_bytes"]["response_stdout_baseline"][
+                "p50_bytes"
+            ],
+        ),
+        "",
+    ])
+
     process_before = baseline["stages"]["process_call"]["overall"]
     process_after = process_variant["stages"]["process_call"]["overall"]
+    decode_after = decode_variant["stages"]["process_call"]["overall"]
     writeback_before = baseline["stages"]["writeback_document"]["overall"]
     writeback_after = writeback_variant["stages"]["writeback_document"]["overall"]
     lines.extend([
@@ -693,6 +1145,24 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
             report["frozen_method"]["sample_count"],
             report["variant_effects"]["process_call"]["p50_delta_ms"],
         ),
+        "- **Response decode - %s:** %s"
+        % (
+            _RESPONSE_DECODE_VARIANT["id"],
+            _RESPONSE_DECODE_VARIANT["description"],
+        ),
+        "  - Process p50/p95: %0.3f / %0.3f -> %0.3f / %0.3f ms; "
+        "p50 delta: %0.3f ms."
+        % (
+            process_before["p50_ms"],
+            process_before["p95_ms"],
+            decode_after["p50_ms"],
+            decode_after["p95_ms"],
+            report["variant_effects"]["response_decode"]["p50_delta_ms"],
+        ),
+        "  - Engine request and raw stdout SHA-256 match baseline; the same "
+        "response shape validation runs once.",
+        "  - Selection rationale: %s"
+        % _RESPONSE_DECODE_VARIANT["selection_rationale"],
         "- **Writeback/document - %s:** %s"
         % (
             _WRITEBACK_VARIANT["id"],
@@ -712,18 +1182,17 @@ def _render_markdown(report: Mapping[str, Any]) -> str:
             baseline["stages"]["total"]["overall"]["disposition"],
             writeback_variant["stages"]["total"]["overall"]["disposition"],
         ),
-        "  - Decision: REQUIRES OWNER DECISION. Compact JSON changes output "
-        "bytes; atomic fsync-and-replace durability is retained.",
+        "  - SHA-256 matches the real `_write_json` output for the same "
+        "checkpoint; decision: CANDIDATE, no owner decision needed.",
         "",
         "## Caveats",
         "",
-        "- OpenSpec design/specs do not require byte-identical checkpoint JSON "
-        "formatting. The harness currently emits indented, sorted JSON; the "
-        "compact candidate is only a semantic-equivalence experiment.",
         "- Request caching is valid only for an unchanged world source and world "
         "name; a production cache would need an explicit content-based key.",
-        "- The engine-call portion is unchanged by host request serialization "
-        "and remains a latency floor.",
+        "- The bytes-decode candidate re-encodes the text stdout returned by "
+        "the harness; it is an experiment, not an assumed optimization.",
+        "- A fidelity FAIL remains visible in both reports, and the CLI exits "
+        "nonzero after writing them.",
         "- Timing reconciliation requires total minus measured sub-stages to "
         "remain nonnegative and within %d ns for every sample."
         % report["timing_reconciliation_tolerance_ns"],
@@ -819,6 +1288,7 @@ def profile_stress_world(
         raise ValueError(
             "stress profiling requires a verified original corpus measurement"
         )
+    official_measurement = _official_writeback_p50(run_root, manifest)
     frozen_method = harness._verify_frozen_method(run_root, manifest)
     if frozen_method is None:
         raise ValueError("stress profiling requires a verified frozen method")
@@ -855,12 +1325,16 @@ def profile_stress_world(
     )
     baseline_records = []
     process_variant_records = []
+    response_decode_records = []
     writeback_variant_records = []
     try:
         total_iterations = sample_count + warmup_count
         for iteration in range(total_iterations):
             baseline = _profile_iteration(
-                staged_engine_info, output_root, world_name
+                staged_engine_info,
+                output_root,
+                world_name,
+                collect_dump_diagnostic=True,
             )
             process_variant = _profile_iteration(
                 staged_engine_info,
@@ -868,22 +1342,62 @@ def profile_stress_world(
                 world_name,
                 cached_request_text=cached_request_text,
             )
+            if (
+                baseline["process_call"]["response"]
+                != process_variant["process_call"]["response"]
+            ):
+                raise ValueError(
+                    "paired engine responses differ; variant equivalence is unverified"
+                )
+            response_decode_variant = _profile_iteration(
+                staged_engine_info,
+                output_root,
+                world_name,
+                decode_response_as_bytes=True,
+            )
+            if (
+                baseline["process_call"]["response"]
+                != response_decode_variant["process_call"]["response"]
+            ):
+                raise ValueError(
+                    "paired engine responses differ; variant equivalence is unverified"
+                )
+            if (
+                baseline["process_call"]["response_stdout_sha256"]
+                != response_decode_variant["process_call"][
+                    "response_stdout_sha256"
+                ]
+            ):
+                raise ValueError(
+                    "response-decode candidate changed raw engine response bytes"
+                )
             writeback_variant = _profile_iteration(
                 staged_engine_info,
                 output_root,
                 world_name,
-                compact_checkpoint=True,
+                pre_serialize_checkpoint=True,
             )
             if (
                 baseline["process_call"]["response"]
-                != process_variant["process_call"]["response"]
-                or baseline["process_call"]["response"]
                 != writeback_variant["process_call"]["response"]
             ):
                 raise ValueError(
                     "paired engine responses differ; variant equivalence is unverified"
                 )
-            for observation in (baseline, process_variant, writeback_variant):
+            if (
+                baseline["checkpoint_json_sha256"]
+                != writeback_variant["checkpoint_json_sha256"]
+            ):
+                raise ValueError(
+                    "byte-identical checkpoint candidate differs from real "
+                    "_write_json output"
+                )
+            for observation in (
+                baseline,
+                process_variant,
+                response_decode_variant,
+                writeback_variant,
+            ):
                 if (
                     observation["world_source_size_utf8_bytes"]
                     != len(source_bytes)
@@ -895,6 +1409,7 @@ def profile_stress_world(
             if iteration >= warmup_count:
                 baseline_records.append(baseline)
                 process_variant_records.append(process_variant)
+                response_decode_records.append(response_decode_variant)
                 writeback_variant_records.append(writeback_variant)
     finally:
         engine_temp.cleanup()
@@ -913,6 +1428,11 @@ def profile_stress_world(
         warmup_count=warmup_count,
         budget_ms_p50_p95=budget_ms_p50_p95,
     )
+    response_decode_measurement = _measurement_result(
+        response_decode_records,
+        warmup_count=warmup_count,
+        budget_ms_p50_p95=budget_ms_p50_p95,
+    )
     writeback_variant_measurement = _measurement_result(
         writeback_variant_records,
         warmup_count=warmup_count,
@@ -921,9 +1441,34 @@ def profile_stress_world(
     baseline_writeback_sizes = _copy_size_samples(
         baseline_measurement, "checkpoint_json_size_bytes"
     )
-    compact_writeback_sizes = _copy_size_samples(
+    candidate_writeback_sizes = _copy_size_samples(
         writeback_variant_measurement, "checkpoint_json_size_bytes"
     )
+    fidelity = _fidelity_assessment(
+        baseline_measurement["stages"]["writeback_document"]["overall"][
+            "p50_ns"
+        ],
+        official_measurement,
+    )
+    engine_call_p50_ns = baseline_measurement["stages"]["process_call"][
+        "sub_stages"
+    ]["engine_call"]["p50_ns"]
+    process_p50_budget_ns = (
+        budget_ms_p50_p95["process_call"][0] * 1_000_000
+    )
+    process_call_engine_floor = {
+        "engine_call_p50_ns": engine_call_p50_ns,
+        "engine_call_p50_ms": round(engine_call_p50_ns / 1_000_000.0, 3),
+        "process_call_p50_budget_ms": budget_ms_p50_p95["process_call"][0],
+        "remaining_budget_headroom_ns": (
+            process_p50_budget_ns - engine_call_p50_ns
+        ),
+        "remaining_budget_headroom_ms": round(
+            (process_p50_budget_ns - engine_call_p50_ns) / 1_000_000.0,
+            3,
+        ),
+        "lower_bound_exceeds_budget": engine_call_p50_ns > process_p50_budget_ns,
+    }
 
     report = {
         "schema_version": 1,
@@ -975,6 +1520,8 @@ def profile_stress_world(
                 manifest.get("measurement_report")
             ),
         },
+        "fidelity_vs_official_measurement": fidelity,
+        "process_call_engine_floor": process_call_engine_floor,
         "timing_reconciliation_tolerance_ns": (
             TIMING_RECONCILIATION_TOLERANCE_NS
         ),
@@ -984,6 +1531,7 @@ def profile_stress_world(
                 for measurement in (
                     baseline_measurement,
                     process_variant_measurement,
+                    response_decode_measurement,
                     writeback_variant_measurement,
                 )
             ),
@@ -991,6 +1539,9 @@ def profile_stress_world(
             "measurements": {
                 "baseline": baseline_measurement["timing_reconciliation"],
                 "process_call_variant": process_variant_measurement[
+                    "timing_reconciliation"
+                ],
+                "response_decode_variant": response_decode_measurement[
                     "timing_reconciliation"
                 ],
                 "writeback_document_variant": writeback_variant_measurement[
@@ -1001,6 +1552,7 @@ def profile_stress_world(
         "measurements": {
             "baseline": baseline_measurement,
             "process_call_variant": process_variant_measurement,
+            "response_decode_variant": response_decode_measurement,
             "writeback_document_variant": writeback_variant_measurement,
         },
         "budget_assessment": {
@@ -1015,6 +1567,7 @@ def profile_stress_world(
             for name, measurement in (
                 ("baseline", baseline_measurement),
                 ("process_call_variant", process_variant_measurement),
+                ("response_decode_variant", response_decode_measurement),
                 ("writeback_document_variant", writeback_variant_measurement),
             )
         },
@@ -1029,14 +1582,18 @@ def profile_stress_world(
                 ),
                 "measurement": "process_call_variant",
             },
+            "response_decode": {
+                **_RESPONSE_DECODE_VARIANT,
+                "decision": "CANDIDATE",
+                "engine_request_unchanged": True,
+                "raw_response_bytes_unchanged": True,
+                "shape_validation_passes": 1,
+                "measurement": "response_decode_variant",
+            },
             "writeback_document": {
                 **_WRITEBACK_VARIANT,
                 "measurement": "writeback_document_variant",
                 "atomic_durability_preserved": True,
-                "canonical_format_requirement": (
-                    "OpenSpec design/specs do not require byte-identical "
-                    "checkpoint JSON formatting."
-                ),
             },
         },
         "variant_effects": {
@@ -1049,6 +1606,18 @@ def profile_stress_world(
                 "total": _variant_effect(
                     baseline_measurement,
                     process_variant_measurement,
+                    "total",
+                ),
+            },
+            "response_decode": {
+                **_variant_effect(
+                    baseline_measurement,
+                    response_decode_measurement,
+                    "process_call",
+                ),
+                "total": _variant_effect(
+                    baseline_measurement,
+                    response_decode_measurement,
                     "total",
                 ),
             },
@@ -1084,11 +1653,17 @@ def profile_stress_world(
                     "process_call"
                 ]["samples_ns"]
             ]),
+            "response_stdout_decode_variant": _payload_size_summary([
+                sample["response_size_bytes"]
+                for sample in response_decode_measurement["stages"][
+                    "process_call"
+                ]["samples_ns"]
+            ]),
             "checkpoint_json_pretty": _payload_size_summary(
                 baseline_writeback_sizes
             ),
-            "checkpoint_json_compact": _payload_size_summary(
-                compact_writeback_sizes
+            "checkpoint_json_pre_serialized_candidate": _payload_size_summary(
+                candidate_writeback_sizes
             ),
             "document_json": _payload_size_summary([
                 sample["document_json_size_bytes"]
@@ -1100,7 +1675,29 @@ def profile_stress_world(
         "equivalence_checks": {
             "cached_request_json_value": True,
             "paired_engine_responses_equal": True,
-            "compact_checkpoint_json_value": all(
+            "response_decode_raw_stdout_bytes_equal": all(
+                baseline["process_call"]["response_stdout_sha256"]
+                == candidate["process_call"]["response_stdout_sha256"]
+                for baseline, candidate in zip(
+                    baseline_records, response_decode_records
+                )
+            ),
+            "checkpoint_json_sha256_matches_real_write_json": all(
+                baseline["checkpoint_json_sha256"]
+                == candidate["checkpoint_json_sha256"]
+                for baseline, candidate in zip(
+                    baseline_records, writeback_variant_records
+                )
+            ),
+            "checkpoint_json_sha256": {
+                "real_write_json": baseline_records[0][
+                    "checkpoint_json_sha256"
+                ],
+                "pre_serialized_candidate": writeback_variant_records[0][
+                    "checkpoint_json_sha256"
+                ],
+            },
+            "pre_serialized_checkpoint_semantically_equivalent": all(
                 sample["checkpoint_semantically_equivalent"]
                 for sample in writeback_variant_measurement["stages"][
                     "writeback_document"
@@ -1152,14 +1749,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("[FAIL] %s" % exc, file=sys.stderr)
         return 1
     print(
-        "[PROFILE] stress world samples=%d warmup=%d report=%s"
+        "[PROFILE] stress world samples=%d warmup=%d fidelity=%s report=%s"
         % (
             report["frozen_method"]["sample_count"],
             report["frozen_method"]["warmup_count"],
+            report["fidelity_vs_official_measurement"]["status"],
             Path(args.out_dir) / "profile-report.json",
         )
     )
-    return 0
+    return (
+        0
+        if report["fidelity_vs_official_measurement"]["status"] == "PASS"
+        else 1
+    )
 
 
 if __name__ == "__main__":
