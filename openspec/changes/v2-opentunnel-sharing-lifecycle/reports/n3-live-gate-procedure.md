@@ -5,33 +5,46 @@ It does not authorize a live run. The primary must obtain separate owner
 authorization and booking, and must first have a clean provider-free OD-6
 preflight with zero infrastructure failures at the exact SHA to be run.
 Builders and implementation verification must not run this procedure's live
-command. A preflight, unit test, exit code, or macOS-only result is not an
+command. A preflight, unit test, exit code, or one-platform result is not an
 overall N3 PASS.
 
 ## Frozen contract and platform verdict
 
 The authoritative contract is
-[`n3-live-gate-contract.md`](n3-live-gate-contract.md). The live manifest is
-`n3-live-lifecycle-v5` with SHA-256
-`be40e93f63e05b9a0dc211c7cf46905740478a4e6312133d2c08339a97b05bde`; its rows,
-caps, port rules, state-root policy,
+[`n3-live-gate-contract.md`](n3-live-gate-contract.md). The v6 live manifest is
+`n3-live-lifecycle-v6` with SHA-256
+`482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9`; the v5
+digest is superseded. Its rows, caps, port rules, state-root policy,
 live-window lock, evidence, and teardown rules are pinned together. Do not
 change them between plan inspection, preflight, booking, and live execution.
-A contract change needs review and a new manifest identity/digest.
+The OD-6 preflight digest remains
+`d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648`.
 The v5 sequencing revision follows ruling
 `neq-n3-attempt25-l09-sequencing-20261201`, corroborated by `a-report-097`.
 It executes L01-L07, L09, L08, L10. L08 reissues access and starts sharing with
 the existing identity after L09 revokes access, without `up`, `start_game`, or
 a provider call; it then performs the existing active-host exit checks. Row
-IDs, names, pass criteria, and frozen caps are unchanged. The v5 contract
-requires a fresh exact-SHA OD-6 preflight and a new matching booking; do not
-reuse a v4 preflight or lock record.
+IDs, names, pass criteria, and frozen caps are unchanged. Contract v6 requires
+a fresh exact-SHA OD-6 preflight and a new matching booking for each platform
+run; do not reuse a v5 live lock record.
 
-The live leg is macOS arm64 only, with party size 1, host port 8360, and player
-port 8370. Linux arm64 remains `BLOCKED` with reason `owner-run-required` until
-a separate owner-run leg completes. Therefore N3 remains pending/not PASS even
-if every macOS row passes. Never use port 8357, the installed campaign, or the
-facilitator's real OpenTunnel profile.
+Each live invocation executes on exactly one approved platform selected by the
+verified workspace identity: `macos-arm64` or `linux-arm64`. Each uses party
+size 1, host port 8360, and player port 8370. The other platform is reported
+`BLOCKED` with reason `separate-platform-run-required`. Run-level
+`gate_verdict` is `FAIL` or `BLOCKED` when that is the selected platform's
+verdict, and `PENDING` when it is `PASS`; `is_gate_pass=false` for every
+single-platform run. No automated cross-run roll-up exists.
+
+Overall N3 PASS requires one macOS v6 run and one Linux v6 run at the same full
+SHA, with matching live and OD-6 preflight manifest digests. Each run must PASS
+all ten rows with zero infrastructure and semantic failures. The primary
+orchestrator and Overseer judge the two evidence directories; there is no
+carry-forward. Attempt 28 remains the historical v5 macOS PASS, so macOS must
+be rerun under v6 at the final SHA. The Linux run counts only on a native Linux
+arm64 owner host; Docker on a Mac is rehearsal only, never counted. Never use
+port 8357, the installed campaign, or the facilitator's real OpenTunnel
+profile.
 
 ## Before booking
 
@@ -49,12 +62,16 @@ facilitator's real OpenTunnel profile.
    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python scripts/n3_live_lifecycle_gate.py plan
    ```
 
-     Confirm manifest ID `n3-live-lifecycle-v5`, digest, row order L01-L07,
-     L09, L08, L10, platform set, caps, ports, one `start_game` event in L03,
-     exactly two ordered L03 tasks (`action_prediction`, then `dm_main`), two
-     provider attempts with no fallback, the USD 0.05 combined per-run cap, and
-     `is_gate_pass: false`. Verify L08 setup makes no `up`, `start_game`, or
-     provider call; an L09 failure leaves L08 and L10 BLOCKED.
+      Confirm manifest ID `n3-live-lifecycle-v6`, digest, row order L01-L07,
+      L09, L08, L10, platform set, caps, ports, one `start_game` event in L03,
+      exactly two ordered L03 tasks (`action_prediction`, then `dm_main`), two
+      provider attempts with no fallback, the USD 0.05 combined per-run cap,
+      and a plan-only `gate_verdict: PENDING` with `is_gate_pass: false`.
+      For a run, the selected platform's FAIL/BLOCKED propagates to
+      `gate_verdict`; a PASS leaves it PENDING and `is_gate_pass` remains false.
+      Verify L08 setup makes
+      no `up`, `start_game`, or provider call; an L09 failure leaves L08 and
+      L10 BLOCKED.
     `plan` has no side effects.
 3. Prepare and validate a fresh isolated `Capture_Arena` copy at
    `tmp/combat_capture` using the N3-only G4 narrator seed route:
@@ -291,10 +308,20 @@ harness iterations are allowed only for a failure attributed to the harness.
 Do not repeat a product, security, credential, budget, or uncertain-ownership
 failure.
 
-Even when all macOS rows pass, report the macOS platform result separately and
-keep overall N3 pending/not PASS while Linux is `owner-run-required` BLOCKED.
-Do not claim N4 gameplay/browser coverage, installer readiness, release
-readiness, or overall lifecycle completion from this gate.
+Report only the selected platform result from each run and keep each run-level
+verdict PENDING/not PASS. Do not claim overall N3 PASS until the primary
+orchestrator and Overseer judge the matching macOS and native-Linux v6 evidence
+directories under the two-run rule. Do not claim N4 gameplay/browser coverage,
+installer readiness, release readiness, or overall lifecycle completion from
+this gate.
+
+## Linux leg
+
+Linux fail-closed driver parity (increment B), the runner image/provider-free
+OD-6 wiring and key-minimal ephemeral config (increment C), and owner
+instructions plus evidence checksum/return (increment D) are pending. No Linux
+live run is authorized by this procedure until those increments are reviewed
+and the native-host owner booking is active.
 
 ## Provider-free L03 startup wait proof
 
