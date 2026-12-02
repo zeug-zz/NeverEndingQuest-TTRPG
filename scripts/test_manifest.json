@@ -2716,6 +2716,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_n3_linux_leg.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_n3_live_lifecycle_gate.py",
       "kind": "unittest",
       "tier": "core",
