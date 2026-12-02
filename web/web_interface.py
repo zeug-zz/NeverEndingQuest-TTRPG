@@ -1089,12 +1089,6 @@ def index():
     except:
         version = "0.3.2"
 
-    # Get multiplayer config
-    try:
-        from config import MULTIPLAYER_MODE
-    except ImportError:
-        MULTIPLAYER_MODE = False
-
     # Get party info from pc_manager
     try:
         party_data = pc_manager.get_party_tracker() or {}
@@ -1104,12 +1098,6 @@ def index():
         party_data = {}
         party_members = []
         active_character = None
-
-    # TABLETOP MODE: Expose startup recovery state for one-PC tabletop visibility.
-    startup_incomplete = party_data.get('startup_incomplete') is True
-    show_one_pc_tabletop_recovery = bool(
-        MULTIPLAYER_MODE and startup_incomplete and len(party_members) == 1
-    )
 
     # Get status sync debug flag
     try:
@@ -1121,9 +1109,6 @@ def index():
                           version=version, 
                           party_members=party_members, 
                           active_character=active_character,
-                          multiplayer_mode=MULTIPLAYER_MODE,
-                          startup_incomplete=startup_incomplete,
-                          show_one_pc_tabletop_recovery=show_one_pc_tabletop_recovery,
                           DEBUG_STATUS_SYNC=DEBUG_STATUS_SYNC,
                           ENABLE_CHAT_STREAMING=ENABLE_CHAT_STREAMING,
                           ENABLE_BROWSER_TTS_STREAM_SYNC=ENABLE_BROWSER_TTS_STREAM_SYNC,

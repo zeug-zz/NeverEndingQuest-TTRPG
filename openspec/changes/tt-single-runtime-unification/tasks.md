@@ -52,7 +52,9 @@
 
 ## 5. Follow-up PR (NOT part of this PR)
 
-- [ ] 5.1 Before editing host web, confirm N2 is merged into the FR-16 base and obtain explicit coordination/release from the N owner; then remove the config-backed template context, make tabletop CSS/JavaScript/edit controls available without the flag, and retain only the multi-tab and one-PC-recovery UI conditions. Update the web recovery contract tests in the same task. Verify the handoff against `git worktree list` and run `PYTHONPATH=. .venv/bin/python scripts/test_character_sheet_edit.py`.
+- [x] 5.1 Before editing host web, confirm N2 is merged into the FR-16 base and obtain explicit coordination/release from the N owner; then remove the config-backed template context, make tabletop CSS/JavaScript/edit controls available without the flag, and retain only the multi-tab and one-PC-recovery UI conditions. Update the web recovery contract tests in the same task. Verify the handoff against `git worktree list` and run `PYTHONPATH=. .venv/bin/python scripts/test_character_sheet_edit.py`.
+
+  Evidence: N2 commit 2cf224ce is an ancestor of origin/main and N release is authorized by ruling neq-w1-fr16-web-release-20261202; deviation from the task's multi-tab/recovery wording per "keep 1-PC behaviour": the tab strip is unconditional (flag-true-equivalent) for 1-PC and 4-PC; no recovery-only visibility variable remains, while startup-incomplete input prefix handling remains unchanged. test_character_sheet_edit.py passed 39 tests (classified quarantine in core list), compatibility 9, party-size 8, active-PC 36, character-stats 5, N3 offline 64, and player-bundle 3; runtime scan, direct ASCII scan, py_compile, Node syntax check, strict OpenSpec, and diff check passed.
 
 ## Workflow Follow-Up
 

@@ -118,10 +118,8 @@ function syncCharacterTabsFromPartyResponse(response) {
         return;
     }
 
-    // Unhide when runtime state transitions to tabletop/multi-PC during startup flow.
-    if (partyMembers.length > 1) {
-        tabsContainer.style.display = 'flex';
-    }
+    // TABLETOP MODE: Keep the tab strip visible for one-PC and multi-PC parties.
+    tabsContainer.style.display = 'flex';
 
     const activeFromPayload = (response && response.active_character) || '';
     const activePayloadCanonical = canonicalizePartyMemberName(activeFromPayload);
