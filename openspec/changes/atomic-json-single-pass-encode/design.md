@@ -45,11 +45,12 @@ No data migration or caller migration is needed. Successful persisted bytes rema
 
 The following figures are the FR-13 ruling-provided profile evidence, not a measurement performed in this planning worktree: for a 1.33 MB checkpoint, `json.dump` serialization measured 24.7 ms p50 and checkpoint writeback measured 26.4 ms p50 against the ratified 15 ms p50 budget. The byte-identical one-shot `json.dumps` candidate measured 7.47 ms p50 and 9.41 ms p95 with the same flush, fsync, and atomic replacement.
 
-**Post-implementation frozen G1 measurement - pending Task 4; no result claimed yet:**
+**Post-implementation frozen G1 measurement:**
 
-- Frozen method: 200 measured samples, 20 warm-ups, nearest-rank p50/p95.
-- Quiet measurement window, UTC interval, and host/platform: PENDING.
-- Verified corpus/run ID, frozen-method hash, and engine identity/hash: PENDING.
-- Stress checkpoint UTF-8 byte count and SHA-256; reference byte-identity result: PENDING.
-- Actual `AtomicFileWriter.write_json` writeback p50/p95 and comparison to 15/40 ms budget: PENDING.
-- Command and project-relative `profile-report.json` or equivalent evidence path: PENDING.
+- Frozen method: 200 measured samples after 20 warm-ups, nearest-rank p50/p95; method SHA-256 `59effbdf347e17ab...`.
+- Quiet window: 2026-12-02T11:15:59Z to 2026-12-02T11:16:18Z (2026-12-03 00:15:58-00:16:18 NZDT). Load average started at 2.08/1.77/2.02 and ended at 2.09/1.80/2.02; 1-minute peak was 2.29. The quiet-window rule (1-minute < 3, 5-minute < 5 sustained for 10 minutes) passed across 11 consecutive samples.
+- Host/platform: darwin/arm64, Python 3.13.18. Verified corpus copy/run ID: `g1-corpus-01`. Engine: `firelight-apply-darwin-arm64`, darwin/arm64, SHA-256 `4525fa99e9eab247...`.
+- Stress checkpoint: 1,330,835 response-payload bytes; no checkpoint hash is claimed. The new tests prove byte identity by SHA-256 equality against the `json.dump` reference for the 1-PC, 4-PC, and 10,000-item shapes.
+- Actual `AtomicFileWriter.write_json` `writeback_document` p50/p95: party-1 0.845/1.204 ms, party-4 0.899/1.120 ms, stress-10000 7.808/16.603 ms. Stress writeback is WITHIN_BUDGET against 15/40 ms. Stress total is 64.242/78.322 ms, within 100/250 ms. Stress `process_call` remains 53.891/62.261 ms against 50/150 ms; this unchanged engine-side floor remains a G1 miss under the FR-13 ruling. All stages for party-1 and party-4 are within budget.
+- Measurement command: `PYTHONPATH=. .venv/bin/python tmp/wb_measure_driver.py`; this frozen-method run uses the verified corpus copy and the existing `_measure_verified_corpus` harness path, whose `_write_json` invokes the actual `AtomicFileWriter.write_json`. The profiler's sub-stage reconciliation assumes `json.dump` internals and is not valid for the new writer, so the official measurement code path was used.
+- Equivalent evidence report: `tmp/wb-measure-report.json` (local, gitignored).
