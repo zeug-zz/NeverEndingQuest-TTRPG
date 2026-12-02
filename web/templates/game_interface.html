@@ -6,9 +6,8 @@
     <title>NeverEndingQuest</title>
     <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-    {% if multiplayer_mode or party_members|length > 1 %}
+    <!-- TABLETOP MODE: Load tabletop styles for every party size. -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/tabletop_mode.css') }}">
-    {% endif %}
     <style>
         * {
             box-sizing: border-box;
@@ -5207,9 +5206,8 @@
             
             <div class="panel-content" id="game-output"></div>
             
-            {% if multiplayer_mode or party_members|length > 1 or show_one_pc_tabletop_recovery %}
-                {% include 'partials/character_tabs.html' %}
-            {% endif %}
+            <!-- TABLETOP MODE: Preserve flag-true behavior by showing tabs for every party size. -->
+            {% include 'partials/character_tabs.html' %}
 
             <div class="input-container">
                 <textarea 
@@ -7887,13 +7885,11 @@
             html += '</div>';
             
             // Download PDF button at the bottom of the character sheet
-            // TABLETOP MODE: Edit button shown only when tabletop features available
+            // TABLETOP MODE: Edit control is available for every tabletop party size.
             html += `<div style="margin-top: 10px; text-align: left; white-space: normal;">
-                        {% if multiplayer_mode or party_members|length > 1 %}
                         <button class="pdf-button" onclick="openCharacterEdit(${legacyJsonAttribute(normalizedName)})" style="padding: 8px; font-size: 12px; margin-right: 8px;">
                             Edit
                         </button>
-                        {% endif %}
                         <button class="pdf-button" onclick="downloadCharacterSheetPDF(event, ${legacyJsonAttribute(normalizedName)})" style="padding: 8px; font-size: 12px;">
                             Download PDF
                         </button>
@@ -10972,9 +10968,8 @@
     <!-- TABLETOP MODE: Facilitator-local sharing controls; not part of the player bundle. -->
     <script src="{{ url_for('static', filename='js/player_sharing.js') }}"></script>
     
-    {% if multiplayer_mode or party_members|length > 1 %}
+    <!-- TABLETOP MODE: Load tabletop behavior for every party size. -->
     <script src="{{ url_for('static', filename='js/tabletop_mode.js') }}"></script>
-    {% endif %}
 
     <script>
         // TABLETOP MODE: character tab and party modal handlers are owned by tabletop_mode.js

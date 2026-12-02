@@ -17,6 +17,7 @@ See LICENSE file for full terms.
 
 import json
 import os
+import re
 import sys
 import unittest
 from unittest.mock import patch, MagicMock
@@ -39,7 +40,7 @@ class TestCharacterSheetEditUIContracts(unittest.TestCase):
             source = f.read()
         
         # Find the action row section with the TABLETOP MODE comment
-        action_row_marker = '// TABLETOP MODE: Edit button shown only when tabletop'
+        action_row_marker = '// TABLETOP MODE: Edit control is available for every tabletop party size.'
         action_row_start = source.find(action_row_marker)
         self.assertGreater(action_row_start, 0, "Action row section should exist with TABLETOP MODE marker")
         
@@ -62,8 +63,8 @@ class TestCharacterSheetEditUIContracts(unittest.TestCase):
         self.assertGreater(download_button_pos, 0, f"Download PDF button element should exist in section. Section preview: {section[:200]}")
         self.assertLess(edit_button_pos, download_button_pos, "Edit button should appear before Download PDF button")
 
-    def test_edit_button_has_sp_compatibility_guard(self):
-        """Test: Edit button is guarded by tabletop mode condition."""
+    def test_edit_button_is_unconditional_for_tabletop(self):
+        """Test: Edit button is available without a runtime-mode guard."""
         html_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             "web", "templates", "game_interface.html"
@@ -73,12 +74,13 @@ class TestCharacterSheetEditUIContracts(unittest.TestCase):
             source = f.read()
         
         # Find the action row with Edit button
-        action_section = source[source.find('// TABLETOP MODE: Edit button'):source.find('// TABLETOP MODE: Edit button') + 400]
+        action_marker = '// TABLETOP MODE: Edit control is available for every tabletop party size.'
+        action_section_start = source.find(action_marker)
+        action_section = source[action_section_start:action_section_start + 400]
         
-        # Verify SP guard exists
-        self.assertIn('{% if multiplayer_mode or party_members|length > 1 %}', action_section,
-                      "SP compatibility guard should exist")
-        self.assertIn('Edit', action_section, "Edit button should exist in guarded block")
+        self.assertNotRegex(action_section, r"{%\s*if\b",
+                            "Edit button should not be guarded by a runtime mode or party size")
+        self.assertIn('Edit', action_section, "Edit button should exist unconditionally")
 
     def test_manage_pc_modal_exists(self):
         """Test: Dedicated Manage PC modal exists for edit flow."""
@@ -652,70 +654,156 @@ class TestLanguagesFieldMapping(unittest.TestCase):
                       "Update should set proficiencies.languages")
 
 
-class TestOnePcRecoveryVisibilityContracts(unittest.TestCase):
-    """Source contracts for one-PC tabletop recovery visibility."""
+class TestAlwaysVisiblePartyTabContracts(unittest.TestCase):
+    """Source contracts for flag-true-equivalent party tab visibility."""
 
     @staticmethod
     def _project_root() -> str:
         return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    def test_web_interface_exposes_startup_recovery_context(self):
-        """Web index route exposes startup recovery booleans for templates."""
+    def test_web_interface_does_not_pass_a_recovery_visibility_gate(self):
+        """Web index route does not expose a recovery-only tab visibility gate."""
         source_path = os.path.join(self._project_root(), "web", "web_interface.py")
         with open(source_path, 'r', encoding='utf-8') as file_handle:
             source = file_handle.read()
 
-        self.assertIn("startup_incomplete = party_data.get('startup_incomplete') is True", source,
-                      "index route should compute startup_incomplete")
-        self.assertIn("show_one_pc_tabletop_recovery = bool(", source,
-                      "index route should compute one-PC tabletop recovery visibility")
-        self.assertIn("MULTIPLAYER_MODE and startup_incomplete and len(party_members) == 1", source,
-                      "one-PC recovery visibility should remain conservative")
-        self.assertIn("startup_incomplete=startup_incomplete,", source,
-                      "startup_incomplete should be passed to template context")
-        self.assertIn("show_one_pc_tabletop_recovery=show_one_pc_tabletop_recovery,", source,
-                      "recovery visibility boolean should be passed to template context")
+        index_source = source.split("def index():", 1)[1].split(
+            "@app.route('/static/media/videos/", 1
+        )[0]
+        self.assertNotIn("startup_incomplete", index_source,
+                         "startup state should not gate the always-visible tab strip")
+        self.assertNotIn("show_one_pc_tabletop_recovery", source,
+                         "the former recovery-only tab gate should be removed")
+        self.assertNotIn("MULTIPLAYER_MODE", source,
+                         "the web route should not read the retired config setting")
+        self.assertNotIn("multiplayer_mode", source,
+                         "the web route should not expose a runtime-mode context variable")
 
-    def test_game_interface_character_tabs_include_allows_recovery(self):
-        """Character tabs include gate should allow one-PC tabletop recovery state."""
+    def test_game_interface_includes_character_tabs_unconditionally(self):
+        """The host page includes the character tabs for every party size."""
         source_path = os.path.join(self._project_root(), "web", "templates", "game_interface.html")
         with open(source_path, 'r', encoding='utf-8') as file_handle:
             source = file_handle.read()
 
         self.assertIn(
-            "{% if multiplayer_mode or party_members|length > 1 or show_one_pc_tabletop_recovery %}",
+            "<!-- TABLETOP MODE: Preserve flag-true behavior by showing tabs for every party size. -->\n"
+            "            {% include 'partials/character_tabs.html' %}",
             source,
-            "Character tabs include should allow one-PC tabletop recovery",
+            "Character tabs should be included without a party-size or recovery condition",
         )
 
-    def test_character_tabs_outer_container_allows_recovery(self):
-        """Character tabs container hidden guard should allow one-PC recovery visibility."""
+    def test_character_tabs_container_has_no_hidden_party_size_condition(self):
+        """The character tabs partial does not hide the strip for a one-PC party."""
         source_path = os.path.join(self._project_root(), "web", "templates", "partials", "character_tabs.html")
         with open(source_path, 'r', encoding='utf-8') as file_handle:
             source = file_handle.read()
 
-        self.assertIn(
-            "{% if not (multiplayer_mode or party_members|length > 1 or show_one_pc_tabletop_recovery) %}",
-            source,
-            "Character tabs container should remain visible during one-PC recovery",
+        tabs_opening = source.splitlines()[1]
+        self.assertEqual(
+            '<div class="character-tabs-container" id="character-tabs-container">',
+            tabs_opening,
+            "Character tabs container should have no inline visibility condition",
         )
 
-    def test_unrelated_tabletop_asset_gates_remain_unchanged(self):
-        """CSS/JS tabletop asset gates remain scoped to existing multiplayer condition."""
+    def test_tabletop_js_keeps_tabs_visible_for_one_pc_parties(self):
+        """Party updates do not retain the former multi-PC-only tab visibility gate."""
+        source_path = os.path.join(
+            self._project_root(), "web", "static", "js", "tabletop_mode.js"
+        )
+        with open(source_path, 'r', encoding='utf-8') as file_handle:
+            source = file_handle.read()
+
+        sync_section = source.split(
+            "function syncCharacterTabsFromPartyResponse", 1
+        )[1].split("\nfunction ", 1)[0]
+        self.assertIn("tabsContainer.style.display = 'flex';", sync_section)
+        self.assertNotIn("partyMembers.length > 1", sync_section)
+
+    def test_tabletop_assets_are_available_without_runtime_mode_gates(self):
+        """CSS/JS tabletop assets are included for every party size."""
         source_path = os.path.join(self._project_root(), "web", "templates", "game_interface.html")
         with open(source_path, 'r', encoding='utf-8') as file_handle:
             source = file_handle.read()
 
-        self.assertIn(
-            "{% if multiplayer_mode or party_members|length > 1 %}\n    <link rel=\"stylesheet\" href=\"{{ url_for('static', filename='css/tabletop_mode.css') }}\">",
-            source,
-            "Top-level tabletop CSS gate should remain unchanged",
+        self.assertIn("filename='css/tabletop_mode.css'", source,
+                      "Top-level tabletop CSS should be included")
+        self.assertIn("filename='js/tabletop_mode.js'", source,
+                      "tabletop_mode.js should be included")
+        self.assertNotIn("multiplayer_mode", source,
+                         "tabletop assets should not depend on the retired runtime mode")
+
+
+class TestSingleTabletopWebRendering(unittest.TestCase):
+    """Rendered index-route contracts for the single tabletop runtime."""
+
+    @staticmethod
+    def _project_root() -> str:
+        return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def _render_index(self, party_members, startup_incomplete=False):
+        from web import web_interface
+
+        party_data = {
+            "partyMembers": party_members,
+            "active_character": party_members[0] if party_members else None,
+            "startup_incomplete": startup_incomplete,
+        }
+        with patch.object(web_interface.pc_manager, "get_party_tracker", return_value=party_data):
+            with web_interface.app.test_client() as client:
+                response = client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        return response.get_data(as_text=True)
+
+    def test_index_renders_tabletop_assets_and_party_tab_visibility(self):
+        """One- and four-PC renders show tabs and load tabletop UI."""
+        one_pc_normal = self._render_index(["Acheron"])
+        one_pc_recovery = self._render_index(["Acheron"], startup_incomplete=True)
+        four_pc = self._render_index(["Acheron", "Merisiel", "Kira", "Vitreol"])
+
+        for rendered in (one_pc_normal, one_pc_recovery, four_pc):
+            self.assertIn('href="/static/css/tabletop_mode.css"', rendered)
+            self.assertIn('src="/static/js/tabletop_mode.js"', rendered)
+            self.assertIn("openCharacterEdit", rendered)
+
+        one_pc_tabs = re.search(
+            r'<div class="character-tabs-container" id="character-tabs-container"([^>]*)>',
+            one_pc_normal,
         )
-        self.assertIn(
-            "{% if multiplayer_mode or party_members|length > 1 %}\n    <script src=\"{{ url_for('static', filename='js/tabletop_mode.js') }}\"></script>",
-            source,
-            "tabletop_mode.js include gate should remain unchanged",
+        self.assertIsNotNone(one_pc_tabs, "one-PC party should render the tab strip")
+        self.assertNotIn("display: none", one_pc_tabs.group(1))
+
+        recovery_tabs = re.search(
+            r'<div class="character-tabs-container" id="character-tabs-container"([^>]*)>',
+            one_pc_recovery,
         )
+        self.assertIsNotNone(recovery_tabs, "one-PC startup recovery should keep tabs available")
+        self.assertNotIn("display: none", recovery_tabs.group(1))
+
+        four_pc_tabs = re.search(
+            r'<div class="character-tabs-container" id="character-tabs-container"([^>]*)>',
+            four_pc,
+        )
+        self.assertIsNotNone(four_pc_tabs, "four-PC party should render the tab strip")
+        self.assertNotIn("display: none", four_pc_tabs.group(1))
+
+    def test_web_runtime_sources_do_not_reference_retired_runtime_mode(self):
+        """Templates, web Python, CSS, and JavaScript have no mode-flag references."""
+        web_root = os.path.join(self._project_root(), "web")
+        runtime_extensions = {".py", ".html", ".jinja", ".jinja2", ".js", ".css"}
+        references = []
+
+        for directory, _, filenames in os.walk(web_root):
+            for filename in filenames:
+                if os.path.splitext(filename)[1].lower() not in runtime_extensions:
+                    continue
+                source_path = os.path.join(directory, filename)
+                with open(source_path, "r", encoding="utf-8") as file_handle:
+                    source = file_handle.read()
+                if re.search(r"\b(?:MULTIPLAYER_MODE|multiplayer_mode)\b", source, re.IGNORECASE):
+                    references.append(os.path.relpath(source_path, self._project_root()))
+
+        self.assertEqual(references, [], "runtime mode references remain: " + ", ".join(references))
 
 
 if __name__ == '__main__':
