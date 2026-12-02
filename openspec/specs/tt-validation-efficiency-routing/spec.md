@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change prompt-validator-runtime-authority-and-performance. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Validation compression SHALL be threshold-based
 Validation compression SHALL only run when the assembled validation payload exceeds a configured threshold.
 
@@ -63,3 +65,13 @@ The validation-efficiency routing path SHALL NOT finalize a turn as low-risk nar
 - **WHEN** validation routing evaluates the turn
 - **THEN** runtime MAY still skip the LLM validator as low-risk narration-only
 
+### Requirement: Validation skip SHALL require resolved committed movement
+The validation pipeline SHALL NOT accept a narration-only skip when the candidate response clearly commits the party to a different authored location and no matching canonical location transition has been inferred or applied.
+
+#### Scenario: Empty action bundle cannot skip unresolved location movement
+- **GIVEN** the party is canonically at `CA02`
+- **AND** a candidate response has no action names and synthetic narration clearly places the party at `CA01`
+- **AND** deterministic recovery has not inferred a matching location transition
+- **WHEN** validation routing evaluates the response
+- **THEN** routing SHALL NOT return a successful narration-only skip
+- **AND** the response SHALL be reconciled or rejected before acceptance
