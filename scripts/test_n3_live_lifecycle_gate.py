@@ -775,8 +775,10 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         python.parent.mkdir(parents=True)
         python.symlink_to(Path(sys.executable).resolve(strict=True))
 
-    def _gate_python_image(self) -> str:
-        image = gate._expected_gate_python_image(SimpleNamespace(root=self.root))
+    def _gate_python_image(self, platform_key: str = "macos-arm64") -> str:
+        image = gate._expected_gate_python_image(
+            SimpleNamespace(root=self.root, platform_key=platform_key)
+        )
         if image is None:
             raise AssertionError("fixture gate interpreter image is unavailable")
         return str(image)
@@ -791,30 +793,49 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         (sandbox / "config.py").write_text("WEB_PORT = 8360\n", encoding="ascii")
         (sandbox / "web" / "frontend" / "index.html").write_text("", encoding="ascii")
 
-    def _prepare_companion(self) -> None:
-        self._write_companion_install(self.root / gate.CAPTURE_RELATIVE)
+    def _prepare_companion(self, platform_key: str = "macos-arm64") -> Path:
+        return self._write_companion_install(
+            self.root / gate.CAPTURE_RELATIVE, platform_key=platform_key
+        )
 
-    def _write_companion_install(self, install_root: Path) -> Path:
+    def _write_companion_install(
+        self, install_root: Path, *, platform_key: str = "macos-arm64"
+    ) -> Path:
+        asset_stems = {
+            "macos-arm64": "opentunnel-darwin-arm64",
+            "linux-arm64": "opentunnel-linux-arm64",
+        }
+        asset_stem = asset_stems[platform_key]
         content = b"fake pinned companion"
         companion = (
             install_root
-            / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+            / "runtime/opentunnel/v0.6.2"
+            / asset_stem
+            / "opentunnel"
         )
         companion.parent.mkdir(parents=True)
         companion.write_bytes(content)
         companion.chmod(0o700)
-        manifest = companion.parent.parent / "manifest.json"
+        manifest = install_root / "runtime/opentunnel/v0.6.2/manifest.json"
+        if manifest.is_file():
+            manifest_document = json.loads(manifest.read_text(encoding="ascii"))
+            platforms = dict(manifest_document["platforms"])
+        else:
+            platforms = {}
+        manifest_platform = {
+            "macos-arm64": "darwin-arm64",
+            "linux-arm64": "linux-arm64",
+        }[platform_key]
+        platforms[manifest_platform] = {
+            "asset_stem": asset_stem,
+            "sha256": hashlib.sha256(content).hexdigest(),
+        }
         manifest.write_text(
             json.dumps(
                 {
                     "schema": "neq.opentunnel.runtime_manifest.v1",
                     "version": "0.6.2",
-                    "platforms": {
-                        "darwin-arm64": {
-                            "asset_stem": "opentunnel-darwin-arm64",
-                            "sha256": hashlib.sha256(content).hexdigest(),
-                        }
-                    },
+                    "platforms": platforms,
                 },
                 sort_keys=True,
                 separators=(",", ":"),
@@ -838,6 +859,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         identity_observer_factory=None,
         monotonic=None,
         sleep=None,
+        platform_key: str = "macos-arm64",
     ) -> gate.RowContext:
         service = public_service or FakePublicService()
         factory = lambda: gate.PublicUrlClient(
@@ -850,6 +872,10 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             raise AssertionError("executor attempted an uninjected process signal")
 
         selected_run_id = self.run_id if run_id is None else run_id
+        companion_stem = {
+            "macos-arm64": "opentunnel-darwin-arm64",
+            "linux-arm64": "opentunnel-linux-arm64",
+        }[platform_key]
         run_root = self.root / gate.EVIDENCE_BASE / selected_run_id
         run_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         capture_dir = run_root / "executor-capture"
@@ -886,7 +912,9 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             companion_path=(
                 self.root
                 / gate.CAPTURE_RELATIVE
-                / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+                / "runtime/opentunnel/v0.6.2"
+                / companion_stem
+                / "opentunnel"
             ),
             identity_observer_factory=(
                 identity_observer_factory
@@ -894,6 +922,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             ),
             monotonic=monotonic or (lambda: 1000.0),
             sleep=sleep or (lambda _seconds: None),
+            platform_key=platform_key,
         )
 
     def _usage_record(
@@ -1628,12 +1657,21 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         return context, api, ports, table
 
     def companion_process_fixture(
-        self, *, mismatch_child_token: bool = False
+        self,
+        *,
+        mismatch_child_token: bool = False,
+        platform_key: str = "macos-arm64",
     ) -> tuple[tuple[gate.ProcessRecord, ...], dict[int, object]]:
+        asset_stems = {
+            "macos-arm64": "opentunnel-darwin-arm64",
+            "linux-arm64": "opentunnel-linux-arm64",
+        }
         companion = (
             self.root
             / gate.CAPTURE_RELATIVE
-            / "runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel"
+            / "runtime/opentunnel/v0.6.2"
+            / asset_stems[platform_key]
+            / "opentunnel"
         )
         uid = os.getuid()
         host_started = datetime(2026, 11, 11, 11, 0, 0)
@@ -1649,7 +1687,11 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "python run_web.main()",
         )
         python = str(self.root / ".venv" / "bin" / "python")
-        python_image = self._gate_python_image()
+        python_image = (
+            self._gate_python_image()
+            if platform_key == "macos-arm64"
+            else str((self.root / ".venv" / "bin" / "python").resolve())
+        )
         server_script = str(
             self.root / gate.CAPTURE_RELATIVE / "web" / "web_interface.py"
         )
@@ -1871,8 +1913,11 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         *,
         records: tuple[gate.ProcessRecord, ...] | None = None,
         identities: Mapping[int, object] | None = None,
+        platform_key: str = "macos-arm64",
     ) -> tuple[gate.RowContext, dict[int, object], ProfileLayout]:
-        selected_records, selected_identities = self.companion_process_fixture()
+        selected_records, selected_identities = self.companion_process_fixture(
+            platform_key=platform_key
+        )
         if records is not None:
             selected_records = records
         if identities is not None:
@@ -1906,6 +1951,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             ports=ports,
             process_table=FakeProcessTable(selected_records),
             process_identity_probe=lambda pid: selected_identities.get(pid),
+            platform_key=platform_key,
         )
         context.host = SimpleNamespace(
             owner_pid=445,
@@ -1929,7 +1975,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             "identity": {
                 "git_sha": self.sha,
                 "worktree": "clean",
-                "platform": "darwin-arm64",
+                "platform": self.identity.platform_key,
                 "source_files_sha256": self.identity.source_files_sha256,
                 "dependency_lock_sha256": self.identity.dependency_lock_sha256,
                 "route_contract_sha256": self.identity.route_contract_sha256,
@@ -3872,6 +3918,44 @@ ACTIVE_PROFILE = "n3-luna"
             ):
                 self.assertIsNone(gate._expected_gate_python_image(context))
 
+    def test_expected_linux_python_image_requires_native_venv_evidence(self) -> None:
+        context = self.make_row_context(platform_key="linux-arm64")
+        expected_image = (
+            self.root / ".venv" / "bin" / "python"
+        ).resolve(strict=True)
+        native_image = str(expected_image)
+        with patch.object(
+            gate.process_info,
+            "lookup",
+            return_value=SimpleNamespace(executable=native_image),
+        ):
+            self.assertEqual(
+                gate._expected_gate_python_image(context),
+                expected_image,
+            )
+
+            unrelated_root = self.root / "unrelated-linux-interpreter"
+            unrelated_python = unrelated_root / ".venv" / "bin" / "python"
+            unrelated_python.parent.mkdir(parents=True)
+            unrelated_target = self.root / "unrelated-linux-python-image"
+            unrelated_target.write_text("not the running interpreter", encoding="ascii")
+            unrelated_python.symlink_to(unrelated_target)
+            context.root = unrelated_root
+            self.assertIsNone(gate._expected_gate_python_image(context))
+
+            context.root = self.root
+            with patch.object(
+                gate.process_info,
+                "lookup",
+                return_value=SimpleNamespace(
+                    executable=str(unrelated_target)
+                ),
+            ):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+
+            with patch.object(gate.process_info, "lookup", return_value=None):
+                self.assertIsNone(gate._expected_gate_python_image(context))
+
     def test_darwin_procargs_environment_compares_only_exact_allowlisted_values(self) -> None:
         expected = {
             "HOME": "/state/neq/opentunnel/neq-share/data",
@@ -3933,6 +4017,199 @@ ACTIVE_PROFILE = "n3-luna"
                 raw[: struct.calcsize("@i")], expected
             )
         )
+
+    def _linux_expected_environment(self) -> dict[str, str]:
+        return {
+            "HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_CONFIG_HOME": "/state/neq/opentunnel/neq-share/config",
+            "XDG_DATA_HOME": "/state/neq/opentunnel/neq-share/data",
+            "XDG_STATE_HOME": "/state/neq/opentunnel/neq-share/state",
+            "XDG_RUNTIME_DIR": "/state/neq/opentunnel/neq-share/run",
+        }
+
+    def _write_linux_proc_fixture(
+        self,
+        expected: Mapping[str, str],
+        *,
+        pid: int = 555,
+        uid_values: tuple[int, int, int, int] | None = None,
+        start_ticks: int = 123,
+    ) -> tuple[Path, Path]:
+        selected_uid_values = uid_values or (os.getuid(),) * 4
+        proc_root = self.root / "proc-fixture"
+        process_dir = proc_root / str(pid)
+        process_dir.mkdir(parents=True, exist_ok=True)
+        stat_fields = ["S", "1", "1"] + ["0"] * 16 + [str(start_ticks)]
+        (process_dir / "stat").write_text(
+            f"{pid} (opentunnel) {' '.join(stat_fields)}\n",
+            encoding="ascii",
+        )
+        uid_text = " ".join(str(value) for value in selected_uid_values)
+        (process_dir / "status").write_text(
+            f"Name:\topentunnel\nPid:\t{pid}\nUid:\t{uid_text}\n",
+            encoding="ascii",
+        )
+        entries = [
+            os.fsencode(key) + b"=" + os.fsencode(value)
+            for key, value in expected.items()
+        ]
+        entries.append(b"UNRELATED_SECRET=private-sentinel")
+        (process_dir / "environ").write_bytes(b"\0".join(entries) + b"\0")
+        return proc_root, process_dir
+
+    def test_linux_environment_parser_is_bounded_exact_and_secret_free(self) -> None:
+        expected = self._linux_expected_environment()
+        entries = [
+            os.fsencode(key) + b"=" + os.fsencode(value)
+            for key, value in expected.items()
+        ]
+        entries.append(b"UNRELATED_SECRET=private-sentinel")
+        raw = b"\0".join(entries) + b"\0"
+
+        self.assertIs(
+            gate._parse_linux_process_environment_matches(raw, expected), True
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(
+                raw + entries[0] + b"\0", expected
+            )
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(
+                raw.replace(entries[0] + b"\0", b"", 1)
+                .replace(b"XDG_CONFIG_HOME=", b"XDG_CONFIG_HOME", 1),
+                expected,
+            )
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(raw[:-1], expected)
+        )
+        self.assertIsNone(
+            gate._parse_linux_process_environment_matches(
+                b"x" * (gate.MAX_LINUX_PROC_ENVIRON_BYTES + 1), expected
+            )
+        )
+        self.assertIs(
+            gate._parse_linux_process_environment_matches(
+                b"HOME=/foreign/home\0", expected
+            ),
+            False,
+        )
+        observation = gate._parse_linux_process_environment_matches(raw, expected)
+        self.assertNotIn("private-sentinel", repr(observation))
+
+    def test_linux_proc_environment_requires_current_uid_and_stable_process(self) -> None:
+        expected = self._linux_expected_environment()
+        proc_root, process_dir = self._write_linux_proc_fixture(expected)
+
+        self.assertIs(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            ),
+            True,
+        )
+        self.assertIsNone(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="macos-arm64",
+                proc_root=proc_root,
+            )
+        )
+
+        other_uid = os.getuid() + 1
+        (process_dir / "status").write_text(
+            f"Name:\topentunnel\nPid:\t555\n"
+            f"Uid:\t{other_uid} {other_uid} {other_uid} {other_uid}\n",
+            encoding="ascii",
+        )
+        self.assertIs(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            ),
+            False,
+        )
+
+        (process_dir / "status").write_text(
+            f"Name:\topentunnel\nPid:\t555\n"
+            f"Uid:\t{os.getuid()} {os.getuid()} {os.getuid()} {os.getuid()}\n",
+            encoding="ascii",
+        )
+        (process_dir / "environ").write_bytes(
+            b"HOME=/only-one-required-value\0"
+        )
+        self.assertIs(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            ),
+            False,
+        )
+
+        self._write_linux_proc_fixture(expected)
+        original_read = gate._read_linux_proc_bytes
+        (process_dir / "environ").write_bytes(
+            b"X=" * (gate.MAX_LINUX_PROC_ENVIRON_BYTES // 2 + 1)
+        )
+        self.assertIsNone(
+            gate._linux_process_environment_matches(
+                555,
+                expected,
+                platform_key="linux-arm64",
+                proc_root=proc_root,
+            )
+        )
+        self._write_linux_proc_fixture(expected)
+
+        def unreadable_environment(path: Path, maximum: int) -> bytes | None:
+            if Path(path).name == "environ":
+                return None
+            return original_read(path, maximum)
+
+        with patch.object(
+            gate, "_read_linux_proc_bytes", side_effect=unreadable_environment
+        ):
+            self.assertIsNone(
+                gate._linux_process_environment_matches(
+                    555,
+                    expected,
+                    platform_key="linux-arm64",
+                    proc_root=proc_root,
+                )
+            )
+
+        race_calls = 0
+
+        def process_exit_race(path: Path, maximum: int) -> bytes | None:
+            nonlocal race_calls
+            if Path(path).name == "stat":
+                race_calls += 1
+                if race_calls == 2:
+                    fields = ["S", "1", "1"] + ["0"] * 16 + ["124"]
+                    return f"555 (opentunnel) {' '.join(fields)}\n".encode(
+                        "ascii"
+                    )
+            return original_read(path, maximum)
+
+        with patch.object(
+            gate, "_read_linux_proc_bytes", side_effect=process_exit_race
+        ):
+            self.assertIsNone(
+                gate._linux_process_environment_matches(
+                    555,
+                    expected,
+                    platform_key="linux-arm64",
+                    proc_root=proc_root,
+                )
+            )
 
     def test_darwin_owned_companion_requires_exact_environment_and_lineage(self) -> None:
         records, identities = self.companion_process_fixture()
@@ -4050,6 +4327,70 @@ ACTIVE_PROFILE = "n3-luna"
                 self.assertEqual(
                     failure, ["companion_ownership_environment"]
                 )
+
+    def test_linux_owned_companion_uses_linux_environment_ownership_probe(self) -> None:
+        self._prepare_companion("linux-arm64")
+        records, identities = self.companion_process_fixture(
+            platform_key="linux-arm64"
+        )
+        context, _identities, layout = self._make_l04_companion_context(
+            records=records,
+            identities=identities,
+            platform_key="linux-arm64",
+        )
+        expected_environment = gate.companion_environment(layout)
+        fixture_image = (
+            self.root / ".venv" / "bin" / "python"
+        ).resolve(strict=True)
+        environment_calls: list[tuple[int, Mapping[str, str], str]] = []
+
+        def exact_environment(
+            pid: int,
+            environment: Mapping[str, str],
+            *,
+            platform_key: str,
+        ) -> bool:
+            environment_calls.append(
+                (pid, dict(environment), platform_key)
+            )
+            return (
+                pid == 555
+                and dict(environment) == expected_environment
+                and platform_key == "linux-arm64"
+            )
+
+        with patch.object(
+            gate, "_expected_gate_python_image", return_value=fixture_image
+        ), patch.object(
+            gate,
+            "_linux_process_environment_matches",
+            side_effect=exact_environment,
+        ), patch.object(
+            gate,
+            "_darwin_process_environment_matches",
+            side_effect=AssertionError("Darwin environment probe must not run"),
+        ):
+            accepted = gate._owned_profile_companions(context)
+
+        self.assertIsNotNone(accepted)
+        self.assertEqual(len(accepted or ()), 1)
+        self.assertEqual(
+            environment_calls,
+            [(555, expected_environment, "linux-arm64")],
+        )
+
+        failure: list[str] = []
+        with patch.object(
+            gate, "_expected_gate_python_image", return_value=fixture_image
+        ), patch.object(
+            gate, "_linux_process_environment_matches", return_value=None
+        ):
+            self.assertIsNone(
+                gate._owned_profile_companions(
+                    context, failure_recorder=failure
+                )
+            )
+        self.assertEqual(failure, ["companion_ownership_environment"])
 
     def test_l04_observation_failure_labels_are_closed_and_redacted(self) -> None:
         records, identities = self.companion_process_fixture()
@@ -6440,7 +6781,7 @@ ACTIVE_PROFILE = "n3-luna"
         cases = (
             (False, self.sha, "darwin-arm64", "worktree_dirty"),
             (True, "b" * 40, "darwin-arm64", "sha_mismatch"),
-            (True, self.sha, "linux-arm64", "live_platform_not_supported"),
+            (True, self.sha, "linux-x86_64", "live_platform_not_supported"),
             (True, self.sha, "windows-arm64", "live_platform_not_supported"),
         )
         for clean, sha, platform_key, expected in cases:
@@ -6460,23 +6801,7 @@ ACTIVE_PROFILE = "n3-luna"
             self.assertIn(expected, result["infrastructure_failures"])
             self.assertIsNone(result["evidence_path"])
             self.assertEqual(self.host_factory_calls, 0)
-            if platform_key == "linux-arm64":
-                self.assertEqual(result["platform"], "linux-arm64")
-                self.assertEqual(
-                    result["platform_verdicts"]["linux-arm64"],
-                    {
-                        "verdict": "BLOCKED",
-                        "reason": "live_platform_not_supported",
-                    },
-                )
-                self.assertEqual(
-                    result["platform_verdicts"]["macos-arm64"],
-                    {
-                        "verdict": "BLOCKED",
-                        "reason": "separate-platform-run-required",
-                    },
-                )
-            elif platform_key == "windows-arm64":
+            if platform_key in {"linux-x86_64", "windows-arm64"}:
                 self.assertIsNone(result["platform"])
                 self.assertTrue(
                     all(
@@ -6493,6 +6818,72 @@ ACTIVE_PROFILE = "n3-luna"
         )
         result = gate.run_live_gate(self.dependencies, invalid_party)
         self.assertIn("party_size_unsupported", result["infrastructure_failures"])
+        self.assertEqual(self.host_factory_calls, 0)
+
+    def test_linux_run_accepts_matching_preflight_lock_and_companion(self) -> None:
+        linux_identity = dataclasses.replace(
+            self.identity, platform_key="linux-arm64"
+        )
+        self.identity = linux_identity
+        linux_companion = self._prepare_companion("linux-arm64")
+        self.write_preflight()
+        self.write_lock(self.lock_record(platform="linux-arm64"))
+
+        installed = gate.verify_installed_companion(
+            self.root / gate.CAPTURE_RELATIVE, "linux-arm64"
+        )
+        self.assertEqual(installed["platform"], "linux-arm64")
+        self.assertEqual(Path(installed["path"]), linux_companion.resolve())
+        self.assertEqual(
+            installed["sha256"],
+            hashlib.sha256(b"fake pinned companion").hexdigest(),
+        )
+
+        result = gate.run_live_gate(
+            self.make_dependencies(identity=linux_identity), self.arguments
+        )
+
+        self.assertEqual(result["platform"], "linux-arm64")
+        self.assertEqual(result["gate_verdict"], "PENDING")
+        self.assertFalse(result["is_gate_pass"])
+        self.assertEqual(
+            result["platform_verdicts"]["linux-arm64"]["verdict"], "PASS"
+        )
+        self.assertEqual(
+            result["platform_verdicts"]["macos-arm64"],
+            {
+                "verdict": "BLOCKED",
+                "reason": "separate-platform-run-required",
+            },
+        )
+        self.assertEqual(self.host_factory_calls, 1)
+        assert self.fake_host is not None
+        self.assertTrue(self.fake_host.stopped)
+
+    def test_linux_run_rejects_macos_preflight_before_side_effects(self) -> None:
+        linux_identity = dataclasses.replace(
+            self.identity, platform_key="linux-arm64"
+        )
+        # The current fixture report remains Darwin-bound.
+        result = gate.run_live_gate(
+            self.make_dependencies(identity=linux_identity), self.arguments
+        )
+
+        self.assertEqual(result["platform"], "linux-arm64")
+        self.assertEqual(
+            result["infrastructure_failures"], ["preflight_identity_mismatch"]
+        )
+        self.assertEqual(
+            result["platform_verdicts"]["linux-arm64"],
+            {"verdict": "BLOCKED", "reason": "preflight_identity_mismatch"},
+        )
+        self.assertEqual(
+            result["platform_verdicts"]["macos-arm64"],
+            {
+                "verdict": "BLOCKED",
+                "reason": "separate-platform-run-required",
+            },
+        )
         self.assertEqual(self.host_factory_calls, 0)
 
     def test_preflight_identity_hashes_must_match_live_workspace(self) -> None:
