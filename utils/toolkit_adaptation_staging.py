@@ -272,7 +272,7 @@ def get_adaptation_staging_target_path(
     repo_root: Optional[Path] = None,
 ) -> Path:
     """Return a safe target path without creating or reusing it."""
-    trusted_root = _repo_root(repo_root)
+    project_root_path = _repo_root(repo_root)
     digest = _validate_source_hash(source_hash)
     number = _validate_attempt_number(attempt_number)
     revision = _validate_revision_number(revision_number)
@@ -281,13 +281,13 @@ def get_adaptation_staging_target_path(
         if attempt_id is None
         else _validate_attempt_id(attempt_id)
     )
-    root, relative_root = _validate_staging_root(staging_root, trusted_root)
+    root, relative_root = _validate_staging_root(staging_root, project_root_path)
     target, _ = _target_path(
         root,
         relative_root,
         resolved_attempt_id,
         revision,
-        trusted_root,
+        project_root_path,
     )
     return target
 
@@ -310,7 +310,7 @@ def create_adaptation_staging_target(
     metadata marker is persisted before the caller can start ModuleBuilder.
     Existing targets, including stale partial targets, are never reused.
     """
-    trusted_root = _repo_root(repo_root)
+    project_root_path = _repo_root(repo_root)
     digest = _validate_source_hash(source_hash)
     number = _validate_attempt_number(attempt_number)
     revision = _validate_revision_number(revision_number)
@@ -321,13 +321,13 @@ def create_adaptation_staging_target(
     )
     safe_source_path = _validate_optional_source_path(source_path)
     safe_module_slug = _validate_module_slug(module_slug)
-    root, relative_root = _validate_staging_root(staging_root, trusted_root)
+    root, relative_root = _validate_staging_root(staging_root, project_root_path)
     target, relative_path = _target_path(
         root,
         relative_root,
         resolved_attempt_id,
         revision,
-        trusted_root,
+        project_root_path,
     )
     if target.exists() or target.is_symlink():
         raise AdaptationStagingTargetExistsError(
