@@ -22,6 +22,7 @@ from scripts.n4_gate.manifest import (
     REASON_CODES,
     ManifestError,
     bind_check,
+    inspect_sensitive_content,
     manifest_digest,
     validate_manifest,
 )
@@ -303,6 +304,23 @@ class N4ManifestTests(unittest.TestCase):
             "https://example.invalid/join/planted-marker."
         )
         self.assert_manifest_reason("manifest_secret_value", malformed)
+
+    def test_evidence_content_accessor_uses_closed_manifest_detectors(self) -> None:
+        reasons = inspect_sensitive_content(
+            {
+                "authorization": "Bearer planted_marker",
+                "label": "https://public.example.test/join/planted_marker",
+                "display": "caf\N{LATIN SMALL LETTER E WITH ACUTE}",
+            }
+        )
+        self.assertEqual(
+            (
+                "manifest_non_ascii",
+                "manifest_secret_field",
+                "manifest_secret_value",
+            ),
+            reasons,
+        )
 
     def test_non_ascii_values_are_rejected(self) -> None:
         malformed = copy.deepcopy(self.draft)

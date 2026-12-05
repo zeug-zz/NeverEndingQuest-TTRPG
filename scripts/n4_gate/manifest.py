@@ -693,6 +693,38 @@ def validate_manifest(
     )
 
 
+def inspect_sensitive_content(value: object) -> tuple[str, ...]:
+    """Return closed reasons for sensitive fields, values, or non-ASCII text.
+
+    Evidence bundles share the manifest's detectors but do not share its
+    schema. This narrow accessor applies the same patterns to parsed JSON or
+    plain text without imposing manifest structure or target-policy rules.
+    """
+
+    reasons: set[str] = set()
+    pending: list[object] = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, Mapping):
+            for field_name, field_value in current.items():
+                if type(field_name) is not str:
+                    reasons.add("manifest_malformed")
+                    continue
+                if not field_name.isascii():
+                    reasons.add("manifest_non_ascii")
+                if _SENSITIVE_FIELD_PATTERN.search(field_name):
+                    reasons.add("manifest_secret_field")
+                pending.append(field_value)
+        elif isinstance(current, list):
+            pending.extend(current)
+        elif type(current) is str:
+            if not current.isascii():
+                reasons.add("manifest_non_ascii")
+            if _SENSITIVE_VALUE_PATTERN.search(current):
+                reasons.add("manifest_secret_value")
+    return tuple(sorted(reasons))
+
+
 def manifest_digest(path_or_bytes: str | Path | bytes | bytearray) -> str:
     """Return the lowercase SHA-256 of exact file bytes or supplied bytes."""
 
