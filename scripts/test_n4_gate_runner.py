@@ -18,7 +18,8 @@ from pathlib import Path
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _NODE_TEST_PATH = "web/frontend/e2e/n4-gate.node-test.mjs"
 _NODE_TIMEOUT_SECONDS = 120
-_FAIL_SUMMARY = re.compile(r"(?m)^\s*(?:#\s*)?fail\s+0\s*$", re.IGNORECASE)
+_FAIL_SUMMARY = re.compile(r"(?m)^\W*fail\s+0\s*$", re.IGNORECASE | re.ASCII)
+_PASS_SUMMARY = re.compile(r"(?m)^\W*pass\s+(\d+)\s*$", re.IGNORECASE | re.ASCII)
 
 
 def _test_environment() -> dict[str, str]:
@@ -41,7 +42,7 @@ class N4GateRunnerTests(unittest.TestCase):
 
         try:
             result = subprocess.run(
-                [node_path, "--test", _NODE_TEST_PATH],
+                [node_path, "--test", "--test-reporter=tap", _NODE_TEST_PATH],
                 cwd=_REPOSITORY_ROOT,
                 env=_test_environment(),
                 capture_output=True,
@@ -59,8 +60,14 @@ class N4GateRunnerTests(unittest.TestCase):
         self.assertRegex(
             output,
             _FAIL_SUMMARY,
-            "Node test output must report a zero-failure summary.",
+            f"Node test output must report a zero-failure summary.\n{output}",
         )
+        pass_summary = _PASS_SUMMARY.search(output)
+        self.assertIsNotNone(
+            pass_summary,
+            f"Node test output must report a passing-test summary.\n{output}",
+        )
+        self.assertGreaterEqual(int(pass_summary.group(1)), 1, output)
 
 
 if __name__ == "__main__":
