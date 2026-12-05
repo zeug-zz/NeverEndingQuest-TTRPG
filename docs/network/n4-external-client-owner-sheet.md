@@ -1,0 +1,150 @@
+# N4 external-client owner sheet
+
+## Stop: not a live-run instruction
+
+The N4 client runner does not execute scenarios yet. `--run` returns BLOCKED
+`n4_run_not_implemented`; scenario steps are TBD by tasks 5.x. Do not book,
+launch gameplay, or substitute localhost/LAN. The draft matrix is not approved or frozen.
+
+**The Windows checksum commands below were not executable in the authoring sandbox. The primary MUST
+verify the first real operator dry run with `client_bundle verify` before any booked window.**
+
+## 1. Before the window
+
+- [ ] Receive the run sheet and invitation/credential out of band. Type the credential only into the
+      browser login form; never write it to a file, notes, screenshots, shell history, logs, or bundle.
+- [ ] Match run ID, cell, scenario, party shape, full source SHA, manifest SHA-256, booking digest, and
+      preflight digest to the sheet. Stop on any mismatch.
+- [ ] Use current stable Chrome or Edge on Windows for a primary lane; record exact OS/browser versions.
+- [ ] Use a different network from the host LAN, without OS/browser proxy or hosts-file override. The
+      primary supplies host LAN CIDRs and host egress identity.
+- [ ] Confirm DNS A/AAAA answers are public; HTTPS, TLS chain, validity, and SAN match are valid. Record
+      the leaf SHA-256 fingerprint only by the primary-approved method.
+
+## 2. Matrix and scenarios
+
+Both host lanes are crossed with each client lane for 12 cells. Windows Chrome and Edge are primary
+lanes (S1-S8); other scenario sets are pending owner approval. The reviewed manifest controls the run.
+
+| Host lanes | Client lane | Draft scenarios |
+|---|---|---|
+| `macos-arm64`, `linux-arm64` | `windows-chrome` | S1 S2 S3 S4 S5 S6 S7 S8 |
+| `macos-arm64`, `linux-arm64` | `windows-edge` | S1 S2 S3 S4 S5 S6 S7 S8 |
+| `macos-arm64`, `linux-arm64` | `linux-chrome` | S1 S2 S5 S8 (pending) |
+| `macos-arm64`, `linux-arm64` | `linux-firefox` | S1 S2 S5 S8 (pending) |
+| `macos-arm64`, `linux-arm64` | `macos-safari` | S1 S2 S5 S8 (pending) |
+| `macos-arm64`, `linux-arm64` | `macos-chrome` | S1 S2 S5 S8 (pending) |
+
+| Scenario | Party shape(s) | Observable check |
+|---|---|---|
+| S1 | `1pc` | Bad login rejected; invited join accepted. |
+| S2 | `4pc` | Shared exploration/combat stays coherent. |
+| S3 | `1pc`, `4pc` | Exact roster and shared canonical state. |
+| S4 | `1pc`, `4pc` | Repeated/busy inputs cause at most one mutation. |
+| S5 | `4pc` | Reconnect restores state without replay. |
+| S6 | `4pc` | Restart changes instance; uncertain action is not replayed. |
+| S7 | `4pc` | Revocation stops remote access; host play continues. |
+| S8 | `1pc`, `4pc` | Host-only operations and private data are denied. |
+
+## 3. External-network proof
+
+1. Compare redacted/hashed client and host egress identities; attest a different network. Egress
+   comparison alone is not proof.
+2. Resolve the exact invitation hostname for A/AAAA; confirm all answers are public. Never record its URL.
+3. Inspect IPv4/IPv6 routes against every host LAN CIDR; retain only redacted route evidence and its hash.
+4. Inspect Windows Proxy, `netsh winhttp show proxy`, and Chrome/Edge settings/policy. Stop on an override.
+5. Privately inspect the hosts file for the exact hostname. Stop if present; never export or screenshot it.
+6. In the browser certificate viewer, verify HTTPS, valid chain/dates, and SAN; record the approved hash.
+7. Primary confirms host ingress is limited to the configured tunnel and forwarded-IP headers are untrusted.
+
+Map each observation to its exact protocol D8 field. Record UTC time and only redacted/hashed artifacts.
+Missing, private, overridden, or mismatched proof means STOP/BLOCKED, not repair-and-go.
+
+## 4. Bundle, checksums, and private return
+
+Do not invent gameplay steps or hand-author result JSON. When a real driver exists, return its bundle:
+
+```text
+client-bundle/
+  client.json
+  results/<scenario>/<party_shape>/result.json
+  artifacts/<scenario>/<party_shape>/<artifact-file>
+  SHA256SUMS
+```
+
+Bind rows to run ID, source SHA, manifest/booking/preflight digests, cell, scenario, and shape. Include
+OS/browser versions, UTC times, assertions, and D8 proof; exclude credentials, invitation, cookies, auth
+headers, browser profiles, unredacted screenshots, and unrelated host data.
+
+The canonical N3 writer sorts POSIX relative paths ordinally and writes LF rows with one final LF. N3
+`_verify_sums` checks lowercase 64-hex, two-space separators, safe paths, exact coverage, and hashes, but
+not order or final newline. N4 also requires LF-only content and final LF; use the canonical sorted
+recipe and safe ASCII path components.
+
+### macOS/Linux alternative
+At bundle root, excludes `SHA256SUMS`, byte-sorts paths, and writes lowercase digests using POSIX paths, two spaces, and a final LF:
+
+```sh
+set -e
+hash_file() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print tolower($1)}'
+    else shasum -a 256 "$1" | awk '{print tolower($1)}'
+    fi
+}
+find . -type f ! -path './SHA256SUMS' -print | LC_ALL=C sort | while IFS= read -r file; do
+    digest=$(hash_file "$file")
+    case "$digest" in ''|*[!0-9a-f]*) exit 1 ;; esac
+    [ "${#digest}" -eq 64 ] || exit 1
+    printf '%s  %s\n' "$digest" "${file#./}"
+done > SHA256SUMS
+```
+
+### Windows PowerShell 5.1 and PowerShell 7
+
+Run in the bundle root. This excludes root `SHA256SUMS`, sorts ordinally, uses lowercase hex and `/` paths,
+and writes UTF-8 without a BOM.
+
+```powershell
+$root = (Get-Location).Path
+$sumPath = Join-Path $root 'SHA256SUMS'
+$relativePaths = [System.Collections.Generic.List[string]]::new()
+Get-ChildItem -LiteralPath $root -File -Recurse -Force | ForEach-Object {
+    if ($_.FullName -ne $sumPath) {
+        $relativePaths.Add($_.FullName.Substring($root.Length + 1).Replace('\', '/'))
+    }
+}
+$relativePaths.Sort([System.StringComparer]::Ordinal)
+$lines = [System.Collections.Generic.List[string]]::new()
+foreach ($relative in $relativePaths) {
+    $fullPath = Join-Path $root ($relative.Replace('/', '\'))
+    $digest = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $lines.Add("$digest  $relative")
+}
+$text = ($lines -join "`n") + "`n"
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($sumPath, $text, $utf8NoBom)
+```
+
+`ToLowerInvariant()` lowercases the digest; `UTF8Encoding($false)` disables the BOM; `` `n `` is LF;
+two spaces separate digest/path; the final `` + "`n" `` adds one LF. Do not use `Set-Content`, which may
+alter encoding or line endings.
+
+Return the directory by the primary-approved private channel. ZIP is transport only; primary extracts it
+to a fresh directory before using the directory-based verifier.
+
+## 5. Verification and stop conditions
+
+The primary verifies, imports, and seals with the protocol's commands and exact identity. A verifier run
+without `--secret-file` is "format and structural checks only, not leak-checked": valid as a dry run,
+never an accepted handoff. The operator never needs or creates the primary's secret file.
+
+The primary calls the handoff leak-checked only when client `verify`, `import`, and host `collector verify`
+each ran with `--secret-file` and returned `READY_FOR_PRIMARY_REVIEW`. Import refuses existing rows and
+does not seal; seal after all imports. Any FAIL, BLOCKED, wrong identity/digest, or missing proof stops
+the handoff and is reported privately.
+
+The current `--run` path is BLOCKED with `n4_run_not_implemented`. Provider-free preflight writes readiness
+only; it does not resolve DNS or prove externality. No Windows operator/device/non-host-LAN means
+BLOCKED; localhost/LAN is never a substitute.
+
+Packaging-owned facilitator/player quickstarts are not present yet and are not fabricated here.
