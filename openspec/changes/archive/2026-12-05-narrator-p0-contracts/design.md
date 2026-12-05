@@ -79,3 +79,7 @@ OD-3 approval to run Narrator P0 in the main checkout is recorded as ratified in
 - [Numeric budgets lack baseline data] -> Complete baseline tasks 2.1-2.3, derive each budget as a stated margin with its method recorded, and obtain Overseer ratification before any candidate measurement.
 - [Runtime logging changes request behavior] -> Gate it behind the dedicated debug category and require byte-identity proof before accepting D1.
 - [Capture evidence is mistaken for a builder PASS] -> Keep D2 primary-owned and judge required assertions, not driver exit status alone.
+
+## Closeout disposition (ruling neq-w1-fr12-14-closeout-20261205, 2026-12-05)
+
+- FR-12: (a) The four review documents (`event-envelope.md`, `hotspot-seams.md`, `compression-inventory.md`, and `persistence-inventory.md`) are ACCEPTED as the P0 recorded inventories; (b) the identity contract stands as the accepted starting position, with re-confirmation required at each track's start (`neq-w1-fr12-inputs`), satisfying the P0 criterion; (c) the 1-PC `p1-06` and 4-PC `p4-06` baselines evaluate `READY_FOR_PRIMARY_REVIEW` after #204 and are ACCEPTED as P0 reference baselines (complete-with-caveat, not a G4 gate PASS); no rerun. Of 16 budgets, 4 are ratified and 12 are deferred to the Narrator P1 change (`neq-w1-fr13-verdict-audit-20261202`, item 3).
