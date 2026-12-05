@@ -74,7 +74,7 @@ def install_network_sharing(
     platform_key = opentunnel_installer._platform_key(
         selected_system, selected_machine
     )
-    if platform_key != "darwin-arm64":
+    if platform_key not in opentunnel_installer._SUPPORTED_PLATFORM_KEYS:
         return NetworkInstallResult("unsupported_platform", platform_key)
 
     repository_root = Path(__file__).resolve().parents[2]
@@ -101,7 +101,7 @@ def install_network_sharing(
         prior_player_identity = player_assets_installer._inspect_tree_or_missing(
             root / "web" / "frontend" / "dist"
         )
-        companion_target = _companion_target(root, manifest)
+        companion_target = _companion_target(root, manifest, platform_key)
         prior_companion_digest = (
             opentunnel_installer._inspect_existing_asset(companion_target)
         )
@@ -110,6 +110,7 @@ def install_network_sharing(
             manifest,
             prior_manifest,
             prior_companion_digest,
+            platform_key,
         )
     except (
         OSError,
@@ -147,7 +148,7 @@ def install_network_sharing(
         prior_player_identity = player_assets_installer._inspect_tree_or_missing(
             root / "web" / "frontend" / "dist"
         )
-        companion_target = _companion_target(root, manifest)
+        companion_target = _companion_target(root, manifest, platform_key)
         prior_companion_digest = (
             opentunnel_installer._inspect_existing_asset(companion_target)
         )
@@ -156,6 +157,7 @@ def install_network_sharing(
             manifest,
             prior_manifest,
             prior_companion_digest,
+            platform_key,
         )
         if _components_match(
             root,
@@ -213,7 +215,7 @@ def install_network_sharing(
         ):
             return NetworkInstallResult("player_bundle_asset_mismatch", platform_key)
 
-        staged_companion = _companion_target(staging_root, manifest)
+        staged_companion = _companion_target(staging_root, manifest, platform_key)
         staged_companion_digest = opentunnel_installer._inspect_existing_asset(
             staged_companion
         )
@@ -367,7 +369,9 @@ def _components_match(
         return bool(
             resolution.state == "resolved"
             and resolution.path
-            == (_companion_target(root, manifest) / "opentunnel").resolve(
+            == (
+                _companion_target(root, manifest, platform_key) / "opentunnel"
+            ).resolve(
                 strict=True
             )
             and resolution.expected_sha256 == expected["sha256"]
@@ -390,14 +394,15 @@ def _validate_prior_component_metadata(
     manifest: PinnedManifest,
     prior_manifest: RuntimeManifestSnapshot | None,
     prior_companion_digest: str | None,
+    platform_key: str,
 ) -> None:
     if prior_manifest is None:
         return
     installed_manifest = load_companion_manifest(root)
-    entry = installed_manifest.get("darwin-arm64")
+    entry = installed_manifest.get(platform_key)
     if entry is None:
         return
-    pin = manifest.platforms["darwin-arm64"]
+    pin = manifest.platforms[platform_key]
     if (
         entry["asset_stem"] != pin.asset_stem
         or prior_companion_digest is None
@@ -440,8 +445,12 @@ def _staged_manifest_matches(
         return False
 
 
-def _companion_target(root: Path, manifest: PinnedManifest) -> Path:
-    pin = manifest.platforms["darwin-arm64"]
+def _companion_target(
+    root: Path,
+    manifest: PinnedManifest,
+    platform_key: str,
+) -> Path:
+    pin = manifest.platforms[platform_key]
     return root / "runtime" / "opentunnel" / "v0.6.2" / pin.asset_stem
 
 
@@ -506,9 +515,11 @@ def _activate_candidates(
         root, ("runtime", "opentunnel", "v0.6.2")
     )
     player_target = player_parent / "dist"
-    companion_target = _companion_target(root, manifest)
+    companion_target = _companion_target(root, manifest, platform_key)
     staged_player = staging_root / "web" / "frontend" / "dist"
-    staged_companion = _companion_target(staging_root, manifest)
+    staged_companion = _companion_target(
+        staging_root, manifest, platform_key
+    )
     # Backups live in this transaction directory, alongside candidate-root.
     transaction_dir = staging_root.parent
     backup_root = transaction_dir / "backups"
