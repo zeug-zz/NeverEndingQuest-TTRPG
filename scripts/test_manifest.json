@@ -2789,6 +2789,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_n4_gate_manifest.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_narrative_enrichment_plan_contract.py",
       "kind": "unittest",
       "tier": "core",

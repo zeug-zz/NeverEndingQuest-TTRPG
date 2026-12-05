@@ -1,0 +1,434 @@
+{
+  "description": "DRAFT only; provider USD caps use integer cents. Timeouts and the 60-second interruption bound are proposed for review. SHA-256 covers exact file bytes. After freeze, any change requires a new version and digest plus an Overseer ruling.",
+  "manifest_version": "1.0.0",
+  "manifest_id": "n4-live-manifest-v1",
+  "status": "draft",
+  "source_sha_policy": {
+    "required_format": "full_git_commit_sha",
+    "clean_worktree": true,
+    "same_sha_across_host_runs": true
+  },
+  "target_policy": {
+    "kind": "public_https",
+    "host": null,
+    "allow_direct_lan": false,
+    "allow_local_targets": false,
+    "require_public_dns": true
+  },
+  "ports": {
+    "host": 8360,
+    "player": 8370,
+    "forbidden": [
+      8357
+    ]
+  },
+  "matrix": {
+    "hosts": [
+      "macos-arm64",
+      "linux-arm64"
+    ],
+    "clients": [
+      "windows-chrome",
+      "windows-edge",
+      "linux-chrome",
+      "linux-firefox",
+      "macos-safari",
+      "macos-chrome"
+    ],
+    "cells": [
+      {
+        "host": "macos-arm64",
+        "client": "windows-chrome",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6",
+          "S7",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "macos-arm64",
+        "client": "windows-edge",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6",
+          "S7",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "macos-arm64",
+        "client": "linux-chrome",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "macos-arm64",
+        "client": "linux-firefox",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "macos-arm64",
+        "client": "macos-safari",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "macos-arm64",
+        "client": "macos-chrome",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "linux-arm64",
+        "client": "windows-chrome",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6",
+          "S7",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "linux-arm64",
+        "client": "windows-edge",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S3",
+          "S4",
+          "S5",
+          "S6",
+          "S7",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "linux-arm64",
+        "client": "linux-chrome",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "linux-arm64",
+        "client": "linux-firefox",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "linux-arm64",
+        "client": "macos-safari",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      },
+      {
+        "host": "linux-arm64",
+        "client": "macos-chrome",
+        "scenarios": [
+          "S1",
+          "S2",
+          "S5",
+          "S8"
+        ],
+        "browser_version_policy": {
+          "release_track": "current_stable",
+          "record_exact_version": true
+        },
+        "owner_approved": false
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "S1",
+      "name": "external-join-login",
+      "party_shapes": [
+        "1pc"
+      ],
+      "assertion_ids": [
+        "S1-invalid-login-rejected",
+        "S1-valid-login-accepted",
+        "S1-session-epoch-current",
+        "S1-canonical-snapshot-matches"
+      ]
+    },
+    {
+      "id": "S2",
+      "name": "shared-exploration-combat",
+      "party_shapes": [
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S2-event-order-coherent",
+        "S2-active-party-member-coherent",
+        "S2-combat-state-coherent",
+        "S2-processing-state-coherent"
+      ]
+    },
+    {
+      "id": "S3",
+      "name": "party-size-floor-primary",
+      "party_shapes": [
+        "1pc",
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S3-roster-matches-party",
+        "S3-shared-state-authority",
+        "S3-party-snapshot-coherent"
+      ]
+    },
+    {
+      "id": "S4",
+      "name": "concurrent-repeated-input",
+      "party_shapes": [
+        "1pc",
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S4-revision-advances-once",
+        "S4-request-id-deduplicated",
+        "S4-busy-input-not-duplicated"
+      ]
+    },
+    {
+      "id": "S5",
+      "name": "reconnect-tunnel-interruption",
+      "party_shapes": [
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S5-authoritative-cursor-restored",
+        "S5-accepted-action-not-replayed",
+        "S5-interruption-within-cap"
+      ]
+    },
+    {
+      "id": "S6",
+      "name": "uncertain-restart-stale-identity",
+      "party_shapes": [
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S6-uncertain-action-not-replayed",
+        "S6-instance-identity-changed",
+        "S6-stale-client-identity-refused"
+      ]
+    },
+    {
+      "id": "S7",
+      "name": "revoke-sharing-host-continues",
+      "party_shapes": [
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S7-remote-access-revoked",
+        "S7-host-process-remains-live",
+        "S7-host-play-continues"
+      ]
+    },
+    {
+      "id": "S8",
+      "name": "host-surface-denial-leak-check",
+      "party_shapes": [
+        "1pc",
+        "4pc"
+      ],
+      "assertion_ids": [
+        "S8-host-only-operations-denied",
+        "S8-private-data-absent",
+        "S8-unsafe-rendering-rejected"
+      ]
+    }
+  ],
+  "seed_identity": {
+    "fixture_id": "n4-capture-arena-seed-v1",
+    "identity_policy": "sha256_of_prepared_fixture_recorded_before_run"
+  },
+  "model_provider_route": null,
+  "caps": {
+    "provider_attempts": {
+      "per_scenario_per_host_run": {
+        "attempts": 4
+      },
+      "per_host_run": {
+        "attempts": 32
+      },
+      "both_host_runs": {
+        "attempts": 64
+      }
+    },
+    "provider_cost_usd_cents": {
+      "per_scenario_per_host_run": {
+        "usd_cents": 25
+      },
+      "per_host_run": {
+        "usd_cents": 200
+      },
+      "both_host_runs": {
+        "usd_cents": 400
+      }
+    },
+    "tunnel_creations_per_host_run": 2,
+    "tunnel_creations_both_host_runs": 4,
+    "certificate_issuances_per_tunnel_per_day": 4,
+    "max_tunnel_interruption_seconds": 60
+  },
+  "timeouts": {
+    "provider_call_seconds": 180,
+    "browser_action_seconds": 180,
+    "scenario_seconds": 1800,
+    "host_run_seconds": 14400
+  },
+  "evidence_schema": {
+    "version": "1",
+    "required_fields": [
+      "run_id",
+      "booking_id",
+      "source_sha",
+      "manifest_id",
+      "manifest_version",
+      "manifest_sha256",
+      "preflight_sha256",
+      "worktree_clean",
+      "host_platform",
+      "host_os_version",
+      "client_platform",
+      "client_os_version",
+      "browser_version",
+      "scenario_id",
+      "party_shape",
+      "seed_identity",
+      "expected_assertion_ids",
+      "observed_assertion_ids",
+      "provider_route",
+      "provider_model",
+      "provider_attempt_count",
+      "provider_reservations",
+      "provider_receipts_sha256",
+      "provider_retry_or_fallback_status",
+      "provider_cost_usd_cents",
+      "provider_cost_status",
+      "active_character_revision",
+      "server_instance_id",
+      "state_snapshot_sha256s",
+      "external_network_proof_ref",
+      "client_egress_sha256",
+      "host_egress_sha256",
+      "host_lan_cidrs",
+      "client_route_proof",
+      "dns_public_address_classes",
+      "tls_chain_valid",
+      "tls_hostname_match",
+      "certificate_fingerprint_sha256",
+      "proxy_override_absent",
+      "hosts_override_absent",
+      "tunnel_ingress_peer",
+      "artifact_sha256s",
+      "teardown_status"
+    ]
+  },
+  "teardown_requirements": [
+    "stop_gate_owned_processes",
+    "free_ports_8360_8370",
+    "revoke_gate_identity_only",
+    "verify_public_target_unreachable",
+    "retain_redacted_evidence"
+  ]
+}
