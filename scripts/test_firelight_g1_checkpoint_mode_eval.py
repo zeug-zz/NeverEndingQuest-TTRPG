@@ -148,6 +148,7 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
         *,
         mismatch_live_state: bool = False,
         reset_live_response_revision: bool = False,
+        masked_protocol: bool = False,
     ):
         def run_engine(argv, run_dir, *, input_text, timeout=90):
             request = json.loads(input_text)
@@ -187,16 +188,20 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
                 request_id = request["request"]
                 if is_live_state:
                     old_state = self._fresh_state(request["live_state"])
+                    expected_revision = 0
                     state_revision = old_state["revision"] + 1
                     old_state["revision"] = state_revision
                     old_state["requests"].append({"id": request_id})
                     old_state["journal"].append(request["actions"])
                     state = old_state
                     revision = (
-                        1 if reset_live_response_revision else state_revision
+                        1
+                        if masked_protocol or reset_live_response_revision
+                        else state_revision
                     )
                 else:
                     old_state = self._fresh_state(request["checkpoint"])
+                    expected_revision = old_state["Head"]
                     revision = old_state["Head"] + 1
                     old_state["Head"] = revision
                     old_state["History"].append({
@@ -224,6 +229,8 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
                     },
                     "events": [event],
                 }
+                if masked_protocol:
+                    receipt["request"]["expected_revision"] = expected_revision
                 response = {
                     "ok": True,
                     "phase": "executed",
@@ -292,6 +299,66 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
             ) as subprocess_run,
         ):
             report = evaluator.evaluate_checkpoint_modes(
+                self.run_root,
+                self.engine_path,
+                output_root,
+            )
+        return report, verify_corpus, run_engine, subprocess_run
+
+    def _run_masked_equivalence(
+        self,
+        output_root: Path,
+        *,
+        mismatch_live_state: bool = False,
+        sample_count: int | None = None,
+        warmup_count: int | None = None,
+    ):
+        method = dict(self.frozen_method)
+        if sample_count is not None:
+            method["sample_count"] = sample_count
+        if warmup_count is not None:
+            method["warmup_count"] = warmup_count
+        run_engine = mock.Mock(side_effect=self._fake_engine(
+            mismatch_live_state=mismatch_live_state,
+            masked_protocol=True,
+        ))
+        with (
+            mock.patch.object(
+                harness, "verify_corpus", return_value=self.manifest
+            ) as verify_corpus,
+            mock.patch.object(
+                harness, "_verify_frozen_method", return_value=method
+            ),
+            mock.patch.object(
+                harness, "_measurement_worlds", return_value=self.worlds
+            ),
+            mock.patch.object(
+                evaluator, "_load_average", return_value=[0.25, 0.5, 0.75]
+            ),
+            mock.patch.object(harness, "_run_engine", run_engine),
+            mock.patch.object(
+                evaluator,
+                "_measure_turn",
+                side_effect=AssertionError(
+                    "masked equivalence must not execute timing stages"
+                ),
+            ),
+            mock.patch.object(
+                evaluator,
+                "_write_state_payload",
+                side_effect=AssertionError(
+                    "masked equivalence must not write state payloads"
+                ),
+            ),
+            mock.patch.object(
+                harness.subprocess,
+                "run",
+                side_effect=AssertionError(
+                    "evaluation must use the harness engine runner"
+                ),
+            ) as subprocess_run,
+        ):
+            report = evaluator.evaluate_masked_equivalence(
                 self.run_root,
                 self.engine_path,
                 output_root,
@@ -583,6 +650,212 @@ class FirelightG1CheckpointModeEvalTests(unittest.TestCase):
             mismatch["checkpoint_only_or_changed_fields"],
             ["receipt"],
         )
+
+    def _revision_relation_pair(
+        self,
+        *,
+        checkpoint_revision: int = 3,
+        checkpoint_expected_revision: int = 2,
+        checkpoint_body_after: int = 11,
+        live_body_after: int = 11,
+    ):
+        checkpoint = self._response_at_revision(
+            checkpoint_revision,
+            state_key="checkpoint",
+            expected_revision=checkpoint_expected_revision,
+            body_after=checkpoint_body_after,
+        )
+        live_state = self._response_at_revision(
+            1,
+            state_key="live_state",
+            expected_revision=0,
+            body_after=live_body_after,
+        )
+        live_state["live_state"]["revision"] = 3
+        return checkpoint, live_state
+
+    def test_masked_primary_comparison_passes_receipt_and_revision_only_changes(
+        self,
+    ) -> None:
+        checkpoint, live_state = self._revision_relation_pair()
+        observation = evaluator._masked_equivalence_observation(
+            checkpoint,
+            live_state,
+            shape="party-1",
+            prior_actions=2,
+            label="sample-1",
+        )
+        self.assertTrue(observation["equivalent"])
+        self.assertEqual(observation["differing_key_paths"], [])
+        self.assertTrue(observation["receipt_equivalent"])
+        self.assertTrue(observation["revision_relation"]["passed"])
+
+    def test_masked_primary_comparison_reports_nonmasked_response_path(self) -> None:
+        checkpoint, live_state = self._revision_relation_pair()
+        live_state["answers"]["place"] = "loc:test/changed"
+        observation = evaluator._masked_equivalence_observation(
+            checkpoint,
+            live_state,
+            shape="party-1",
+            prior_actions=2,
+            label="changed-answer",
+        )
+        self.assertFalse(observation["equivalent"])
+        self.assertEqual(
+            observation["differing_key_paths"],
+            ["$.answers.place"],
+        )
+
+    def test_masked_receipt_comparison_rejects_event_body_difference(self) -> None:
+        checkpoint, live_state = self._revision_relation_pair(
+            checkpoint_body_after=11,
+            live_body_after=12,
+        )
+        observation = evaluator._masked_equivalence_observation(
+            checkpoint,
+            live_state,
+            shape="party-1",
+            prior_actions=2,
+            label="changed-event-body",
+        )
+        self.assertTrue(observation["equivalent"])
+        self.assertFalse(observation["receipt_equivalent"])
+        self.assertEqual(
+            observation["receipt_differing_key_paths"],
+            ["$.receipt.events[0].body.after.seq"],
+        )
+
+    def test_masked_revision_relation_reports_invalid_counter(self) -> None:
+        checkpoint, live_state = self._revision_relation_pair(
+            checkpoint_revision=4,
+        )
+        observation = evaluator._masked_equivalence_observation(
+            checkpoint,
+            live_state,
+            shape="party-1",
+            prior_actions=2,
+            label="invalid-checkpoint-revision",
+        )
+        self.assertTrue(observation["equivalent"])
+        self.assertTrue(observation["receipt_equivalent"])
+        self.assertFalse(observation["revision_relation"]["passed"])
+        self.assertIn(
+            "checkpoint.response.revision",
+            [
+                error["path"]
+                for error in observation["revision_relation"]["exceptions"]
+            ],
+        )
+
+    def test_equivalence_only_compares_pairs_without_timing_or_state_writes(
+        self,
+    ) -> None:
+        output_root = self.test_root / "masked-equivalence-output"
+        run_hash_before = harness._tree_sha256(self.run_root)
+        with mock.patch.object(evaluator, "HISTORY_DEPTHS", (0, 1)):
+            report, verify_corpus, run_engine, subprocess_run = (
+                self._run_masked_equivalence(
+                    output_root,
+                    sample_count=1,
+                    warmup_count=0,
+                )
+            )
+        run_hash_after = harness._tree_sha256(self.run_root)
+
+        verify_corpus.assert_called_once_with(self.run_root)
+        subprocess_run.assert_not_called()
+        self.assertEqual(run_engine.call_count, 24)
+        self.assertEqual(run_hash_before, run_hash_after)
+        self.assertTrue(report["input"]["read_only"])
+        self.assertEqual(report["verdict"], "PASS")
+        self.assertEqual(report["masked_correctness"]["pairs_compared"], 12)
+        self.assertEqual(report["masked_correctness"]["A"]["status"], "PASS")
+        self.assertEqual(report["masked_correctness"]["B"]["status"], "PASS")
+        self.assertEqual(
+            report["masked_correctness"]["revision_relation"]["status"],
+            "PASS",
+        )
+        self.assertTrue(all(
+            pair["equivalent"]
+            for pair in report["masked_correctness"]["pairs"]
+        ))
+        self.assertEqual(
+            report["comparison_scope"]["timing_stages_performed"],
+            [],
+        )
+        self.assertFalse(
+            report["comparison_scope"]["mode_state_payload_writeback_performed"]
+        )
+        self.assertEqual(
+            sorted(
+                str(path.relative_to(output_root))
+                for path in output_root.rglob("*")
+                if path.is_file()
+            ),
+            ["report.json", "report.md"],
+        )
+        saved = json.loads(
+            (output_root / "report.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            saved["report_kind"],
+            "firelight-g1-checkpoint-mode-masked-equivalence",
+        )
+        markdown = (output_root / "report.md").read_text(encoding="utf-8")
+        self.assertIn("A: PASS (0 exceptions)", markdown)
+        self.assertIn("revision_relation: PASS", markdown)
+
+    def test_equivalence_only_preserves_write_once_output_rule(self) -> None:
+        output_root = self.test_root / "masked-write-once-output"
+        with mock.patch.object(evaluator, "HISTORY_DEPTHS", (0,)):
+            self._run_masked_equivalence(
+                output_root,
+                sample_count=1,
+                warmup_count=0,
+            )
+        report_bytes = (output_root / "report.json").read_bytes()
+        markdown_bytes = (output_root / "report.md").read_bytes()
+        with (
+            mock.patch.object(
+                evaluator, "_load_average", return_value=[0.25, 0.5, 0.75]
+            ),
+            self.assertRaisesRegex(FileExistsError, "existing evaluation"),
+        ):
+            evaluator.evaluate_masked_equivalence(
+                self.run_root,
+                self.engine_path,
+                output_root,
+            )
+        self.assertEqual((output_root / "report.json").read_bytes(), report_bytes)
+        self.assertEqual((output_root / "report.md").read_bytes(), markdown_bytes)
+
+    def test_equivalence_only_uses_load_guard_before_corpus_verification(self) -> None:
+        with (
+            mock.patch.object(
+                evaluator, "_load_average", return_value=[3.01, 2.0, 1.0]
+            ),
+            mock.patch.object(
+                harness,
+                "verify_corpus",
+                side_effect=AssertionError("load guard should run first"),
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "exceeds 3.0"):
+                evaluator.evaluate_masked_equivalence(
+                    self.run_root,
+                    self.engine_path,
+                    self.test_root / "masked-load-refusal-output",
+                )
+
+    def test_equivalence_only_and_timing_are_mutually_exclusive(self) -> None:
+        with self.assertRaises(SystemExit):
+            evaluator.build_parser().parse_args([
+                "--run-dir", str(self.run_root),
+                "--engine", str(self.engine_path),
+                "--out-dir", str(self.test_root / "parser-output"),
+                "--equivalence-only",
+                "--timing",
+            ])
 
     def test_constant_revision_offset_normalizes_and_preserves_raw_count(self) -> None:
         offsets: Dict[str, int | None] = {}

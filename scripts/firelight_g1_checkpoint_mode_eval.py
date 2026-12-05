@@ -5,7 +5,8 @@
 # Architecture:
 # - Compare checkpoint replay with fresh-world live_state calls on verified G1 inputs.
 # - Keep the frozen corpus read-only and route every engine call through the harness.
-# - Measure one-time genesis, per-turn stages, persisted state growth, and equivalence.
+# - Measure one-time genesis and per-turn stages; support a separate masked,
+#   correctness-only comparison using the same frozen inputs.
 
 """Evaluate Firelight checkpoint and live_state modes on the frozen G1 corpus."""
 
@@ -44,6 +45,8 @@ _CHARACTER_LOCATION_PATTERN = (
 )
 _LOCATION_PATTERN = r'^\s*location\s+"([^"]+)"'
 _EVENT_ID_PATTERN = re.compile(r"^event:(\d+):(.+)$")
+_MASKED_STATE_KEYS = ("checkpoint", "live_state")
+_MASKED_REVISION_KEYS = ("receipt", "revision")
 
 
 def _load_average() -> List[float]:
@@ -172,8 +175,301 @@ def _semantic_response(response: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         key: value
         for key, value in response.items()
-        if key not in ("checkpoint", "live_state")
+        if key not in _MASKED_STATE_KEYS
     }
+
+
+def _masked_literal_response(response: Mapping[str, Any]) -> Dict[str, Any]:
+    """Remove only receipt/revision and the existing mode-specific state keys."""
+    excluded = set(_MASKED_REVISION_KEYS) | set(_MASKED_STATE_KEYS)
+    return {
+        key: copy.deepcopy(value)
+        for key, value in response.items()
+        if key not in excluded
+    }
+
+
+def _json_path_key(path: str, key: str) -> str:
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        return path + "." + key
+    return path + "[" + json.dumps(key, ensure_ascii=True) + "]"
+
+
+def _json_difference_paths(
+    left: Any,
+    right: Any,
+    path: str = "$",
+) -> List[str]:
+    """Return all leaf/container paths where canonical JSON values differ."""
+    if type(left) is not type(right):
+        return [path]
+    if isinstance(left, Mapping):
+        differing: List[str] = []
+        keys = sorted(set(left) | set(right), key=str)
+        for key in keys:
+            child_path = _json_path_key(path, str(key))
+            if key not in left or key not in right:
+                differing.append(child_path)
+            else:
+                differing.extend(
+                    _json_difference_paths(left[key], right[key], child_path)
+                )
+        return differing
+    if isinstance(left, list):
+        differing = []
+        for index in range(max(len(left), len(right))):
+            child_path = "%s[%d]" % (path, index)
+            if index >= len(left) or index >= len(right):
+                differing.append(child_path)
+            else:
+                differing.extend(
+                    _json_difference_paths(left[index], right[index], child_path)
+                )
+        return differing
+    return [] if left == right else [path]
+
+
+def _mask_receipt_revision_values(receipt: Mapping[str, Any]) -> Dict[str, Any]:
+    """Mask only the four revision-derived receipt/event values."""
+    masked = copy.deepcopy(dict(receipt))
+    masked.pop("revision", None)
+    request = masked.get("request")
+    if isinstance(request, dict):
+        request.pop("expected_revision", None)
+    events = masked.get("events")
+    if isinstance(events, list):
+        for event in events:
+            if not isinstance(event, dict):
+                continue
+            event.pop("revision", None)
+            event_id = event.get("id")
+            if isinstance(event_id, str):
+                match = _EVENT_ID_PATTERN.fullmatch(event_id)
+                if match and match.group(2).isdigit():
+                    event["id"] = "event:<revision>:%s" % match.group(2)
+    return masked
+
+
+def _expected_revision_check(
+    errors: List[Dict[str, Any]],
+    path: str,
+    actual: Any,
+    expected: int,
+) -> None:
+    if type(actual) is not int or actual != expected:
+        errors.append({
+            "path": path,
+            "expected": expected,
+            "actual": actual,
+        })
+
+
+def _revision_relation_observation(
+    checkpoint_response: Mapping[str, Any],
+    live_state_response: Mapping[str, Any],
+    *,
+    prior_actions: int,
+    is_action_pair: bool,
+) -> Dict[str, Any]:
+    if not is_action_pair:
+        return {
+            "applicable": False,
+            "passed": True,
+            "checks": [],
+            "exceptions": [],
+        }
+
+    errors: List[Dict[str, Any]] = []
+    checkpoint_revision = checkpoint_response.get("revision")
+    live_state_revision = live_state_response.get("revision")
+    live_state_payload = live_state_response.get("live_state")
+    live_document_revision = (
+        live_state_payload.get("revision")
+        if isinstance(live_state_payload, Mapping)
+        else None
+    )
+
+    expected_checkpoint_revision = prior_actions + 1
+    _expected_revision_check(
+        errors,
+        "checkpoint.response.revision",
+        checkpoint_revision,
+        expected_checkpoint_revision,
+    )
+    _expected_revision_check(
+        errors,
+        "live_state.response.revision",
+        live_state_revision,
+        1,
+    )
+    _expected_revision_check(
+        errors,
+        "live_state.document.revision",
+        live_document_revision,
+        expected_checkpoint_revision,
+    )
+
+    receipts = (
+        ("checkpoint", checkpoint_response.get("receipt"), checkpoint_revision),
+        ("live_state", live_state_response.get("receipt"), live_state_revision),
+    )
+    for mode, receipt_value, response_revision in receipts:
+        receipt_path = "%s.receipt" % mode
+        if not isinstance(receipt_value, Mapping):
+            errors.append({
+                "path": receipt_path,
+                "expected": "receipt object",
+                "actual": receipt_value,
+            })
+            continue
+        receipt_revision = receipt_value.get("revision")
+        _expected_revision_check(
+            errors,
+            receipt_path + ".revision",
+            receipt_revision,
+            response_revision if type(response_revision) is int else -1,
+        )
+        request = receipt_value.get("request")
+        expected_request_revision = prior_actions if mode == "checkpoint" else 0
+        if not isinstance(request, Mapping):
+            errors.append({
+                "path": receipt_path + ".request",
+                "expected": "request object",
+                "actual": request,
+            })
+        else:
+            _expected_revision_check(
+                errors,
+                receipt_path + ".request.expected_revision",
+                request.get("expected_revision"),
+                expected_request_revision,
+            )
+        events = receipt_value.get("events")
+        if not isinstance(events, list):
+            errors.append({
+                "path": receipt_path + ".events",
+                "expected": "event list",
+                "actual": events,
+            })
+            continue
+        for index, event in enumerate(events):
+            event_path = "%s.events[%d]" % (receipt_path, index)
+            if not isinstance(event, Mapping):
+                errors.append({
+                    "path": event_path,
+                    "expected": "event object",
+                    "actual": event,
+                })
+                continue
+            event_revision = event.get("revision")
+            _expected_revision_check(
+                errors,
+                event_path + ".revision",
+                event_revision,
+                receipt_revision if type(receipt_revision) is int else -1,
+            )
+            event_id = event.get("id")
+            event_id_match = (
+                _EVENT_ID_PATTERN.fullmatch(event_id)
+                if isinstance(event_id, str)
+                else None
+            )
+            if event_id_match is None or not event_id_match.group(2).isdigit():
+                errors.append({
+                    "path": event_path + ".id",
+                    "expected": "event:<revision>:<sequence integer>",
+                    "actual": event_id,
+                })
+            else:
+                _expected_revision_check(
+                    errors,
+                    event_path + ".id revision",
+                    int(event_id_match.group(1)),
+                    event_revision if type(event_revision) is int else -1,
+                )
+
+    return {
+        "applicable": True,
+        "passed": not errors,
+        "checks": [
+            {
+                "path": "checkpoint.response.revision",
+                "expected": expected_checkpoint_revision,
+                "actual": checkpoint_revision,
+            },
+            {
+                "path": "live_state.response.revision",
+                "expected": 1,
+                "actual": live_state_revision,
+            },
+            {
+                "path": "live_state.document.revision",
+                "expected": expected_checkpoint_revision,
+                "actual": live_document_revision,
+            },
+        ],
+        "exceptions": errors,
+    }
+
+
+def _masked_equivalence_observation(
+    checkpoint_response: Mapping[str, Any],
+    live_state_response: Mapping[str, Any],
+    *,
+    shape: str,
+    prior_actions: int,
+    label: str,
+    request_id: str | None = None,
+) -> Dict[str, Any]:
+    checkpoint_literal = _masked_literal_response(checkpoint_response)
+    live_state_literal = _masked_literal_response(live_state_response)
+    literal_differences = _json_difference_paths(
+        checkpoint_literal,
+        live_state_literal,
+    )
+    literal_equivalent = (
+        harness._json_bytes(checkpoint_literal)
+        == harness._json_bytes(live_state_literal)
+    )
+
+    checkpoint_receipt = checkpoint_response.get("receipt")
+    live_state_receipt = live_state_response.get("receipt")
+    if checkpoint_receipt is None and live_state_receipt is None:
+        receipt_differences: List[str] = []
+    elif not isinstance(checkpoint_receipt, Mapping) or not isinstance(
+        live_state_receipt, Mapping
+    ):
+        receipt_differences = ["$.receipt"]
+    else:
+        receipt_differences = _json_difference_paths(
+            _mask_receipt_revision_values(checkpoint_receipt),
+            _mask_receipt_revision_values(live_state_receipt),
+            "$.receipt",
+        )
+    receipt_equivalent = not receipt_differences
+
+    relation = _revision_relation_observation(
+        checkpoint_response,
+        live_state_response,
+        prior_actions=prior_actions,
+        is_action_pair=(
+            checkpoint_response.get("phase") == "executed"
+            and live_state_response.get("phase") == "executed"
+        ),
+    )
+    observation: Dict[str, Any] = {
+        "shape": shape,
+        "prior_accepted_actions": prior_actions,
+        "case": label,
+        "equivalent": literal_equivalent,
+        "differing_key_paths": literal_differences,
+        "receipt_equivalent": receipt_equivalent,
+        "receipt_differing_key_paths": receipt_differences,
+        "revision_relation": relation,
+    }
+    if request_id is not None:
+        observation["request_id"] = request_id
+    return observation
 
 
 def _normalize_revision_numbers(
@@ -807,6 +1103,35 @@ def _initialize_mode(
     }
 
 
+def _initialize_mode_for_equivalence(
+    mode: str,
+    world_source: str,
+    world_name: str,
+    engine_info: Mapping[str, Any],
+    output_root: Path,
+) -> Tuple[Mapping[str, Any], Dict[str, Any]]:
+    """Initialize a protocol mode without timing or state-payload writeback."""
+    state_key = _state_key(mode)
+    request: Dict[str, Any] = {
+        "world": world_source,
+        "world_name": world_name,
+    }
+    if mode == "live_state":
+        request["new_live_state"] = True
+    response = _execute_request(
+        engine_info,
+        output_root,
+        request,
+        world_name,
+        expected_phase="ready",
+        state_key=state_key,
+    )
+    state = response[state_key]
+    if _state_depth(mode, state) != 0:
+        raise ValueError("%s genesis state must start at depth zero" % mode)
+    return state, response
+
+
 def _setup_prefixes(
     world: Mapping[str, Any],
     world_source: str,
@@ -816,8 +1141,9 @@ def _setup_prefixes(
     engine_info: Mapping[str, Any],
     output_root: Path,
     initial_states: Mapping[str, Mapping[str, Any]],
-    equivalence_observations: List[Dict[str, Any]],
-    revision_offsets: Dict[str, int | None],
+    equivalence_observations: List[Dict[str, Any]] | None,
+    revision_offsets: Dict[str, int | None] | None,
+    masked_observations: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Dict[int, Mapping[str, Any]]]:
     shape = str(world["shape"])
     item_count = int(world["expected_item_count"])
@@ -870,19 +1196,99 @@ def _setup_prefixes(
                 )
             current_states[mode] = next_state
             responses[mode] = response
-        equivalence_observations.append(_equivalence_observation(
-            responses["checkpoint"],
-            responses["live_state"],
-            shape=shape,
-            prior_actions=prior_actions - 1,
-            label="prefix-%03d" % prior_actions,
-            request_id=request_id,
-            revision_offsets=revision_offsets,
-        ))
+        if equivalence_observations is not None:
+            if revision_offsets is None:
+                raise ValueError("revision offsets are required for timing evaluation")
+            equivalence_observations.append(_equivalence_observation(
+                responses["checkpoint"],
+                responses["live_state"],
+                shape=shape,
+                prior_actions=prior_actions - 1,
+                label="prefix-%03d" % prior_actions,
+                request_id=request_id,
+                revision_offsets=revision_offsets,
+            ))
+        if masked_observations is not None:
+            masked_observations.append(_masked_equivalence_observation(
+                responses["checkpoint"],
+                responses["live_state"],
+                shape=shape,
+                prior_actions=prior_actions - 1,
+                label="prefix-%03d" % prior_actions,
+                request_id=request_id,
+            ))
         if prior_actions in HISTORY_DEPTHS:
             for mode in MODES:
                 snapshots[mode][prior_actions] = current_states[mode]
     return snapshots
+
+
+def _masked_trial_pair(
+    world: Mapping[str, Any],
+    world_source: str,
+    world_name: str,
+    actor_id: str,
+    place_id: str,
+    engine_info: Mapping[str, Any],
+    output_root: Path,
+    snapshots: Mapping[str, Mapping[int, Mapping[str, Any]]],
+    *,
+    depth: int,
+    iteration: int,
+    label: str,
+) -> Dict[str, Any]:
+    """Run one paired action from immutable snapshots, without measurement stages."""
+    shape = str(world["shape"])
+    action_id = "depth-%02d-sample-%04d" % (depth, iteration + 1)
+    action = _action_text(
+        shape,
+        actor_id,
+        place_id,
+        action_id,
+        "turn-%04d" % (iteration + 1),
+    )
+    request_id = "neq-checkpoint-mode:%s:%s" % (shape, action_id)
+    responses: Dict[str, Dict[str, Any]] = {}
+    mode_order = MODES if iteration % 2 == 0 else tuple(reversed(MODES))
+    for mode in mode_order:
+        projected_source = world_source
+        if mode == "live_state":
+            projected_source, projected_items = world["project_world"]()
+            if projected_items != world["expected_item_count"]:
+                raise ValueError("live_state projected a changed item count")
+            if projected_source != world_source:
+                raise ValueError("live_state projected a changed world source")
+        request = _action_request(
+            mode,
+            snapshots[mode][depth],
+            projected_source,
+            world_name,
+            actor_id,
+            action,
+            request_id,
+        )
+        response = _execute_request(
+            engine_info,
+            output_root,
+            request,
+            world_name,
+            expected_phase="executed",
+            state_key=_state_key(mode),
+        )
+        if _state_depth(mode, response[_state_key(mode)]) != depth + 1:
+            raise ValueError(
+                "%s equivalence trial did not reach history depth %d"
+                % (mode, depth + 1)
+            )
+        responses[mode] = response
+    return _masked_equivalence_observation(
+        responses["checkpoint"],
+        responses["live_state"],
+        shape=shape,
+        prior_actions=depth,
+        label=label,
+        request_id=request_id,
+    )
 
 
 def _measure_turn(
@@ -1100,6 +1506,173 @@ def _write_text_once(path: Path, content: str) -> None:
     finally:
         if temporary_path.exists():
             temporary_path.unlink()
+
+
+def _masked_correctness_report(
+    observations: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    pair_reports: List[Dict[str, Any]] = []
+    literal_exceptions: List[Dict[str, Any]] = []
+    receipt_exceptions: List[Dict[str, Any]] = []
+    relation_exceptions: List[Dict[str, Any]] = []
+    relation_pairs_checked = 0
+    relation_pairs_not_applicable = 0
+    for pair_index, observation in enumerate(observations):
+        pair = {
+            "pair_index": pair_index,
+            "shape": observation["shape"],
+            "prior_accepted_actions": observation["prior_accepted_actions"],
+            "case": observation["case"],
+            "equivalent": bool(observation["equivalent"]),
+            "differing_key_paths": list(observation["differing_key_paths"]),
+            "receipt_equivalent": bool(observation["receipt_equivalent"]),
+            "receipt_differing_key_paths": list(
+                observation["receipt_differing_key_paths"]
+            ),
+            "revision_relation": dict(observation["revision_relation"]),
+        }
+        if "request_id" in observation:
+            pair["request_id"] = observation["request_id"]
+        pair_reports.append(pair)
+        if not pair["equivalent"]:
+            literal_exceptions.append({
+                "pair_index": pair_index,
+                "shape": pair["shape"],
+                "prior_accepted_actions": pair["prior_accepted_actions"],
+                "case": pair["case"],
+                "differing_key_paths": pair["differing_key_paths"],
+            })
+        if not pair["receipt_equivalent"]:
+            receipt_exceptions.append({
+                "pair_index": pair_index,
+                "shape": pair["shape"],
+                "prior_accepted_actions": pair["prior_accepted_actions"],
+                "case": pair["case"],
+                "differing_key_paths": pair["receipt_differing_key_paths"],
+            })
+        relation = pair["revision_relation"]
+        if relation["applicable"]:
+            relation_pairs_checked += 1
+        else:
+            relation_pairs_not_applicable += 1
+        if not relation["passed"]:
+            relation_exceptions.append({
+                "pair_index": pair_index,
+                "shape": pair["shape"],
+                "prior_accepted_actions": pair["prior_accepted_actions"],
+                "case": pair["case"],
+                "checks": relation["checks"],
+                "exceptions": relation["exceptions"],
+            })
+
+    literal_status = "PASS" if not literal_exceptions else "FAIL"
+    receipt_status = "PASS" if not receipt_exceptions else "FAIL"
+    relation_status = "PASS" if not relation_exceptions else "FAIL"
+    verdict_block = "\n".join([
+        "A: %s (%d exceptions)" % (literal_status, len(literal_exceptions)),
+        "B: %s (%d exceptions)" % (receipt_status, len(receipt_exceptions)),
+        "revision_relation: %s" % relation_status,
+    ])
+    return {
+        "pairs_compared": len(pair_reports),
+        "pairs": pair_reports,
+        "A": {
+            "status": literal_status,
+            "exception_count": len(literal_exceptions),
+            "comparison_basis": (
+                "Canonical JSON byte equality after deleting only the top-level "
+                "receipt and revision keys. The existing comparator's "
+                "mode-specific returned state payloads are also excluded: "
+                "checkpoint and live_state. Every other response key is compared."
+            ),
+            "masked_top_level_keys": list(_MASKED_REVISION_KEYS),
+            "excluded_mode_specific_state_payload_keys": list(_MASKED_STATE_KEYS),
+            "exceptions": literal_exceptions,
+        },
+        "B": {
+            "status": receipt_status,
+            "exception_count": len(receipt_exceptions),
+            "comparison_basis": (
+                "Exact canonical JSON receipt comparison, preserving event order "
+                "and all receipt/event fields except receipt.revision, "
+                "receipt.request.expected_revision, event.revision, and only the "
+                "revision number in event.id values matching event:<rev>:<n>."
+            ),
+            "masked_revision_paths": [
+                "$.receipt.revision",
+                "$.receipt.request.expected_revision",
+                "$.receipt.events[*].revision",
+                "$.receipt.events[*].id revision in event:<rev>:<n>",
+            ],
+            "exceptions": receipt_exceptions,
+        },
+        "revision_relation": {
+            "status": relation_status,
+            "exception_count": len(relation_exceptions),
+            "pairs_checked": relation_pairs_checked,
+            "pairs_not_applicable": relation_pairs_not_applicable,
+            "required_relations": [
+                "checkpoint response.revision == prior accepted actions + 1",
+                "live_state response.revision == 1 for each fresh-world call",
+                "live_state document revision == prior accepted actions + 1",
+                "checkpoint receipt/event revisions and event IDs agree with the "
+                "checkpoint response revision",
+                "live_state receipt/event revisions and event IDs agree with the "
+                "fresh-call response revision",
+                "checkpoint receipt.request.expected_revision == prior accepted "
+                "actions; live_state receipt.request.expected_revision == 0",
+            ],
+            "exceptions": relation_exceptions,
+        },
+        "verdict_block": verdict_block,
+    }
+
+
+def _render_masked_equivalence_markdown(report: Mapping[str, Any]) -> str:
+    comparison = report["masked_correctness"]
+    lines = [
+        "# Firelight G1 checkpoint-mode masked equivalence",
+        "",
+        "```text",
+        report["verdict_block"],
+        "```",
+        "",
+        "- Pairs compared: %d" % comparison["pairs_compared"],
+        "- Engine: `%s`, SHA-256 `%s`."
+        % (
+            report["engine"]["engine_name"],
+            report["engine"]["engine_sha256"],
+        ),
+        "- Frozen corpus SHA-256: `%s`."
+        % report["input"]["tree_sha256_before"],
+        "",
+        "## Comparison contract",
+        "",
+        "- **A (primary):** canonical JSON byte equality after deleting only "
+        "top-level `receipt` and `revision`, plus the existing comparator's "
+        "mode-specific returned state payload keys `checkpoint` and `live_state`. "
+        "All remaining response fields are compared.",
+        "- **B (secondary):** receipt fields and events by index are compared "
+        "separately. Only the four revision-derived paths listed in "
+        "`report.json` are masked.",
+        "- **revision_relation:** every action pair checks checkpoint response "
+        "revision, fresh-call live_state response revision, live_state document "
+        "revision, and internal receipt/event revision consistency. Genesis "
+        "pairs are not applicable.",
+        "",
+        "## Exceptions",
+        "",
+        "- A: %d pair exceptions."
+        % comparison["A"]["exception_count"],
+        "- B: %d pair exceptions."
+        % comparison["B"]["exception_count"],
+        "- revision_relation: %d pair exceptions."
+        % comparison["revision_relation"]["exception_count"],
+        "",
+        "Full per-pair results and every differing key path are in `report.json`.",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def _render_markdown(report: Mapping[str, Any]) -> str:
@@ -1843,6 +2416,209 @@ def evaluate_checkpoint_modes(
     return report
 
 
+def evaluate_masked_equivalence(
+    run_dir: str | Path,
+    engine: str | Path,
+    out_dir: str | Path,
+    *,
+    allow_load: bool = False,
+) -> Dict[str, Any]:
+    """Compare all frozen-method response pairs without collecting timings."""
+    load_average_start = _load_average()
+    if load_average_start[0] > LOAD_AVERAGE_LIMIT and not allow_load:
+        raise ValueError(
+            "host load average %.2f exceeds %.1f; pass --allow-load to proceed"
+            % (load_average_start[0], LOAD_AVERAGE_LIMIT)
+        )
+
+    run_root = harness._run_directory(run_dir)
+    if not run_root.is_dir():
+        raise ValueError("corpus run directory does not exist: %s" % run_root)
+    output_root = _evaluation_out_dir(out_dir, run_root)
+    manifest, frozen_method, corpus_hash_before = _validate_corpus_for_evaluation(
+        run_root
+    )
+    engine_info = harness._verified_engine(engine)
+    if frozen_method.get("percentile_method") != "nearest-rank":
+        raise ValueError("frozen method must use nearest-rank percentiles")
+    if (
+        type(frozen_method.get("sample_count")) is not int
+        or frozen_method["sample_count"] < 1
+        or type(frozen_method.get("warmup_count")) is not int
+        or frozen_method["warmup_count"] < 0
+    ):
+        raise ValueError("frozen method sample or warmup count is invalid")
+    for stage in MEASURED_STAGES:
+        if stage not in frozen_method["budget_ms_p50_p95"]:
+            raise ValueError("frozen method is missing the %s budget" % stage)
+
+    output_root.parent.mkdir(parents=True, exist_ok=True)
+    output_root.mkdir()
+    pair_observations: List[Dict[str, Any]] = []
+    world_summaries: List[Dict[str, Any]] = []
+    with _stage_verified_engine(engine_info, output_root) as staged_engine:
+        for world in harness._measurement_worlds(run_root, manifest):
+            world_source, item_count = world["project_world"]()
+            if item_count != world["expected_item_count"]:
+                raise ValueError(
+                    "projected item count changed for %s" % world["shape"]
+                )
+            actor_id, place_id, source_sha256 = _validate_initial_world(
+                run_root, world, world_source
+            )
+            world_name = str(world["world_source"])
+            initial_states: Dict[str, Mapping[str, Any]] = {}
+            initial_responses: Dict[str, Mapping[str, Any]] = {}
+            for mode in MODES:
+                state, response = _initialize_mode_for_equivalence(
+                    mode,
+                    world_source,
+                    world_name,
+                    staged_engine,
+                    output_root,
+                )
+                initial_states[mode] = state
+                initial_responses[mode] = response
+            pair_observations.append(_masked_equivalence_observation(
+                initial_responses["checkpoint"],
+                initial_responses["live_state"],
+                shape=str(world["shape"]),
+                prior_actions=0,
+                label="genesis",
+            ))
+
+            snapshots = _setup_prefixes(
+                world,
+                world_source,
+                world_name,
+                actor_id,
+                place_id,
+                staged_engine,
+                output_root,
+                initial_states,
+                None,
+                None,
+                masked_observations=pair_observations,
+            )
+            for depth in HISTORY_DEPTHS:
+                for mode in MODES:
+                    if _state_depth(mode, snapshots[mode][depth]) != depth:
+                        raise ValueError(
+                            "%s snapshot does not have history depth %d"
+                            % (mode, depth)
+                        )
+                for iteration in range(
+                    frozen_method["sample_count"]
+                    + frozen_method["warmup_count"]
+                ):
+                    label = (
+                        "warmup-%04d" % (iteration + 1)
+                        if iteration < frozen_method["warmup_count"]
+                        else "sample-%04d"
+                        % (
+                            iteration
+                            - frozen_method["warmup_count"]
+                            + 1
+                        )
+                    )
+                    pair_observations.append(_masked_trial_pair(
+                        world,
+                        world_source,
+                        world_name,
+                        actor_id,
+                        place_id,
+                        staged_engine,
+                        output_root,
+                        snapshots,
+                        depth=depth,
+                        iteration=iteration,
+                        label=label,
+                    ))
+            world_summaries.append({
+                "shape": world["shape"],
+                "party_size": world.get("party_size"),
+                "item_count": item_count,
+                "world_source_path": world_name,
+                "world_source_sha256": source_sha256,
+            })
+
+    corpus_hash_after = harness._tree_sha256(run_root)
+    if corpus_hash_after != corpus_hash_before:
+        raise ValueError("read-only evaluation changed the frozen corpus tree")
+    masked_correctness = _masked_correctness_report(pair_observations)
+    all_pass = all(
+        masked_correctness[section]["status"] == "PASS"
+        for section in ("A", "B", "revision_relation")
+    )
+    trial_iterations = (
+        frozen_method["sample_count"] + frozen_method["warmup_count"]
+    )
+    expected_pair_count = len(world_summaries) * (
+        1 + max(HISTORY_DEPTHS) + len(HISTORY_DEPTHS) * trial_iterations
+    )
+    if len(pair_observations) != expected_pair_count:
+        raise ValueError(
+            "masked equivalence compared %d pairs; expected %d"
+            % (len(pair_observations), expected_pair_count)
+        )
+
+    report: Dict[str, Any] = {
+        "schema_version": 1,
+        "report_kind": "firelight-g1-checkpoint-mode-masked-equivalence",
+        "status": "COMPLETE",
+        "verdict": "PASS" if all_pass else "FAIL",
+        "verdict_block": masked_correctness["verdict_block"],
+        "host": {
+            "load_average_start": load_average_start,
+            "load_average_limit": LOAD_AVERAGE_LIMIT,
+            "load_override_used": bool(allow_load),
+        },
+        "engine": {
+            "engine_name": engine_info["engine_name"],
+            "engine_sha256": engine_info["engine_sha256"],
+            "release_sha256sums_sha256": engine_info[
+                "release_sha256sums_sha256"
+            ],
+            "source_commit": engine_info["source_commit"],
+            "platform": engine_info["platform"],
+        },
+        "input": {
+            "run_id": manifest["run_id"],
+            "world_shapes": [world["shape"] for world in world_summaries],
+            "tree_sha256_before": corpus_hash_before,
+            "tree_sha256_after": corpus_hash_after,
+            "read_only": True,
+        },
+        "frozen_method": {
+            "sample_count": frozen_method["sample_count"],
+            "warmup_count": frozen_method["warmup_count"],
+            "percentile_method": frozen_method["percentile_method"],
+            "method_sha256": frozen_method["method_sha256"],
+            "depths": list(HISTORY_DEPTHS),
+            "depth_rule": (
+                "N prior accepted one-action requests. Trial results are "
+                "discarded; depth snapshots are immutable."
+            ),
+        },
+        "comparison_scope": {
+            "history_prefix_action_pairs_per_shape": max(HISTORY_DEPTHS),
+            "independent_trial_depths": list(HISTORY_DEPTHS),
+            "trial_iterations_per_depth": trial_iterations,
+            "expected_pairs": expected_pair_count,
+            "timing_stages_performed": [],
+            "mode_state_payload_writeback_performed": False,
+        },
+        "worlds": world_summaries,
+        "masked_correctness": masked_correctness,
+    }
+    harness._write_json_once(output_root / "report.json", report)
+    _write_text_once(
+        output_root / "report.md",
+        _render_masked_equivalence_markdown(report),
+    )
+    return report
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Evaluate Firelight G1 checkpoint and live_state modes"
@@ -1862,6 +2638,20 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="new output directory under tmp/firelight-g1-offline-spike/",
     )
+    action_group = parser.add_mutually_exclusive_group()
+    action_group.add_argument(
+        "--equivalence-only",
+        action="store_true",
+        help=(
+            "run the full masked correctness comparison without timing stages "
+            "or state-payload writeback"
+        ),
+    )
+    action_group.add_argument(
+        "--timing",
+        action="store_true",
+        help="run the existing timing evaluation (the default)",
+    )
     parser.add_argument(
         "--allow-load",
         action="store_true",
@@ -1873,15 +2663,34 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        report = evaluate_checkpoint_modes(
-            args.run_dir,
-            args.engine,
-            args.out_dir,
-            allow_load=args.allow_load,
-        )
+        if args.equivalence_only:
+            report = evaluate_masked_equivalence(
+                args.run_dir,
+                args.engine,
+                args.out_dir,
+                allow_load=args.allow_load,
+            )
+        else:
+            report = evaluate_checkpoint_modes(
+                args.run_dir,
+                args.engine,
+                args.out_dir,
+                allow_load=args.allow_load,
+            )
     except (OSError, ValueError, RuntimeError) as exc:
         print("[FAIL] %s" % exc, file=sys.stderr)
         return 1
+    if args.equivalence_only:
+        print(report["verdict_block"])
+        print(
+            "[EVALUATION] masked-equivalence=%s pairs=%d report=%s"
+            % (
+                report["verdict"],
+                report["masked_correctness"]["pairs_compared"],
+                Path(args.out_dir) / "report.json",
+            )
+        )
+        return 0 if report["verdict"] == "PASS" else 1
     print(
         "[EVALUATION] equivalence=%s budget=%s worlds=%d report=%s"
         % (
