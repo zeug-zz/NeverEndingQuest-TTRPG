@@ -918,6 +918,25 @@ class N4GateCollectorTests(unittest.TestCase):
         self.assertEqual("FAIL", result.verdict)
         self.assertIn("checksums_invalid", result.reasons)
 
+    def test_row_scoped_client_artifacts_are_allowed_and_checksummed(self) -> None:
+        root, manifest_path, _fixture, digest = self._build_bundle()
+        row = root / "cells" / "macos-arm64__windows-chrome" / "S1" / "1pc"
+        image_path = row / "client" / "capture.png"
+        image_path.parent.mkdir()
+        image_path.write_bytes(b"\x89PNG\r\n\x1a\nsynthetic image bytes")
+        (image_path.parent / "trace.log").write_text(
+            "synthetic redacted trace\n", encoding="ascii"
+        )
+        _write_sums(root)
+        result = self._verify(root, manifest_path, digest)
+        self.assertEqual("READY_FOR_PRIMARY_REVIEW", result.verdict)
+        self.assertEqual((), result.reasons)
+
+        image_path.write_bytes(b"\x89PNG\r\n\x1a\nchanged image bytes")
+        tampered = self._verify(root, manifest_path, digest)
+        self.assertEqual("FAIL", tampered.verdict)
+        self.assertIn("checksums_invalid", tampered.reasons)
+
     def test_draft_manifest_is_blocked(self) -> None:
         root, manifest_path, _fixture, digest = self._build_bundle(
             frozen=False,

@@ -2789,6 +2789,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_n4_gate_client_bundle.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_n4_gate_collector.py",
       "kind": "unittest",
       "tier": "core",

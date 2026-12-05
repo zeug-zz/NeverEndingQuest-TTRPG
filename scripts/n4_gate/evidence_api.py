@@ -14,6 +14,8 @@ from scripts.n3_linux_leg import evidence_tools, leak_check
 
 _N3_REASON_MAP = {
     "checksums_invalid": "checksums_invalid",
+    "checksums_exist": "run_bundle_sealed",
+    "checksums_write_failed": "run_bundle_seal_failed",
     "evidence_directory_unsafe": "bundle_directory_unsafe",
     "evidence_file_missing": "bundle_file_missing",
     "evidence_file_unsafe": "bundle_file_unsafe",
@@ -26,7 +28,9 @@ _N3_REASON_MAP = {
     "secret_file_invalid": "marker_file_invalid",
     "unsafe_entry": "bundle_file_unsafe",
 }
-_LOCAL_REASONS = frozenset({"checksums_missing"})
+_LOCAL_REASONS = frozenset(
+    {"checksums_missing", "run_bundle_sealed", "run_bundle_seal_failed"}
+)
 
 
 class EvidenceApiError(ValueError):
@@ -66,6 +70,15 @@ def verify_checksums(directory: str | Path) -> None:
     except evidence_tools._Failure as error:
         if error.reason == "evidence_file_missing":
             raise EvidenceApiError("checksums_missing") from None
+        raise _translate_failure(error) from None
+
+
+def write_sums(directory: str | Path) -> None:
+    """Write N3's two-space, LF-terminated SHA256SUMS for a run bundle."""
+
+    try:
+        evidence_tools.write_top_level_sums(Path(directory))
+    except evidence_tools._Failure as error:
         raise _translate_failure(error) from None
 
 

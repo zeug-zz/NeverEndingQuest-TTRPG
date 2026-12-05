@@ -178,6 +178,10 @@ _CLIENT_IDENTITY = {
     "macos-safari": ("macos", "safari"),
     "macos-chrome": ("macos", "chrome"),
 }
+_CLIENT_ARTIFACT_EXTENSIONS = frozenset(
+    {".png", ".jpg", ".txt", ".log", ".json"}
+)
+_CLIENT_BINARY_ARTIFACT_EXTENSIONS = frozenset({".png", ".jpg"})
 _REQUIRED_PROOF_FIELDS = frozenset(
     {
         "client_egress_sha256",
@@ -491,6 +495,18 @@ def _load_bundle_documents(
     documents: dict[str, object] = {}
     names = {relative for relative, _path in files}
     for relative, path in files:
+        parts = PurePosixPath(relative).parts
+        is_client_artifact = (
+            len(parts) >= 6
+            and parts[0] == "cells"
+            and parts[4] == "client"
+        )
+        if is_client_artifact:
+            if path.suffix.lower() not in _CLIENT_ARTIFACT_EXTENSIONS:
+                state.fail("bundle_filename_invalid")
+                continue
+            if path.suffix.lower() in _CLIENT_BINARY_ARTIFACT_EXTENSIONS:
+                continue
         try:
             raw = _read_regular_file(path)
         except EvidenceApiError as error:
@@ -686,6 +702,38 @@ def _validate_run(
         source_sha if isinstance(source_sha, str) else None,
         host_lanes,
     )
+
+
+def validate_run_document(
+    run_value: object,
+    *,
+    manifest_document: Mapping[str, object],
+    manifest_digest: str,
+    booking_digest: str,
+    preflight_digest: str,
+    expected_run_id: str,
+    expected_source_sha: str,
+) -> VerificationResult:
+    """Validate a target run record against the remote-client identity."""
+
+    state = _ReasonState.create()
+    run = _mapping(run_value)
+    if run is None:
+        state.fail("bundle_json_invalid")
+        return state.result()
+    run_id, source_sha, _host_lanes = _validate_run(
+        run,
+        manifest_document,
+        manifest_digest,
+        booking_digest,
+        preflight_digest,
+        state,
+    )
+    if run_id is not None and run_id != expected_run_id:
+        state.fail("run_identity_invalid")
+    if source_sha is not None and source_sha != expected_source_sha:
+        state.fail("source_identity_invalid")
+    return state.result()
 
 
 def _validate_preflight(
@@ -1112,6 +1160,37 @@ def _validate_result(
     )
     _validate_assertions(raw_assertions, expected_ids, state)
     return identity
+
+
+def validate_result_document(
+    result_value: object,
+    *,
+    manifest_document: Mapping[str, object],
+    cell_id: str,
+    scenario_id: str,
+    party_shape: str,
+) -> VerificationResult:
+    """Apply the host collector's result contract to one remote result.
+
+    The remote bundle stores results below ``results/<scenario>/<shape>`` and
+    binds the cell separately in ``client.json``. Build the collector's
+    canonical virtual path from those trusted identity fields so the same
+    result/path, proof, assertion, seed, and client checks are used here.
+    """
+
+    state = _ReasonState.create()
+    relative = PurePosixPath(
+        "cells", cell_id, scenario_id, party_shape, "result.json"
+    ).as_posix()
+    _validate_result(
+        relative,
+        result_value,
+        manifest_document,
+        _expected_result_rows(manifest_document)[1],
+        _scenario_metadata(manifest_document),
+        state,
+    )
+    return state.result()
 
 
 def _validate_results(
