@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -42,7 +43,7 @@ from scripts.network_packaging.player_assets_manifest import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_MANIFEST = PROJECT_ROOT / "packaging/opentunnel-v0.6.2.manifest.json"
 MACOS_INSTALLER = PROJECT_ROOT / "install_neverendingquest_macos.sh"
-SHELL_TMPDIR = Path("/Users/zeug/.cache/t")
+MAX_SHELL_SANDBOX_PATH_BYTES = 80
 SOURCE_COMMIT_PREFIX = "0123456789abcdef0123456789abcdef01234567"
 JS_ASSET_NAME = "player-AbCdEfGh.js"
 CSS_ASSET_NAME = "player-Style1234.css"
@@ -88,7 +89,6 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         self.addCleanup(self._temporary.cleanup)
         self.scratch = Path(self._temporary.name)
         self.manifest = load_pinned_manifest(SOURCE_MANIFEST)
-        SHELL_TMPDIR.mkdir(parents=True, exist_ok=True)
 
     def test_empty_release_registry_fails_closed_before_root_mutation(self) -> None:
         root = self.scratch / "empty-registry-root"
@@ -370,9 +370,7 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         )
 
     def test_shell_rejects_hostile_arguments_before_any_install_mutation(self) -> None:
-        home = self.scratch / "hostile-home"
-        home.mkdir()
-        harness = _ShellHarness(self.scratch, home)
+        harness = self._create_shell_harness()
         for arguments in (
             ["--install-network-sharing", "--install-network-sharing"],
             ["--unknown"],
@@ -392,9 +390,7 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
                 self.assertFalse(harness.git_log.exists())
 
     def test_shell_defaults_off_and_explicit_opt_in_calls_verified_helper(self) -> None:
-        default_home = self.scratch / "default-home"
-        default_home.mkdir()
-        default_harness = _ShellHarness(self.scratch, default_home)
+        default_harness = self._create_shell_harness()
         default_result = default_harness.run()
         self.assertEqual(default_result.returncode, 0, default_result.stderr)
         self.assertFalse(default_harness.helper_log.exists())
@@ -403,22 +399,18 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
             (default_harness.install_root / "web/frontend/dist").exists()
         )
 
-        opted_home = self.scratch / "opted-home"
-        opted_home.mkdir()
-        opted_harness = _ShellHarness(self.scratch, opted_home)
+        opted_harness = self._create_shell_harness()
         opted_result = opted_harness.run("--install-network-sharing")
         self.assertEqual(opted_result.returncode, 0, opted_result.stderr)
         self.assertEqual(
             opted_harness.helper_log.read_text(encoding="ascii").strip(),
             "-m scripts.network_packaging.network_sharing_installer --install-root "
-            + str(opted_home / "NeverEndingQuest-TTRPG")
+            + str(opted_harness.install_root)
             + " --install",
         )
 
     def test_shell_opt_in_refuses_unsupported_host_before_mutation(self) -> None:
-        home = self.scratch / "unsupported-shell-home"
-        home.mkdir()
-        harness = _ShellHarness(self.scratch, home)
+        harness = self._create_shell_harness()
         environment = {"UNAME_S": "Linux", "UNAME_M": "x86_64"}
 
         completed = harness.run("--install-network-sharing", extra_env=environment)
@@ -430,6 +422,23 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         self.assertFalse((harness.install_root / "party_tracker.json").exists())
         self.assertFalse(harness.helper_log.exists())
         self.assertFalse(harness.git_log.exists())
+
+    def _create_shell_harness(self) -> "_ShellHarness":
+        sandbox = Path(
+            tempfile.mkdtemp(
+                prefix="neq-inst-",
+                dir=tempfile.gettempdir(),
+            )
+        )
+        self.addCleanup(shutil.rmtree, sandbox, ignore_errors=True)
+        sandbox_path_bytes = len(os.fsencode(sandbox))
+        self.assertLessEqual(
+            sandbox_path_bytes,
+            MAX_SHELL_SANDBOX_PATH_BYTES,
+            "short shell sandbox path exceeds the safe byte limit: "
+            + str(sandbox),
+        )
+        return _ShellHarness(sandbox, sandbox)
 
     def _root_with_user_state(self, name: str) -> Path:
         root = self.scratch / name
@@ -649,16 +658,17 @@ class _ShellHarness:
     def __init__(self, scratch: Path, home: Path) -> None:
         self.scratch = scratch
         self.home = home
+        self.shell_tmpdir = scratch
         self.install_root = home / "NeverEndingQuest-TTRPG"
         self.install_root.mkdir()
         (self.install_root / ".git").mkdir()
         (self.install_root / "config_template.py").write_text(
             "# isolated test template\n", encoding="ascii"
         )
-        self.bin_dir = scratch / ("fake-bin-" + home.name)
+        self.bin_dir = scratch / "fake-bin"
         self.bin_dir.mkdir()
-        self.helper_log = scratch / ("helper-" + home.name + ".log")
-        self.git_log = scratch / ("git-" + home.name + ".log")
+        self.helper_log = scratch / "helper.log"
+        self.git_log = scratch / "git.log"
         self._write_stubs()
 
     def _write_stubs(self) -> None:
@@ -746,7 +756,7 @@ exec /bin/rm "$@"
         environment.update(
             {
                 "HOME": str(self.home),
-                "TMPDIR": str(SHELL_TMPDIR),
+                "TMPDIR": str(self.shell_tmpdir),
                 "PATH": str(self.bin_dir) + ":/usr/bin:/bin",
                 "GIT_LOG": str(self.git_log),
                 "SHARING_LOG": str(self.helper_log),
