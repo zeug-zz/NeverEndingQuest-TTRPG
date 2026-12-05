@@ -1,0 +1,664 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root
+
+"""Keep N4 external-client documentation aligned with manifest and CLIs."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+from scripts.n4_gate import client_bundle, collector, manifest
+
+
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_PROTOCOL_PATH = (
+    _REPOSITORY_ROOT / "docs" / "network" / "n4-external-client-protocol.md"
+)
+_OWNER_SHEET_PATH = (
+    _REPOSITORY_ROOT / "docs" / "network" / "n4-external-client-owner-sheet.md"
+)
+_DRAFT_PATH = (
+    _REPOSITORY_ROOT
+    / "openspec"
+    / "changes"
+    / "v2-internet-gameplay-verification"
+    / "reports"
+    / "n4-live-manifest.draft.json"
+)
+_TEST_MANIFEST_PATH = _REPOSITORY_ROOT / "scripts" / "test_manifest.json"
+_RUNNER_PATH = _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-gate.mjs"
+_N4_GATE_COMMAND = "web/frontend/e2e/n4-gate.mjs"
+_PYTHON_CLI_MODULES = {
+    "scripts.n4_gate.manifest": manifest._build_argument_parser,
+    "scripts.n4_gate.collector": collector._build_parser,
+    "scripts.n4_gate.client_bundle": client_bundle._build_parser,
+}
+_REASON_TABLE_HEADING = "## Closed failures and stop conditions"
+_ENDPOINT_PLACEHOLDER = "https://<public-tunnel-hostname>"
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+def _read_ascii(path: Path) -> str:
+    raw = path.read_bytes()
+    _require(raw.isascii(), f"{path.relative_to(_REPOSITORY_ROOT)} is not ASCII")
+    return raw.decode("ascii")
+
+
+def _parser_surface(parser: argparse.ArgumentParser) -> dict[str, set[str]]:
+    surface: dict[str, set[str]] = {}
+    subparsers = [
+        action
+        for action in parser._actions
+        if isinstance(action, argparse._SubParsersAction)
+    ]
+    for action in subparsers:
+        for command, subparser in action.choices.items():
+            surface[command] = {
+                option
+                for sub_action in subparser._actions
+                for option in sub_action.option_strings
+            }
+    return surface
+
+
+def _python_cli_surfaces() -> dict[str, dict[str, set[str]]]:
+    return {
+        module: _parser_surface(parser_factory())
+        for module, parser_factory in _PYTHON_CLI_MODULES.items()
+    }
+
+
+def _logical_command_lines(block: str) -> list[str]:
+    commands: list[str] = []
+    pending = ""
+    for line in block.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.endswith("\\"):
+            pending += stripped[:-1] + " "
+        else:
+            commands.append(pending + stripped)
+            pending = ""
+    if pending:
+        commands.append(pending)
+    return commands
+
+
+def _document_command_blocks(text: str) -> list[str]:
+    return re.findall(r"```[^\n]*\n(.*?)```", text, re.DOTALL)
+
+
+def check_cli_commands(
+    documents: list[str],
+    python_surfaces: dict[str, dict[str, set[str]]],
+    node_help: str,
+) -> None:
+    node_flags = set(re.findall(r"(?<![A-Za-z0-9_])--[a-z][a-z0-9-]*", node_help))
+    _require(bool(node_flags), "Node N4 help did not expose any flags")
+    seen_python_commands: set[tuple[str, str]] = set()
+    seen_node_flags: set[str] = set()
+    secret_scan_commands = {
+        ("scripts.n4_gate.client_bundle", "verify"),
+        ("scripts.n4_gate.client_bundle", "import"),
+        ("scripts.n4_gate.collector", "verify"),
+    }
+    for document in documents:
+        for block in _document_command_blocks(document):
+            for command_line in _logical_command_lines(block):
+                if any(module in command_line for module in python_surfaces):
+                    try:
+                        tokens = shlex.split(command_line)
+                    except ValueError as error:
+                        raise AssertionError("unparseable Python CLI command") from error
+                    module_index = next(
+                        index
+                        for index, token in enumerate(tokens[:-1])
+                        if token == "-m" and tokens[index + 1] in python_surfaces
+                    )
+                    module = tokens[module_index + 1]
+                    _require(
+                        module_index + 2 < len(tokens),
+                        f"missing subcommand for {module}",
+                    )
+                    subcommand = tokens[module_index + 2]
+                    surface = python_surfaces[module]
+                    _require(
+                        subcommand in surface,
+                        f"unknown {module} subcommand: {subcommand}",
+                    )
+                    allowed_flags = surface[subcommand]
+                    used_flags = {
+                        token
+                        for token in tokens[module_index + 3 :]
+                        if token.startswith("--")
+                    }
+                    _require(
+                        used_flags <= allowed_flags,
+                        f"unknown {module} {subcommand} flag(s): "
+                        + ", ".join(sorted(used_flags - allowed_flags)),
+                    )
+                    command = (module, subcommand)
+                    seen_python_commands.add(command)
+                    _require(
+                        command not in secret_scan_commands
+                        or "--secret-file" in used_flags,
+                        f"documented {module} {subcommand} must pass --secret-file",
+                    )
+                    continue
+
+                if _N4_GATE_COMMAND in command_line:
+                    try:
+                        tokens = shlex.split(command_line)
+                    except ValueError as error:
+                        raise AssertionError("unparseable N4 gate command") from error
+                    command_index = tokens.index(_N4_GATE_COMMAND)
+                    used_flags = {
+                        token
+                        for token in tokens[command_index + 1 :]
+                        if token.startswith("-")
+                    }
+                    _require(
+                        used_flags <= node_flags,
+                        "unknown n4-gate.mjs flag(s): "
+                        + ", ".join(sorted(used_flags - node_flags)),
+                    )
+                    seen_node_flags.update(used_flags)
+    required_python_commands = {
+        ("scripts.n4_gate.client_bundle", "verify"),
+        ("scripts.n4_gate.client_bundle", "import"),
+        ("scripts.n4_gate.client_bundle", "seal"),
+        ("scripts.n4_gate.collector", "verify"),
+    }
+    _require(
+        required_python_commands <= seen_python_commands,
+        "missing required documented command(s): "
+        + ", ".join(
+            f"{module} {command}"
+            for module, command in sorted(required_python_commands - seen_python_commands)
+        ),
+    )
+    required_node_flags = {
+        "--help",
+        "--preflight",
+        "--manifest",
+        "--booking-digest",
+        "--preflight-digest",
+        "--evidence-dir",
+        "--run-id",
+    }
+    _require(
+        required_node_flags <= seen_node_flags,
+        "missing required N4 runner flag(s): "
+        + ", ".join(sorted(required_node_flags - seen_node_flags)),
+    )
+
+
+def check_matrix(owner_sheet: str, draft: dict[str, object]) -> None:
+    matrix = draft.get("matrix")
+    _require(isinstance(matrix, dict), "manifest matrix is missing")
+    hosts = matrix.get("hosts")
+    clients = matrix.get("clients")
+    cells = matrix.get("cells")
+    _require(isinstance(hosts, list), "manifest host lanes are missing")
+    _require(isinstance(clients, list), "manifest client lanes are missing")
+    _require(isinstance(cells, list), "manifest matrix cells are missing")
+    _require(len(cells) == len(hosts) * len(clients), "matrix is not the full cross")
+
+    matrix_rows: list[tuple[set[str], set[str], set[str]]] = []
+    for line in owner_sheet.splitlines():
+        if not line.startswith("|"):
+            continue
+        columns = [column.strip() for column in line.strip("|").split("|")]
+        if len(columns) != 3:
+            continue
+        row_hosts = set(re.findall(r"`([^`]+)`", columns[0]))
+        row_clients = set(re.findall(r"`([^`]+)`", columns[1]))
+        row_scenarios = set(re.findall(r"\bS[1-8]\b", columns[2]))
+        if row_hosts and row_clients:
+            matrix_rows.append((row_hosts, row_clients, row_scenarios))
+
+    for host in hosts:
+        _require(f"`{host}`" in owner_sheet, f"missing host lane {host}")
+    for client in clients:
+        _require(f"`{client}`" in owner_sheet, f"missing client lane {client}")
+    for cell in cells:
+        _require(isinstance(cell, dict), "invalid manifest cell")
+        host = cell.get("host")
+        client = cell.get("client")
+        scenarios = cell.get("scenarios")
+        _require(type(host) is str and type(client) is str, "invalid cell identity")
+        _require(isinstance(scenarios, list), "invalid cell scenario list")
+        matching_rows = [
+            scenarios
+            for row_hosts, row_clients, scenarios in matrix_rows
+            if host in row_hosts and client in row_clients
+        ]
+        _require(
+            len(matching_rows) == 1,
+            f"owner sheet must identify {host} / {client} exactly once",
+        )
+        _require(
+            set(scenarios) == matching_rows[0],
+            f"owner-sheet scenarios differ for {host} / {client}",
+        )
+
+
+def check_scenarios(owner_sheet: str, draft: dict[str, object]) -> None:
+    scenarios = draft.get("scenarios")
+    _require(isinstance(scenarios, list), "manifest scenarios are missing")
+    rows: dict[str, set[str]] = {}
+    for line in owner_sheet.splitlines():
+        match = re.match(r"^\|\s*(S[1-8])\s*\|\s*([^|]+)\|", line)
+        if match is None:
+            continue
+        scenario_id, shape_column = match.groups()
+        rows[scenario_id] = set(re.findall(r"\b(?:1pc|4pc)\b", shape_column))
+
+    for scenario in scenarios:
+        _require(isinstance(scenario, dict), "invalid scenario record")
+        scenario_id = scenario.get("id")
+        shapes = scenario.get("party_shapes")
+        _require(type(scenario_id) is str, "scenario ID is missing")
+        _require(isinstance(shapes, list), f"invalid party shapes for {scenario_id}")
+        _require(scenario_id in rows, f"owner sheet omits {scenario_id}")
+        _require(
+            set(shapes) == rows[scenario_id],
+            f"party shapes differ for {scenario_id}",
+        )
+
+
+def check_proof_mapping(protocol: str, required_fields: set[str]) -> None:
+    heading = "## D8 proof mapping"
+    start = protocol.find(heading)
+    _require(start >= 0, "protocol has no D8 proof mapping")
+    end = protocol.find("\n## ", start + len(heading))
+    section = protocol[start:] if end < 0 else protocol[start:end]
+    fields = re.findall(
+        r"^\|\s*[^|]+\|\s*[^|]+\|\s*`([a-z][a-z0-9_]+)`\s*\|",
+        section,
+        re.MULTILINE,
+    )
+    _require(len(fields) == len(set(fields)), "D8 field mapping is not one-to-one")
+    _require(
+        set(fields) == required_fields,
+        "D8 mapping differs from collector proof fields",
+    )
+
+
+def _python_reason_codes(source: str, name: str) -> set[str]:
+    match = re.search(
+        rf"{re.escape(name)}\s*=\s*frozenset\(\s*\{{(.*?)\n\s*\}}\s*\)",
+        source,
+        re.DOTALL,
+    )
+    _require(match is not None, f"cannot read {name} from N4 source")
+    return set(re.findall(r'"([a-z][a-z0-9_]+)"', match.group(1)))
+
+
+def _javascript_reason_codes(source: str, name: str) -> set[str]:
+    match = re.search(
+        rf"const\s+{re.escape(name)}\s*=\s*new Set\(\[(.*?)\]\);",
+        source,
+        re.DOTALL,
+    )
+    _require(match is not None, f"cannot read {name} from N4 runner")
+    return set(re.findall(r'"([a-z][a-z0-9_]+)"', match.group(1)))
+
+
+def load_closed_reasons() -> set[str]:
+    collector_source = (
+        (_REPOSITORY_ROOT / "scripts" / "n4_gate" / "collector.py")
+        .read_text(encoding="ascii")
+    )
+    client_source = (
+        (_REPOSITORY_ROOT / "scripts" / "n4_gate" / "client_bundle.py")
+        .read_text(encoding="ascii")
+    )
+    runner_source = _RUNNER_PATH.read_text(encoding="utf-8")
+    return (
+        set(manifest.REASON_CODES)
+        | _python_reason_codes(collector_source, "_LOCAL_REASON_CODES")
+        | _python_reason_codes(client_source, "_LOCAL_REASON_CODES")
+        | _javascript_reason_codes(runner_source, "PYTHON_REASON_CODES")
+        | _javascript_reason_codes(runner_source, "RUNNER_REASON_CODES")
+    )
+
+
+def check_closed_reasons(protocol: str, known_reasons: set[str]) -> None:
+    start = protocol.find(_REASON_TABLE_HEADING)
+    _require(start >= 0, "protocol has no closed-reason table")
+    section = protocol[start:]
+    reason_codes = re.findall(
+        r"^\|\s*`([a-z][a-z0-9_]+)`\s*\|", section, re.MULTILINE
+    )
+    _require(bool(reason_codes), "closed-reason table is empty")
+    unknown = set(reason_codes) - known_reasons
+    _require(not unknown, "unknown closed reason(s): " + ", ".join(sorted(unknown)))
+    _require(
+        "n4_run_not_implemented" in protocol
+        and "n4_run_not_implemented" in known_reasons,
+        "run-not-implemented blocker must match the runner",
+    )
+
+
+def check_safe_urls_and_secrets(documents: list[str]) -> None:
+    for document in documents:
+        urls = re.findall(r"https?://[^\s`]+", document, re.IGNORECASE)
+        _require(
+            all(url == _ENDPOINT_PLACEHOLDER for url in urls),
+            "documentation contains a non-placeholder URL",
+        )
+        _require(
+            re.search(r"https?://[^/\s:@]+:[^@/\s]+@", document, re.IGNORECASE)
+            is None,
+            "documentation contains URL credentials",
+        )
+        _require(
+            re.search(
+                r"(?im)^\s*(?:api[_ -]?key|password|credential|token)\s*[:=]\s*\S+",
+                document,
+            )
+            is None,
+            "documentation contains a secret-looking assignment",
+        )
+
+
+def check_owner_sheet_power_shell(owner_sheet: str) -> None:
+    blocks = re.findall(r"```powershell\n(.*?)```", owner_sheet, re.DOTALL)
+    _require(len(blocks) == 1, "owner sheet must have one PowerShell recipe")
+    recipe = blocks[0]
+    required_fragments = (
+        ".ToLowerInvariant()",
+        "[System.Text.UTF8Encoding]::new($false)",
+        '($lines -join "`n") + "`n"',
+        ".Replace('\\', '/')",
+        ".Sort([System.StringComparer]::Ordinal)",
+        '"$digest  $relative"',
+    )
+    for fragment in required_fragments:
+        _require(fragment in recipe, f"PowerShell recipe omits {fragment}")
+    _require(
+        "PowerShell 5.1 and PowerShell 7" in owner_sheet,
+        "PowerShell compatibility is not stated",
+    )
+    _require(
+        "not executable in the authoring" in owner_sheet,
+        "authoring-sandbox limitation is not prominent",
+    )
+
+
+def check_owner_sheet_unix_checksum(owner_sheet: str) -> None:
+    blocks = re.findall(r"```sh\n(.*?)```", owner_sheet, re.DOTALL)
+    _require(len(blocks) == 1, "owner sheet must have one macOS/Linux checksum recipe")
+    recipe = blocks[0]
+    required_fragments = (
+        'sha256sum "$1"',
+        'shasum -a 256 "$1"',
+        "LC_ALL=C sort",
+        "! -path './SHA256SUMS'",
+        "tolower($1)",
+        "case \"$digest\" in ''|*[!0-9a-f]*)",
+        '[ "${#digest}" -eq 64 ]',
+        "printf '%s  %s\\n'",
+    )
+    for fragment in required_fragments:
+        _require(fragment in recipe, f"macOS/Linux checksum recipe omits {fragment}")
+
+
+def check_primary_secret_file_contract(protocol: str, owner_sheet: str) -> None:
+    normalized_protocol = " ".join(protocol.split())
+    normalized_owner_sheet = " ".join(owner_sheet.split())
+    _require(
+        "format and structural checks only, not leak-checked"
+        in normalized_protocol,
+        "protocol must distinguish format checks from a marker leak scan",
+    )
+    _require(
+        "format and structural checks only, not leak-checked"
+        in normalized_owner_sheet,
+        "owner sheet must explain that a no-secret-file dry run is not leak-checked",
+    )
+    _require(
+        "valid operator dry-run check, never an accepted handoff"
+        in normalized_protocol,
+        "protocol must limit no-secret-file verification to a dry run",
+    )
+    _require(
+        "each returned `READY_FOR_PRIMARY_REVIEW`"
+        in normalized_protocol,
+        "protocol must require ready results from every marker-scanned verifier",
+    )
+
+    bash_blocks = re.findall(r"```bash\n(.*?)```", protocol, re.DOTALL)
+    _require(len(bash_blocks) == 1, "protocol must provide one primary Bash workflow")
+    secret_workflow = bash_blocks[0]
+    required_fragments = (
+        "set +x",
+        "umask 077",
+        "$HOME/.local/share/neq-n4",
+        "chmod 600",
+        "read -r -s -p",
+        "stat -c '%a %u'",
+        "stat -f '%Lp %u'",
+        "[ \"$SECRET_BYTES\" -ge 16 ]",
+        "[ \"$SECRET_BYTES\" -le 512 ]",
+        "trap cleanup_secret EXIT",
+        "rm -f \"$SECRET_FILE\"",
+        "test ! -e \"$SECRET_FILE\"",
+        "unset N4_SECRET",
+    )
+    for fragment in required_fragments:
+        _require(fragment in secret_workflow, f"primary workflow omits {fragment}")
+    _require(
+        "outside the repository and outside every client, evidence, or run-bundle directory"
+        in normalized_protocol,
+        "primary secret file must be outside repository and evidence bundles",
+    )
+    _require(
+        "exact mode `0600`" in normalized_protocol
+        and "16-512 bytes" in normalized_protocol
+        and "printable ASCII 33-126" in normalized_protocol,
+        "protocol must document the N3 secret-file constraints",
+    )
+    _require(
+        "operator types the credential only into the browser login form"
+        in normalized_protocol,
+        "protocol must keep the operator credential entry browser-only",
+    )
+    _require(
+        "keeps the credential out of shell history and argv"
+        in normalized_protocol,
+        "protocol must keep the typed credential out of shell history and arguments",
+    )
+    _require(
+        "Never copy, log, or commit the file" in normalized_protocol,
+        "protocol must prohibit copying, logging, or committing the secret file",
+    )
+    _require(
+        "Type the credential only into the browser login form"
+        in normalized_owner_sheet,
+        "owner sheet must instruct the operator to enter the credential only in the browser",
+    )
+    _require(
+        "never write it to a file, notes, screenshots, shell history, logs, or bundle"
+        in normalized_owner_sheet,
+        "owner sheet must prohibit writing the credential to files or evidence",
+    )
+    _require(
+        "each ran with `--secret-file`"
+        in normalized_owner_sheet,
+        "owner sheet must require secret-file scans for accepted handoff",
+    )
+
+
+def check_test_manifest() -> None:
+    document = json.loads(_TEST_MANIFEST_PATH.read_text(encoding="ascii"))
+    entries = document.get("tests")
+    _require(isinstance(entries, list), "test manifest entries are missing")
+    path = "scripts/test_n4_gameplay_docs.py"
+    matches = [entry for entry in entries if entry.get("path") == path]
+    _require(len(matches) == 1, "docs-sync test must have one manifest entry")
+    expected = {
+        "path": path,
+        "kind": "unittest",
+        "tier": "core",
+        "tripwire_helpers": [],
+        "provider_network_markers": [],
+        "browser_markers": [],
+        "needs_config": False,
+    }
+    _require(matches[0] == expected, "docs-sync test classification is incorrect")
+    paths = [entry["path"] for entry in entries]
+    index = paths.index(path)
+    _require(index == 0 or paths[index - 1] < path, "manifest entry is not sorted")
+    _require(index + 1 == len(paths) or path < paths[index + 1], "manifest entry is not sorted")
+
+
+class N4GameplayDocsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        node = shutil.which("node")
+        if node is None:
+            raise AssertionError("node is required for the N4 docs-sync test")
+        result = subprocess.run(
+            [node, str(_RUNNER_PATH.relative_to(_REPOSITORY_ROOT)), "--help"],
+            cwd=_REPOSITORY_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise AssertionError("n4-gate.mjs --help failed")
+        cls.node_help = result.stdout + result.stderr
+        cls.protocol = _read_ascii(_PROTOCOL_PATH)
+        cls.owner_sheet = _read_ascii(_OWNER_SHEET_PATH)
+        cls.documents = [cls.protocol, cls.owner_sheet]
+        cls.draft = json.loads(_read_ascii(_DRAFT_PATH))
+        cls.python_surfaces = _python_cli_surfaces()
+        cls.closed_reasons = load_closed_reasons()
+
+    def test_matrix_lanes_and_every_manifest_cell_match_owner_sheet(self) -> None:
+        check_matrix(self.owner_sheet, self.draft)
+
+    def test_scenario_ids_and_party_shapes_match_manifest(self) -> None:
+        check_scenarios(self.owner_sheet, self.draft)
+
+    def test_every_external_proof_field_has_one_d8_mapping(self) -> None:
+        check_proof_mapping(
+            self.protocol,
+            set(collector._REQUIRED_PROOF_FIELDS),
+        )
+
+    def test_command_block_flags_and_subcommands_exist(self) -> None:
+        check_cli_commands(
+            self.documents,
+            self.python_surfaces,
+            self.node_help,
+        )
+
+    def test_closed_reasons_and_unimplemented_run_mode_match_code(self) -> None:
+        check_closed_reasons(self.protocol, self.closed_reasons)
+        for document in self.documents:
+            self.assertIn("n4_run_not_implemented", document)
+
+    def test_primary_marker_scan_commands_and_operator_boundary(self) -> None:
+        check_primary_secret_file_contract(self.protocol, self.owner_sheet)
+        self.assertIn(
+            "--secret-file",
+            self.python_surfaces["scripts.n4_gate.client_bundle"]["verify"],
+        )
+        self.assertIn(
+            "--secret-file",
+            self.python_surfaces["scripts.n4_gate.client_bundle"]["import"],
+        )
+        self.assertIn(
+            "--secret-file",
+            self.python_surfaces["scripts.n4_gate.collector"]["verify"],
+        )
+
+    def test_windows_checksum_recipe_is_strict_and_cross_version(self) -> None:
+        check_owner_sheet_power_shell(self.owner_sheet)
+
+    def test_macos_linux_checksum_recipe_is_canonical(self) -> None:
+        check_owner_sheet_unix_checksum(self.owner_sheet)
+
+    def test_docs_have_no_raw_url_or_secret_material(self) -> None:
+        check_safe_urls_and_secrets(self.documents)
+
+    def test_owner_sheet_size_and_ascii(self) -> None:
+        self.assertLessEqual(len(self.owner_sheet.splitlines()), 150)
+        for path in (_PROTOCOL_PATH, _OWNER_SHEET_PATH, Path(__file__)):
+            self.assertTrue(path.read_bytes().isascii(), str(path))
+
+    def test_docs_mention_registered_docs_sync_test(self) -> None:
+        combined = "\n".join(self.documents)
+        self.assertIn("scripts/test_n4_gameplay_docs.py", combined)
+        self.assertIn("scripts/test_manifest.json", combined)
+        check_test_manifest()
+
+    def test_mutated_docs_are_rejected_by_the_same_checkers(self) -> None:
+        stale_flag = self.protocol.replace("--manifest", "--stale-flag", 1)
+        with self.assertRaises(AssertionError):
+            check_cli_commands(
+                [stale_flag, self.owner_sheet],
+                self.python_surfaces,
+                self.node_help,
+            )
+
+        missing_lane = self.owner_sheet.replace("windows-chrome", "windows-chrm", 1)
+        with self.assertRaises(AssertionError):
+            check_matrix(missing_lane, self.draft)
+
+        wrong_reason = self.protocol.replace(
+            "client_sums_invalid", "client_sums_unsupported", 1
+        )
+        with self.assertRaises(AssertionError):
+            check_closed_reasons(wrong_reason, self.closed_reasons)
+
+        without_umask = self.protocol.replace("umask 077", "umask 027", 1)
+        with self.assertRaises(AssertionError):
+            check_primary_secret_file_contract(without_umask, self.owner_sheet)
+
+        without_leak_scan_notice = self.protocol.replace(
+            "format and structural checks only, not leak-checked",
+            "format and structural checks only",
+        )
+        without_owner_leak_scan_notice = self.owner_sheet.replace(
+            "format and structural checks only, not leak-checked",
+            "format and structural checks only",
+        )
+        with self.assertRaises(AssertionError):
+            check_primary_secret_file_contract(
+                without_leak_scan_notice,
+                without_owner_leak_scan_notice,
+            )
+
+        without_secret_flag = self.protocol.replace(
+            ' --secret-file "$SECRET_FILE"',
+            "",
+            1,
+        )
+        with self.assertRaises(AssertionError):
+            check_cli_commands(
+                [without_secret_flag, self.owner_sheet],
+                self.python_surfaces,
+                self.node_help,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
