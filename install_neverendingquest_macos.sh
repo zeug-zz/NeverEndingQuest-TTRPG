@@ -11,11 +11,54 @@ REPO_NAME="NeverEndingQuest-TTRPG"
 REPO_BRANCH="main"
 REPO_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}.git"
 
+INSTALL_NETWORK_SHARING=0
+for arg in "$@"; do
+    case "${arg}" in
+        --install-network-sharing)
+            if [ "${INSTALL_NETWORK_SHARING}" -ne 0 ]; then
+                printf "[ERROR] Duplicate --install-network-sharing argument.\n" >&2
+                exit 2
+            fi
+            INSTALL_NETWORK_SHARING=1
+            ;;
+        *)
+            printf "[ERROR] Unknown or unexpected installer argument. Usage: install_neverendingquest_macos.sh [--install-network-sharing]\n" >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "${INSTALL_NETWORK_SHARING}" -eq 1 ]; then
+    INSTALL_PLATFORM="$(uname -s 2>/dev/null)" || {
+        printf "[ERROR] Network sharing installation requires macOS arm64; no installation changes were made.\n" >&2
+        exit 1
+    }
+    INSTALL_ARCH="$(uname -m 2>/dev/null)" || {
+        printf "[ERROR] Network sharing installation requires macOS arm64; no installation changes were made.\n" >&2
+        exit 1
+    }
+    if [ "${INSTALL_PLATFORM}" != "Darwin" ] || {
+        [ "${INSTALL_ARCH}" != "arm64" ] && [ "${INSTALL_ARCH}" != "aarch64" ]
+    }; then
+        printf "[ERROR] Network sharing installation is supported only on macOS arm64; no installation changes were made.\n" >&2
+        exit 1
+    fi
+fi
+
+if [ -z "${HOME:-}" ]; then
+    printf "[ERROR] HOME must be set before installation.\n" >&2
+    exit 1
+fi
+
 INSTALL_DIR="${HOME}/${REPO_NAME}"
 APP_NAME="NeverEndingQuest Server.app"
 APP_PATH="/Applications/${APP_NAME}"
 
-TMP_DIR="$(mktemp -d "/tmp/neq-macos-installer.XXXXXX")"
+TMP_BASE="${TMPDIR:-${HOME}/Library/Caches}"
+if ! TMP_DIR="$(mktemp -d "${TMP_BASE%/}/neq-macos-installer.XXXXXX")"; then
+    printf "[ERROR] Could not create installer scratch directory.\n" >&2
+    exit 1
+fi
 APPLESCRIPT_PATH="${TMP_DIR}/start_neverendingquest_server.applescript"
 TMP_APP_PATH="${TMP_DIR}/${APP_NAME}"
 ICONSET_DIR="${TMP_DIR}/neq_icon.iconset"
@@ -227,6 +270,25 @@ apply_app_icon() {
     ok "Custom icon applied"
 }
 
+install_network_sharing_components() {
+    if [ "${INSTALL_NETWORK_SHARING}" -eq 0 ]; then
+        return 0
+    fi
+
+    print_step "Step 6: Installing optional network-sharing components..."
+    if ! (
+        cd "${INSTALL_DIR}" &&
+            "${INSTALL_DIR}/.venv/bin/python" \
+                -m scripts.network_packaging.network_sharing_installer \
+                --install-root "${INSTALL_DIR}" \
+                --install
+    ); then
+        printf "[ERROR] Network sharing NOT installed; local play remains available.\n" >&2
+        exit 1
+    fi
+    ok "Network-sharing components installed"
+}
+
 prompt_start_now() {
     local response
     printf "\nStart the server now? [y/N]: "
@@ -272,6 +334,7 @@ main() {
     print_step "Step 5: Installing Applications launcher..."
     compile_launcher_app
     apply_app_icon
+    install_network_sharing_components
 
     printf "\n========================================\n"
     printf "  Installation Complete\n"

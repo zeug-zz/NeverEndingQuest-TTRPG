@@ -2918,6 +2918,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_network_installer_update.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_network_package_manifest.py",
       "kind": "unittest",
       "tier": "core",
