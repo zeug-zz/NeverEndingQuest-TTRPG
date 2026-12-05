@@ -2927,6 +2927,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_network_operational_docs.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_network_package_manifest.py",
       "kind": "unittest",
       "tier": "core",

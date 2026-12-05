@@ -62,6 +62,7 @@ umask 077; mkdir -m 700 "$ASSET_DIR" || exit 1
   grep -Fx '3136e3b66157db18e2f2b86bdcbf1c88016b2daeee70c0396a5c9d188eb6f293  opentunnel-linux-arm64.tar.gz' SHA256SUMS
 ) || exit 1
 ```
+- Packaging 6.1: blocked until the owner-created `v0.1.0` player release tag and committed pin exist. Freeze the exact full SHA containing PKG-A..D and companion/player digests. In ONE Linux arm64 owner booking, run: (1) clean install at that SHA with `--install-network-sharing`; (2) check local play and campaign/user-data/unrelated-profile preservation; (3) update over that install, then a deliberately failed/tampered update that leaves it intact; (4) THEN run the v6 lifecycle rows on those installed packages at the same SHA/pins, using `scripts/n3_linux_leg/run_n3_linux_leg.sh run`. Linux install checks are direct owner-host-session work; no automation exists. Docker `rehearse` is rehearsal only, never PASS evidence. Record expected/observed results, platform/architecture, SHA/digests, commands, redacted logs, and teardown under `tmp/router-rollout/v2-network/n3/<run-id>/`. No separate 6.2 booking. Missing Linux evidence is BLOCKED/FAIL; never substitute macOS or N0.
 
 ## Run in order
 Use one Bash session from the clean repository root at the exact SHA so `SHA`, `KEY_FILE`, and `ASSET_DIR` persist. Use a fresh ID at each step.

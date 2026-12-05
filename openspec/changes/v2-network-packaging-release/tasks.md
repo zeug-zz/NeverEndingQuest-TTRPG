@@ -29,7 +29,8 @@ Each implementation task is assigned to one builder at a time. All downloads, tu
 
 ## 4. Operational documentation
 
-- [ ] 4.1 [MECHANICAL] Add `docs/network/facilitator-quickstart.md`, `docs/network/player-join-reconnect.md`, `docs/network/supported-platforms.md`, `docs/network/network-privacy.md`, `docs/network/failure-recovery.md`, and `docs/network/private-issue-reporting.md`. Explain explicit installation/start consent, supported macOS arm64/Linux arm64 matrix, local-play continuity, join/reconnect, privacy limits, recovery, and private reporting; do not ask players to disclose credentials or tunnel URLs. The final tester index remains owned by N4. Verify: `PYTHONPATH=. .venv/bin/python -m unittest -q scripts.test_network_operational_docs scripts.test_install_boundary_documentation`.
+- [x] 4.1 [MECHANICAL] Add `docs/network/facilitator-quickstart.md`, `docs/network/player-join-reconnect.md`, `docs/network/supported-platforms.md`, `docs/network/network-privacy.md`, `docs/network/failure-recovery.md`, and `docs/network/private-issue-reporting.md`. Explain explicit installation/start consent, supported macOS arm64/Linux arm64 matrix, local-play continuity, join/reconnect, privacy limits, recovery, and private reporting; do not ask players to disclose credentials or tunnel URLs. The final tester index remains owned by N4. Verify: `PYTHONPATH=. .venv/bin/python -m unittest -q scripts.test_network_operational_docs scripts.test_install_boundary_documentation`.
+  Evidence: operational-docs, install-boundary, and N3 Linux docs-sync tests PASS using the repository venv; strict OpenSpec validation and ASCII/path/whitespace checks PASS. No installer, network, tunnel/provider, Docker, or live-gate activity was run.
 
 ## 5. Integration verification and security scans
 
