@@ -12,6 +12,8 @@ import io
 import json
 import os
 import shutil
+import socket
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -38,11 +40,15 @@ from scripts.network_packaging.player_assets_manifest import (
     parse_player_assets_manifest,
     release_asset_url,
 )
+from web.extensions.opentunnel_sharing.runtime_manifest import (
+    load_companion_manifest,
+)
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_MANIFEST = PROJECT_ROOT / "packaging/opentunnel-v0.6.2.manifest.json"
 MACOS_INSTALLER = PROJECT_ROOT / "install_neverendingquest_macos.sh"
+LINUX_INSTALLER = PROJECT_ROOT / "install_neverendingquest_linux.sh"
 MAX_SHELL_SANDBOX_PATH_BYTES = 80
 SOURCE_COMMIT_PREFIX = "0123456789abcdef0123456789abcdef01234567"
 JS_ASSET_NAME = "player-AbCdEfGh.js"
@@ -79,7 +85,7 @@ class FakeDownloader:
 
 
 class NetworkInstallerUpdateTests(unittest.TestCase):
-    """Exercise default-off wiring and combined component rollback offline."""
+    """Exercise both installers and combined component rollback offline."""
 
     def setUp(self) -> None:
         Path("tmp").mkdir(exist_ok=True)
@@ -132,6 +138,7 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
 
     def test_successful_install_preserves_campaign_and_profile_state(self) -> None:
         root = self._root_with_user_state("successful-install")
+        user_state_before = _snapshot_user_state_hashes(root)
         _player_pin, registry, player_files = self._player_release(
             "1.2.3", b"player-v1\n"
         )
@@ -161,6 +168,7 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
                 b"other profile remains",
             ),
         )
+        self.assertEqual(_snapshot_user_state_hashes(root), user_state_before)
         installed_player = root / "web/frontend/dist"
         self.assertTrue((installed_player / "player-manifest.json").is_file())
         installed_companion = root / manifest.platforms["darwin-arm64"].runtime_path
@@ -423,7 +431,354 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         self.assertFalse(harness.helper_log.exists())
         self.assertFalse(harness.git_log.exists())
 
-    def _create_shell_harness(self) -> "_ShellHarness":
+    def test_linux_install_preserves_linux_payload_manifest_and_user_state(self) -> None:
+        root = self._root_with_user_state("linux-successful-install")
+        user_state_before = _snapshot_user_state_hashes(root)
+        _player_pin, registry, player_files = self._player_release(
+            "1.2.3", b"linux-player-v1\n"
+        )
+        manifest, companion_files = self._companion_release(
+            b"OpenTunnel Linux fixture\n", platform_key="linux-arm64"
+        )
+        downloader = FakeDownloader({**player_files, **companion_files})
+
+        with self._network_guards():
+            result = network_sharing_installer.install_network_sharing(
+                root,
+                downloader=downloader,
+                pinned_manifest=manifest,
+                player_registry=registry,
+                system="Linux",
+                machine="aarch64",
+            )
+
+        self.assertEqual(result.reason, "installed")
+        self.assertEqual(result.platform_key, "linux-arm64")
+        self.assertEqual(len(downloader.calls), 4)
+        companion_pin = manifest.platforms["linux-arm64"]
+        companion_path = root / companion_pin.runtime_path
+        self.assertEqual(companion_path.read_bytes(), b"OpenTunnel Linux fixture\n")
+        self.assertEqual(stat.S_IMODE(companion_path.stat().st_mode), 0o755)
+        self.assertEqual(
+            dict(load_companion_manifest(root)),
+            {
+                "linux-arm64": {
+                    "asset_stem": companion_pin.asset_stem,
+                    "sha256": companion_pin.sha256,
+                }
+            },
+        )
+        self.assertEqual(_snapshot_user_state_hashes(root), user_state_before)
+        self._assert_no_installer_artifacts(root)
+
+    def test_linux_failed_update_restores_both_payloads_manifest_and_user_state(
+        self,
+    ) -> None:
+        root = self._root_with_user_state("linux-failed-update")
+        _old_pin, old_registry, old_player_files = self._player_release(
+            "1.2.3", b"linux-player-old\n"
+        )
+        old_manifest, old_companion_files = self._companion_release(
+            b"OpenTunnel Linux old fixture\n", platform_key="linux-arm64"
+        )
+        first_downloader = FakeDownloader(
+            {**old_player_files, **old_companion_files}
+        )
+        with self._network_guards():
+            first_result = network_sharing_installer.install_network_sharing(
+                root,
+                downloader=first_downloader,
+                pinned_manifest=old_manifest,
+                player_registry=old_registry,
+                system="Linux",
+                machine="arm64",
+            )
+        self.assertEqual(first_result.reason, "installed")
+
+        prior_files = _snapshot_files(root)
+        prior_user_state = _snapshot_user_state_hashes(root)
+        new_pin, new_registry, new_player_files = self._player_release(
+            "1.2.4", b"linux-player-new\n"
+        )
+        new_manifest, new_companion_files = self._companion_release(
+            b"OpenTunnel Linux new fixture\n", platform_key="linux-arm64"
+        )
+        new_downloader = FakeDownloader(
+            {**new_player_files, **new_companion_files}
+        )
+
+        with self._network_guards():
+            with mock.patch.object(
+                network_sharing_installer,
+                "write_runtime_manifest",
+                side_effect=OSError("simulated final activation failure"),
+            ):
+                update_result = network_sharing_installer.install_network_sharing(
+                    root,
+                    downloader=new_downloader,
+                    pinned_manifest=new_manifest,
+                    player_registry=new_registry,
+                    system="Linux",
+                    machine="arm64",
+                )
+
+        self.assertEqual(update_result.reason, "install_failed")
+        self.assertEqual(_snapshot_files(root), prior_files)
+        self.assertEqual(_snapshot_user_state_hashes(root), prior_user_state)
+        self.assertEqual(len(new_downloader.calls), 4)
+        self.assertNotEqual(new_pin.version, "1.2.3")
+        self._assert_no_installer_artifacts(root)
+
+    def test_linux_digest_mismatches_reject_without_changing_prior_install(self) -> None:
+        mismatch_kinds = (
+            "companion_archive",
+            "companion_executable",
+            "sha256sums_entry",
+            "player_bundle",
+        )
+        for mismatch_kind in mismatch_kinds:
+            with self.subTest(mismatch_kind=mismatch_kind):
+                root, prior_files = self._install_good_baseline(
+                    "linux-tampered-" + mismatch_kind,
+                    platform_key="linux-arm64",
+                )
+                new_pin, new_registry, player_files = self._player_release(
+                    "1.2.4", b"linux-player-next\n"
+                )
+                manifest, companion_files = self._companion_release(
+                    b"OpenTunnel Linux next fixture\n",
+                    platform_key="linux-arm64",
+                )
+                companion_pin = manifest.platforms["linux-arm64"]
+                expected_calls = self._expected_player_calls(new_pin)
+
+                if mismatch_kind == "companion_archive":
+                    tampered_archive = _tar_bytes(
+                        "opentunnel", b"OpenTunnel Linux altered\n"
+                    )
+                    archive_url = manifest.release_url + "/" + companion_pin.asset_name
+                    companion_files[archive_url] = tampered_archive
+                    expected_calls += [
+                        manifest.sha256sums_provenance.url,
+                        archive_url,
+                    ]
+                    expected_reason = "companion_checksum_mismatch"
+                elif mismatch_kind == "companion_executable":
+                    tampered_executable = b"X" + b"OpenTunnel Linux next fixture\n"[1:]
+                    tampered_archive = _tar_bytes("opentunnel", tampered_executable)
+                    archive_digest = hashlib.sha256(tampered_archive).hexdigest()
+                    sums = (
+                        "%s  %s\n" % (archive_digest, companion_pin.asset_name)
+                    ).encode("ascii")
+                    platforms = dict(manifest.platforms)
+                    platforms["linux-arm64"] = replace(
+                        companion_pin,
+                        archive_size_bytes=len(tampered_archive),
+                        archive_sha256=archive_digest,
+                    )
+                    provenance = replace(
+                        manifest.sha256sums_provenance,
+                        sha256=hashlib.sha256(sums).hexdigest(),
+                        size_bytes=len(sums),
+                    )
+                    manifest = replace(
+                        manifest,
+                        sha256sums_provenance=provenance,
+                        platforms=MappingProxyType(platforms),
+                    )
+                    sums_url = provenance.url
+                    archive_url = manifest.release_url + "/" + companion_pin.asset_name
+                    companion_files[sums_url] = sums
+                    companion_files[archive_url] = tampered_archive
+                    expected_calls += [sums_url, archive_url]
+                    expected_reason = "companion_executable_mismatch"
+                elif mismatch_kind == "sha256sums_entry":
+                    wrong_digest = "0" * 64
+                    if wrong_digest == companion_pin.archive_sha256:
+                        wrong_digest = "1" * 64
+                    sums = (
+                        "%s  %s\n" % (wrong_digest, companion_pin.asset_name)
+                    ).encode("ascii")
+                    provenance = replace(
+                        manifest.sha256sums_provenance,
+                        sha256=hashlib.sha256(sums).hexdigest(),
+                        size_bytes=len(sums),
+                    )
+                    manifest = replace(manifest, sha256sums_provenance=provenance)
+                    sums_url = provenance.url
+                    archive_url = manifest.release_url + "/" + companion_pin.asset_name
+                    companion_files[sums_url] = sums
+                    expected_calls += [sums_url, archive_url]
+                    expected_reason = "companion_sums_mismatch"
+                else:
+                    archive_url = release_asset_url(new_pin, new_pin.release_asset_name)
+                    player_files[archive_url] = player_files[archive_url][:-1]
+                    expected_reason = "player_bundle_checksum_mismatch"
+
+                self._assert_rejected_update(
+                    root,
+                    prior_files,
+                    new_registry,
+                    manifest,
+                    {**player_files, **companion_files},
+                    expected_reason=expected_reason,
+                    expected_calls=expected_calls,
+                    platform_key="linux-arm64",
+                )
+
+    def test_linux_shell_defaults_off_and_preserves_runtime_tree(self) -> None:
+        harness = self._create_shell_harness(installer=LINUX_INSTALLER)
+        self._seed_shell_user_state(harness)
+        runtime_before = _snapshot_tree_hashes(harness.install_root / "runtime")
+        user_state_before = _snapshot_user_state_hashes(harness.install_root)
+
+        completed = harness.run(unset_tmpdir=True)
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse(harness.helper_log.exists())
+        self.assertNotIn(
+            "network_sharing_installer",
+            harness.python_log.read_text(encoding="ascii"),
+        )
+        self.assertEqual(
+            _snapshot_tree_hashes(harness.install_root / "runtime"), runtime_before
+        )
+        self.assertEqual(
+            _snapshot_user_state_hashes(harness.install_root), user_state_before
+        )
+        self.assertTrue(harness.mktemp_log.is_file())
+        self.assertIn(
+            str(harness.home / ".cache"),
+            harness.mktemp_log.read_text(encoding="ascii"),
+        )
+        git_log = harness.git_log.read_text(encoding="ascii")
+        self.assertIn("fetch origin main", git_log)
+        self.assertIn("pull --ff-only origin main", git_log)
+
+    def test_linux_shell_opt_in_calls_helper_and_sharing_failure_keeps_local_play(
+        self,
+    ) -> None:
+        success = self._create_shell_harness(installer=LINUX_INSTALLER)
+        success_result = success.run(
+            "--install-network-sharing",
+            extra_env={"UNAME_S": "Linux", "UNAME_M": "aarch64"},
+        )
+        self.assertEqual(success_result.returncode, 0, success_result.stderr)
+        self.assertEqual(
+            success.uname_log.read_text(encoding="ascii").splitlines(),
+            ["-s", "-m"],
+        )
+        self.assertEqual(
+            success.helper_log.read_text(encoding="ascii").strip(),
+            "-m scripts.network_packaging.network_sharing_installer --install-root "
+            + str(success.install_root)
+            + " --install",
+        )
+
+        failure = self._create_shell_harness(installer=LINUX_INSTALLER)
+        self._seed_shell_user_state(failure)
+        user_state_before = _snapshot_user_state_hashes(failure.install_root)
+        failure_result = failure.run(
+            "--install-network-sharing",
+            extra_env={
+                "UNAME_S": "Linux",
+                "UNAME_M": "arm64",
+                "SHARING_EXIT": "1",
+            },
+        )
+        self.assertEqual(failure_result.returncode, 1)
+        self.assertIn("Network sharing NOT installed", failure_result.stderr)
+        self.assertIn("local play remains available", failure_result.stderr)
+        self.assertEqual(
+            _snapshot_user_state_hashes(failure.install_root), user_state_before
+        )
+        self.assertTrue((failure.install_root / "config.py").is_file())
+        self.assertTrue((failure.install_root / "party_tracker.json").is_file())
+
+    def test_linux_shell_hostile_arguments_are_inert(self) -> None:
+        harness = self._create_shell_harness(installer=LINUX_INSTALLER)
+        sentinel = harness.scratch / "hostile-argument-sentinel"
+        hostile = "--install-network-sharing; touch " + str(sentinel)
+        before = _snapshot_tree_hashes(harness.install_root)
+        for arguments in (
+            ["--install-network-sharing", "--install-network-sharing"],
+            ["--unknown"],
+            ["unexpected-position"],
+            ["--help"],
+            [hostile],
+            ["$(touch " + str(sentinel) + ")"],
+        ):
+            with self.subTest(arguments=arguments):
+                completed = harness.run(*arguments)
+                self.assertEqual(completed.returncode, 2)
+                self.assertEqual(_snapshot_tree_hashes(harness.install_root), before)
+                self.assertFalse(sentinel.exists())
+                self.assertFalse(harness.helper_log.exists())
+                self.assertFalse(harness.git_log.exists())
+                self.assertFalse(harness.mktemp_log.exists())
+                self.assertFalse(harness.uname_log.exists())
+
+    def test_linux_installer_refuses_unsupported_hosts_before_mutation(self) -> None:
+        unsupported_hosts = (
+            ("Linux", "x86_64"),
+            ("Darwin", "arm64"),
+            ("FreeBSD", "aarch64"),
+        )
+        for system, machine in unsupported_hosts:
+            with self.subTest(system=system, machine=machine):
+                harness = self._create_shell_harness(installer=LINUX_INSTALLER)
+                before = _snapshot_tree_hashes(harness.install_root)
+                completed = harness.run(
+                    "--install-network-sharing",
+                    extra_env={"UNAME_S": system, "UNAME_M": machine},
+                )
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn("Linux arm64", completed.stderr)
+                self.assertEqual(_snapshot_tree_hashes(harness.install_root), before)
+                self.assertFalse(harness.helper_log.exists())
+                self.assertFalse(harness.git_log.exists())
+                self.assertFalse(harness.mktemp_log.exists())
+                self.assertEqual(
+                    harness.uname_log.read_text(encoding="ascii").splitlines(),
+                    ["-s", "-m"],
+                )
+
+    def test_macos_installer_refuses_linux_arm64_before_mutation(self) -> None:
+        harness = self._create_shell_harness(installer=MACOS_INSTALLER)
+        before = _snapshot_tree_hashes(harness.install_root)
+
+        completed = harness.run(
+            "--install-network-sharing",
+            extra_env={"UNAME_S": "Linux", "UNAME_M": "aarch64"},
+        )
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("macOS arm64", completed.stderr)
+        self.assertEqual(_snapshot_tree_hashes(harness.install_root), before)
+        self.assertFalse(harness.helper_log.exists())
+        self.assertFalse(harness.git_log.exists())
+        self.assertFalse(harness.mktemp_log.exists())
+        self.assertEqual(
+            harness.uname_log.read_text(encoding="ascii").splitlines(),
+            ["-s", "-m"],
+        )
+
+    def test_linux_shell_dirty_tree_skips_git_update(self) -> None:
+        harness = self._create_shell_harness(installer=LINUX_INSTALLER)
+
+        completed = harness.run(
+            extra_env={"GIT_DIRTY": "1", "UNAME_S": "Linux", "UNAME_M": "arm64"}
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        git_log = harness.git_log.read_text(encoding="ascii")
+        self.assertIn("status --porcelain", git_log)
+        self.assertNotIn("fetch origin main", git_log)
+        self.assertNotIn("pull --ff-only origin main", git_log)
+
+    def _create_shell_harness(
+        self, *, installer: Path = MACOS_INSTALLER
+    ) -> "_ShellHarness":
         sandbox = Path(
             tempfile.mkdtemp(
                 prefix="neq-inst-",
@@ -438,7 +793,24 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
             "short shell sandbox path exceeds the safe byte limit: "
             + str(sandbox),
         )
-        return _ShellHarness(sandbox, sandbox)
+        return _ShellHarness(sandbox, sandbox, installer)
+
+    def _seed_shell_user_state(self, harness: "_ShellHarness") -> None:
+        root = harness.install_root
+        (root / "modules").mkdir()
+        (root / "characters").mkdir()
+        (root / "runtime/opentunnel/profiles").mkdir(parents=True)
+        (root / "modules/campaign-sentinel.json").write_bytes(
+            b"campaign remains"
+        )
+        (root / "characters/character-sentinel.json").write_bytes(
+            b"character remains"
+        )
+        (root / "party_tracker.json").write_bytes(b'{"party":"unchanged"}')
+        (root / "runtime/opentunnel/profiles/other-profile.json").write_bytes(
+            b"other profile remains"
+        )
+        (root / "config.py").write_bytes(b"# existing config remains\n")
 
     def _root_with_user_state(self, name: str) -> Path:
         root = self.scratch / name
@@ -504,15 +876,21 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         }
         return pin, registry, files
 
-    def _install_good_baseline(self, name: str) -> tuple[Path, dict[str, bytes]]:
+    def _install_good_baseline(
+        self,
+        name: str,
+        *,
+        platform_key: str = "darwin-arm64",
+    ) -> tuple[Path, dict[str, bytes]]:
         root = self._root_with_user_state(name)
         _pin, registry, player_files = self._player_release(
             "1.2.3", b"player-prior\n"
         )
         manifest, companion_files = self._companion_release(
-            b"OpenTunnel prior fixture\n"
+            b"OpenTunnel prior fixture\n", platform_key=platform_key
         )
         downloader = FakeDownloader({**player_files, **companion_files})
+        system, machine = _host_for_platform_key(platform_key)
 
         with self._network_guards():
             result = network_sharing_installer.install_network_sharing(
@@ -520,8 +898,8 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
                 downloader=downloader,
                 pinned_manifest=manifest,
                 player_registry=registry,
-                system="Darwin",
-                machine="arm64",
+                system=system,
+                machine=machine,
             )
 
         self.assertEqual(result.reason, "installed")
@@ -539,16 +917,19 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         *,
         expected_reason: str,
         expected_calls: list[str],
+        platform_key: str = "darwin-arm64",
     ) -> None:
         downloader = FakeDownloader(files)
+        system, machine = _host_for_platform_key(platform_key)
+        user_state_before = _snapshot_user_state_hashes(root)
         with self._network_guards():
             result = network_sharing_installer.install_network_sharing(
                 root,
                 downloader=downloader,
                 pinned_manifest=manifest,
                 player_registry=registry,
-                system="Darwin",
-                machine="arm64",
+                system=system,
+                machine=machine,
             )
 
         self.assertEqual(result.reason, expected_reason)
@@ -569,6 +950,7 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
                 b"other profile remains",
             ),
         )
+        self.assertEqual(_snapshot_user_state_hashes(root), user_state_before)
         self._assert_no_installer_artifacts(root)
 
     @staticmethod
@@ -602,15 +984,17 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
     def _companion_release(
         self,
         executable: bytes,
+        *,
+        platform_key: str = "darwin-arm64",
     ) -> tuple[PinnedManifest, dict[str, bytes]]:
-        source_pin = self.manifest.platforms["darwin-arm64"]
+        source_pin = self.manifest.platforms[platform_key]
         archive = _tar_bytes("opentunnel", executable)
         archive_digest = hashlib.sha256(archive).hexdigest()
         sums = ("%s  %s\n" % (archive_digest, source_pin.asset_name)).encode(
             "ascii"
         )
         platforms = dict(self.manifest.platforms)
-        platforms["darwin-arm64"] = replace(
+        platforms[platform_key] = replace(
             source_pin,
             archive_size_bytes=len(archive),
             archive_sha256=archive_digest,
@@ -635,6 +1019,7 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
 
     def _network_guards(self):
         stack = ExitStack()
+        network_failure = AssertionError("tests must not perform network I/O")
         stack.enter_context(
             mock.patch.object(
                 player_assets_installer,
@@ -649,15 +1034,38 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
                 side_effect=AssertionError("tests must use their fake downloader"),
             )
         )
+        stack.enter_context(
+            mock.patch.object(
+                opentunnel_installer.urllib.request,
+                "build_opener",
+                side_effect=network_failure,
+            )
+        )
+        stack.enter_context(
+            mock.patch.object(
+                opentunnel_installer.urllib.request,
+                "urlopen",
+                side_effect=network_failure,
+            )
+        )
+        stack.enter_context(
+            mock.patch.object(socket, "socket", side_effect=network_failure)
+        )
+        stack.enter_context(
+            mock.patch.object(
+                socket, "create_connection", side_effect=network_failure
+            )
+        )
         return stack
 
 
 class _ShellHarness:
-    """Run the macOS shell installer with isolated HOME and command stubs."""
+    """Run an installer with an isolated HOME and command stubs."""
 
-    def __init__(self, scratch: Path, home: Path) -> None:
+    def __init__(self, scratch: Path, home: Path, installer: Path) -> None:
         self.scratch = scratch
         self.home = home
+        self.installer = installer
         self.shell_tmpdir = scratch
         self.install_root = home / "NeverEndingQuest-TTRPG"
         self.install_root.mkdir()
@@ -669,6 +1077,9 @@ class _ShellHarness:
         self.bin_dir.mkdir()
         self.helper_log = scratch / "helper.log"
         self.git_log = scratch / "git.log"
+        self.python_log = scratch / "python.log"
+        self.mktemp_log = scratch / "mktemp.log"
+        self.uname_log = scratch / "uname.log"
         self._write_stubs()
 
     def _write_stubs(self) -> None:
@@ -676,12 +1087,16 @@ class _ShellHarness:
             "git",
             """#!/bin/sh
 printf '%s\\n' "$*" >> "$GIT_LOG"
+if [ "$1" = "-C" ] && [ "$3" = "status" ] && [ "${GIT_DIRTY:-0}" = "1" ]; then
+    printf '%s\\n' ' M local-game-state'
+fi
 exit 0
 """,
         )
         self._write(
             "uname",
             """#!/bin/sh
+printf '%s\\n' "$*" >> "$UNAME_LOG"
 if [ "$1" = "-s" ]; then
     printf '%s\\n' "${UNAME_S:-Darwin}"
 else
@@ -692,6 +1107,7 @@ fi
         self._write(
             "python3",
             """#!/bin/sh
+printf '%s\\n' "$*" >> "$PYTHON_LOG"
 if [ "$1" = "-c" ]; then
     exit 0
 fi
@@ -699,6 +1115,7 @@ if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
     mkdir -p "$3/bin"
     cat > "$3/bin/python" <<'INNER'
 #!/bin/sh
+printf '%s\\n' "$*" >> "$PYTHON_LOG"
 if [ "$1" = "-m" ] && [ "$2" = "scripts.network_packaging.network_sharing_installer" ]; then
     printf '%s\\n' "$*" >> "$SHARING_LOG"
     exit "${SHARING_EXIT:-0}"
@@ -708,6 +1125,26 @@ INNER
     chmod +x "$3/bin/python"
 fi
 exit 0
+""",
+        )
+        self._write(
+            "mktemp",
+            """#!/bin/sh
+printf '%s\\n' "$*" >> "$MKTEMP_LOG"
+if [ "$1" != "-d" ]; then
+    exit 2
+fi
+template=$2
+case "$template" in
+    */neq-*-installer.XXXXXX) ;;
+    *) exit 2 ;;
+esac
+base=${template%/*}
+name=${template##*/}
+prefix=${name%XXXXXX}
+directory="${base}/${prefix}$$"
+mkdir "$directory" || exit 1
+printf '%s\\n' "$directory"
 """,
         )
         self._write(
@@ -751,6 +1188,7 @@ exec /bin/rm "$@"
         self,
         *arguments: str,
         extra_env: dict[str, str] | None = None,
+        unset_tmpdir: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
         environment.update(
@@ -760,12 +1198,17 @@ exec /bin/rm "$@"
                 "PATH": str(self.bin_dir) + ":/usr/bin:/bin",
                 "GIT_LOG": str(self.git_log),
                 "SHARING_LOG": str(self.helper_log),
+                "PYTHON_LOG": str(self.python_log),
+                "MKTEMP_LOG": str(self.mktemp_log),
+                "UNAME_LOG": str(self.uname_log),
             }
         )
         if extra_env:
             environment.update(extra_env)
+        if unset_tmpdir:
+            environment.pop("TMPDIR", None)
         return subprocess.run(
-            ["bash", str(MACOS_INSTALLER), *arguments],
+            ["bash", str(self.installer), *arguments],
             cwd=PROJECT_ROOT,
             env=environment,
             input="n\n",
@@ -850,6 +1293,52 @@ def _read_sentinels(root: Path) -> tuple[bytes, bytes, bytes, bytes]:
         (root / "party_tracker.json").read_bytes(),
         (root / "runtime/opentunnel/profiles/other-profile.json").read_bytes(),
     )
+
+
+def _host_for_platform_key(platform_key: str) -> tuple[str, str]:
+    if platform_key == "darwin-arm64":
+        return "Darwin", "arm64"
+    if platform_key == "linux-arm64":
+        return "Linux", "aarch64"
+    raise AssertionError("unexpected platform key: " + platform_key)
+
+
+def _snapshot_user_state_hashes(root: Path) -> dict[str, str]:
+    paths = (
+        root / "modules",
+        root / "characters",
+        root / "party_tracker.json",
+        root / "runtime" / "opentunnel" / "profiles",
+    )
+    result: dict[str, str] = {}
+    for path in paths:
+        if path.is_file():
+            entries = (path,)
+        elif path.is_dir():
+            entries = (path, *sorted(path.rglob("*")))
+        else:
+            entries = ()
+        for entry in entries:
+            relative = entry.relative_to(root).as_posix()
+            if entry.is_dir():
+                result[relative + "/"] = hashlib.sha256(b"directory").hexdigest()
+            elif entry.is_file():
+                result[relative] = hashlib.sha256(entry.read_bytes()).hexdigest()
+    return result
+
+
+def _snapshot_tree_hashes(root: Path) -> dict[str, str]:
+    if not root.exists():
+        return {}
+    result: dict[str, str] = {}
+    entries = (root, *sorted(root.rglob("*")))
+    for entry in entries:
+        relative = "." if entry == root else entry.relative_to(root).as_posix()
+        if entry.is_dir():
+            result[relative + "/"] = hashlib.sha256(b"directory").hexdigest()
+        elif entry.is_file():
+            result[relative] = hashlib.sha256(entry.read_bytes()).hexdigest()
+    return result
 
 
 def _snapshot_tree(root: Path) -> dict[str, bytes]:
