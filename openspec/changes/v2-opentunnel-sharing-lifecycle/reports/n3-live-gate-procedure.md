@@ -401,12 +401,65 @@ scripts/n3_linux_leg/run_n3_linux_leg.sh verify-evidence \
   --secret-file <same-private-provider-key-file>
 ```
 
+The concise owner-facing sequence, pinned companion inputs, closed failures,
+and evidence-return instructions are in
+[`n3-linux-owner-sheet.md`](n3-linux-owner-sheet.md).
+
 Linux fail-closed driver parity (increment B) and the owner instruction sheet
 plus evidence review/return workflow (increment D) remain separate prerequisites.
 No Linux live run is authorized by this procedure until both are reviewed and
 the native-host owner booking is active. Do not build, rehearse, book, or run
 Docker as part of ordinary implementation verification; those operations belong
 to the owner at the reviewed exact SHA.
+
+## macOS v6 rerun at the final SHA
+
+The macOS run is required again: attempt 28 is historical v5 evidence only and
+cannot carry forward. Perform exactly one fresh macOS arm64 live run under v6,
+at the same full SHA as the native-Linux run, with no code changes between the
+two platform runs. Use a new macOS run ID, a clean checkout, and the existing
+Capture_Arena preparation, companion installation, seed guards, websocket
+precheck, calm-window, and live-run mechanics above; do not duplicate or relax
+those steps.
+
+Before booking, repeat the provider-free OD-6 preflight on macOS at that exact
+SHA and run ID. Require zero infrastructure and semantic failures and the
+unchanged OD-6 manifest digest
+`d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648`.
+Require live manifest `n3-live-lifecycle-v6` with digest
+`482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9`.
+Obtain a separate macOS booking and authorizing ruling; do not reuse the Linux
+booking, lock, or preflight report. Preserve evidence at
+`tmp/router-rollout/v2-network/n3/<macos-run-id>/capture/`.
+
+Reconfirm a fresh calm window under the current owner/Overseer authorization
+before booking, and retain its proof; attempt 28's calm-window sample is
+historical, not reusable. The frozen run permits exactly two ordered L03
+provider attempts (`action_prediction`, then `dm_main`), with no refusals,
+fallback, or retry. Both receipts must be complete and priced; combined cost
+must be at most USD 0.05 per run, and cumulative narration cost at most USD
+1.00. Any missing/extra attempt, refusal, cap breach, or uncertain booking
+condition stops the run; do not automatically retry.
+
+## Two-run N3 judgement checklist
+
+The primary orchestrator and Overseer judge both evidence directories together.
+Keep N3 pending if any item is missing, BLOCKED, or FAIL; waive nothing.
+
+- Same full SHA in the macOS and native-Linux run records; no code changes
+  between runs.
+- Each run records the same v6 live manifest digest and the same OD-6 preflight
+  manifest digest.
+- Each platform verdict is PASS; all 10 rows are present in execution order
+  `L01-L07, L09, L08, L10`.
+- Each run has `infrastructure_failures: []` and `semantic_failures: []`.
+- Each run proves exactly 2 provider attempts, 0 refusals, complete priced
+  receipts, and costs within USD 0.05 combined / USD 1.00 cumulative narration.
+- Verify each run's `SHA256SUMS`. Verify the Linux key-leak check is clean.
+- Verify teardown for each platform. Linux additionally needs recorded native
+  host `uname`/Docker info, image ID, and the provider-free rehearsal report.
+- Reconcile the separate bookings/rulings and preserve the original evidence.
+  Attempt 28 is v5 history only, not the macOS v6 leg.
 
 ## Provider-free L03 startup wait proof
 
