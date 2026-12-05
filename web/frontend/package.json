@@ -11,7 +11,8 @@
     "build": "vite build && node scripts/write-manifest.mjs",
     "test:manifest": "node --test scripts/write-manifest.node-test.mjs",
     "test:e2e": "playwright test",
-    "test:n2-gate": "node e2e/n2-gate.mjs"
+    "test:n2-gate": "node e2e/n2-gate.mjs",
+    "test:n4-gate": "node e2e/n4-gate.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

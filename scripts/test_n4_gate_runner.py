@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root
+
+"""Ensure provider-free N4 Node tests run in the core Python test tier."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+
+_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_NODE_TEST_PATH = "web/frontend/e2e/n4-gate.node-test.mjs"
+_NODE_TIMEOUT_SECONDS = 120
+_FAIL_SUMMARY = re.compile(r"(?m)^\W*fail\s+0\s*$", re.IGNORECASE | re.ASCII)
+_PASS_SUMMARY = re.compile(r"(?m)^\W*pass\s+(\d+)\s*$", re.IGNORECASE | re.ASCII)
+
+
+def _test_environment() -> dict[str, str]:
+    environment = {
+        "N4_GATE_TEST_PYTHON": sys.executable,
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    for name in ("PATH", "HOME", "TMPDIR"):
+        value = os.environ.get(name)
+        if value is not None:
+            environment[name] = value
+    return environment
+
+
+class N4GateRunnerTests(unittest.TestCase):
+    def test_node_gate_tests_run_in_a_bounded_provider_free_process(self) -> None:
+        node_path = shutil.which("node")
+        if node_path is None:
+            self.fail("Node.js executable is required to run N4 gate tests; node is not on PATH.")
+
+        try:
+            result = subprocess.run(
+                [node_path, "--test", "--test-reporter=tap", _NODE_TEST_PATH],
+                cwd=_REPOSITORY_ROOT,
+                env=_test_environment(),
+                capture_output=True,
+                text=True,
+                timeout=_NODE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            self.fail(
+                f"N4 Node tests exceeded the {_NODE_TIMEOUT_SECONDS}-second timeout."
+            )
+
+        output = f"{result.stdout}\n{result.stderr}"
+        self.assertEqual(0, result.returncode, output)
+        self.assertRegex(
+            output,
+            _FAIL_SUMMARY,
+            f"Node test output must report a zero-failure summary.\n{output}",
+        )
+        pass_summary = _PASS_SUMMARY.search(output)
+        self.assertIsNotNone(
+            pass_summary,
+            f"Node test output must report a passing-test summary.\n{output}",
+        )
+        self.assertGreaterEqual(int(pass_summary.group(1)), 1, output)
+
+
+if __name__ == "__main__":
+    unittest.main()
