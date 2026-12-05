@@ -412,6 +412,26 @@ the native-host owner booking is active. Do not build, rehearse, book, or run
 Docker as part of ordinary implementation verification; those operations belong
 to the owner at the reviewed exact SHA.
 
+## Packaging task 6.1 prerequisite
+
+This is blocked until the owner-created `v0.1.0` player release tag and committed
+pin exist. Freeze the exact full SHA containing PKG-A..D and companion/player
+package digests. For EACH host, perform this sequence inside
+ONE booked/owner session: (1) clean install at the frozen SHA with
+`--install-network-sharing`; (2) verify local play and campaign/user-data/
+unrelated-profile preservation; (3) update over the installed state, then run a
+deliberately failed/tampered update and verify the prior install remains intact;
+(4) THEN run the v6 lifecycle rows on those installed packages at the same
+SHA/package pins. Install/update checks happen directly in the booked host
+session; Linux installer steps are owner-run on the native Linux host, with no
+automation for those steps yet. Linux v6 uses
+`scripts/n3_linux_leg/run_n3_linux_leg.sh run`; its documented Docker
+`rehearse` path is rehearsal only, never PASS evidence. Record expected/observed
+results, platform/architecture, SHA, package digests, commands, redacted logs,
+and teardown under `tmp/router-rollout/v2-network/n3/<run-id>/`. Do not book
+6.2 separately. Missing Linux owner-run arm64 evidence is BLOCKED/FAIL; do not
+substitute macOS or N0 evidence.
+
 ## macOS v6 rerun at the final SHA
 
 The macOS run is required again: attempt 28 is historical v5 evidence only and
