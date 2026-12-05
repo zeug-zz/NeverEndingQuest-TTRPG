@@ -39,3 +39,11 @@ duplicate identities, and path/field disagreements are FAIL. Every bundle
 path must be regular, contained, ASCII, and checksummed. The collector binds
 run and preflight metadata to the exact supplied manifest bytes and reports
 only READY_FOR_PRIMARY_REVIEW, FAIL, or BLOCKED with closed reason codes.
+
+## Client bundle
+
+A returned client bundle contains `client.json`, `results/<scenario>/<party_shape>/result.json`, optional row-scoped `artifacts/<scenario>/<party_shape>/<name>`, and `SHA256SUMS`. `client.json` binds `run_id`, lowercase 40-hex `source_sha`, exact-byte `manifest_sha256`, `booking_digest`, `preflight_digest`, `cell` (`host` and `client`), `attempted` scenario/party-shape rows, client OS/browser names and versions, UTC `started_utc`/`ended_utc`, and a bounded `operator_label`. Result documents use the exact host collector schema.
+
+Artifacts are associated with their result row by the first two path components and allow only `.png`, `.jpg`, `.txt`, `.log`, or `.json`; each is limited to 8 MiB and all artifacts together to 32 MiB. The client record and each result JSON are also limited to 8 MiB. All bundle paths must be ASCII, contained, regular files, and symlink-free. `SHA256SUMS` must use lowercase SHA-256, two spaces, POSIX paths, and LF line endings (including the final LF); CRLF, uppercase digests, and backslash paths are rejected rather than normalized. N3 checksum verification and leak scanning are reused; manifest sensitive-field/value detectors also run on client JSON and text/JSON artifacts.
+
+Run `python -m scripts.n4_gate.client_bundle verify` before accepting a returned bundle. The primary imports each verified bundle into `cells/<host>__<client>/<scenario>/<party_shape>/result.json` and row-scoped artifacts into that row's `client/` directory. Before writing, import checks the target `run.json` against the same run ID, source SHA, manifest, booking, and preflight identities. Import refuses an existing destination row or a run bundle that already has top-level `SHA256SUMS`, and does not seal the run. After all client imports, run `python -m scripts.n4_gate.client_bundle seal <run_bundle_dir>` and then the host collector's `verify`; sealing writes top-level sums through the N3 evidence helper.
