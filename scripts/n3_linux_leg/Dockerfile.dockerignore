@@ -1,0 +1,5 @@
+**
+!requirements-lock.txt
+!scripts/
+!scripts/n3_linux_leg/
+!scripts/n3_linux_leg/container_entrypoint.sh
