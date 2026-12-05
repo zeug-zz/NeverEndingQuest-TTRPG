@@ -51,3 +51,7 @@ Existing memory specs already own runtime schema, ingestion, retrieval, portabil
 - Name any additional Narrator, TITAN, or Module Builder reviewers whose ownership is not established by the cited plans.
 - Clarify the exact section 10.3 correction referred to by "scope correction follows" and decide separately whether to update the overview.
 - Stop if work requires reading or copying from an installed database or campaign, a provider call, producer interaction/export, full-corpus processing, or any other owner ratification. Record the blocker; do not work around it.
+
+## Closeout disposition (ruling neq-w1-fr12-14-closeout-20261205, 2026-12-05)
+
+- FR-14: Numeric thresholds remain PENDING OWNER RATIFICATION. The read-only baseline measurement is DEFERRED to Pilot P1, which must propose and get its thresholds ratified before any candidate measurement. P0 closes as the delivered documentation contracts.
