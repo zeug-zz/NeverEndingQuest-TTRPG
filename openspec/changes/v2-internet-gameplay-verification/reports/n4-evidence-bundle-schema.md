@@ -47,3 +47,19 @@ A returned client bundle contains `client.json`, `results/<scenario>/<party_shap
 Artifacts are associated with their result row by the first two path components and allow only `.png`, `.jpg`, `.txt`, `.log`, or `.json`; each is limited to 8 MiB and all artifacts together to 32 MiB. The client record and each result JSON are also limited to 8 MiB. All bundle paths must be ASCII, contained, regular files, and symlink-free. `SHA256SUMS` must use lowercase SHA-256, two spaces, POSIX paths, and LF line endings (including the final LF); CRLF, uppercase digests, and backslash paths are rejected rather than normalized. N3 checksum verification and leak scanning are reused; manifest sensitive-field/value detectors also run on client JSON and text/JSON artifacts.
 
 Run `python -m scripts.n4_gate.client_bundle verify` before accepting a returned bundle. The primary imports each verified bundle into `cells/<host>__<client>/<scenario>/<party_shape>/result.json` and row-scoped artifacts into that row's `client/` directory. Before writing, import checks the target `run.json` against the same run ID, source SHA, manifest, booking, and preflight identities. Import refuses an existing destination row or a run bundle that already has top-level `SHA256SUMS`, and does not seal the run. After all client imports, run `python -m scripts.n4_gate.client_bundle seal <run_bundle_dir>` and then the host collector's `verify`; sealing writes top-level sums through the N3 evidence helper.
+
+## S5/S6 injection records
+
+The provider-free S5/S6 harness copies its assertion rows into the top-level
+`assertions` array of `cells/<host>__<client>/S5|S6/4pc/result.json`; each row
+uses the manifest assertion ID and `{id, expected, observed, verdict}`, where
+only `ok` is accepted by the collector. S5 also writes
+`failure_injection.interruption` with `start`, `end`, `seconds`,
+`effective_cap_seconds`, `pid_identity_hash`, `target_checks`, and
+`signal_sent`. Times are monotonic values local to the run; the process
+identity is hashed and raw PID/argv data is not included. S6 writes only
+bounded attempt/restart counts and boolean commit, instance, session-epoch,
+and stale-identity results; session epochs, build identities, and request IDs
+are not copied into the result record. These fields supplement but do not
+replace the manifest-driven assertion rows. Concrete live adapters and
+run-mode scenario drivers are deferred to tasks 5.x.

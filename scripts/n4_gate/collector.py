@@ -33,7 +33,7 @@ import os
 import re
 import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import NoReturn
@@ -1007,6 +1007,31 @@ def _validate_assertions(
             state.fail("assertion_failed")
     if expected_ids - observed_ids:
         state.block("assertions_missing")
+
+
+def validate_assertion_rows(
+    assertions_value: object,
+    expected_ids: Sequence[str],
+) -> VerificationResult:
+    """Validate only an assertion list against its manifest-declared IDs.
+
+    This public, provider-free wrapper intentionally reuses the same assertion
+    rules as ``result.json`` validation without requiring unrelated run,
+    client, seed, or external-network fields.
+    """
+
+    state = _ReasonState.create()
+    if (
+        not isinstance(expected_ids, (list, tuple))
+        or isinstance(expected_ids, (str, bytes, bytearray))
+        or not expected_ids
+        or any(not _nonempty_text(value) for value in expected_ids)
+        or len(set(expected_ids)) != len(expected_ids)
+    ):
+        state.fail("assertion_unknown")
+        return state.result()
+    _validate_assertions(assertions_value, set(expected_ids), state)
+    return state.result()
 
 
 def _expected_result_rows(
