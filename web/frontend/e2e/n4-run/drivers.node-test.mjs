@@ -13,7 +13,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -43,7 +42,9 @@ const DRAFT_PATH = join(
   "reports",
   "n4-live-manifest.draft.json",
 );
-const SCRATCH_ROOT = mkdtempSync(join(tmpdir(), "n4-run-drivers-"));
+const SCRATCH_PARENT = join(REPOSITORY_ROOT, "tmp");
+mkdirSync(SCRATCH_PARENT, { recursive: true });
+const SCRATCH_ROOT = mkdtempSync(join(SCRATCH_PARENT, "n4-run-drivers-"));
 const SOURCE_SHA = "a".repeat(40);
 const RUN_ID = "n4-20261206T120000Z-driver-test";
 const CLIENT_IDENTITY = Object.freeze({
@@ -59,6 +60,8 @@ const EXPECTED_CONTRACT_METHODS = Object.freeze({
     "prepareIsolatedCopy",
     "start",
     "startSharing",
+    "issuePlayerAccess",
+    "issueInvalidAccess",
     "snapshot",
     "submitHostAction",
     "revokeSharing",
@@ -155,7 +158,7 @@ function externalProof() {
     client_routes_avoid_host_lan: true,
     route_evidence_sha256: "3".repeat(64),
     operator_attests_different_network: true,
-    client_target_hostname: "play.example.org",
+    client_target_hostname: "neq-n4.example.org",
     request_scheme: "https",
     observed_at_utc: "2026-12-06T12:15:00Z",
     dns_a_records: ["1.1.1.1"],
@@ -333,6 +336,12 @@ test("adapter contracts are exact and deterministic fakes satisfy them", () => {
       encounter_revision: 0,
     },
     instance_id: "fake-instance-1",
+    session_epoch_hash: "8".repeat(64),
+    active_character_hash: "9".repeat(64),
+    processing_state: "idle",
+    event_order_hash: "a".repeat(64),
+    mutation_count: 0,
+    roster_count: 1,
   });
   assert.equal(fakes.calls.length, 2);
   assert.equal(fakes.calls[0].sequence, 1);
@@ -401,6 +410,12 @@ test("canonical state and interruption contracts reject malformed observations",
       encounter_revision: 0,
     },
     instance_id: "instance-a",
+    session_epoch_hash: "8".repeat(64),
+    active_character_hash: "9".repeat(64),
+    processing_state: "idle",
+    event_order_hash: "a".repeat(64),
+    mutation_count: 0,
+    roster_count: 1,
   };
   assert.equal(isCanonicalSnapshot(snapshot), true);
   assert.equal(isCanonicalSnapshot({ ...snapshot, receipts: [{ ...snapshot.receipts[0], event_cursor: -1 }] }), false);
