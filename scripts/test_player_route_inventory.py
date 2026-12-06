@@ -9,13 +9,17 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
+import queue
 import re
+import tempfile
 import types
 import unittest
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, get_args
+from unittest import mock
 
 from flask import Flask
 from flask_socketio import SocketIO as FlaskSocketIO
@@ -33,7 +37,15 @@ from web.extensions.player.capabilities import (
     PLAYER_SOCKET_EVENT_ALLOWLIST,
     PLAYER_SOCKET_LIFECYCLE_EVENTS,
 )
+from web.extensions.n4_host_controls.guards import (
+    HOST_CONTROL_PATHS,
+    CopyIdentity,
+    GuardPipeline,
+    MAX_REQUEST_BYTES,
+)
+from web.extensions.n4_host_controls.types import HostControlServices
 from web.routes.player_sharing_routes import register_player_sharing_routes
+from scripts.test_player_client_assets import _make_bundle
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -737,6 +749,62 @@ def _player_sharing_host_app() -> Flask:
     return app
 
 
+def _player_app(build_root: Path) -> Any:
+    """Build the player ASGI app with a test-local, verified static bundle."""
+    return create_app(
+        security=PlayerSecurity(lambda: None),
+        build_root=build_root,
+    )
+
+
+def _registered_n4_host_routes() -> tuple[Flask, dict[str, str]]:
+    """Use the real guarded registration on an inert test-local host app."""
+    from web.extensions import n4_host_controls
+
+    runtime_queue: queue.Queue[str] = queue.Queue(maxsize=1)
+    services = HostControlServices(
+        runtime_root=Path("tmp/combat_capture"),
+        get_party_tracker=lambda: {"partyMembers": ["InventoryPC"]},
+        read_active_pc_state=lambda: ("InventoryPC", 0),
+        get_party_character_states=lambda _party: {"InventoryPC": {}},
+        get_character_state=lambda _name: {},
+        update_party_tracker=lambda _mutator: {},
+        runtime_queue=runtime_queue,
+        busy_probe=lambda: False,
+    )
+    identity = CopyIdentity(
+        root=services.runtime_root,
+        run_id="inventory-run",
+        instance_id="inventory-instance",
+    )
+    app = Flask("n4-route-inventory", static_folder=None)
+    bindings = {
+        "booking_id": "inventory-booking",
+        "run_id": identity.run_id,
+        "source_sha": "a" * 40,
+        "manifest_sha256": "b" * 64,
+        "instance_id": identity.instance_id,
+    }
+    with (
+        mock.patch.object(n4_host_controls, "PROCESS_START_ENABLED", True),
+        mock.patch.object(n4_host_controls, "PROCESS_START_BINDINGS", bindings),
+        mock.patch.object(
+            GuardPipeline,
+            "validate_copy_identity",
+            return_value=identity,
+        ),
+    ):
+        if not n4_host_controls.register_n4_host_controls(app, services):
+            raise AssertionError("real N4 route registration did not enable")
+    methods = {
+        rule.rule: next(iter(rule.methods & {"GET", "POST"}))
+        for rule in app.url_map.iter_rules()
+        if rule.rule.startswith("/api/n4/host/")
+        and rule.methods & {"GET", "POST"}
+    }
+    return app, methods
+
+
 def _registered_player_sharing_routes(app: Flask) -> frozenset[str]:
     """Read actual route registrations rather than duplicating route literals."""
     return frozenset(
@@ -760,7 +828,13 @@ def _sample_route(rule: str) -> str:
     return ROUTE_PARAMETER_PATTERN.sub(replace_parameter, rule)
 
 
-def _dispatch_http(app: Any, path: str) -> tuple[int, bytes]:
+def _dispatch_http(
+    app: Any,
+    path: str,
+    *,
+    method: str = "GET",
+    body: bytes = b"",
+) -> tuple[int, bytes]:
     messages: list[dict[str, Any]] = []
     body_sent = False
 
@@ -769,7 +843,7 @@ def _dispatch_http(app: Any, path: str) -> tuple[int, bytes]:
         if body_sent:
             return {"type": "http.disconnect"}
         body_sent = True
-        return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.request", "body": body, "more_body": False}
 
     async def send(message: dict[str, Any]) -> None:
         messages.append(message)
@@ -778,10 +852,17 @@ def _dispatch_http(app: Any, path: str) -> tuple[int, bytes]:
         app(
             {
                 "type": "http",
-                "method": "GET",
+                "method": method,
                 "path": path,
                 "query_string": b"",
-                "headers": [(b"host", b"127.0.0.1:8370")],
+                "headers": (
+                    [(b"host", b"127.0.0.1:8370")]
+                    + (
+                        [(b"content-type", b"application/json")]
+                        if method == "POST"
+                        else []
+                    )
+                ),
             },
             receive,
             send,
@@ -864,6 +945,14 @@ class PlayerRouteInventoryTests(unittest.TestCase):
         # This source scan is the documented side-effect-free fallback; it
         # includes route decorators, add_url_rule, blueprint prefixes, and the
         # implicit Flask static route. No listener or provider is started.
+        (REPOSITORY_ROOT / "tmp").mkdir(parents=True, exist_ok=True)
+        cls._temporary_bundle = tempfile.TemporaryDirectory(
+            prefix="n4-route-inventory-",
+            dir=str(REPOSITORY_ROOT / "tmp"),
+        )
+        cls.addClassCleanup(cls._temporary_bundle.cleanup)
+        cls.player_bundle_root = Path(cls._temporary_bundle.name) / "player_bundle"
+        _make_bundle(cls.player_bundle_root)
         cls.inventory = discover_host_surfaces()
 
     def test_every_discovered_host_surface_has_one_current_classification(self) -> None:
@@ -892,8 +981,189 @@ class PlayerRouteInventoryTests(unittest.TestCase):
                     HOST_SURFACE_CLASSIFICATION.get("http:" + route), HOST_ONLY
                 )
 
+    def test_real_n4_registration_is_classified_and_player_denies_actual_methods(self) -> None:
+        host_app, registered_routes = _registered_n4_host_routes()
+        self.assertEqual(set(registered_routes), set(HOST_CONTROL_PATHS))
+        self.assertEqual(
+            registered_routes,
+            {path: contract[0] for path, contract in HOST_CONTROL_PATHS.items()},
+        )
+        host_only_routes = {
+            key.removeprefix("http:")
+            for key, classification in HOST_SURFACE_CLASSIFICATION.items()
+            if key.startswith("http:") and classification == HOST_ONLY
+        }
+        player_app = _player_app(self.player_bundle_root)
+
+        for path, method in sorted(registered_routes.items()):
+            with self.subTest(path=path, method=method):
+                self.assertIn(path, self.inventory.http_routes)
+                self.assertIn(path, host_only_routes)
+                self.assertEqual(
+                    HOST_SURFACE_CLASSIFICATION.get("http:" + path),
+                    HOST_ONLY,
+                )
+                contract_method, expected_keys = HOST_CONTROL_PATHS[path]
+                self.assertEqual(method, contract_method)
+                if method == "GET":
+                    body = b""
+                else:
+                    values = {
+                        "requestId": "route-inventory-probe",
+                        "partyShape": "1pc",
+                        "action": "inventory probe",
+                        "instanceId": "inventory-instance",
+                    }
+                    body = json.dumps(
+                        {key: values[key] for key in sorted(expected_keys)},
+                        ensure_ascii=True,
+                        separators=(",", ":"),
+                    ).encode("ascii")
+                self.assertLessEqual(len(body), MAX_REQUEST_BYTES)
+                status, response_body = _dispatch_http(
+                    player_app,
+                    path,
+                    method=method,
+                    body=body,
+                )
+                self.assertEqual(status, 404)
+                self.assertNotIn(b"route-inventory-probe", response_body)
+                self.assertNotIn(b"inventory probe", response_body)
+                self.assertNotIn(b"inventory-instance", response_body)
+        self.assertEqual(
+            host_app.extensions["n4_host_controls"].services.runtime_queue.qsize(),
+            0,
+        )
+
+    def test_player_projection_encounter_reader_preserves_original_contract(self) -> None:
+        host_path = REPOSITORY_ROOT / "web" / "web_interface.py"
+        host_tree, errors = _python_trees([host_path])
+        self.assertEqual(errors, [])
+        reader_nodes = [
+            node
+            for node in host_tree[host_path].body
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_read_active_encounter"
+        ]
+        self.assertEqual(len(reader_nodes), 1)
+        reader = reader_nodes[0]
+
+        guards = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.If)
+            and any(
+                isinstance(child, ast.Call)
+                and _expression_name(child.func) == "isinstance"
+                and child.args
+                and isinstance(child.args[0], ast.Name)
+                and child.args[0].id == "encounter_id"
+                for child in ast.walk(node.test)
+            )
+        ]
+        self.assertEqual(len(guards), 1)
+        guard_test = guards[0].test
+        validation_expressions = (
+            "not isinstance(encounter_id, str)",
+            "not encounter_id.isascii()",
+            "not encounter_id",
+            "len(encounter_id) > 128",
+            "not encounter_id[0].isalnum()",
+            "any(not (character.isalnum() or character in '_-') "
+            "for character in encounter_id)",
+        )
+        guard_nodes = {
+            ast.dump(node, include_attributes=False)
+            for node in ast.walk(guard_test)
+        }
+        for expression in validation_expressions:
+            expected = ast.parse(expression, mode="eval").body
+            self.assertIn(ast.dump(expected, include_attributes=False), guard_nodes)
+
+        resolution_calls = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.Call)
+            and _expression_name(node.func) == "resolve_repository_path"
+        ]
+        self.assertEqual(len(resolution_calls), 1)
+        resolution_call = resolution_calls[0]
+        self.assertEqual(len(resolution_call.args), 1)
+        path_argument = resolution_call.args[0]
+        expected_path = ast.parse(
+            'f"modules/encounters/encounter_{encounter_id}.json"',
+            mode="eval",
+        ).body
+        self.assertEqual(
+            ast.dump(path_argument, include_attributes=False),
+            ast.dump(expected_path, include_attributes=False),
+        )
+        resolution_keywords = {
+            keyword.arg: keyword.value
+            for keyword in resolution_call.keywords
+        }
+        self.assertEqual(
+            ast.dump(resolution_keywords["root"], include_attributes=False),
+            ast.dump(ast.Name(id="INSTALL_ROOT", ctx=ast.Load()), include_attributes=False),
+        )
+        self.assertEqual(
+            ast.dump(
+                resolution_keywords["allow_missing"],
+                include_attributes=False,
+            ),
+            ast.dump(ast.Constant(value=False), include_attributes=False),
+        )
+
+        safe_read_calls = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.Call)
+            and _expression_name(node.func) == "safe_read_json"
+        ]
+        self.assertEqual(len(safe_read_calls), 1)
+        self.assertEqual(
+            ast.dump(safe_read_calls[0].args[0], include_attributes=False),
+            ast.dump(
+                ast.parse("str(encounter_path)", mode="eval").body,
+                include_attributes=False,
+            ),
+        )
+
+        non_dict_guards = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.If)
+            and ast.dump(node.test, include_attributes=False)
+            == ast.dump(
+                ast.parse("not isinstance(encounter, dict)", mode="eval").body,
+                include_attributes=False,
+            )
+        ]
+        self.assertEqual(len(non_dict_guards), 1)
+        value_errors = [
+            node
+            for node in ast.walk(non_dict_guards[0])
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Call)
+            and _expression_name(node.exc.func) == "ValueError"
+        ]
+        self.assertEqual(len(value_errors), 1)
+
+        self.assertFalse(
+            any(
+                isinstance(node, ast.Name) and node.id == "ModulePathManager"
+                for node in ast.walk(reader)
+            )
+        )
+        self.assertFalse(
+            any(
+                isinstance(node, ast.Constant) and node.value == "Capture_Arena"
+                for node in ast.walk(reader)
+            )
+        )
+
     def test_player_app_registrations_equal_the_current_positive_allowlists(self) -> None:
-        app = create_app(security=PlayerSecurity(lambda: None))
+        app = _player_app(self.player_bundle_root)
         self.assertEqual(app.http_router.registered_routes, PLAYER_HTTP_ALLOWLIST)
         self.assertEqual(app.registered_socket_events, PLAYER_SOCKET_EVENT_ALLOWLIST)
         self.assertEqual(app.socket_server.namespaces, [PLAYER_NAMESPACE])
@@ -1135,7 +1405,7 @@ class PlayerRouteInventoryTests(unittest.TestCase):
                 self.assertNotIn(event_name, PLAYER_SOCKET_EMISSION_ALLOWLIST)
 
     def test_host_only_http_paths_are_not_reachable_through_player_asgi_app(self) -> None:
-        app = create_app(security=PlayerSecurity(lambda: None))
+        app = _player_app(self.player_bundle_root)
         host_only_routes = sorted(
             surface.removeprefix("http:")
             for surface, classification in HOST_SURFACE_CLASSIFICATION.items()
@@ -1157,7 +1427,7 @@ class PlayerRouteInventoryTests(unittest.TestCase):
                 self.assertNotIn(b"game_interface.html", body)
 
     def test_host_inbound_events_are_unregistered_from_player_namespace(self) -> None:
-        app = create_app(security=PlayerSecurity(lambda: None))
+        app = _player_app(self.player_bundle_root)
         server = app.socket_server
         for event_name in sorted(self.inventory.inbound_events):
             with self.subTest(event=event_name):
