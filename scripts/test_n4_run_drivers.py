@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Fair-Source-1.0
 # License: See LICENSE file in the repository root
 
-"""Run provider-free N4 prerequisite, run-part, adapter, and driver tests."""
+"""Run provider-free N4 finalization, prerequisite, run-part, adapter, and driver tests."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _NODE_TEST_PATHS = (
+    "web/frontend/e2e/n4-run/finalize.node-test.mjs",
     "web/frontend/e2e/n4-run/drivers.node-test.mjs",
     "web/frontend/e2e/n4-run/run-gate.node-test.mjs",
     "web/frontend/e2e/n4-run/live/external-handoff.node-test.mjs",

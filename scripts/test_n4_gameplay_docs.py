@@ -424,7 +424,12 @@ def check_closed_reasons(
     required_run_reasons = {
         reason
         for reason in runner_reasons
-        if reason.startswith(("booking_", "n3_pass_", "preflight_report_"))
+        if reason.startswith((
+            "booking_",
+            "n3_pass_",
+            "preflight_report_",
+            "finalize_",
+        ))
     } | {
         "live_adapters_unavailable",
         "duplicate_result_row",
@@ -432,6 +437,7 @@ def check_closed_reasons(
         "bundle_already_sealed",
         "teardown_unproven",
         "scenario_assertion_failed",
+        "collector_unavailable",
     }
     missing = required_run_reasons - reason_codes
     _require(
@@ -471,6 +477,20 @@ def check_run_mode_documentation(
         _require(
             option in runner_source and option in node_help,
             f"runner does not expose run prerequisite option {option}",
+        )
+    for document_name, document in (
+        ("protocol", protocol),
+        ("owner sheet", owner_sheet),
+    ):
+        _require(
+            "--finalize" in document and "--finalize" in node_help,
+            f"{document_name} must document the implemented --finalize mode",
+        )
+        normalized = " ".join(document.split())
+        _require(
+            "FAIL parts are assembled" in normalized
+            and "BLOCKED parts" in normalized,
+            f"{document_name} must distinguish FAIL and BLOCKED finalization",
         )
     _require(
         "injected S1-S8 adapter" in " ".join(protocol.split()),

@@ -79,6 +79,32 @@ controllers behind exact booking-ID authorization. The production port bridge
 remains dormant, so a correctly gated production invocation records `BLOCKED`
 as `live_adapters_unavailable` without starting gameplay or performing I/O.
 
+## N4 `--finalize` assembly
+
+The primary invokes `--finalize` after all booked host/cell/scenario parts and
+their result rows have been written. It rechecks the clean source identity,
+manifest bytes/digest, preflight report, booking and judged N3 records, then
+requires the booking's approved cells to equal the manifest's owner-approved
+cells. Every required row/part must be present exactly once, and all part
+timestamps must fall within the inclusive booking window. The finalizer may
+run after that window has closed; it does not create a new gameplay run.
+
+Before writing top-level files, finalization checks aggregate provider attempt
+and known-cost caps, per-host and cross-host tunnel caps, and positive teardown
+proof for every part. Unknown provider costs are omitted from numeric cap
+totals, then evaluated by the unchanged collector, which reports
+`provider_cost_unknown` and prevents PASS.
+
+FAIL parts are assembled so the real collector returns `FAIL`. A BLOCKED part,
+missing or duplicate row/part, identity drift, cap overrun, unproven teardown,
+existing finalization output, or sealed root refuses assembly without
+overwriting evidence. For a valid bundle, the finalizer writes aggregate
+`run.json`, `provider/ledger.json`, and `teardown.json`, seals `SHA256SUMS`,
+and invokes the real Python collector. The automated result is exactly
+`READY_FOR_PRIMARY_REVIEW`, `FAIL`, or `BLOCKED`; even
+`READY_FOR_PRIMARY_REVIEW` is not an N4 PASS and leaves the final judgment to
+the primary.
+
 ## Client bundle
 
 A returned client bundle contains `client.json`, `results/<scenario>/<party_shape>/result.json`, optional row-scoped `artifacts/<scenario>/<party_shape>/<name>`, and `SHA256SUMS`. `client.json` binds `run_id`, lowercase 40-hex `source_sha`, exact-byte `manifest_sha256`, `booking_digest`, `preflight_digest`, `cell` (`host` and `client`), `attempted` scenario/party-shape rows, client OS/browser names and versions, UTC `started_utc`/`ended_utc`, and a bounded `operator_label`. Result documents use the exact host collector schema.

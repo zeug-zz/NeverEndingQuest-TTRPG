@@ -38,6 +38,7 @@ import {
   executeRunGate,
   loadHostOnlyOperations,
 } from "./n4-run/run-gate.mjs";
+import { executeFinalize } from "./n4-run/finalize.mjs";
 
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const EVIDENCE_ROOT = resolve(REPOSITORY_ROOT, "tmp/router-rollout/v2-network");
@@ -114,6 +115,14 @@ const RUNNER_REASON_CODES = new Set([
   "duplicate_result_row",
   "duplicate_run_part",
   "bundle_already_sealed",
+  "finalize_already_written",
+  "finalize_part_blocked",
+  "finalize_parts_incomplete",
+  "finalize_identity_drift",
+  "finalize_duplicate_part",
+  "finalize_provider_cap_exceeded",
+  "finalize_tunnel_cap_exceeded",
+  "collector_unavailable",
   "teardown_unproven",
   "scenario_assertion_failed",
   "evidence_root_invalid",
@@ -158,11 +167,18 @@ Usage:
     --cell <host>:<client> --scenario <S1..S8> --target-url <https-url> \\
     --booking-record <file> --n3-pass-record <file> \\
     [--run-id <id>] [--python <path>]
+  npm --prefix web/frontend run test:n4-gate -- --finalize \\
+    --manifest <file> --booking-digest <hex> --preflight-digest <hex> \\
+    --evidence-dir tmp/router-rollout/v2-network/<run-id> \\
+    --booking-record <file> --n3-pass-record <file> \\
+    [--run-id <id>] [--python <path>]
 
 Preflight is provider-free and records readiness only. Run mode records one
-approved cell/scenario part under the shared evidence directory. Exit 0 means
-row_status RECORDED; exit 2 means row_status FAIL or BLOCKED. CLI usage errors
-retain exit 64. PR-A2 keeps createRealPorts() fail-closed.
+approved cell/scenario part under the shared evidence directory. Finalize
+assembles and seals complete run parts, then returns the real collector's
+READY_FOR_PRIMARY_REVIEW, FAIL, or BLOCKED verdict. Exit 0 is reserved for
+READY_FOR_PRIMARY_REVIEW; exit 2 means FAIL, BLOCKED, or refusal. CLI usage
+errors retain exit 64. Live adapters remain fail-closed.
 `;
 
 class GateError extends Error {
@@ -230,9 +246,9 @@ export function parseArguments(argv) {
   let mode = null;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
-    if (token === "--preflight" || token === "--run") {
+    if (token === "--preflight" || token === "--run" || token === "--finalize") {
       if (mode !== null) throw new GateError("usage_error");
-      mode = token === "--preflight" ? "preflight" : "run";
+      mode = token.slice(2);
       continue;
     }
     if (
@@ -276,14 +292,20 @@ export function parseArguments(argv) {
       "--booking-record",
       "--n3-pass-record",
     );
+  } else if (mode === "finalize") {
+    required.push("--booking-record", "--n3-pass-record");
   }
   if (required.some((option) => !values.has(option))) {
     throw new GateError("usage_error");
   }
-  if (mode === "preflight" && [
+  if (mode !== "run" && [
     "--cell",
     "--scenario",
     "--target-url",
+  ].some((option) => values.has(option))) {
+    throw new GateError("usage_error");
+  }
+  if (mode === "preflight" && [
     "--booking-record",
     "--n3-pass-record",
   ].some((option) => values.has(option))) {
@@ -566,6 +588,7 @@ function validateEvidenceDirectory(
       bookingDigest: identity.bookingDigest,
       preflightDigest: identity.preflightDigest,
     },
+    finalize: mode === "finalize",
   });
 }
 
@@ -722,6 +745,30 @@ function verifyRunRecords({
   });
 }
 
+function verifyFinalizeRecords({
+  records,
+  sourceIdentity,
+  manifestDigest,
+  bookingDigest,
+  preflightReportSha256,
+}) {
+  const booking = records.booking.value;
+  verifyBookingRecord({
+    record: booking,
+    sourceIdentity,
+    manifestDigest,
+    cell: booking?.approved_cells?.[0],
+    bookingDigest,
+    preflightReportSha256,
+    // Finalization judges already-recorded parts, not a new live booking.
+    nowUtc: booking?.window_start_utc,
+  });
+  verifyN3PassRecord({
+    record: records.n3.value,
+    sourceSha: sourceIdentity.git_sha,
+  });
+}
+
 export async function executeGate(parsedOptions, dependencies = {}) {
   const runId = parsedOptions.runId ?? generatedRunId();
   if (!validateRunId(runId)) throw new GateError("run_id_invalid");
@@ -760,15 +807,19 @@ export async function executeGate(parsedOptions, dependencies = {}) {
   let selectedCell = null;
   let firstLayout = null;
   let firstRecords = null;
-  const initialNowUtc = dependencies.nowUtc?.() ?? currentUtcSeconds();
+  const initialNowUtc = parsedOptions.mode === "run"
+    ? dependencies.nowUtc?.() ?? currentUtcSeconds()
+    : null;
   const getWorkspaceIdentity =
     dependencies.readWorkspaceIdentity ?? readWorkspaceIdentity;
-  if (parsedOptions.mode === "run") {
-    selectedCell = validateCellScenario(
-      rawManifest,
-      parsedOptions.cell,
-      parsedOptions.scenario,
-    );
+  if (parsedOptions.mode === "run" || parsedOptions.mode === "finalize") {
+    if (parsedOptions.mode === "run") {
+      selectedCell = validateCellScenario(
+        rawManifest,
+        parsedOptions.cell,
+        parsedOptions.scenario,
+      );
+    }
     try {
       sourceIdentity = getWorkspaceIdentity(REPOSITORY_ROOT);
     } catch {
@@ -784,15 +835,25 @@ export async function executeGate(parsedOptions, dependencies = {}) {
       sourceIdentity,
     );
     firstRecords = readRunRecords(parsedOptions);
-    verifyRunRecords({
-      records: firstRecords,
-      sourceIdentity,
-      manifestDigest,
-      cell: parsedOptions.cell,
-      bookingDigest: parsedOptions.bookingDigest,
-      preflightReportSha256: firstLayout?.preflightReportSha256,
-      nowUtc: initialNowUtc,
-    });
+    if (parsedOptions.mode === "run") {
+      verifyRunRecords({
+        records: firstRecords,
+        sourceIdentity,
+        manifestDigest,
+        cell: parsedOptions.cell,
+        bookingDigest: parsedOptions.bookingDigest,
+        preflightReportSha256: firstLayout?.preflightReportSha256,
+        nowUtc: initialNowUtc,
+      });
+    } else {
+      verifyFinalizeRecords({
+        records: firstRecords,
+        sourceIdentity,
+        manifestDigest,
+        bookingDigest: parsedOptions.bookingDigest,
+        preflightReportSha256: firstLayout?.preflightReportSha256,
+      });
+    }
   } else {
     validateEvidenceDirectory(evidenceDir, parsedOptions.mode, identity);
   }
@@ -810,15 +871,18 @@ export async function executeGate(parsedOptions, dependencies = {}) {
     throw new GateError("manifest_digest_mismatch");
   }
 
-  if (parsedOptions.mode === "run") {
-    const postValidationCell = validateCellScenario(
-      postValidationBytes,
-      parsedOptions.cell,
-      parsedOptions.scenario,
-    );
-    if (postValidationCell.host !== selectedCell.host ||
-        postValidationCell.client !== selectedCell.client) {
-      throw new GateError("manifest_digest_mismatch");
+  if (parsedOptions.mode === "run" || parsedOptions.mode === "finalize") {
+    let postValidationCell = null;
+    if (parsedOptions.mode === "run") {
+      postValidationCell = validateCellScenario(
+        postValidationBytes,
+        parsedOptions.cell,
+        parsedOptions.scenario,
+      );
+      if (postValidationCell.host !== selectedCell.host ||
+          postValidationCell.client !== selectedCell.client) {
+        throw new GateError("manifest_digest_mismatch");
+      }
     }
     let finalSourceIdentity;
     try {
@@ -830,7 +894,9 @@ export async function executeGate(parsedOptions, dependencies = {}) {
         finalSourceIdentity.git_sha !== sourceIdentity.git_sha) {
       throw new N4RunError("booking_sha_mismatch");
     }
-    const finalNowUtc = dependencies.nowUtc?.() ?? currentUtcSeconds();
+    const finalNowUtc = parsedOptions.mode === "run"
+      ? dependencies.nowUtc?.() ?? currentUtcSeconds()
+      : null;
     const finalLayout = validateEvidenceDirectory(
       evidenceDir,
       "run",
@@ -842,18 +908,41 @@ export async function executeGate(parsedOptions, dependencies = {}) {
       throw new N4RunError("preflight_report_changed");
     }
     const finalRecords = readRunRecords(parsedOptions);
-    verifyRunRecords({
-      records: finalRecords,
-      sourceIdentity: finalSourceIdentity,
-      manifestDigest,
-      cell: parsedOptions.cell,
-      bookingDigest: parsedOptions.bookingDigest,
-      preflightReportSha256: finalLayout?.preflightReportSha256,
-      nowUtc: finalNowUtc,
-    });
     if (!sameRawRecord(firstRecords.booking.bytes, finalRecords.booking.bytes) ||
         !sameRawRecord(firstRecords.n3.bytes, finalRecords.n3.bytes)) {
       throw new N4RunError("booking_record_invalid");
+    }
+    if (parsedOptions.mode === "run") {
+      verifyRunRecords({
+        records: finalRecords,
+        sourceIdentity: finalSourceIdentity,
+        manifestDigest,
+        cell: parsedOptions.cell,
+        bookingDigest: parsedOptions.bookingDigest,
+        preflightReportSha256: finalLayout?.preflightReportSha256,
+        nowUtc: finalNowUtc,
+      });
+    } else {
+      verifyFinalizeRecords({
+        records: finalRecords,
+        sourceIdentity: finalSourceIdentity,
+        manifestDigest,
+        bookingDigest: parsedOptions.bookingDigest,
+        preflightReportSha256: finalLayout?.preflightReportSha256,
+      });
+      return executeFinalize({
+        root: evidenceDir,
+        pythonPath,
+        manifest: JSON.parse(postValidationBytes.toString("ascii")),
+        manifestPath,
+        manifestDigest,
+        sourceIdentity: finalSourceIdentity,
+        runId,
+        bookingRecord: finalRecords.booking.value,
+        n3Record: finalRecords.n3.value,
+        preflightDigest: parsedOptions.preflightDigest,
+        bookingDigest: parsedOptions.bookingDigest,
+      });
     }
     const operations = parsedOptions.scenario === "S8"
       ? dependencies.hostOnlyOperations ??

@@ -1,11 +1,11 @@
-# N4 prerequisite records and adapter authorization
+# N4 prerequisite records, run parts, and finalization
 
-This note documents the exact record shapes consumed by the N4 `--run` gate.
-These records are inputs to a fail-closed check, not proof by themselves that a
-live run is authorized. PR-A2 adds injected adapter contracts and controllers,
-but the production host/tunnel/player port bridge remains dormant and fails
-closed. No booking, gameplay, provider traffic, tunnel creation, or external
-network activity is authorized by this implementation.
+This note documents the exact record shapes consumed by the N4 `--run` and
+`--finalize` modes. These records are inputs to fail-closed checks, not proof by
+themselves that a live run is authorized. The production host/tunnel/player
+port bridge remains dormant and fails closed. No booking, gameplay, provider
+traffic, tunnel creation, or external network activity is authorized by this
+implementation.
 
 ## Booking record
 
@@ -18,11 +18,11 @@ fields and no others:
 | `booking_id` | Non-placeholder ASCII identifier, 1-128 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]*`. |
 | `authorizing_ruling` | Non-placeholder ASCII identifier, 1-160 characters, matching `[A-Za-z0-9][A-Za-z0-9._:-]*`. |
 | `window_start_utc` | Valid UTC timestamp with seconds, exactly `YYYY-MM-DDTHH:MM:SSZ`. |
-| `window_end_utc` | Same timestamp format and later than `window_start_utc`; the current time must be within the inclusive window. |
+| `window_end_utc` | Same timestamp format and later than `window_start_utc`. `--run` requires the current time to be in the inclusive window; `--finalize` may run later, but every part's start and end time must be within it. |
 | `source_sha` | Exactly 40 lowercase hexadecimal characters; must match the clean current worktree identity. |
 | `manifest_sha256` | Exactly 64 lowercase hexadecimal characters; must match the raw manifest bytes and `--booking-digest`. |
 | `od6_preflight_report_sha256` | Exactly 64 lowercase hexadecimal characters; must match the raw bytes of `preflight/n4-preflight-report.json`. Despite the field name, this N4 booking field binds the N4 report file, not the OD-6 manifest. |
-| `approved_cells` | Non-empty array of unique `host:client` lane identifiers; must include the requested cell. |
+| `approved_cells` | Non-empty array of unique `host:client` lane identifiers; `--run` requires the requested cell, while `--finalize` requires the complete set of manifest cells marked owner-approved. |
 | `lock_token` | Non-placeholder ASCII string, 8-512 characters. |
 | `lock_holder` | Exact string `primary`. |
 
@@ -90,7 +90,7 @@ symlink. Relative paths must remain inside the repository. Unknown fields are
 rejected rather than ignored. Placeholder/example text is rejected in
 identity/ruling fields.
 
-Before an adapter factory can be called, the runner verifies the manifest
+Before an adapter factory can be called, `--run` verifies the manifest
 digest arguments, selected manifest cell/scenario, clean exact source SHA,
 matching provider-free preflight report and report-byte hash, booking window,
 booking bindings and approved cell, and the primary-judged N3 record. It
@@ -126,8 +126,17 @@ owner decisions are listed in
 | `duplicate_result_row` | The selected manifest result row already exists. |
 | `duplicate_run_part` | The selected cell/scenario run-part already exists. |
 | `bundle_already_sealed` | The shared evidence root already contains `SHA256SUMS`. |
+| `finalize_already_written` | One or more top-level finalization outputs already exist; they are never overwritten. |
+| `finalize_part_blocked` | A part is BLOCKED, so finalization refuses without writing top-level evidence. |
+| `finalize_parts_incomplete` | An approved cell/scenario/party-shape result or run part is missing. |
+| `finalize_identity_drift` | A part identity differs from the expected run/source/manifest/booking/preflight/cell or its timestamps fall outside the booked window. |
+| `finalize_duplicate_part` | Duplicate logical part or result identities exist. |
+| `finalize_provider_cap_exceeded` | Recorded attempts or known numeric costs exceed a frozen per-scenario, per-host, or aggregate cap. |
+| `finalize_tunnel_cap_exceeded` | Recorded tunnel creations exceed a frozen per-host or aggregate cap. |
+| `collector_unavailable` | The real collector could not return one of its recognized verdicts. |
+| `teardown_unproven` | A part lacks positive teardown evidence; finalization refuses assembly. |
 
-## Run-part layout and PR-A2 finalization
+## Run-part layout and `--finalize` contract
 
 Each accepted `--run` writes only its selected result rows under
 `cells/<host>__<client>/<scenario>/<party_shape>/result.json` and one
@@ -145,17 +154,23 @@ invocation record under
 Teardown is attempted in `finally`; unproven fields remain false. A refusal
 before adapter invocation writes no gameplay rows or run part.
 
-PR-A2 adds the injected adapter/controller layer and exact booking-ID
-authorization, but does not activate production host/tunnel/player ports:
-`createRealPorts()` remains a fail-closed stub.
-`--finalize` remains a separate operation. It will validate
-that all run parts, selected result rows, preflight, booking/N3 identities,
-provider attempts, and teardown records share the same run/source/manifest and
-booking/preflight bindings; then it will assemble the collector's top-level
-`run.json`, provider ledger, and teardown record, seal `SHA256SUMS`, and invoke
-the unchanged real collector. Finalization must reject missing/duplicate
-parts, identity drift, failed or blocked rows, and unproven teardown. PR-A1
-`--run` does not create those top-level files and never finalizes or seals.
+`--finalize` validates all run parts and result rows against the complete
+manifest-approved matrix, the exact run/source/manifest/booking/preflight
+identity, booking/N3 records, provider and tunnel caps, timestamps, and teardown
+proof before writing. Finalization can happen after the booking window closes;
+each part's `started_utc` and `ended_utc` must be within the inclusive booked
+window. FAIL parts are assembled so the unchanged real collector returns FAIL.
+BLOCKED parts, missing/duplicate parts, identity drift, cap overruns, and
+unproven teardown refuse assembly without changing evidence bytes.
+
+After validation, the primary's `--finalize` invocation assembles top-level
+`run.json`, provider ledger, and aggregate teardown, seals `SHA256SUMS`, then
+invokes the real Python collector. The only positive collector verdict is
+`READY_FOR_PRIMARY_REVIEW`; it does not assign N4 PASS. Unknown provider costs
+are excluded from numeric cap sums, but the collector separately reports
+`provider_cost_unknown` and blocks the evidence from PASS. `--run` never writes
+the top-level files or finalizes/seals the bundle. The production
+`createRealPorts()` bridge remains a fail-closed stub.
 
 ## Deliberately fake examples (the verifier rejects these)
 

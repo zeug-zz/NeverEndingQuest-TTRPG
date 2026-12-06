@@ -233,3 +233,57 @@ export function createProviderLedger({ caps } = {}) {
     },
   });
 }
+
+export function assertProviderLedgerWithinCaps({ caps, attempts } = {}) {
+  const limits = readCaps(caps);
+  if (!Array.isArray(attempts)) {
+    throw new N4RunError("provider_ledger_invalid");
+  }
+
+  const scenarios = new Map();
+  const hosts = new Map();
+  let totalAttempts = 0;
+  let totalCost = 0;
+  for (const attempt of attempts) {
+    if (!isRecord(attempt) ||
+        !HOST_LANES.has(attempt.host) ||
+        !/^S[1-8]$/.test(attempt.scenario) ||
+        typeof attempt.task !== "string" ||
+        attempt.task.length === 0 ||
+        !Number.isSafeInteger(attempt.attempt) ||
+        attempt.attempt < 1 ||
+        typeof attempt.model !== "string" ||
+        typeof attempt.provider !== "string" ||
+        typeof attempt.retry_or_fallback !== "boolean" ||
+        (attempt.cost_cents !== "unknown" &&
+          (!Number.isSafeInteger(attempt.cost_cents) ||
+            attempt.cost_cents < 0))) {
+      throw new N4RunError("provider_ledger_invalid");
+    }
+    const scenarioKey = `${attempt.host}\0${attempt.scenario}`;
+    const scenario = scenarios.get(scenarioKey) ?? { attempts: 0, cost: 0 };
+    scenario.attempts += 1;
+    if (attempt.cost_cents !== "unknown") scenario.cost += attempt.cost_cents;
+    scenarios.set(scenarioKey, scenario);
+    const host = hosts.get(attempt.host) ?? { attempts: 0, cost: 0 };
+    host.attempts += 1;
+    if (attempt.cost_cents !== "unknown") host.cost += attempt.cost_cents;
+    hosts.set(attempt.host, host);
+    totalAttempts += 1;
+    if (attempt.cost_cents !== "unknown") totalCost += attempt.cost_cents;
+  }
+
+  if ([...scenarios.values()].some((entry) =>
+    entry.attempts > limits.scenarioAttempts ||
+    entry.cost > limits.scenarioCost
+  ) ||
+      [...hosts.values()].some((entry) =>
+        entry.attempts > limits.hostAttempts ||
+        entry.cost > limits.hostCost
+      ) ||
+      totalAttempts > limits.bothAttempts ||
+      totalCost > limits.bothCost) {
+    throw new N4RunError("finalize_provider_cap_exceeded");
+  }
+  return true;
+}

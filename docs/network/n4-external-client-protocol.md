@@ -12,6 +12,18 @@ activity is wired. See the [N4 live-adapter report](../../openspec/changes/v2-in
 for missing integrations and owner decisions. Do not substitute a local or
 LAN run.
 
+`--finalize` is a separate provider-free operation for the primary after all
+parts have been recorded. It requires the same manifest, booking, N3 PASS, and
+preflight identities; verifies the full approved matrix, row/part identities,
+booked-window timestamps, provider/tunnel caps, and teardown; assembles the
+top-level bundle; seals `SHA256SUMS`; and returns the real collector's
+`READY_FOR_PRIMARY_REVIEW`, `FAIL`, or `BLOCKED` verdict. Finalization may occur
+after the booking window closes, but every part's start and end timestamps
+must be inside that window. FAIL parts are assembled so the collector returns
+FAIL; BLOCKED parts and unproven teardown refuse assembly without changing
+evidence. Unknown provider costs are omitted from numeric cap totals and are
+still evaluated by the collector, which blocks them from PASS.
+
 The N4 matrix is not owner-approved. The draft manifest and its digest are not
 frozen. Do not run a preflight or book a window until the primary supplies the
 approved, frozen manifest identity and the other prerequisites are satisfied.
@@ -42,7 +54,9 @@ authorize a live run or make the production stub usable.
 4. **Operator**, once a real driver is implemented and authorized, returns one
    bundle for the assigned cell. The primary verifies it before importing it.
 5. **Primary** verifies, imports, and seals all returned client rows, then runs
-   the host collector verifier. Automated output can only be
+   the host collector verifier. Once all N4 `--run` parts are present, the
+   primary invokes `--finalize` to assemble and seal the complete run bundle.
+   Automated output can only be
    `READY_FOR_PRIMARY_REVIEW`, `FAIL`, or `BLOCKED`; only the primary judges a
    final gate verdict.
 
@@ -286,7 +300,15 @@ node web/frontend/e2e/n4-gate.mjs --preflight --manifest "<reviewed-manifest>" -
 
 # Run-mode argument shape only; do not execute until production adapters and all approvals exist.
 node web/frontend/e2e/n4-gate.mjs --run --manifest "<reviewed-manifest>" --booking-digest "<manifest-digest-64-hex>" --preflight-digest "<manifest-digest-64-hex>" --evidence-dir "tmp/router-rollout/v2-network/<run-id>" --cell "<host>:<client>" --scenario "<S1..S8>" --target-url "<public-https-url>" --booking-record "<booking-record-file>" --n3-pass-record "<judged-n3-pass-record-file>" --run-id "<run-id>"
+
+# Primary-only, after all booked run parts are present; may run after the window closes.
+node web/frontend/e2e/n4-gate.mjs --finalize --manifest "<reviewed-manifest>" --booking-digest "<manifest-digest-64-hex>" --preflight-digest "<manifest-digest-64-hex>" --evidence-dir "tmp/router-rollout/v2-network/<run-id>" --booking-record "<booking-record-file>" --n3-pass-record "<judged-n3-pass-record-file>" --run-id "<run-id>"
 ```
+
+Finalization is non-live: it does not invoke adapters, a browser, a tunnel, or
+a provider. A successful collector result is `READY_FOR_PRIMARY_REVIEW`, never
+N4 PASS. The primary still reviews the sealed bundle and assigns the gate
+verdict.
 
 ## Closed failures and stop conditions
 
@@ -294,6 +316,7 @@ node web/frontend/e2e/n4-gate.mjs --run --manifest "<reviewed-manifest>" --booki
 |---|---|
 | `usage_error` | A command or argument is invalid; stop and ask the primary for corrected instructions. |
 | `manifest_digest_mismatch` | Manifest bytes do not match the booking/preflight digest; stop. |
+| `manifest_malformed` | The supplied manifest cannot be read or parsed; stop and preserve evidence. |
 | `manifest_cell_unapproved` | Cell is not owner-approved; BLOCKED pending owner review. |
 | `booking_record_invalid` | Booking record is missing, malformed, unsafe, has duplicate/unknown fields, or fails its exact schema; stop. |
 | `booking_not_started` | The approved booking window has not opened; wait for the booked window. |
@@ -317,6 +340,14 @@ node web/frontend/e2e/n4-gate.mjs --run --manifest "<reviewed-manifest>" --booki
 | `duplicate_result_row` | A required row already exists; run mode is append-only and will not overwrite it. |
 | `duplicate_run_part` | A run part for this cell/scenario already exists; do not overwrite or retry under the same identity. |
 | `bundle_already_sealed` | The shared evidence root has `SHA256SUMS`; use a new approved run identity rather than modifying a sealed bundle. |
+| `finalize_already_written` | Finalization output already exists; do not overwrite it or reuse the sealed run. |
+| `finalize_part_blocked` | At least one run part is BLOCKED; resolve the missing prerequisite/evidence under a new authorized run rather than assembling it. |
+| `finalize_parts_incomplete` | A required approved cell/scenario/party-shape row or run part is missing; do not report readiness. |
+| `finalize_identity_drift` | A part's run, source, manifest, booking, preflight, cell, or booked-window identity differs; stop and investigate. |
+| `finalize_duplicate_part` | Duplicate logical run-part or result identity exists; preserve the evidence and investigate. |
+| `finalize_provider_cap_exceeded` | Recorded provider attempts or priced costs exceed a frozen scenario/host/aggregate cap. |
+| `finalize_tunnel_cap_exceeded` | Recorded tunnel creations exceed a frozen host or aggregate cap. |
+| `collector_unavailable` | The real Python collector could not return a recognized verdict; the run is not ready for review. |
 | `teardown_unproven` | Required teardown evidence was not positively established; the part is BLOCKED. |
 | `scenario_assertion_failed` | An observed gameplay assertion failed; the part is FAIL and cannot be waived into PASS. |
 | `adapter_contract_invalid` | An injected adapter does not implement the exact closed contract; stop before dispatch. |
@@ -347,6 +378,7 @@ node web/frontend/e2e/n4-gate.mjs --run --manifest "<reviewed-manifest>" --booki
 | `unexpected_side_effect` | An operation exceeded the declared side-effect boundary; stop and preserve evidence. |
 | `host_only_inventory_missing` | The N1-derived host-only operation inventory is unavailable; S8 is BLOCKED. |
 | `scenario_registry_invalid` | Manifest scenario coverage does not match the registered S1-S8 driver contract; stop. |
+| `provider_cost_unknown` | A provider attempt has unknown cost; the collector blocks it from PASS even though numeric cap aggregation cannot price it. |
 | `python_unavailable` | The configured repository Python executable is unavailable; stop before running. |
 | `manifest_validator_failed` | The manifest validator failed without a recognized closed reason; stop. |
 | `manifest_validator_timeout` | The manifest validator exceeded its bounded timeout; stop. |
