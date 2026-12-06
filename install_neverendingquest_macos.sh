@@ -12,6 +12,9 @@ REPO_BRANCH="main"
 REPO_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}.git"
 
 INSTALL_NETWORK_SHARING=0
+APP_DIR_OVERRIDE_SET=0
+APP_DIR_OVERRIDE_ARGUMENT=""
+APP_DIR_OVERRIDE=""
 for arg in "$@"; do
     case "${arg}" in
         --install-network-sharing)
@@ -21,12 +24,127 @@ for arg in "$@"; do
             fi
             INSTALL_NETWORK_SHARING=1
             ;;
+        --app-dir)
+            printf "[ERROR] --app-dir requires the --app-dir=ABSOLUTE_DIR form.\n" >&2
+            exit 2
+            ;;
+        --app-dir=*)
+            if [ "${APP_DIR_OVERRIDE_SET}" -ne 0 ]; then
+                printf "[ERROR] Duplicate --app-dir argument.\n" >&2
+                exit 2
+            fi
+            APP_DIR_OVERRIDE_SET=1
+            APP_DIR_OVERRIDE_ARGUMENT="${arg#--app-dir=}"
+            ;;
         *)
             printf "[ERROR] Unknown or unexpected installer argument. Usage: install_neverendingquest_macos.sh [--install-network-sharing]\n" >&2
             exit 2
             ;;
     esac
 done
+
+if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+    APP_DIR_OVERRIDE="${APP_DIR_OVERRIDE_ARGUMENT}"
+    if [ -z "${APP_DIR_OVERRIDE}" ]; then
+        printf "[ERROR] --app-dir must have a non-empty absolute directory value.\n" >&2
+        exit 2
+    fi
+    case "${APP_DIR_OVERRIDE}" in
+        /*) ;;
+        *)
+            printf "[ERROR] --app-dir must be an absolute directory path.\n" >&2
+            exit 2
+            ;;
+    esac
+    case "${APP_DIR_OVERRIDE}" in
+        *[[:cntrl:]]*)
+            printf "[ERROR] --app-dir must not contain control characters.\n" >&2
+            exit 2
+            ;;
+    esac
+    case "${APP_DIR_OVERRIDE}" in
+        */../*|*/..)
+            printf "[ERROR] --app-dir must not contain a '..' path component.\n" >&2
+            exit 2
+            ;;
+    esac
+    if [ "${#APP_DIR_OVERRIDE}" -gt 1024 ]; then
+        printf "[ERROR] --app-dir must be no longer than 1024 characters.\n" >&2
+        exit 2
+    fi
+    case "${APP_DIR_OVERRIDE}" in
+        *//)
+            printf "[ERROR] --app-dir must not end with multiple slashes.\n" >&2
+            exit 2
+            ;;
+    esac
+    case "${APP_DIR_OVERRIDE}" in
+        */) APP_DIR_OVERRIDE="${APP_DIR_OVERRIDE%/}" ;;
+    esac
+    if [ -z "${APP_DIR_OVERRIDE}" ] || [ "${APP_DIR_OVERRIDE}" = "/" ]; then
+        printf "[ERROR] --app-dir must not identify the filesystem root.\n" >&2
+        exit 2
+    fi
+fi
+
+is_neq_launcher_bundle() {
+    local bundle_path
+    local marker_path
+    bundle_path="$1"
+    marker_path="${bundle_path}/Contents/Resources/neq-launcher.marker"
+
+    [ -d "${bundle_path}" ] &&
+        [ ! -L "${bundle_path}" ] &&
+        [ -d "${bundle_path}/Contents" ] &&
+        [ ! -L "${bundle_path}/Contents" ] &&
+        [ -d "${bundle_path}/Contents/Resources" ] &&
+        [ ! -L "${bundle_path}/Contents/Resources" ] &&
+        [ -f "${marker_path}" ] &&
+        [ ! -L "${marker_path}" ] &&
+        grep -Fqx "NEQ macOS launcher bundle marker v1" "${marker_path}" 2>/dev/null
+}
+
+override_app_path_is_safe() {
+    [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ] &&
+        [ "${APP_PATH}" = "${APP_DIR_OVERRIDE}/${APP_NAME}" ] &&
+        [ "${APP_PATH%/*}" = "${APP_DIR_OVERRIDE}" ] &&
+        [ "${APP_PATH##*/}" = "${APP_NAME}" ]
+}
+
+prepare_app_directory_override() {
+    if [ "${APP_DIR_OVERRIDE_SET}" -eq 0 ]; then
+        return 0
+    fi
+
+    if [ -L "${APP_DIR_OVERRIDE}" ]; then
+        printf "[ERROR] --app-dir must not be a symbolic link.\n" >&2
+        exit 1
+    fi
+    if [ ! -e "${APP_DIR_OVERRIDE}" ]; then
+        if ! mkdir -p "${APP_DIR_OVERRIDE}"; then
+            printf "[ERROR] Could not create the --app-dir directory.\n" >&2
+            exit 1
+        fi
+    fi
+    if [ -L "${APP_DIR_OVERRIDE}" ] || [ ! -d "${APP_DIR_OVERRIDE}" ]; then
+        printf "[ERROR] --app-dir must be a real directory, not a file or symbolic link.\n" >&2
+        exit 1
+    fi
+    if [ ! -w "${APP_DIR_OVERRIDE}" ]; then
+        printf "[ERROR] --app-dir is not writable by the current user; no elevated install will be attempted.\n" >&2
+        exit 1
+    fi
+    if ! override_app_path_is_safe; then
+        printf "[ERROR] Refusing an unsafe launcher app destination.\n" >&2
+        exit 1
+    fi
+    if [ -e "${APP_PATH}" ] || [ -L "${APP_PATH}" ]; then
+        if ! is_neq_launcher_bundle "${APP_PATH}"; then
+            printf "[ERROR] Refusing to replace an existing unmarked or non-NEQ launcher bundle.\n" >&2
+            exit 1
+        fi
+    fi
+}
 
 if [ "${INSTALL_NETWORK_SHARING}" -eq 1 ]; then
     INSTALL_PLATFORM="$(uname -s 2>/dev/null)" || {
@@ -53,6 +171,10 @@ fi
 INSTALL_DIR="${HOME}/${REPO_NAME}"
 APP_NAME="NeverEndingQuest Server.app"
 APP_PATH="/Applications/${APP_NAME}"
+if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+    APP_PATH="${APP_DIR_OVERRIDE}/${APP_NAME}"
+fi
+prepare_app_directory_override
 
 TMP_BASE="${TMPDIR:-${HOME}/Library/Caches}"
 if ! TMP_DIR="$(mktemp -d "${TMP_BASE%/}/neq-macos-installer.XXXXXX")"; then
@@ -218,13 +340,35 @@ compile_launcher_app() {
     create_applescript_source
     osacompile -o "${TMP_APP_PATH}" "${APPLESCRIPT_PATH}" >/dev/null || fail "Failed to compile launcher app"
 
-    if [ -w "/Applications" ]; then
-        rm -rf "${APP_PATH}" || fail "Could not replace existing app in /Applications"
-        cp -R "${TMP_APP_PATH}" "${APP_PATH}" || fail "Could not install app to /Applications"
+    if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+        local marker_path
+        marker_path="${TMP_APP_PATH}/Contents/Resources/neq-launcher.marker"
+        printf "NEQ macOS launcher bundle marker v1\n" > "${marker_path}" ||
+            fail "Could not mark the compiled launcher app"
+        if ! is_neq_launcher_bundle "${TMP_APP_PATH}"; then
+            fail "Compiled launcher app is missing its NEQ bundle marker"
+        fi
+        if ! override_app_path_is_safe; then
+            fail "Refusing an unsafe launcher app destination"
+        fi
+        if [ -e "${APP_PATH}" ] || [ -L "${APP_PATH}" ]; then
+            if ! is_neq_launcher_bundle "${APP_PATH}"; then
+                fail "Refusing to replace an existing unmarked or non-NEQ launcher bundle"
+            fi
+            rm -rf "${APP_PATH}" ||
+                fail "Could not replace the marked NeverEndingQuest launcher app"
+        fi
+        cp -R "${TMP_APP_PATH}" "${APP_PATH}" ||
+            fail "Could not install launcher app to the override directory"
     else
-        warn "Admin privileges are required to write to /Applications"
-        sudo rm -rf "${APP_PATH}" || fail "Could not remove existing app from /Applications"
-        sudo cp -R "${TMP_APP_PATH}" "${APP_PATH}" || fail "Could not copy launcher app to /Applications"
+        if [ -w "/Applications" ]; then
+            rm -rf "${APP_PATH}" || fail "Could not replace existing app in /Applications"
+            cp -R "${TMP_APP_PATH}" "${APP_PATH}" || fail "Could not install app to /Applications"
+        else
+            warn "Admin privileges are required to write to /Applications"
+            sudo rm -rf "${APP_PATH}" || fail "Could not remove existing app from /Applications"
+            sudo cp -R "${TMP_APP_PATH}" "${APP_PATH}" || fail "Could not copy launcher app to /Applications"
+        fi
     fi
 
     ok "Launcher app installed to ${APP_PATH}"
@@ -259,7 +403,11 @@ apply_app_icon() {
 
     iconutil -c icns "${ICONSET_DIR}" -o "${ICON_ICNS_PATH}" >/dev/null 2>&1 || return 0
 
-    if [ -w "${APP_PATH}/Contents/Resources" ]; then
+    if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+        cp "${ICON_ICNS_PATH}" "${APP_PATH}/Contents/Resources/applet.icns" ||
+            warn "Could not apply the launcher icon without elevated privileges."
+        touch "${APP_PATH}" >/dev/null 2>&1 || true
+    elif [ -w "${APP_PATH}/Contents/Resources" ]; then
         cp "${ICON_ICNS_PATH}" "${APP_PATH}/Contents/Resources/applet.icns" || return 0
         touch "${APP_PATH}" >/dev/null 2>&1 || true
     else
@@ -291,6 +439,10 @@ install_network_sharing_components() {
 
 prompt_start_now() {
     local response
+    if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+        printf "Sandbox launcher app path: %s\n" "${APP_PATH}"
+        return 0
+    fi
     printf "\nStart the server now? [y/N]: "
     read -r response
     case "${response}" in
@@ -307,6 +459,9 @@ main() {
     print_header
     printf "Installing from: github.com/%s/%s\n" "${REPO_OWNER}" "${REPO_NAME}"
     printf "Install location: %s\n\n" "${INSTALL_DIR}"
+    if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+        printf 'App directory override: %s (sandbox install; /Applications not used)\n' "${APP_DIR_OVERRIDE}"
+    fi
 
     print_step "Step 1: Checking prerequisites..."
     require_command git "Install Git from https://git-scm.com/download/mac"
@@ -341,6 +496,9 @@ main() {
     printf "========================================\n\n"
     printf "Game folder: %s\n" "${INSTALL_DIR}"
     printf "Launcher app: %s\n" "${APP_PATH}"
+    if [ "${APP_DIR_OVERRIDE_SET}" -eq 1 ]; then
+        printf 'App directory override: %s (sandbox install; /Applications not used)\n' "${APP_DIR_OVERRIDE}"
+    fi
     printf "Game URL: http://localhost:8357\n\n"
 
     prompt_start_now
