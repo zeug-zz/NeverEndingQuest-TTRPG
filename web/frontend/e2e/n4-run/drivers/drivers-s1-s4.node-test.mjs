@@ -50,6 +50,14 @@ const DRAFT_PATH = join(
   "reports",
   "n4-live-manifest.draft.json",
 );
+const HOST_ONLY_INVENTORY_PATH = join(
+  REPOSITORY_ROOT,
+  "web",
+  "frontend",
+  "e2e",
+  "n4-run",
+  "host_only_inventory.py",
+);
 const SCRATCH_PARENT = join(REPOSITORY_ROOT, "tmp");
 mkdirSync(SCRATCH_PARENT, { recursive: true });
 const SCRATCH_ROOT = mkdtempSync(join(SCRATCH_PARENT, "n4-s1-s4-"));
@@ -114,6 +122,9 @@ function makeContext(scenario, options = {}) {
       sha256: FIXTURE_SHA,
     },
     adapters: fakes.adapters,
+    ...(options.hostOnlyOperations === undefined
+      ? {}
+      : { hostOnlyOperations: options.hostOnlyOperations }),
   };
   return { context, fakes, manifest, cell };
 }
@@ -178,6 +189,40 @@ function actionReceipt(options = {}) {
     ...(options.costCents === undefined
       ? {}
       : { cost_cents: options.costCents }),
+  };
+}
+
+function s7Scripts() {
+  const before = makeSnapshot({
+    rosterCount: 4,
+    activeRevision: 1,
+    mutationCount: 0,
+    eventOrderHash: "a".repeat(64),
+  });
+  const after = makeSnapshot({
+    partySha: "b".repeat(64),
+    characterHashes: { "character-1": "c".repeat(64) },
+    receipts: [eventReceipt(1, 2)],
+    rosterCount: 4,
+    activeRevision: 2,
+    mutationCount: 1,
+    eventOrderHash: "d".repeat(64),
+  });
+  return {
+    HostController: {
+      snapshot: [before, before, after, after],
+      submitHostAction: actionReceipt({ revision: 2, mutationCount: 1 }),
+    },
+    PlayerClient: {
+      snapshot: [
+        { throwCode: "access_denied" },
+        { throwCode: "access_denied" },
+      ],
+      submit: [
+        { throwCode: "access_denied" },
+        { throwCode: "access_denied" },
+      ],
+    },
   };
 }
 
@@ -531,6 +576,32 @@ function testPythonPath() {
   return value;
 }
 
+function readHostOnlyOperations() {
+  const environment = {
+    PATH: process.env.PATH ?? "",
+    PYTHONPATH: REPOSITORY_ROOT,
+    PYTHONDONTWRITEBYTECODE: "1",
+  };
+  for (const key of ["HOME", "TMPDIR"]) {
+    if (process.env[key] !== undefined) environment[key] = process.env[key];
+  }
+  const result = spawnSync(
+    testPythonPath(),
+    [HOST_ONLY_INVENTORY_PATH],
+    {
+      cwd: REPOSITORY_ROOT,
+      env: environment,
+      encoding: "utf8",
+      timeout: 30_000,
+      maxBuffer: 65_536,
+      shell: false,
+    },
+  );
+  assert.equal(result.error, undefined, result.error?.message ?? "");
+  assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+  return JSON.parse(result.stdout);
+}
+
 function preflightReport(digest) {
   return {
     run_id: RUN_ID,
@@ -640,15 +711,15 @@ function invokeCollector(bundleRoot, manifestPath, digest) {
   );
 }
 
-test("driver registry exposes S1-S6 and rejects later scenario ids", () => {
+test("driver registry exposes S1-S8 and rejects later scenario ids", () => {
   assert.deepEqual(
     Object.keys(SCENARIO_DRIVERS),
-    ["S1", "S2", "S3", "S4", "S5", "S6"],
+    ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"],
   );
   for (const scenario of Object.keys(SCENARIO_DRIVERS)) {
     assert.equal(typeof getScenarioDriver(scenario).run, "function");
   }
-  assert.throws(() => getScenarioDriver("S7"), {
+  assert.throws(() => getScenarioDriver("S9"), {
     code: "scenario_driver_missing",
   });
 });
@@ -1227,7 +1298,7 @@ test("fake provider ledger refuses the fifth scenario reservation", () => {
   );
 });
 
-test("S1-S4 driver rows survive the real collector with a review-ready verdict", async () => {
+test("S1-S4 and S7-S8 driver rows survive the real collector", async () => {
   const manifest = frozenManifest();
   const selectedCell = manifest.matrix.cells.find(
     (cell) =>
@@ -1237,18 +1308,22 @@ test("S1-S4 driver rows survive the real collector with a review-ready verdict",
   assert.ok(selectedCell);
 
   const actualRows = new Map();
-  for (const scenario of ["S1", "S2", "S3", "S4"]) {
+  const hostOnlyOperations = readHostOnlyOperations();
+  for (const scenario of ["S1", "S2", "S3", "S4", "S7", "S8"]) {
     const scripts = scenario === "S2"
       ? s2Scripts().scripts
       : scenario === "S3"
         ? s3Scripts().scripts
         : scenario === "S4"
           ? s4Scripts()
+          : scenario === "S7"
+            ? s7Scripts()
           : undefined;
     const { context } = makeContext(scenario, {
       manifest,
       cell: selectedCell,
       scripts,
+      ...(scenario === "S8" ? { hostOnlyOperations } : {}),
     });
     const rows = await getScenarioDriver(scenario).run(context);
     for (const row of rows) {
@@ -1316,4 +1391,13 @@ test("S1-S4 driver rows survive the real collector with a review-ready verdict",
   assert.equal(result.error, undefined, result.error?.message ?? "");
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /^READY_FOR_PRIMARY_REVIEW\n/);
+  assert.ok(actualRows.has(
+    `${selectedCell.host}/${selectedCell.client}/S7/4pc`,
+  ));
+  assert.ok(actualRows.has(
+    `${selectedCell.host}/${selectedCell.client}/S8/1pc`,
+  ));
+  assert.ok(actualRows.has(
+    `${selectedCell.host}/${selectedCell.client}/S8/4pc`,
+  ));
 });

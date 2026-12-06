@@ -20,6 +20,7 @@ _NODE_TEST_PATHS = (
     "web/frontend/e2e/n4-run/drivers.node-test.mjs",
     "web/frontend/e2e/n4-run/drivers/drivers-s1-s4.node-test.mjs",
     "web/frontend/e2e/n4-run/drivers/drivers-s5-s6.node-test.mjs",
+    "web/frontend/e2e/n4-run/drivers/drivers-s7-s8.node-test.mjs",
 )
 _NODE_TIMEOUT_SECONDS = 120
 _FAIL_SUMMARY = re.compile(r"(?m)^\W*fail\s+0\s*$", re.IGNORECASE | re.ASCII)

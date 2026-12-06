@@ -140,7 +140,7 @@ function isPublicHttpsUrl(value) {
 function getScenarioId(context) {
   const scenario = context?.scenario;
   const id = typeof scenario === "string" ? scenario : scenario?.id;
-  if (typeof id !== "string" || !/^S[1-6]$/.test(id)) {
+  if (typeof id !== "string" || !/^S[1-8]$/.test(id)) {
     throw new N4RunError("scenario_registry_invalid");
   }
   return id;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 const ERROR_CODES = Object.freeze([
+  "access_denied",
   "adapter_failed",
   "adapter_contract_invalid",
   "evidence_file_exists",
@@ -12,6 +13,7 @@ const ERROR_CODES = Object.freeze([
   "evidence_write_failed",
   "evidence_secret_field",
   "external_lane_unavailable",
+  "host_only_inventory_missing",
   "preflight_schema_invalid",
   "provider_ledger_invalid",
   "provider_budget_refused",
@@ -25,6 +27,7 @@ const ERROR_CODES = Object.freeze([
   "duplicate_result_row",
   "unexpected_side_effect",
   "recovery_unproven",
+  "revoke_unproven",
 ]);
 const ERROR_CODE_SET = new Set(ERROR_CODES);
 const RESULT_FIELDS = Object.freeze([
@@ -106,9 +109,12 @@ function freezeContract(description, methods) {
  *   persists the invitation or credential in evidence.
  * - issuePlayerAccess(slot) and issueInvalidAccess() return opaque credential
  *   handles; their secret values remain inside the adapter.
+ * - seedCanaries({ partyShape }) seeds private markers and returns an opaque
+ *   CanaryHandle; marker values never cross the adapter boundary.
  * - snapshot() returns canonical read-only state and receipts.
  * - submitHostAction({ action, requestId }) returns a SubmissionReceipt.
- * - revokeSharing() returns whether gate-owned sharing was revoked.
+ * - revokeSharing() returns a boolean proving whether gate-owned sharing was
+ *   revoked; clients may reject snapshot() with N4RunError("access_denied").
  * - restartOwnedServer() returns the new owned server instance identity.
  * - cutAckNextSubmission() arms one acknowledgement cut on the owned host.
  * - stopOwned() returns stop and port-release observations for owned processes.
@@ -133,7 +139,13 @@ function freezeContract(description, methods) {
  * - reconnect() returns the authoritative reconnect observation.
  * - attemptStaleSession({ priorIdentity }) and attemptStaleAsset({ priorIdentity })
  *   return bounded stale-identity outcomes without exposing prior identities.
- * - probeHostOnlySurface({ operation }) returns the access-control outcome.
+ * - probeHostOnlySurface({ operation }) returns the closed "denied" token on
+ *   denial; all other outcomes are not-denied observations.
+ * - scanSnapshotCanaries({ canaryHandle }) returns a boolean computed inside
+ *   the adapter without returning snapshot payloads or marker values.
+ * - collectBroadcasts({ canaryHandle }) returns only { sha256, count,
+ *   canary_found }; raw broadcasts and marker values never leave the adapter.
+ * - probeUnsafeRendering() returns the closed "rejected" or "rendered" token.
  * - disconnect() disconnects this client without controlling the host.
  * - exportBundle({ rows }) returns only redacted, row-scoped evidence,
  *   including external_network_proof.
@@ -170,6 +182,7 @@ export const ADAPTER_CONTRACTS = Object.freeze({
     "startSharing",
     "issuePlayerAccess",
     "issueInvalidAccess",
+    "seedCanaries",
     "snapshot",
     "submitHostAction",
     "revokeSharing",
@@ -195,6 +208,9 @@ export const ADAPTER_CONTRACTS = Object.freeze({
     "attemptStaleSession",
     "attemptStaleAsset",
     "probeHostOnlySurface",
+    "scanSnapshotCanaries",
+    "collectBroadcasts",
+    "probeUnsafeRendering",
     "disconnect",
     "exportBundle",
   ]),
@@ -245,6 +261,10 @@ export const ADAPTER_CONTRACTS = Object.freeze({
  *
  * @typedef {object} CredentialHandle
  * @property {"credential-handle"} kind
+ * @property {string} handle
+ *
+ * @typedef {object} CanaryHandle
+ * @property {"canary-handle"} kind
  * @property {string} handle
  *
  * @typedef {object} SubmissionReceipt
@@ -549,6 +569,20 @@ export function isCredentialHandle(value) {
     Object.isFrozen(value) &&
     value.kind === "credential-handle" &&
     isText(value.handle);
+}
+
+export function isCanaryHandle(value) {
+  return hasExactKeys(value, ["kind", "handle"]) &&
+    Object.isFrozen(value) &&
+    value.kind === "canary-handle" &&
+    isText(value.handle);
+}
+
+export function isBroadcastSummary(value) {
+  return hasExactKeys(value, ["sha256", "count", "canary_found"]) &&
+    isDigest(value.sha256) &&
+    isCounter(value.count) &&
+    typeof value.canary_found === "boolean";
 }
 
 export function isLoginResult(value) {

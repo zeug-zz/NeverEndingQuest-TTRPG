@@ -93,6 +93,10 @@ const DEFAULTS = Object.freeze({
       kind: "credential-handle",
       handle: "fake-invalid-handle",
     }),
+    seedCanaries: ({ partyShape } = {}) => Object.freeze({
+      kind: "canary-handle",
+      handle: `fake-canary-handle-${partyShape}`,
+    }),
     snapshot: defaultSnapshot,
     submitHostAction: () => ({
       accepted: true,
@@ -102,7 +106,7 @@ const DEFAULTS = Object.freeze({
       revision_after: 2,
       mutation_count_after: 1,
     }),
-    revokeSharing: () => ({ revoked: true }),
+    revokeSharing: () => true,
     restartOwnedServer: () => ({ instanceId: "fake-instance-2" }),
     cutAckNextSubmission: () => ({ cut: true }),
     stopOwned: () => ({ stopped: true, portsFree: true }),
@@ -168,7 +172,14 @@ const DEFAULTS = Object.freeze({
       reauth_required: false,
       forces_reload: false,
     }),
-    probeHostOnlySurface: () => ({ denied: true, status: 403 }),
+    probeHostOnlySurface: () => "denied",
+    scanSnapshotCanaries: () => false,
+    collectBroadcasts: () => ({
+      sha256: "6".repeat(64),
+      count: 0,
+      canary_found: false,
+    }),
+    probeUnsafeRendering: () => "rejected",
     disconnect: () => ({ disconnected: true }),
     exportBundle: () => ({
       exported: true,
