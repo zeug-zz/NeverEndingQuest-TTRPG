@@ -35,7 +35,7 @@ import {
 
 const MAX_JSON_BYTES = 8 * 1024 * 1024;
 const SECRET_KEY_PATTERN =
-  /(?:^|_)(?:access_token|authorization|cookie|credential|invitation|password|raw_pid|refresh_token|request_id|secret|session_epoch|session_id)(?:_|$)/i;
+  /(?:^|_)(?:access_token|authorization|cookie|credential|invitation|password|raw_pid|refresh_token|request_id|secret|session_epoch(?!_changed)|session_id)(?:_|$)/i;
 const REPOSITORY_ROOT = resolve(
   dirname(fileURLToPath(import.meta.url)),
   "../../../..",

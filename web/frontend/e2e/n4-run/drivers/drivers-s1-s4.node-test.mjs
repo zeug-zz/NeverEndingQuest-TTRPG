@@ -469,7 +469,7 @@ function syntheticResult(manifest, cell, scenario, partyShape) {
   const scenarioDefinition = manifest.scenarios.find(
     (entry) => entry.id === scenario,
   );
-  return {
+  const result = {
     cell: `${cell.host}__${cell.client}`,
     scenario,
     party_shape: partyShape,
@@ -491,6 +491,35 @@ function syntheticResult(manifest, cell, scenario, partyShape) {
       verdict: "ok",
     })),
   };
+  if (scenario === "S5") {
+    result.failure_injection = {
+      schema: "n4-failure-injection.v1",
+      scenario_id: "S5",
+      interruption: {
+        start: 10,
+        end: 11,
+        seconds: 1,
+        effective_cap_seconds: 60,
+        pid_identity_hash: "8".repeat(64),
+        target_checks: [],
+        signal_sent: true,
+      },
+    };
+  } else if (scenario === "S6") {
+    result.failure_injection = {
+      schema: "n4-failure-injection.v1",
+      scenario_id: "S6",
+      submission_attempt_count: 1,
+      ack_lost_after_admission: true,
+      committed_before_ack_loss: true,
+      owned_restart_attempts: 1,
+      instance_identity_changed: true,
+      session_epoch_changed: true,
+      stale_session_refused_or_reauth_required: true,
+      stale_asset_refused_or_reload_required: true,
+    };
+  }
+  return result;
 }
 
 function testPythonPath() {
@@ -611,12 +640,15 @@ function invokeCollector(bundleRoot, manifestPath, digest) {
   );
 }
 
-test("driver registry exposes only S1-S4 and rejects unknown ids", () => {
-  assert.deepEqual(Object.keys(SCENARIO_DRIVERS), ["S1", "S2", "S3", "S4"]);
+test("driver registry exposes S1-S6 and rejects later scenario ids", () => {
+  assert.deepEqual(
+    Object.keys(SCENARIO_DRIVERS),
+    ["S1", "S2", "S3", "S4", "S5", "S6"],
+  );
   for (const scenario of Object.keys(SCENARIO_DRIVERS)) {
     assert.equal(typeof getScenarioDriver(scenario).run, "function");
   }
-  assert.throws(() => getScenarioDriver("S5"), {
+  assert.throws(() => getScenarioDriver("S7"), {
     code: "scenario_driver_missing",
   });
 });
