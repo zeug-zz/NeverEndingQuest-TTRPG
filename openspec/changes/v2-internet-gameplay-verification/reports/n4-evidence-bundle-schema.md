@@ -40,6 +40,44 @@ path must be regular, contained, ASCII, and checksummed. The collector binds
 run and preflight metadata to the exact supplied manifest bytes and reports
 only READY_FOR_PRIMARY_REVIEW, FAIL, or BLOCKED with closed reason codes.
 
+## Resumable N4 `--run` parts
+
+Each `--run` invocation requires a primary-owned `--booking-record` and
+`--n3-pass-record`, plus the shared evidence root created by provider-free
+preflight. Before creating or calling any adapter, the runner verifies the
+booking window, exact clean source SHA, manifest and preflight bindings,
+approved cell, both N3 platform legs, the frozen N3/OD-6 digests, and the
+primary-judged N3 PASS record. Malformed, duplicate-key, symlinked, oversized,
+stale, or mismatched records are refused without changing evidence.
+
+An accepted invocation appends result rows under the ordinary `cells/` paths
+and writes one immutable invocation directory:
+
+- `run-parts/<host>__<client>__<scenario>/part.json`: `run_id`, `source_sha`,
+  manifest/booking/preflight digests, host and cell identity, scenario, UTC
+  start/end, tunnel-creation count, and `row_status`.
+- `run-parts/<host>__<client>__<scenario>/provider-attempts.json`: the
+  invocation's provider attempt records, using the same fields as the final
+  provider ledger.
+- `run-parts/<host>__<client>__<scenario>/teardown.json`: the exact teardown
+  fields described above; anything not positively proven is false.
+
+`row_status` is only `RECORDED`, `FAIL`, or `BLOCKED`. An assertion failure is
+`FAIL`; missing prerequisites, adapter errors, or unproven teardown are
+`BLOCKED`. `--run` never emits `PASS` or
+`READY_FOR_PRIMARY_REVIEW`, and does not write top-level `run.json`,
+`provider/ledger.json`, `teardown.json`, or `SHA256SUMS`. Exit status is 0 only
+for `RECORDED`, 2 for `FAIL`/`BLOCKED`, and 64 for CLI usage errors.
+
+Resume validation accepts only the matching preflight report and regular,
+schema-valid prior rows/parts. It rejects sealed roots, unknown entries,
+symlinks, malformed part layouts, duplicate rows/part IDs, and evidence whose
+run/source/manifest/booking/preflight identities differ. The run-part writer
+does not finalize or seal the shared collector bundle; final aggregation and
+verification remain a separate step. PR-A1 intentionally has no production
+live-adapter factory, so a correctly gated production invocation records
+`BLOCKED` as `live_adapters_unavailable` without starting gameplay.
+
 ## Client bundle
 
 A returned client bundle contains `client.json`, `results/<scenario>/<party_shape>/result.json`, optional row-scoped `artifacts/<scenario>/<party_shape>/<name>`, and `SHA256SUMS`. `client.json` binds `run_id`, lowercase 40-hex `source_sha`, exact-byte `manifest_sha256`, `booking_digest`, `preflight_digest`, `cell` (`host` and `client`), `attempted` scenario/party-shape rows, client OS/browser names and versions, UTC `started_utc`/`ended_utc`, and a bounded `operator_label`. Result documents use the exact host collector schema.

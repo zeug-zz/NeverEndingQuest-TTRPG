@@ -14,6 +14,26 @@ const ERROR_CODES = Object.freeze([
   "evidence_secret_field",
   "external_lane_unavailable",
   "host_only_inventory_missing",
+  "booking_record_invalid",
+  "booking_not_started",
+  "booking_expired",
+  "booking_sha_mismatch",
+  "booking_manifest_mismatch",
+  "booking_cell_not_approved",
+  "preflight_report_missing",
+  "preflight_report_invalid",
+  "preflight_report_mismatch",
+  "preflight_report_changed",
+  "n3_pass_record_invalid",
+  "n3_pass_single_leg",
+  "n3_pass_sha_mismatch",
+  "n3_pass_digest_mismatch",
+  "n3_pass_not_judged_pass",
+  "live_adapters_unavailable",
+  "duplicate_run_part",
+  "bundle_already_sealed",
+  "teardown_unproven",
+  "scenario_assertion_failed",
   "preflight_schema_invalid",
   "provider_ledger_invalid",
   "provider_budget_refused",
@@ -689,6 +709,40 @@ export function isLedgerTotals(value) {
 }
 
 const COLLECTOR_HOST_LANES = Object.freeze(["linux-arm64", "macos-arm64"]);
+const PROVIDER_ATTEMPT_FIELDS = Object.freeze([
+  "host",
+  "scenario",
+  "task",
+  "attempt",
+  "model",
+  "provider",
+  "retry_or_fallback",
+  "cost_cents",
+]);
+const TEARDOWN_FIELDS = Object.freeze([
+  "owned_processes_stopped",
+  "port_8360_free",
+  "port_8370_free",
+  "public_url_unreachable",
+  "public_url_unreachable_proof_sha256",
+  "port_8357_touched",
+  "gate_identity_revoked_or_deleted",
+  "redacted_evidence_retained",
+]);
+const RUN_PART_FIELDS = Object.freeze([
+  "run_id",
+  "source_sha",
+  "manifest_sha256",
+  "booking_digest",
+  "preflight_digest",
+  "host",
+  "cell",
+  "scenario",
+  "started_utc",
+  "ended_utc",
+  "tunnel_creations",
+  "row_status",
+]);
 const RUN_ID_PATTERN =
   /^n4-20\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3])[0-5]\d[0-5]\dZ-[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$/;
 const UTC_PATTERN =
@@ -703,6 +757,7 @@ function isUtc(value) {
 
 function isCollectorLedgerAttempt(value) {
   return isRecord(value) &&
+    hasExactKeys(value, PROVIDER_ATTEMPT_FIELDS) &&
     isText(value.host) &&
     COLLECTOR_HOST_LANES.includes(value.host) &&
     typeof value.scenario === "string" &&
@@ -720,6 +775,29 @@ export function isProviderLedger(value) {
   return hasExactKeys(value, ["attempts"]) &&
     Array.isArray(value.attempts) &&
     value.attempts.every(isCollectorLedgerAttempt);
+}
+
+export function isRunPartRecord(value) {
+  return hasExactKeys(value, RUN_PART_FIELDS) &&
+    typeof value.run_id === "string" &&
+    RUN_ID_PATTERN.test(value.run_id) &&
+    typeof value.source_sha === "string" &&
+    /^[a-f0-9]{40}$/.test(value.source_sha) &&
+    isDigest(value.manifest_sha256) &&
+    isDigest(value.booking_digest) &&
+    isDigest(value.preflight_digest) &&
+    COLLECTOR_HOST_LANES.includes(value.host) &&
+    typeof value.cell === "string" &&
+    /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?__[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(
+      value.cell,
+    ) &&
+    value.cell.startsWith(`${value.host}__`) &&
+    /^S[1-8]$/.test(value.scenario) &&
+    isUtc(value.started_utc) &&
+    isUtc(value.ended_utc) &&
+    Date.parse(value.ended_utc) >= Date.parse(value.started_utc) &&
+    isCounter(value.tunnel_creations) &&
+    ["RECORDED", "FAIL", "BLOCKED"].includes(value.row_status);
 }
 
 export function isPreflightReport(value) {
@@ -830,6 +908,22 @@ export function isTeardownRecord(value) {
     value.port_8357_touched === false &&
     value.gate_identity_revoked_or_deleted === true &&
     value.redacted_evidence_retained === true;
+}
+
+export function isRunPartTeardownRecord(value) {
+  return hasExactKeys(value, TEARDOWN_FIELDS) &&
+    [
+      "owned_processes_stopped",
+      "port_8360_free",
+      "port_8370_free",
+      "public_url_unreachable",
+      "port_8357_touched",
+      "gate_identity_revoked_or_deleted",
+      "redacted_evidence_retained",
+    ].every((field) => typeof value[field] === "boolean") &&
+    (value.public_url_unreachable
+      ? isDigest(value.public_url_unreachable_proof_sha256)
+      : value.public_url_unreachable_proof_sha256 === null);
 }
 
 export function isInterruptionRecord(value) {

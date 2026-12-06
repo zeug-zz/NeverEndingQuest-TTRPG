@@ -2,9 +2,11 @@
 
 ## Stop: not a live-run instruction
 
-The N4 client runner does not execute scenarios yet. `--run` returns BLOCKED
-`n4_run_not_implemented`; scenario steps are TBD by tasks 5.x. Do not book,
-launch gameplay, or substitute localhost/LAN. The draft matrix is not approved or frozen.
+`--run` is wired to injected S1-S8 adapters, requires `--booking-record` and
+`--n3-pass-record`, and records `row_status` (`RECORDED`, `FAIL`, or `BLOCKED`).
+PR-A1 has no production adapter; a valid request stops at
+`live_adapters_unavailable` before gameplay. This is not permission to book or
+run; the matrix remains unapproved/unfrozen and localhost/LAN is not a substitute.
 
 **The Windows checksum commands below were not executable in the authoring sandbox. The primary MUST
 verify the first real operator dry run with `client_bundle verify` before any booked window.**
@@ -131,20 +133,18 @@ alter encoding or line endings.
 
 Return the directory by the primary-approved private channel. ZIP is transport only; primary extracts it
 to a fresh directory before using the directory-based verifier.
-
 ## 5. Verification and stop conditions
 
 The primary verifies, imports, and seals with the protocol's commands and exact identity. A verifier run
 without `--secret-file` is "format and structural checks only, not leak-checked": valid as a dry run,
 never an accepted handoff. The operator never needs or creates the primary's secret file.
-
 The primary calls the handoff leak-checked only when client `verify`, `import`, and host `collector verify`
 each ran with `--secret-file` and returned `READY_FOR_PRIMARY_REVIEW`. Import refuses existing rows and
 does not seal; seal after all imports. Any FAIL, BLOCKED, wrong identity/digest, or missing proof stops
 the handoff and is reported privately.
-
-The current `--run` path is BLOCKED with `n4_run_not_implemented`. Provider-free preflight writes readiness
-only; it does not resolve DNS or prove externality. No Windows operator/device/non-host-LAN means
-BLOCKED; localhost/LAN is never a substitute.
-
+The current production `--run` path is BLOCKED with `live_adapters_unavailable`.
+It validates the booking, N3 PASS, and preflight before the injected adapter
+boundary; its status is never a final PASS. Provider-free preflight writes
+readiness only; it does not resolve DNS or prove externality. No Windows
+operator/device/non-host-LAN means BLOCKED; localhost/LAN is never a substitute.
 Packaging-owned facilitator/player quickstarts are not present yet and are not fabricated here.
