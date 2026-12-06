@@ -7316,6 +7316,40 @@ def read_player_transcript():
 
 
 # TABLETOP MODE: Build the explicit player gateway without starting its listener.
+def _read_active_encounter(encounter_id):
+    """Read the canonical encounter used by the player projection."""
+    # TABLETOP MODE: Preserve the player projection's original canonical path.
+    if (
+        not isinstance(encounter_id, str)
+        or not encounter_id.isascii()
+        or not encounter_id
+        or len(encounter_id) > 128
+        or not encounter_id[0].isalnum()
+        or any(
+            not (character.isalnum() or character in "_-")
+            for character in encounter_id
+        )
+    ):
+        raise ValueError("invalid canonical encounter identifier")
+    from utils.file_operations import safe_read_json
+
+    encounter_path = resolve_repository_path(
+        f"modules/encounters/encounter_{encounter_id}.json",
+        root=INSTALL_ROOT,
+        allow_missing=False,
+    )
+    encounter = safe_read_json(str(encounter_path))
+    if not isinstance(encounter, dict):
+        raise ValueError("canonical encounter is unavailable")
+    return encounter
+
+
+def _n4_player_runtime_is_busy():
+    from core.managers.status_manager import status_manager
+
+    return status_manager.get_status()[1]
+
+
 def create_player_runtime_gateway():
     """Wire the opt-in player boundary to canonical state and the host queue."""
     from core.managers.status_manager import status_manager
@@ -7337,30 +7371,7 @@ def create_player_runtime_gateway():
         return state
 
     def read_active_encounter(encounter_id):
-        # TABLETOP MODE: Resolve only a validated encounter ID beneath the canonical owner.
-        if (
-            not isinstance(encounter_id, str)
-            or not encounter_id.isascii()
-            or not encounter_id
-            or len(encounter_id) > 128
-            or not encounter_id[0].isalnum()
-            or any(
-                not (character.isalnum() or character in "_-")
-                for character in encounter_id
-            )
-        ):
-            raise ValueError("invalid canonical encounter identifier")
-        from utils.file_operations import safe_read_json
-
-        encounter_path = resolve_repository_path(
-            f"modules/encounters/encounter_{encounter_id}.json",
-            root=INSTALL_ROOT,
-            allow_missing=False,
-        )
-        encounter = safe_read_json(str(encounter_path))
-        if not isinstance(encounter, dict):
-            raise ValueError("canonical encounter is unavailable")
-        return encounter
+        return _read_active_encounter(encounter_id)
 
     projection_builder = PlayerProjectionBuilder.from_pc_manager(
         read_busy_state=player_runtime_is_busy,
@@ -7388,6 +7399,26 @@ def create_player_runtime_gateway():
         echo_input=echo_player_input,
         snapshot_reader=read_player_snapshot,
     )
+
+
+# TABLETOP MODE: Register R2 only when the extension captured the exact process-start opt-in.
+from web.extensions.n4_host_controls import register_n4_host_controls
+from web.extensions.n4_host_controls.types import HostControlServices
+
+
+register_n4_host_controls(
+    app,
+    HostControlServices(
+        runtime_root=INSTALL_ROOT,
+        get_party_tracker=pc_manager.get_party_tracker,
+        read_active_pc_state=pc_manager.read_active_pc_state,
+        get_party_character_states=pc_manager.get_party_character_states,
+        get_character_state=pc_manager.get_character_state,
+        update_party_tracker=pc_manager.update_party_tracker,
+        runtime_queue=user_input_queue,
+        busy_probe=_n4_player_runtime_is_busy,
+    ),
+)
 
 
 if __name__ == '__main__':
