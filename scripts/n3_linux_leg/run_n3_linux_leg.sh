@@ -39,10 +39,12 @@ Usage:
   run_n3_linux_leg.sh build --run-id ID --sha SHA
   run_n3_linux_leg.sh rehearse --run-id ID --sha SHA --image-id ID [limits]
   run_n3_linux_leg.sh run --run-id ID --sha SHA --image-id ID --secret-file FILE \
-    --companion-archive FILE --companion-sums FILE --booking-id ID \
+    --companion-archive FILE --companion-sums FILE \
+    --player-bundle FILE --player-bundle-sidecar FILE --booking-id ID \
     --authorizing-ruling RULING --window-start UTC --window-end UTC \
     --window-hours 1..3 --confirm LINUX-N3-ID-SHA12 [limits]
-  run_n3_linux_leg.sh verify-evidence --evidence DIR_OR_TAR [--secret-file FILE]
+  run_n3_linux_leg.sh verify-evidence --evidence DIR_OR_TAR [--secret-file FILE] \
+    [--install-attestation FILE]
 
 Limits: --memory 4g --cpus 2 --work-size 3g --watchdog-seconds 5400
 EOF
@@ -456,19 +458,29 @@ PY
 }
 
 _n3_validate_private_input() {
-    python3 - "$1" <<'PY'
+    python3 - "$1" "${2:-0}" "${3:-}" <<'PY'
 import os
 import stat
 import sys
 from pathlib import Path
 
 candidate = Path(sys.argv[1]).expanduser()
+require_absolute = sys.argv[2] == "1"
 try:
+    checkout = Path(sys.argv[3]).resolve(strict=True)
     before = candidate.lstat()
     real = candidate.resolve(strict=True)
 except (OSError, RuntimeError, ValueError):
     raise SystemExit(1)
+try:
+    real.relative_to(checkout)
+except ValueError:
+    pass
+else:
+    raise SystemExit(1)
 if (
+    (require_absolute and not candidate.is_absolute())
+    or
     stat.S_ISLNK(before.st_mode)
     or not stat.S_ISREG(before.st_mode)
     or before.st_uid != os.getuid()
@@ -1018,6 +1030,8 @@ _n3_run_container() {
         create_command+=(
             --mount "type=bind,source=$companion_archive,target=/run/secrets/opentunnel-linux-arm64.tar.gz,readonly"
             --mount "type=bind,source=$companion_sums,target=/run/secrets/opentunnel-SHA256SUMS,readonly"
+            --mount "type=bind,source=$player_bundle,target=/run/secrets/neq-player-bundle.tar.gz,readonly"
+            --mount "type=bind,source=$player_bundle_sidecar,target=/run/secrets/neq-player-bundle.metadata.json,readonly"
         )
     fi
     create_command+=("$image_id")
@@ -1372,9 +1386,13 @@ _n3_build_image() {
 _n3_verify_evidence() {
     local evidence="$1"
     local verify_secret="${2:-}"
+    local install_attestation="${3:-}"
     local -a command=(python3 "$script_dir/evidence_tools.py" verify-evidence --evidence "$evidence")
     if [[ -n "$verify_secret" ]]; then
         command+=(--secret-file "$verify_secret")
+    fi
+    if [[ -n "$install_attestation" ]]; then
+        command+=(--install-attestation "$install_attestation")
     fi
     "${command[@]}"
 }
@@ -1391,6 +1409,7 @@ repo_root="$(cd -- "$script_dir/../.." && pwd)"
 if [[ "$operation" == "verify-evidence" ]]; then
     evidence=""
     secret_file=""
+    install_attestation=""
     while (( $# > 0 )); do
         case "$1" in
             --evidence)
@@ -1403,13 +1422,18 @@ if [[ "$operation" == "verify-evidence" ]]; then
                 secret_file="$2"
                 shift 2
                 ;;
+            --install-attestation)
+                (( $# >= 2 )) || _n3_fail "arguments_invalid"
+                install_attestation="$2"
+                shift 2
+                ;;
             *)
                 _n3_fail "arguments_invalid"
                 ;;
         esac
     done
     [[ -n "$evidence" ]] || _n3_fail "arguments_invalid"
-    _n3_verify_evidence "$evidence" "$secret_file"
+    _n3_verify_evidence "$evidence" "$secret_file" "$install_attestation"
     exit $?
 fi
 
@@ -1424,6 +1448,8 @@ image_id=""
 secret_file=""
 companion_archive=""
 companion_sums=""
+player_bundle=""
+player_bundle_sidecar=""
 booking_id=""
 confirm=""
 authorizing_ruling=""
@@ -1437,7 +1463,8 @@ watchdog_seconds="5400"
 while (( $# > 0 )); do
     case "$1" in
         --run-id|--sha|--image-id|--secret-file|--companion-archive|\
-        --companion-sums|--booking-id|--confirm|--authorizing-ruling|\
+        --companion-sums|--player-bundle|--player-bundle-sidecar|\
+        --booking-id|--confirm|--authorizing-ruling|\
         --window-start|--window-end|--window-hours|\
         --memory|--cpus|--work-size|--watchdog-seconds)
             (( $# >= 2 )) || _n3_fail "arguments_invalid"
@@ -1449,6 +1476,8 @@ while (( $# > 0 )); do
                 --secret-file) secret_file="$value" ;;
                 --companion-archive) companion_archive="$value" ;;
                 --companion-sums) companion_sums="$value" ;;
+                --player-bundle) player_bundle="$value" ;;
+                --player-bundle-sidecar) player_bundle_sidecar="$value" ;;
                 --booking-id) booking_id="$value" ;;
                 --confirm) confirm="$value" ;;
                 --authorizing-ruling) authorizing_ruling="$value" ;;
@@ -1516,7 +1545,8 @@ fi
 if [[ "$operation" == "run" ]]; then
     [[ -n "$image_id" && -n "$secret_file" && -n "$booking_id" && -n "$confirm" \
         && -n "$authorizing_ruling" && -n "$window_start" && -n "$window_end" \
-        && -n "$window_hours" && -n "$companion_archive" && -n "$companion_sums" ]] \
+        && -n "$window_hours" && -n "$companion_archive" && -n "$companion_sums" \
+        && -n "$player_bundle" && -n "$player_bundle_sidecar" ]] \
         || _n3_fail "arguments_invalid"
     _n3_valid_image_id "$image_id" || _n3_fail "image_id_invalid"
     [[ "$booking_id" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]] \
@@ -1534,17 +1564,22 @@ PY
     [[ "$confirm" == "LINUX-N3-${run_id}-${sha12}" ]] \
         || _n3_fail "confirmation_mismatch"
     secret_file="$(_n3_validate_secret_file)" || _n3_fail "secret_file_invalid"
-    companion_archive="$(_n3_validate_private_input "$companion_archive")" \
+    companion_archive="$(_n3_validate_private_input "$companion_archive" 1 "$repo_root")" \
         || _n3_fail "companion_archive_invalid"
-    companion_sums="$(_n3_validate_private_input "$companion_sums")" \
+    companion_sums="$(_n3_validate_private_input "$companion_sums" 1 "$repo_root")" \
         || _n3_fail "companion_sums_invalid"
+    player_bundle="$(_n3_validate_private_input "$player_bundle" 1 "$repo_root")" \
+        || _n3_fail "player_bundle_invalid"
+    player_bundle_sidecar="$(_n3_validate_private_input "$player_bundle_sidecar" 1 "$repo_root")" \
+        || _n3_fail "player_bundle_sidecar_invalid"
 elif [[ "$operation" == "rehearse" ]]; then
     [[ -n "$image_id" ]] || _n3_fail "arguments_invalid"
     _n3_valid_image_id "$image_id" || _n3_fail "image_id_invalid"
     [[ -z "$secret_file" && -z "$booking_id" && -z "$confirm" \
         && -z "$authorizing_ruling" && -z "$window_start" && -z "$window_end" \
         && -z "$window_hours" && -z "$companion_archive" \
-        && -z "$companion_sums" ]] || _n3_fail "arguments_invalid"
+        && -z "$companion_sums" && -z "$player_bundle" \
+        && -z "$player_bundle_sidecar" ]] || _n3_fail "arguments_invalid"
     confirm=""
 else
     _n3_fail "operation_invalid"

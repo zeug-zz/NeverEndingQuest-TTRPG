@@ -357,6 +357,14 @@ common directory read-only and its shared `neq-coordination` directory
 writable, so preflight and live locks use the same cross-worktree coordination
 location as the owner checkout.
 
+Run mode installs the player bundle from owner-supplied local files through the
+production offline installer. It verifies the tracked player pin, sidecar,
+archive, manifest, and every installed asset; an empty player registry fails
+closed with `player_bundle_unavailable`. The run records the bundle version,
+build ID, pinned archive digest, player-manifest digest, runtime-manifest digest,
+and image lock/freeze hashes. The image lock hash must match the checked-out
+`requirements-lock.txt`.
+
 The supported interfaces are:
 
 ```sh
@@ -373,6 +381,8 @@ scripts/n3_linux_leg/run_n3_linux_leg.sh run \
   --secret-file <private-provider-key-file> \
   --companion-archive <private-pinned-linux-asset> \
   --companion-sums <private-pinned-SHA256SUMS> \
+  --player-bundle <private-pinned-player-bundle.tar.gz> \
+  --player-bundle-sidecar <private-pinned-player-metadata.json> \
   --booking-id <approved-booking-id> \
   --authorizing-ruling <approved-ruling-id> \
   --window-start <UTC-ISO8601> --window-end <UTC-ISO8601> \
@@ -384,7 +394,7 @@ The build and rehearsal commands require the same clean exact-SHA checkout.
 Rehearsal uses Docker's `none` network, creates no owner lock, and records
 `counts_for_gate=false`; it is never Linux gate evidence. A booked run requires
 a native Linux arm64 host, matching Docker kernel/architecture, the private
-0600 key and companion inputs, an unused run/evidence path, and the separate
+0600 key, companion and player-bundle inputs, an unused run/evidence path, and the separate
 owner authorization. The runner rejects a dirty or mismatched checkout, reused
 evidence, a non-native host, invalid booking window, image mismatch, failed
 preflight, leaked key material, uncleared shared lock, or failed container
@@ -393,13 +403,28 @@ steps, runner/runtime identities, host postcheck, and checksums under
 `tmp/router-rollout/v2-network/n3/<run-id>/`; it also returns a checksummed tar
 and sidecar. The top-level checksums cover nested runner and capture artifacts.
 
-The owner verifies returned evidence with:
+The owner can attest the exact installed tree read-only; only the private
+path-free attestation output is written:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/network_packaging/installed_attestation.py attest \
+  --install-root <exact-installed-tree> --expected-sha <full-sha> \
+  --out <private-install-attestation.json>
+```
+
+The owner verifies returned evidence with the matching attestation for primary
+judgement:
 
 ```sh
 scripts/n3_linux_leg/run_n3_linux_leg.sh verify-evidence \
   --evidence tmp/router-rollout/v2-network/n3/<run-id>.tar \
-  --secret-file <same-private-provider-key-file>
+  --secret-file <same-private-provider-key-file> \
+  --install-attestation <private-install-attestation.json>
 ```
+
+Without `--install-attestation`, verification reports
+`install_attestation_checked=false` and warns that it is still required for
+primary judgement.
 
 The concise owner-facing sequence, pinned companion inputs, closed failures,
 and evidence-return instructions are in

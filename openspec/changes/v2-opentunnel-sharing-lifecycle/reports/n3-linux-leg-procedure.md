@@ -8,8 +8,9 @@ orchestrator owns the live gate; Docker on macOS is rehearsal only.
 
 - Use a native Linux arm64 host and a clean checkout at the exact booked SHA.
 - Confirm the pinned runner image is available and record its digest.
-- Keep the provider key and Linux companion archive/checksum files in private
-  owner-controlled files. The key file must be mode `0600`.
+- Keep the provider key, Linux companion archive/checksum, and pinned player
+  bundle/metadata sidecar in private owner-controlled files. Every file must be
+  mode `0600`; the player pin must exist in the exact checkout.
 - Use a fresh run ID and unused evidence path. Obtain the separate owner
   authorization, active booking, ruling, and UTC window before `run`.
 - Never mount, copy, or expose the owner's `config.py`. The runner stages only
@@ -63,6 +64,8 @@ scripts/n3_linux_leg/run_n3_linux_leg.sh run \
   --secret-file <private-provider-key-file> \
   --companion-archive <private-pinned-linux-asset> \
   --companion-sums <private-pinned-SHA256SUMS> \
+  --player-bundle <private-pinned-player-bundle.tar.gz> \
+  --player-bundle-sidecar <private-pinned-player-metadata.json> \
   --booking-id <approved-booking-id> \
   --authorizing-ruling <approved-ruling-id> \
   --window-start <UTC-ISO8601> --window-end <UTC-ISO8601> \
@@ -80,16 +83,29 @@ run automatically.
 
 ## Verify and return evidence
 
-Verify the returned bundle with the same private key file used for the run:
+The owner may attest the exact installed tree without modifying it; the command
+writes only a private, path-free JSON record:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/network_packaging/installed_attestation.py attest \
+  --install-root <exact-installed-tree> --expected-sha <full-sha> \
+  --out <private-install-attestation.json>
+```
+
+Verify the returned bundle with the same private key file used for the run and,
+for primary judgement, the matching install attestation:
 
 ```sh
 scripts/n3_linux_leg/run_n3_linux_leg.sh verify-evidence \
   --evidence tmp/router-rollout/v2-network/n3/<run-id>.tar \
-  --secret-file <same-private-provider-key-file>
+  --secret-file <same-private-provider-key-file> \
+  --install-attestation <private-install-attestation.json>
 ```
 
-Return the original bundle, sidecar, and verification result to the primary
-orchestrator. The primary and Overseer judge the Linux evidence together with
+Without `--install-attestation`, verification warns that
+`install_attestation_checked=false`; this is not sufficient for primary
+judgement. Return the original bundle, checksum sidecar, install attestation,
+and verification result to the primary orchestrator. The primary and Overseer judge the Linux evidence together with
 the matching macOS v6 evidence under the two-run rule. Linux driver parity
 (increment B) and the owner instruction sheet (increment D) remain separate
 prerequisites; no Linux live run is authorized until those are reviewed.

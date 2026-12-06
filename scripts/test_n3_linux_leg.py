@@ -30,11 +30,18 @@ from unittest.mock import patch
 from scripts.n3_linux_leg import (
     evidence_tools,
     install_companion_offline,
+    install_player_bundle_offline,
     leak_check,
     make_minimal_config,
     runner_protocol,
     write_owner_lock,
 )
+from scripts.network_packaging import build_player_bundle, installed_attestation
+from scripts.network_packaging.player_assets_manifest import (
+    PlayerAssetPin,
+    parse_player_assets_manifest,
+)
+from web.extensions.player.assets import PRELOGIN_CSRF_PLACEHOLDER
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -68,6 +75,560 @@ class N3LinuxLegTests(unittest.TestCase):
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(data)
         return path
+
+    def _make_player_release_fixture(
+        self,
+        version: str = "0.1.0",
+    ) -> tuple[PlayerAssetPin, Path, Path, Path]:
+        dist = self.scratch / ("player-dist-" + version)
+        dist.mkdir(mode=0o700)
+        bodies = {
+            "javascript": (
+                "window.neqPlayer = true; // %s\n" % version
+            ).encode("ascii"),
+            "stylesheet": b"body{font-family:system-ui,sans-serif}\n",
+        }
+        asset_records: dict[str, dict[str, object]] = {}
+        for kind, body in bodies.items():
+            extension = ".js" if kind == "javascript" else ".css"
+            asset_name = "app-" + hashlib.sha256(body).hexdigest() + extension
+            (dist / asset_name).write_bytes(body)
+            asset_records[asset_name] = {
+                "file": asset_name,
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "bytes": len(body),
+                "content_type": (
+                    "text/javascript; charset=utf-8"
+                    if extension == ".js"
+                    else "text/css; charset=utf-8"
+                ),
+            }
+        build_rows = "".join(
+            "%s\t%s\n" % (name, asset_records[name]["sha256"])
+            for name in sorted(asset_records)
+        )
+        build_id = hashlib.sha256(build_rows.encode("ascii")).hexdigest()[:32]
+        javascript = next(name for name in asset_records if name.endswith(".js"))
+        stylesheet = next(name for name in asset_records if name.endswith(".css"))
+        shell = (
+            "<!doctype html><html lang=\"en\"><head>"
+            '<meta name="neq-client-build" content="%s">' % build_id
+            + '<meta name="neq-protocol-version" content="1">'
+            + '<link rel="stylesheet" href="/static/player/%s">' % stylesheet
+            + '<script type="module" src="/static/player/%s"></script>' % javascript
+            + "</head><body><form>"
+            + '<input type="hidden" name="csrf_token" value="%s">'
+            % PRELOGIN_CSRF_PLACEHOLDER.decode("ascii")
+            + "</form><div id=\"root\"></div></body></html>"
+        ).encode("ascii")
+        (dist / "index.html").write_bytes(shell)
+        manifest = {
+            "manifest_version": 1,
+            "protocol_version": 1,
+            "client_build_id": build_id,
+            "shell": {
+                "file": "index.html",
+                "sha256": hashlib.sha256(shell).hexdigest(),
+                "bytes": len(shell),
+                "content_type": "text/html; charset=utf-8",
+            },
+            "assets": asset_records,
+        }
+        (dist / "player-manifest.json").write_text(
+            json.dumps(manifest, sort_keys=True, indent=2) + "\n",
+            encoding="ascii",
+        )
+        output = self.scratch / ("player-output-" + version)
+        built = build_player_bundle.build_bundle(
+            dist,
+            output,
+            git_tag="v" + version,
+            source_commit=hashlib.sha256(version.encode("ascii")).hexdigest()[:40],
+        )
+        metadata = built.metadata
+        registry_document = {
+            "versions": {
+                version: {
+                    "tag": metadata["git_tag"],
+                    "source_commit": metadata["source_commit"],
+                    "outer_sha256": metadata["outer_sha256"],
+                    "size": metadata["outer_size"],
+                    "player_manifest_sha256": metadata[
+                        "player_manifest_sha256"
+                    ],
+                    "client_build_id": metadata["client_build_id"],
+                    "release_asset_name": (
+                        "neq-player-bundle-" + version + ".tar.gz"
+                    ),
+                    "metadata_asset_name": (
+                        "neq-player-bundle-" + version + ".metadata.json"
+                    ),
+                }
+            }
+        }
+        registry = parse_player_assets_manifest(registry_document)
+        pin = registry.versions[version]
+        registry_path = self.scratch / ("player-registry-" + version + ".json")
+        registry_path.write_text(
+            json.dumps(registry_document, sort_keys=True) + "\n",
+            encoding="ascii",
+        )
+        registry_path.chmod(0o600)
+        bundle_path = self._write_secret(
+            built.tarball_path.read_bytes(), "player-bundle-" + version + ".tar.gz"
+        )
+        sidecar_path = self._write_secret(
+            built.metadata_path.read_bytes(),
+            "player-bundle-" + version + ".metadata.json",
+        )
+        return pin, registry_path, bundle_path, sidecar_path
+
+    def test_offline_player_bundle_uses_the_pinned_local_release_files(self) -> None:
+        pin, registry_path, bundle_path, sidecar_path = (
+            self._make_player_release_fixture()
+        )
+        install_root = self.scratch / "offline-capture"
+        install_root.mkdir(mode=0o700)
+
+        result = install_player_bundle_offline.install_offline(
+            install_root, registry_path, bundle_path, sidecar_path
+        )
+
+        self.assertEqual(result.reason, "installed")
+        self.assertEqual(result.version, pin.version)
+        identity = install_player_bundle_offline.player_identity(
+            install_root, registry_path
+        )
+        self.assertEqual(identity["version"], pin.version)
+        self.assertEqual(identity["build_id"], pin.client_build_id)
+        self.assertEqual(identity["bundle_sha256"], pin.outer_sha256)
+        self.assertEqual(
+            identity["manifest_sha256"], pin.player_manifest_sha256
+        )
+        identity_path = self.scratch / "player-identity.json"
+        written_identity = install_player_bundle_offline.write_player_identity(
+            install_root, registry_path, identity_path
+        )
+        self.assertEqual(written_identity, identity)
+        self.assertEqual(stat.S_IMODE(identity_path.stat().st_mode), 0o600)
+        self.assertEqual(
+            install_player_bundle_offline.validate_player_identity_document(
+                json.loads(identity_path.read_text(encoding="ascii"))
+            ),
+            identity,
+        )
+        identity_bytes = identity_path.read_bytes()
+        with self.assertRaisesRegex(
+            ValueError, "identity_write_failed"
+        ):
+            install_player_bundle_offline.write_player_identity(
+                install_root, registry_path, identity_path
+            )
+        self.assertEqual(identity_path.read_bytes(), identity_bytes)
+        identity_target = self.scratch / "identity-target.json"
+        identity_target.write_text("leave unchanged\n", encoding="ascii")
+        identity_target.chmod(0o600)
+        identity_link = self.scratch / "identity-link.json"
+        identity_link.symlink_to(identity_target)
+        with self.assertRaisesRegex(ValueError, "identity_write_failed"):
+            install_player_bundle_offline.write_player_identity(
+                install_root, registry_path, identity_link
+            )
+        self.assertEqual(
+            identity_target.read_text(encoding="ascii"), "leave unchanged\n"
+        )
+
+        next_pin, next_registry, next_bundle, next_sidecar = (
+            self._make_player_release_fixture("0.1.1")
+        )
+        self.assertNotEqual(next_pin.version, pin.version)
+        tampered_bytes = bytearray(next_bundle.read_bytes())
+        tampered_bytes[0] ^= 1
+        tampered_bundle = self._write_secret(
+            bytes(tampered_bytes),
+            "player-bundle-tampered.tar.gz",
+        )
+        failed_update = install_player_bundle_offline.install_offline(
+            install_root, next_registry, tampered_bundle, next_sidecar
+        )
+        self.assertEqual(next_sidecar.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(failed_update.reason, "checksum_mismatch")
+        self.assertEqual(
+            install_player_bundle_offline.player_identity(
+                install_root, registry_path
+            ),
+            identity,
+        )
+
+    def test_offline_player_bundle_rejects_bad_sidecar_size_and_url(self) -> None:
+        pin, registry_path, bundle_path, sidecar_path = (
+            self._make_player_release_fixture()
+        )
+
+        mismatched_metadata = json.loads(
+            sidecar_path.read_text(encoding="ascii")
+        )
+        mismatched_metadata["outer_sha256"] = "0" * 64
+        bad_sidecar = self._write_secret(
+            json.dumps(mismatched_metadata, sort_keys=True).encode("ascii"),
+            "player-bundle-bad-sidecar.json",
+        )
+        install_root = self.scratch / "bad-sidecar-install"
+        install_root.mkdir(mode=0o700)
+        result = install_player_bundle_offline.install_offline(
+            install_root, registry_path, bundle_path, bad_sidecar
+        )
+        self.assertEqual(result.reason, "metadata_mismatch")
+        self.assertFalse((install_root / "web/frontend/dist").exists())
+
+        def exercise_downloader(
+            request: str, max_bytes: int, label: str
+        ) -> object:
+            rejected: list[bool] = []
+
+            def fake_install(
+                _install_root: Path,
+                version: str,
+                _registry: object,
+                *,
+                downloader: object,
+            ) -> object:
+                try:
+                    downloader(
+                        request,
+                        self.scratch / (label + ".part"),
+                        timeout_seconds=1,
+                        max_bytes=max_bytes,
+                    )
+                except ValueError:
+                    rejected.append(True)
+                    return SimpleNamespace(reason="download_failed", version=version)
+                return SimpleNamespace(reason="installed", version=version)
+
+            with patch.object(
+                install_player_bundle_offline.player_assets_installer,
+                "install_player_assets",
+                side_effect=fake_install,
+            ):
+                outcome = install_player_bundle_offline.install_offline(
+                    self.scratch / (label + "-root"),
+                    registry_path,
+                    bundle_path,
+                    sidecar_path,
+                )
+            self.assertEqual(outcome.reason, "download_failed")
+            self.assertEqual(rejected, [True])
+            self.assertFalse((self.scratch / (label + ".part")).exists())
+
+        approved_bundle_url = (
+            install_player_bundle_offline.release_asset_url(
+                pin, pin.release_asset_name
+            )
+        )
+        exercise_downloader(
+            approved_bundle_url,
+            install_player_bundle_offline.MAX_PLAYER_BUNDLE_BYTES + 1,
+            "oversized-player-request",
+        )
+        exercise_downloader(
+            "https://unapproved.invalid/player-bundle.tar.gz",
+            1,
+            "unapproved-player-url",
+        )
+
+    def test_offline_player_bundle_fails_closed_without_a_registry_pin(self) -> None:
+        empty_registry = self.scratch / "empty-player-registry.json"
+        empty_registry.write_text('{"versions": {}}\n', encoding="ascii")
+        empty_registry.chmod(0o600)
+        missing_root = self.scratch / "must-not-be-created"
+        result = install_player_bundle_offline.install_offline(
+            missing_root,
+            empty_registry,
+            self.scratch / "missing-bundle.tar.gz",
+            self.scratch / "missing-sidecar.json",
+        )
+        self.assertEqual(result.reason, "player_bundle_unavailable")
+        self.assertFalse(missing_root.exists())
+
+    def test_player_identity_rejects_empty_pin_registry_and_symlinked_dist(self) -> None:
+        _pin, registry_path, bundle_path, sidecar_path = (
+            self._make_player_release_fixture()
+        )
+        install_root = self.scratch / "identity-capture"
+        install_root.mkdir(mode=0o700)
+        self.assertEqual(
+            install_player_bundle_offline.install_offline(
+                install_root, registry_path, bundle_path, sidecar_path
+            ).reason,
+            "installed",
+        )
+        empty_registry = self.scratch / "empty-after-install.json"
+        empty_registry.write_text('{"versions": {}}\n', encoding="ascii")
+        empty_registry.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "player_bundle_unavailable"):
+            install_player_bundle_offline.player_identity(
+                install_root, empty_registry
+            )
+
+        dist = install_root / "web" / "frontend" / "dist"
+        outside = self.scratch / "outside-dist"
+        outside.mkdir(mode=0o700)
+        dist.rename(install_root / "web" / "frontend" / "dist.real")
+        dist.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "player_bundle_unavailable"):
+            install_player_bundle_offline.player_identity(
+                install_root, registry_path
+            )
+
+    def test_installed_attestation_is_read_only_sha_and_package_bound(self) -> None:
+        _pin, _registry, _bundle, _sidecar = self._make_player_release_fixture()
+        install_root = self.scratch / "attested-tree"
+        install_root.mkdir(mode=0o700)
+        git = ["git", "-C", str(install_root)]
+        subprocess.run(
+            ["git", "init", "-q", str(install_root)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        (install_root / "README.md").write_text("fixture\n", encoding="ascii")
+        packaging = install_root / "packaging"
+        packaging.mkdir(mode=0o700)
+        (packaging / "player-assets.manifest.json").write_text(
+            '{"versions": {}}\n', encoding="ascii"
+        )
+        subprocess.run(
+            git + ["add", "README.md", "packaging/player-assets.manifest.json"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            git
+            + [
+                "-c",
+                "user.name=N3 Fixture",
+                "-c",
+                "user.email=n3@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "fixture",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        expected_sha = subprocess.run(
+            git + ["rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        companion = {
+            "relative_path": (
+                "runtime/opentunnel/v0.6.2/"
+                "opentunnel-linux-arm64/opentunnel"
+            ),
+            "sha256": "1" * 64,
+            "runtime_manifest_path": (
+                "runtime/opentunnel/v0.6.2/manifest.json"
+            ),
+            "runtime_manifest_sha256": "2" * 64,
+        }
+        player = {
+            "version": "0.1.0",
+            "build_id": "3" * 32,
+            "bundle_sha256": "4" * 64,
+            "manifest_sha256": "5" * 64,
+            "relative_path": "web/frontend/dist",
+        }
+        with (
+            patch.object(
+                installed_attestation,
+                "_verify_companion",
+                return_value=companion,
+            ),
+            patch.object(
+                installed_attestation,
+                "player_identity",
+                return_value=player,
+            ),
+        ):
+            document = installed_attestation.attest_install(
+                install_root,
+                expected_sha,
+                system="Linux",
+                machine="aarch64",
+            )
+        self.assertEqual(document["sha"], expected_sha)
+        self.assertEqual(document["platform"], "linux-arm64")
+        self.assertEqual(document["companion"]["sha256"], "1" * 64)
+        self.assertEqual(document["player"], player)
+        installed_attestation.validate_attestation_document(
+            document, expected_platform="linux-arm64"
+        )
+
+        output = self.scratch / "install-attestation.json"
+        installed_attestation.write_attestation(output, document)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+        self.assertEqual(
+            json.loads(output.read_text(encoding="ascii")), document
+        )
+        dirty_file = install_root / "untracked.txt"
+        dirty_file.write_text("not clean\n", encoding="ascii")
+        with self.assertRaisesRegex(
+            installed_attestation.AttestationError, "tracked_tree_dirty"
+        ):
+            installed_attestation.attest_install(
+                install_root,
+                expected_sha,
+                system="Linux",
+                machine="arm64",
+            )
+
+    def test_attestation_document_rejects_path_and_schema_tampering(self) -> None:
+        document = {
+            "schema": installed_attestation.ATTESTATION_SCHEMA,
+            "sha": "a" * 40,
+            "worktree": "clean",
+            "platform": "linux-arm64",
+            "runtime_manifest_path": (
+                "runtime/opentunnel/v0.6.2/manifest.json"
+            ),
+            "runtime_manifest_sha256": "b" * 64,
+            "companion": {
+                "relative_path": (
+                    "runtime/opentunnel/v0.6.2/"
+                    "opentunnel-linux-arm64/opentunnel"
+                ),
+                "sha256": "c" * 64,
+            },
+            "player": {
+                "version": "0.1.0",
+                "build_id": "d" * 32,
+                "bundle_sha256": "e" * 64,
+                "manifest_sha256": "f" * 64,
+                "relative_path": "web/frontend/dist",
+            },
+        }
+        installed_attestation.validate_attestation_document(
+            document, expected_platform="linux-arm64"
+        )
+        unsafe = json.loads(json.dumps(document))
+        unsafe["player"]["relative_path"] = "../../outside"
+        with self.assertRaisesRegex(
+            installed_attestation.AttestationError,
+            "install_attestation_invalid",
+        ):
+            installed_attestation.validate_attestation_document(
+                unsafe, expected_platform="linux-arm64"
+            )
+
+    def test_installed_attestation_verifies_pinned_companion_and_runtime_manifest(self) -> None:
+        install_root = self.scratch / "companion-attestation-tree"
+        packaging = install_root / "packaging"
+        packaging.mkdir(parents=True, mode=0o700)
+        source_manifest = json.loads(
+            (
+                _REPO_ROOT
+                / "packaging"
+                / "opentunnel-v0.6.2.manifest.json"
+            ).read_text(encoding="ascii")
+        )
+        binary = b"fixture-only OpenTunnel executable\n"
+        digest = hashlib.sha256(binary).hexdigest()
+        linux_pin = next(
+            item
+            for item in source_manifest["platforms"]
+            if item["os"] == "linux" and item["arch"] == "arm64"
+        )
+        linux_pin["executable_size_bytes"] = len(binary)
+        linux_pin["sha256"] = digest
+        pinned_manifest_path = packaging / "opentunnel-v0.6.2.manifest.json"
+        pinned_manifest_path.write_text(
+            json.dumps(source_manifest, sort_keys=True) + "\n",
+            encoding="ascii",
+        )
+
+        version_root = install_root / "runtime" / "opentunnel" / "v0.6.2"
+        executable = (
+            version_root / "opentunnel-linux-arm64" / "opentunnel"
+        )
+        executable.parent.mkdir(parents=True, mode=0o700)
+        executable.write_bytes(binary)
+        executable.chmod(0o755)
+        runtime_manifest = version_root / "manifest.json"
+        runtime_manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "neq.opentunnel.runtime_manifest.v1",
+                    "version": "0.6.2",
+                    "platforms": {
+                        "linux-arm64": {
+                            "asset_stem": "opentunnel-linux-arm64",
+                            "sha256": digest,
+                        }
+                    },
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="ascii",
+        )
+        valid_runtime_manifest = runtime_manifest.read_text(encoding="ascii")
+
+        identity = installed_attestation._verify_companion(
+            install_root.resolve(), "linux-arm64", pinned_manifest_path
+        )
+        self.assertEqual(
+            identity["relative_path"],
+            "runtime/opentunnel/v0.6.2/"
+            "opentunnel-linux-arm64/opentunnel",
+        )
+        self.assertEqual(identity["sha256"], digest)
+        self.assertEqual(
+            identity["runtime_manifest_sha256"],
+            hashlib.sha256(runtime_manifest.read_bytes()).hexdigest(),
+        )
+
+        runtime_manifest.write_text(
+            json.dumps(
+                {
+                    "schema": "neq.opentunnel.runtime_manifest.v1",
+                    "version": "0.6.2",
+                    "platforms": {
+                        "linux-arm64": {
+                            "asset_stem": "opentunnel-linux-arm64",
+                            "sha256": "0" * 64,
+                        }
+                    },
+                },
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="ascii",
+        )
+        with self.assertRaisesRegex(
+            installed_attestation.AttestationError,
+            "runtime_manifest_mismatch",
+        ):
+            installed_attestation._verify_companion(
+                install_root.resolve(),
+                "linux-arm64",
+                pinned_manifest_path,
+            )
+
+        runtime_manifest.write_text(valid_runtime_manifest, encoding="ascii")
+        executable.write_bytes(b"tampered executable fixture\n")
+        with self.assertRaisesRegex(
+            installed_attestation.AttestationError, "companion_mismatch"
+        ):
+            installed_attestation._verify_companion(
+                install_root.resolve(),
+                "linux-arm64",
+                pinned_manifest_path,
+            )
 
     def _minimal_command(
         self,
@@ -1914,6 +2475,20 @@ fi
         run_id = "n3-linux-evidence-test"
         sha = "c" * 40
         booking_id = "booking-evidence-test"
+        player_pin, player_registry_path, _player_bundle, _player_sidecar = (
+            self._make_player_release_fixture()
+        )
+        checked_out_root = self.scratch / "checked-out-source"
+        (checked_out_root / "packaging").mkdir(parents=True, mode=0o700)
+        (checked_out_root / "requirements-lock.txt").write_bytes(
+            b"provider-free test lock\n"
+        )
+        (checked_out_root / "packaging" / "player-assets.manifest.json").write_bytes(
+            player_registry_path.read_bytes()
+        )
+        image_lock_sha256 = hashlib.sha256(
+            (checked_out_root / "requirements-lock.txt").read_bytes()
+        ).hexdigest()
         offline_network_name, online_network_name = (
             runner_protocol._run_network_names(run_id)
         )
@@ -2091,6 +2666,29 @@ fi
                         "opentunnel-linux-arm64/opentunnel"
                     ),
                     "sha256": evidence_tools.LINUX_COMPANION_SHA256,
+                    "runtime_manifest_sha256": "a" * 64,
+                }
+            ),
+            encoding="ascii",
+        )
+        (root / "player-identity.json").write_text(
+            json.dumps(
+                {
+                    "schema": "neq.n3.player-identity.v1",
+                    "version": player_pin.version,
+                    "build_id": player_pin.client_build_id,
+                    "bundle_sha256": player_pin.outer_sha256,
+                    "manifest_sha256": player_pin.player_manifest_sha256,
+                    "relative_path": "web/frontend/dist",
+                }
+            ),
+            encoding="ascii",
+        )
+        (root / "image-identity.json").write_text(
+            json.dumps(
+                {
+                    "requirements_lock_sha256": image_lock_sha256,
+                    "pip_freeze_sha256": "b" * 64,
                 }
             ),
             encoding="ascii",
@@ -2132,9 +2730,168 @@ fi
         evidence_tools.write_top_level_sums(root)
         evidence_tools._verify_sums(root)
         evidence_tools._verify_sums(capture)
-        run_record, verified_summary = evidence_tools._verify_live_evidence(root)
+        with patch.object(evidence_tools, "REPO_ROOT", checked_out_root):
+            run_record, verified_summary = evidence_tools._verify_live_evidence(root)
         self.assertEqual(run_record["platform"], "linux-arm64")
         self.assertEqual(len(verified_summary["rows"]), 10)
+
+        output = io.StringIO()
+        with (
+            patch.object(evidence_tools, "REPO_ROOT", checked_out_root),
+            contextlib.redirect_stdout(output),
+        ):
+            verify_status = evidence_tools._verify_evidence(str(root), None)
+        self.assertEqual(verify_status, 0)
+        self.assertIn("install_attestation_checked\":false", output.getvalue())
+        self.assertIn("primary judgement requires it", output.getvalue())
+
+        install_attestation = {
+            "schema": installed_attestation.ATTESTATION_SCHEMA,
+            "sha": sha,
+            "worktree": "clean",
+            "platform": "linux-arm64",
+            "runtime_manifest_path": (
+                "runtime/opentunnel/v0.6.2/manifest.json"
+            ),
+            "runtime_manifest_sha256": "a" * 64,
+            "companion": {
+                "relative_path": (
+                    "runtime/opentunnel/v0.6.2/"
+                    "opentunnel-linux-arm64/opentunnel"
+                ),
+                "sha256": evidence_tools.LINUX_COMPANION_SHA256,
+            },
+            "player": {
+                "version": player_pin.version,
+                "build_id": player_pin.client_build_id,
+                "bundle_sha256": player_pin.outer_sha256,
+                "manifest_sha256": player_pin.player_manifest_sha256,
+                "relative_path": "web/frontend/dist",
+            },
+        }
+        attestation_path = self._write_secret(
+            json.dumps(install_attestation, sort_keys=True).encode("ascii"),
+            "valid-install-attestation.json",
+        )
+        output = io.StringIO()
+        with (
+            patch.object(evidence_tools, "REPO_ROOT", checked_out_root),
+            contextlib.redirect_stdout(output),
+        ):
+            verify_status = evidence_tools._verify_evidence(
+                str(root), None, str(attestation_path)
+            )
+        self.assertEqual(verify_status, 0)
+        self.assertIn("install_attestation_checked\":true", output.getvalue())
+        self.assertNotIn("primary judgement requires it", output.getvalue())
+
+        wrong_sha_attestation = dict(install_attestation)
+        wrong_sha_attestation["sha"] = "d" * 40
+        wrong_sha_path = self._write_secret(
+            json.dumps(wrong_sha_attestation, sort_keys=True).encode("ascii"),
+            "wrong-sha-install-attestation.json",
+        )
+        with patch.object(evidence_tools, "REPO_ROOT", checked_out_root):
+            with self.assertRaisesRegex(
+                evidence_tools._Failure, "install_attestation_sha_mismatch"
+            ):
+                evidence_tools._verify_evidence(
+                    str(root), None, str(wrong_sha_path)
+                )
+
+        for field, reason in (
+            ("runtime_manifest_sha256", "install_attestation_companion_mismatch"),
+            ("companion_sha256", "install_attestation_companion_mismatch"),
+            ("player_manifest_sha256", "install_attestation_player_mismatch"),
+        ):
+            changed_attestation = json.loads(json.dumps(install_attestation))
+            if field == "runtime_manifest_sha256":
+                changed_attestation[field] = "c" * 64
+            elif field == "companion_sha256":
+                changed_attestation["companion"]["sha256"] = "c" * 64
+            else:
+                changed_attestation["player"]["manifest_sha256"] = "c" * 64
+            changed_path = self._write_secret(
+                json.dumps(changed_attestation, sort_keys=True).encode("ascii"),
+                "changed-" + field + "-attestation.json",
+            )
+            with self.subTest(attestation_field=field):
+                with patch.object(evidence_tools, "REPO_ROOT", checked_out_root):
+                    with self.assertRaisesRegex(evidence_tools._Failure, reason):
+                        evidence_tools._verify_evidence(
+                            str(root), None, str(changed_path)
+                        )
+
+        original_player_identity = (root / "player-identity.json").read_text(
+            encoding="ascii"
+        )
+        original_image_identity = (root / "image-identity.json").read_text(
+            encoding="ascii"
+        )
+        for name, content, reason in (
+            (
+                "player-identity.json",
+                json.dumps(
+                    {
+                        "schema": "neq.n3.player-identity.v1",
+                        "version": "9.9.9",
+                        "build_id": player_pin.client_build_id,
+                        "bundle_sha256": player_pin.outer_sha256,
+                        "manifest_sha256": player_pin.player_manifest_sha256,
+                        "relative_path": "web/frontend/dist",
+                    }
+                ),
+                "player_identity_mismatch",
+            ),
+            (
+                "image-identity.json",
+                json.dumps(
+                    {
+                        "requirements_lock_sha256": "0" * 64,
+                        "pip_freeze_sha256": "b" * 64,
+                    }
+                ),
+                "image_identity_invalid",
+            ),
+        ):
+            target = root / name
+            original = (
+                original_player_identity
+                if name == "player-identity.json"
+                else original_image_identity
+            )
+            target.write_text(content, encoding="ascii")
+            (root / "SHA256SUMS").unlink()
+            evidence_tools.write_top_level_sums(root)
+            with self.subTest(identity_file=name):
+                with patch.object(evidence_tools, "REPO_ROOT", checked_out_root):
+                    with self.assertRaisesRegex(evidence_tools._Failure, reason):
+                        evidence_tools._verify_live_evidence(root)
+            target.write_text(original, encoding="ascii")
+            (root / "SHA256SUMS").unlink()
+            evidence_tools.write_top_level_sums(root)
+
+        for name in (
+            "runtime-identity.json",
+            "companion-identity.json",
+            "player-identity.json",
+            "image-identity.json",
+        ):
+            target = root / name
+            original = target.read_bytes()
+            target.unlink()
+            (root / "SHA256SUMS").unlink()
+            evidence_tools.write_top_level_sums(root)
+            with self.subTest(missing_identity=name):
+                with patch.object(evidence_tools, "REPO_ROOT", checked_out_root):
+                    with self.assertRaisesRegex(
+                        evidence_tools._Failure, "evidence_file_missing"
+                    ):
+                        evidence_tools._verify_live_evidence(root)
+            target.write_bytes(original)
+            target.chmod(0o600)
+            (root / "SHA256SUMS").unlink()
+            evidence_tools.write_top_level_sums(root)
 
         postcheck_path = root / "host-postcheck.txt"
         original_postcheck = postcheck_path.read_text(encoding="ascii")
@@ -2153,10 +2910,276 @@ fi
                 )
                 (root / "SHA256SUMS").unlink()
                 evidence_tools.write_top_level_sums(root)
-                with self.assertRaisesRegex(
-                    evidence_tools._Failure, "runner_identity_invalid"
-                ):
-                    evidence_tools._verify_live_evidence(root)
+                with patch.object(evidence_tools, "REPO_ROOT", checked_out_root):
+                    with self.assertRaisesRegex(
+                        evidence_tools._Failure, "runner_identity_invalid"
+                    ):
+                        evidence_tools._verify_live_evidence(root)
+
+    def test_runner_rejects_invalid_player_files_before_docker_invocation(self) -> None:
+        checkout = self.scratch / "runner-input-checkout"
+        runner = checkout / "scripts" / "n3_linux_leg" / "run_n3_linux_leg.sh"
+        runner.parent.mkdir(parents=True, mode=0o700)
+        shutil.copy2(_LEG_DIR / "run_n3_linux_leg.sh", runner)
+        (checkout / ".gitignore").write_text("tmp/\n", encoding="ascii")
+        subprocess.run(
+            ["git", "init", "-q", str(checkout)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(checkout),
+                "add",
+                ".gitignore",
+                "scripts/n3_linux_leg/run_n3_linux_leg.sh",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(checkout),
+                "-c",
+                "user.name=N3 Fixture",
+                "-c",
+                "user.email=n3@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "runner input fixture",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        sha = subprocess.run(
+            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        (checkout / "tmp").mkdir(mode=0o700)
+        checkout_bundle = checkout / "tmp" / "player-bundle.tar.gz"
+        checkout_bundle.write_bytes(b"private-looking checkout file\n")
+        checkout_bundle.chmod(0o600)
+
+        fake_bin = self.scratch / "runner-fake-bin"
+        fake_bin.mkdir(mode=0o700)
+        docker_called = self.scratch / "docker-was-invoked"
+        docker_shim = fake_bin / "docker"
+        docker_shim.write_text(
+            "#!/bin/sh\nprintf invoked > \"$N3_DOCKER_CALLED\"\nexit 99\n",
+            encoding="ascii",
+        )
+        docker_shim.chmod(0o700)
+
+        secret = self._write_secret(b"provider-key\n", "runner-provider-key")
+        companion_archive = self._write_secret(
+            b"companion archive fixture\n", "runner-companion.tar.gz"
+        )
+        companion_sums = self._write_secret(
+            b"companion checksum fixture\n", "runner-companion-SHA256SUMS"
+        )
+        valid_bundle = self._write_secret(
+            b"player bundle fixture\n", "runner-player-bundle.tar.gz"
+        )
+        valid_sidecar = self._write_secret(
+            b"player sidecar fixture\n", "runner-player-sidecar.json"
+        )
+        link_targets: list[Path] = []
+        invalid_values: list[tuple[str, str, str, str]] = []
+        for option in ("--player-bundle", "--player-bundle-sidecar"):
+            label = option.removeprefix("--player-")
+            reason = (
+                "player_bundle_invalid"
+                if option == "--player-bundle"
+                else "player_bundle_sidecar_invalid"
+            )
+            invalid_values.extend(
+                (
+                    (
+                        label + "-missing",
+                        option,
+                        str(self.scratch / (label + "-missing")),
+                        reason,
+                    ),
+                    (
+                        label + "-relative",
+                        option,
+                        os.path.relpath(
+                            valid_bundle
+                            if option == "--player-bundle"
+                            else valid_sidecar,
+                            checkout,
+                        ),
+                        reason,
+                    ),
+                    (label + "-symlink", option, "", reason),
+                    (label + "-group-readable", option, "", reason),
+                )
+            )
+        for index, case in enumerate(invalid_values):
+            name, option, value, _reason = case
+            if name.endswith("-symlink"):
+                target = self._write_secret(
+                    b"symlink target\n", name + "-target"
+                )
+                link_targets.append(target)
+                link = self.scratch / (name + ".link")
+                link.symlink_to(target)
+                invalid_values[index] = (name, option, str(link), _reason)
+            elif name.endswith("-group-readable"):
+                readable = self._write_secret(
+                    b"group-readable fixture\n", name + ".asset"
+                )
+                readable.chmod(0o640)
+                invalid_values[index] = (name, option, str(readable), _reason)
+        invalid_values.extend(
+            (
+                (
+                    "bundle-inside-checkout",
+                    "--player-bundle",
+                    str(checkout_bundle),
+                    "player_bundle_invalid",
+                ),
+                (
+                    "missing-bundle-option",
+                    "--player-bundle",
+                    "",
+                    "arguments_invalid",
+                ),
+                (
+                    "missing-sidecar-option",
+                    "--player-bundle-sidecar",
+                    "",
+                    "arguments_invalid",
+                ),
+            )
+        )
+
+        environment = self._safe_environment()
+        fixture_home = self.scratch / "runner-home"
+        fixture_home.mkdir(mode=0o700)
+        environment.update(
+            {
+                "HOME": str(fixture_home),
+                "PATH": str(fake_bin) + os.pathsep + environment["PATH"],
+                "N3_DOCKER_CALLED": str(docker_called),
+            }
+        )
+        run_id = "n3-private-input-test"
+        image_id = "sha256:" + ("a" * 64)
+        base_command = [
+            "bash",
+            str(runner),
+            "run",
+            "--run-id",
+            run_id,
+            "--sha",
+            sha,
+            "--image-id",
+            image_id,
+            "--secret-file",
+            str(secret),
+            "--companion-archive",
+            str(companion_archive),
+            "--companion-sums",
+            str(companion_sums),
+            "--player-bundle",
+            str(valid_bundle),
+            "--player-bundle-sidecar",
+            str(valid_sidecar),
+            "--booking-id",
+            "booking-private-input-test",
+            "--authorizing-ruling",
+            "approved fixture ruling",
+            "--window-start",
+            "2026-12-06T10:00:00Z",
+            "--window-end",
+            "2026-12-06T11:00:00Z",
+            "--window-hours",
+            "1",
+            "--confirm",
+            "LINUX-N3-" + run_id + "-" + sha[:12],
+        ]
+        for name, option, invalid_value, reason in invalid_values:
+            command = list(base_command)
+            option_index = command.index(option)
+            if name.startswith("missing-"):
+                del command[option_index : option_index + 2]
+                expected_reason = "arguments_invalid"
+            else:
+                command[option_index + 1] = invalid_value
+                expected_reason = reason
+            with self.subTest(input_case=name):
+                result = subprocess.run(
+                    command,
+                    cwd=checkout,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    env=environment,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL: " + expected_reason, result.stderr)
+                self.assertFalse(docker_called.exists())
+
+        accepted_sources = subprocess.run(
+            base_command,
+            cwd=checkout,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=environment,
+        )
+        self.assertNotEqual(accepted_sources.returncode, 0)
+        self.assertIn("FAIL: built_image_id_missing", accepted_sources.stderr)
+        self.assertFalse(docker_called.exists())
+
+    def test_runner_requires_private_player_inputs_and_passes_optional_attestation(self) -> None:
+        runner_text = (_LEG_DIR / "run_n3_linux_leg.sh").read_text(
+            encoding="ascii"
+        )
+        entrypoint_text = (_LEG_DIR / "container_entrypoint.sh").read_text(
+            encoding="ascii"
+        )
+        self.assertIn(
+            "--companion-sums|--player-bundle|--player-bundle-sidecar",
+            runner_text,
+        )
+        run_start = runner_text.index('if [[ "$operation" == "run" ]]; then', 1400)
+        rehearse_start = runner_text.index(
+            'elif [[ "$operation" == "rehearse" ]]; then', run_start
+        )
+        run_validation = runner_text[run_start:rehearse_start]
+        for required in (
+            "-n \"$player_bundle\"",
+            "-n \"$player_bundle_sidecar\"",
+            "_n3_validate_private_input \"$player_bundle\" 1 \"$repo_root\"",
+            "_n3_validate_private_input \"$player_bundle_sidecar\" 1 \"$repo_root\"",
+        ):
+            self.assertIn(required, run_validation)
+        self.assertIn("real.relative_to(checkout)", runner_text)
+        rehearse_end = runner_text.index("\nelse\n", rehearse_start)
+        rehearse_validation = runner_text[rehearse_start:rehearse_end]
+        self.assertIn('-z "$player_bundle"', rehearse_validation)
+        self.assertIn('-z "$player_bundle_sidecar"', rehearse_validation)
+        self.assertIn("--install-attestation", runner_text)
+        self.assertIn('command+=(--install-attestation "$install_attestation")', runner_text)
+        self.assertIn("player_bundle_install", entrypoint_text)
+        self.assertIn("player_bundle_verify", entrypoint_text)
+        self.assertIn("/run/secrets/neq-player-bundle.tar.gz,readonly", runner_text)
+        self.assertIn(
+            "/run/secrets/neq-player-bundle.metadata.json,readonly",
+            runner_text,
+        )
 
     def test_runner_definition_is_pinned_restricted_and_entrypoint_fails_closed(self) -> None:
         dockerfile = (_LEG_DIR / "Dockerfile").read_text(encoding="ascii")

@@ -126,7 +126,8 @@ _n3_record_step() {
     local finished_at="$4"
     case "$step_name" in
             validation|source_checkout|venv_relocation|config_generation|capture_seed|\
-            runtime_identity|companion_install|companion_verify|live_plan|websocket_precheck|\
+            runtime_identity|companion_install|companion_verify|player_bundle_install|\
+            player_bundle_verify|live_plan|websocket_precheck|\
             od6_preflight|preflight_validation|preflight_leak_check|\
             prebooking_handoff|owner_lock_write|owner_lock_verify|network_handoff|\
             live_driver|cleanup_minimal_config|cleanup_seed_config|\
@@ -220,9 +221,14 @@ _n3_relocate_venv() {
 _n3_capture_runtime_identity() {
     cd "$N3_REPO"
     .venv/bin/python - <<'PY' >/dev/null 2>&1
+import hashlib
 import json
 import os
 import platform
+import re
+import stat
+import subprocess
+import sys
 
 record = {
     "container_system": platform.system(),
@@ -236,6 +242,50 @@ with open("/run/n3/runtime-identity.json", "x", encoding="ascii") as stream:
     stream.flush()
     os.fsync(stream.fileno())
 os.chmod("/run/n3/runtime-identity.json", 0o600)
+
+with open("/opt/image-manifest.json", "r", encoding="ascii") as stream:
+    image_manifest = json.load(stream)
+if set(image_manifest) != {
+    "requirements_lock_sha256",
+    "pip_freeze_sha256",
+    "dpkg_packages",
+}:
+    raise SystemExit(1)
+requirements_path = "requirements-lock.txt"
+requirements_info = os.lstat(requirements_path)
+if stat.S_ISLNK(requirements_info.st_mode) or not stat.S_ISREG(requirements_info.st_mode):
+    raise SystemExit(1)
+with open(requirements_path, "rb") as stream:
+    requirements_sha256 = hashlib.sha256(stream.read()).hexdigest()
+freeze_result = subprocess.run(
+    [sys.executable, "-m", "pip", "freeze"],
+    check=False,
+    capture_output=True,
+    timeout=30,
+)
+if freeze_result.returncode != 0:
+    raise SystemExit(1)
+requirements_lock_sha256 = image_manifest.get("requirements_lock_sha256")
+pip_freeze_sha256 = image_manifest.get("pip_freeze_sha256")
+if (
+    not isinstance(requirements_lock_sha256, str)
+    or re.fullmatch(r"[0-9a-f]{64}", requirements_lock_sha256) is None
+    or requirements_lock_sha256 != requirements_sha256
+    or not isinstance(pip_freeze_sha256, str)
+    or re.fullmatch(r"[0-9a-f]{64}", pip_freeze_sha256) is None
+    or pip_freeze_sha256 != hashlib.sha256(freeze_result.stdout).hexdigest()
+):
+    raise SystemExit(1)
+image_identity = {
+    "requirements_lock_sha256": requirements_lock_sha256,
+    "pip_freeze_sha256": pip_freeze_sha256,
+}
+with open("/run/n3/image-identity.json", "x", encoding="ascii") as stream:
+    json.dump(image_identity, stream, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    stream.write("\n")
+    stream.flush()
+    os.fsync(stream.fileno())
+os.chmod("/run/n3/image-identity.json", 0o600)
 PY
 }
 
@@ -268,12 +318,34 @@ _n3_install_companion() {
         --sums /run/secrets/opentunnel-SHA256SUMS >/dev/null 2>&1
 }
 
+_n3_install_player_bundle() {
+    cd "$N3_REPO"
+    PYTHONPATH=. .venv/bin/python \
+        scripts/n3_linux_leg/install_player_bundle_offline.py install \
+        --install-root tmp/combat_capture \
+        --registry packaging/player-assets.manifest.json \
+        --bundle /run/secrets/neq-player-bundle.tar.gz \
+        --sidecar /run/secrets/neq-player-bundle.metadata.json \
+        >/dev/null 2>&1
+}
+
+_n3_verify_player_bundle() {
+    cd "$N3_REPO"
+    PYTHONPATH=. .venv/bin/python \
+        scripts/n3_linux_leg/install_player_bundle_offline.py verify-identity \
+        --install-root tmp/combat_capture \
+        --registry packaging/player-assets.manifest.json \
+        --identity-out /run/n3/player-identity.json \
+        >/dev/null 2>&1
+}
+
 _n3_verify_companion() {
     cd "$N3_REPO"
     .venv/bin/python - <<'PY' >/dev/null 2>&1
 import hashlib
 import json
 import os
+import stat
 from pathlib import Path
 import platform
 from web.extensions.opentunnel_sharing.companion import (
@@ -283,6 +355,14 @@ from web.extensions.opentunnel_sharing.companion import (
 from web.extensions.opentunnel_sharing.service import load_companion_manifest
 
 root = Path("tmp/combat_capture")
+runtime_manifest_path = root / "runtime/opentunnel/v0.6.2/manifest.json"
+manifest_info = runtime_manifest_path.lstat()
+if stat.S_ISLNK(manifest_info.st_mode) or not stat.S_ISREG(manifest_info.st_mode):
+    raise SystemExit(1)
+with runtime_manifest_path.open("rb") as stream:
+    runtime_manifest_bytes = stream.read(8193)
+if len(runtime_manifest_bytes) > 8192:
+    raise SystemExit(1)
 manifest = load_companion_manifest(root)
 resolution = resolve_companion(
     root, manifest, system="Linux", machine=platform.machine()
@@ -301,6 +381,7 @@ record = {
     "platform": "linux-arm64",
     "relative_path": resolution.path.relative_to(root).as_posix(),
     "sha256": digest,
+    "runtime_manifest_sha256": hashlib.sha256(runtime_manifest_bytes).hexdigest(),
 }
 with open("/run/n3/companion-identity.json", "x", encoding="ascii") as stream:
     json.dump(record, stream, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
@@ -395,10 +476,15 @@ _n3_preflight_leak_check() {
         --scan /run/n3/websocket-precheck.json
         --scan /run/n3/preflight-result.json
         --scan /run/n3/runtime-identity.json
+        --scan /run/n3/image-identity.json
     )
     if [[ -f /run/n3/companion-identity.json \
         && ! -L /run/n3/companion-identity.json ]]; then
         scan_targets+=(--scan /run/n3/companion-identity.json)
+    fi
+    if [[ -f /run/n3/player-identity.json \
+        && ! -L /run/n3/player-identity.json ]]; then
+        scan_targets+=(--scan /run/n3/player-identity.json)
     fi
     .venv/bin/python scripts/n3_linux_leg/leak_check.py \
         --secret-file /run/secrets/provider_key \
@@ -444,7 +530,7 @@ _n3_publish_preflight_snapshot() {
     mkdir -m 700 "$snapshot_dir/preflight" || return 1
     cp -a "$source_dir/." "$snapshot_dir/preflight/" || return 1
     for file in live-plan.json websocket-precheck.json preflight-result.json \
-        runtime-identity.json preflight-leak-check.json; do
+        runtime-identity.json image-identity.json preflight-leak-check.json; do
         [[ -f "/run/n3/$file" && ! -L "/run/n3/$file" ]] || return 1
         cp -- "/run/n3/$file" "$snapshot_dir/$file" || return 1
         chmod 600 "$snapshot_dir/$file" || return 1
@@ -455,6 +541,11 @@ _n3_publish_preflight_snapshot() {
         cp -- /run/n3/companion-identity.json \
             "$snapshot_dir/companion-identity.json" || return 1
         chmod 600 "$snapshot_dir/companion-identity.json" || return 1
+        [[ -f /run/n3/player-identity.json \
+            && ! -L /run/n3/player-identity.json ]] || return 1
+        cp -- /run/n3/player-identity.json \
+            "$snapshot_dir/player-identity.json" || return 1
+        chmod 600 "$snapshot_dir/player-identity.json" || return 1
     fi
 }
 
@@ -574,9 +665,11 @@ _n3_finish() {
     started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     cleanup_status=0
     if [[ -n "$N3_OUT_RUN" && -d "$N3_OUT_RUN" && ! -L "$N3_OUT_RUN" ]]; then
-        for identity_file in /run/n3/runtime-identity.json /run/n3/companion-identity.json; do
+        for identity_file in /run/n3/runtime-identity.json \
+            /run/n3/image-identity.json /run/n3/companion-identity.json \
+            /run/n3/player-identity.json; do
             if [[ -f "$identity_file" && ! -L "$identity_file" ]]; then
-        cp -- "$identity_file" "$N3_OUT_RUN/" || cleanup_status=1
+                cp -- "$identity_file" "$N3_OUT_RUN/" || cleanup_status=1
                 chmod 600 "$N3_OUT_RUN/$(basename "$identity_file")" \
                     2>/dev/null || cleanup_status=1
             fi
@@ -666,6 +759,10 @@ _n3_main() {
         _n3_step companion_install _n3_install_companion
         if (( N3_LAST_STEP_STATUS != 0 )); then exit 3; fi
         _n3_step companion_verify _n3_verify_companion
+        if (( N3_LAST_STEP_STATUS != 0 )); then exit 3; fi
+        _n3_step player_bundle_install _n3_install_player_bundle
+        if (( N3_LAST_STEP_STATUS != 0 )); then exit 3; fi
+        _n3_step player_bundle_verify _n3_verify_player_bundle
         if (( N3_LAST_STEP_STATUS != 0 )); then exit 3; fi
     fi
 

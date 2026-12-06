@@ -12,7 +12,6 @@
 - Reserve `--memory 4g` and `--work-size 3g` plus RAM for Linux/Docker. Have disk space for base image, build layers, image, and evidence; the runner sets no disk minimum.
 - Host outbound access must support Docker build inputs, GitHub pinned assets, and (for the booked run only) the relay/provider. Rehearsal makes no provider request or live relay connection.
 - Use the exact full SHA named by the Overseer; status must be empty and no code may change between Linux and macOS v6:
-
   ```sh
   SHA="<overseer-supplied-full-sha>"
   git rev-parse HEAD
@@ -25,7 +24,6 @@
 
 ## Create the private provider-key file
 Use a new private directory outside the checkout; do not enable shell tracing. The file is created mode `0600` before the hidden prompt, and the key is neither an argument nor printed:
-
 ```sh
 umask 077
 KEY_DIR="$HOME/.local/share/neq-n3"
@@ -48,7 +46,6 @@ OpenTunnel v0.6.2 inputs must be private files outside the checkout:
 - `SHA256SUMS`: `https://github.com/anomalyco/opentunnel/releases/download/v0.6.2/SHA256SUMS`
 
 Use a private directory (`umask 077`, mode `0700`), download these exact URLs, then `chmod 600` both files. Manifest pins: archive `3136e3b66157db18e2f2b86bdcbf1c88016b2daeee70c0396a5c9d188eb6f293`; SHA256SUMS `1b2e3d3f4aeec8526678fbeec46075b9ec6fe484dc6c3328514ed4205b5d55c6`.
-
 ```sh
 ASSET_DIR="$KEY_DIR/opentunnel-v0.6.2-$(date -u +%Y%m%d%H%M%S)-$$"
 umask 077; mkdir -m 700 "$ASSET_DIR" || exit 1
@@ -62,7 +59,7 @@ umask 077; mkdir -m 700 "$ASSET_DIR" || exit 1
   grep -Fx '3136e3b66157db18e2f2b86bdcbf1c88016b2daeee70c0396a5c9d188eb6f293  opentunnel-linux-arm64.tar.gz' SHA256SUMS
 ) || exit 1
 ```
-- Packaging 6.1: blocked until the owner-created `v0.1.0` player release tag and committed pin exist. Freeze the exact full SHA containing PKG-A..D and companion/player digests. In ONE Linux arm64 owner booking, run: (1) clean install at that SHA with `--install-network-sharing`; (2) check local play and campaign/user-data/unrelated-profile preservation; (3) update over that install, then a deliberately failed/tampered update that leaves it intact; (4) THEN run the v6 lifecycle rows on those installed packages at the same SHA/pins, using `scripts/n3_linux_leg/run_n3_linux_leg.sh run`. Linux install checks are direct owner-host-session work; no automation exists. Docker `rehearse` is rehearsal only, never PASS evidence. Record expected/observed results, platform/architecture, SHA/digests, commands, redacted logs, and teardown under `tmp/router-rollout/v2-network/n3/<run-id>/`. No separate 6.2 booking. Missing Linux evidence is BLOCKED/FAIL; never substitute macOS or N0.
+- Packaging 6.1 stays BLOCKED until the owner-created `v0.1.0` tag and player pin are committed; save the exact pinned `.tar.gz` and `.metadata.json` from `https://github.com/zeug-zz/NeverEndingQuest-TTRPG/releases/download/v0.1.0/` under `$ASSET_DIR` at mode `0600`. Freeze the full SHA; in ONE Linux arm64 owner booking, clean-install at that SHA with `bash install_neverendingquest_linux.sh --install-network-sharing`, check local play/data preservation, then run `installed_attestation.py attest`; update and test a deliberately failed-update rollback, then attest again after the update (keep the final attestation). Run v6 lifecycle rows on those installed packages at the same SHA/pins. Install checks are owner-run; Docker `rehearse` never counts. Record expected/observed results and teardown under `tmp/router-rollout/v2-network/n3/<run-id>`; No separate 6.2 booking. Missing evidence is BLOCKED/FAIL; never substitute macOS or N0.
 
 ## Run in order
 Use one Bash session from the clean repository root at the exact SHA so `SHA`, `KEY_FILE`, and `ASSET_DIR` persist. Use a fresh ID at each step.
@@ -71,20 +68,18 @@ Use one Bash session from the clean repository root at the exact SHA so `SHA`, `
 
    ```sh
    scripts/n3_linux_leg/run_n3_linux_leg.sh build \
-     --run-id "n3-build-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:20])')" --sha "$SHA"
-   ```
-
-   Success: exit 0 and one `sha256:<64-hex>` ID on stdout; saved at `tmp/n3-linux-leg/<first-12-sha>/image-id.txt`.
+      --run-id "n3-build-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:20])')" --sha "$SHA"
+    ```
+    Success: exit 0 and one `sha256:<64-hex>` ID on stdout; saved at `tmp/n3-linux-leg/<first-12-sha>/image-id.txt`.
 
 2. Rehearse before booking:
 
-   ```sh
+    ```sh
    scripts/n3_linux_leg/run_n3_linux_leg.sh rehearse \
      --run-id "n3-rehearse-$(python3 -c 'import uuid; print(uuid.uuid4().hex[:20])')" --sha "$SHA" \
-     --image-id sha256:<64-hex-image-id>
-   ```
-
-   Success: exit 0, clean `host-postcheck.txt`, and `rehearsal.json` with `"counts_for_gate": false`. Phases are recorded in `container-steps.json` and `host-captures/container.log`, not streamed as a PASS line.
+      --image-id sha256:<64-hex-image-id>
+    ```
+    Success: exit 0, clean `host-postcheck.txt`, and `rehearsal.json` with `"counts_for_gate": false`. Phases are recorded in `container-steps.json` and `host-captures/container.log`, not streamed as a PASS line.
 
 3. Run exactly once, after fresh exact-SHA OD-6 preflight, active separate native-Linux booking, and confirmed owner-lock inputs. Replace all placeholders:
 
@@ -94,9 +89,11 @@ Use one Bash session from the clean repository root at the exact SHA so `SHA`, `
      --run-id "$LIVE_RUN_ID" --sha "$SHA" \
      --image-id sha256:<64-hex-image-id> \
      --secret-file "$KEY_FILE" \
-     --companion-archive "$ASSET_DIR/opentunnel-linux-arm64.tar.gz" \
-     --companion-sums "$ASSET_DIR/SHA256SUMS" \
-     --booking-id <approved-booking-id> \
+      --companion-archive "$ASSET_DIR/opentunnel-linux-arm64.tar.gz" \
+      --companion-sums "$ASSET_DIR/SHA256SUMS" \
+      --player-bundle "$ASSET_DIR/neq-player-bundle-0.1.0.tar.gz" \
+      --player-bundle-sidecar "$ASSET_DIR/neq-player-bundle-0.1.0.metadata.json" \
+      --booking-id <approved-booking-id> \
      --authorizing-ruling <approved-ruling-id> \
      --window-start <UTC-YYYY-MM-DDTHH:MM:SSZ> \
      --window-end <UTC-YYYY-MM-DDTHH:MM:SSZ> \
@@ -108,15 +105,11 @@ Use one Bash session from the clean repository root at the exact SHA so `SHA`, `
    Success signs: `container.log` ends `N3 entrypoint: complete`; host postcheck has `postcheck_reason=clean` and `secret_input_removed=1`. Terminal prints `Return these two files:` then the retained directory, tar, and `.tar.sha256` paths. Evidence is under `tmp/router-rollout/v2-network/n3/<run-id>/`, live capture under `capture/`. Inspect all rows, receipts, budgets, leak reports, lock release, teardown, and checksums; exit 0 or a tarball is not a platform PASS.
 
 The runner prints `FAIL: <reason>` on stderr. Default argument/setup failures exit 2; quarantined/finalize failures exit 3; watchdog exits 124; failed live container returns its status (Docker wait failure exits 2). Quarantined closed reasons:
-- `container_create_failed` / `container_id_invalid`: could not safely create/identify the container.
-- `prebooking_leak_check_failed` / `leak_check_failed` / `leak_report_copy_failed`: scan or retained scan report failed.
-- `host_capture_failed`: required host/Docker evidence is incomplete.
-- `prebooking_gate_failed` / `network_handoff_failed`: preflight approval or verified paused network transition failed.
-- `host_postcheck_failed`: teardown, lock, image, container, or network proof failed.
-- `secret_cleanup_container_not_removed` / `secret_cleanup_failed`: staged key removal is unproven.
-- `host_postcheck_write_failed` / `checksums_write_failed`: final evidence metadata/checksums could not be written.
-- `quarantine_path_exists` / `quarantine_failed`: quarantine itself failed.
-- `runner_cleanup_failed`: shell-level cleanup could not be confirmed.
+- `container_create_failed` / `container_id_invalid`: container identity failed; `host_capture_failed`: host evidence incomplete.
+- `prebooking_leak_check_failed` / `leak_check_failed` / `leak_report_copy_failed`: leak scan or report failed.
+- `prebooking_gate_failed` / `network_handoff_failed`: preflight or paused-network handoff failed.
+- `host_postcheck_failed`: teardown/lock/image/network proof failed; `secret_cleanup_container_not_removed` / `secret_cleanup_failed`: staged key removal unproven.
+- `host_postcheck_write_failed` / `checksums_write_failed`: evidence metadata failed; `quarantine_path_exists` / `quarantine_failed`: quarantine failed; `runner_cleanup_failed`: shell cleanup unconfirmed.
 
 For every FAIL, stop and report its exact reason; never retry automatically. Leave any `*.QUARANTINED-*` directory untouched.
 
@@ -129,10 +122,17 @@ scripts/n3_linux_leg/run_n3_linux_leg.sh verify-evidence \
 
 scripts/n3_linux_leg/run_n3_linux_leg.sh verify-evidence \
   --evidence tmp/router-rollout/v2-network/n3/<run-id>.tar \
-  --secret-file <same-private-provider-key-file>
+  --secret-file <same-private-provider-key-file> \
+  --install-attestation "$ASSET_DIR/install-attestation.json"
 ```
 
-Without the file, verify archive structure/checksums; with it, add the key-specific leak scan. Success ends `EVIDENCE VERIFIED` after row verdicts. Send only tar, sidecar, and redacted verification result to the Overseer/primary over the approved channel; never send the key or any config file. Delete the private key after handoff.
+Create the optional cross-check from the owner's exact installed tree; it is read-only apart from the private output file:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/network_packaging/installed_attestation.py attest --install-root <exact-installed-tree> --expected-sha "$SHA" --out "$ASSET_DIR/install-attestation.json"
+```
+
+Without the file, verification warns `install_attestation_checked=false`; the primary judgement still requires it. With it, verification binds the installed SHA, companion/runtime manifest, and player identity to returned evidence. Success ends `EVIDENCE VERIFIED` after row verdicts. Send only the evidence tar/sidecar, attestation, and redacted verification result over the approved channel; never send the key or config. Delete the private key after handoff.
 
 ## If anything looks wrong
 - Stop; do not rerun, repair a failed run, or delete evidence. Preserve the exact `FAIL:` line and any `*.QUARANTINED-*` directory.

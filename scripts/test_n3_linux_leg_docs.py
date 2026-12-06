@@ -116,6 +116,15 @@ class N3LinuxLegDocsTests(unittest.TestCase):
         self.assertIn("Docker Desktop on a Mac", self.owner_sheet)
         self.assertIn("rehearsal-only", self.owner_sheet)
         self.assertIn("A provider-free rehearsal", self.owner_sheet)
+        self.assertIn("--player-bundle", self.owner_sheet)
+        self.assertIn("--player-bundle-sidecar", self.owner_sheet)
+        self.assertIn("--install-attestation", self.owner_sheet)
+        self.assertIn("install_attestation_checked=false", self.owner_sheet)
+        procedure = _PROCEDURE_PATH.read_text(encoding="ascii")
+        self.assertIn("--player-bundle", procedure)
+        self.assertIn("--player-bundle-sidecar", procedure)
+        self.assertIn("installed_attestation.py attest", procedure)
+        self.assertIn("install_attestation_checked=false", procedure)
 
     def test_companion_pins_match_packaging_manifest(self) -> None:
         manifest = json.loads(_COMPANION_MANIFEST_PATH.read_text(encoding="ascii"))
