@@ -233,6 +233,18 @@ class NetworkOperationalDocsTests(unittest.TestCase):
         self.assertIn("scripts/n3_linux_leg/run_n3_linux_leg.sh", procedure)
         self.assertIn("Do not book", procedure)
         self.assertIn("ONE booked/owner session", procedure)
+        self.assertIn("bash install_neverendingquest_macos.sh", procedure)
+        self.assertIn("--install-network-sharing --app-dir=", procedure)
+        self.assertIn(
+            "disposable HOME and app directory under\n`tmp/` in this checkout",
+            procedure,
+        )
+        self.assertIn("never the real HOME, `/Applications`, or the installed", procedure)
+        self.assertIn("App directory override:", procedure)
+        self.assertIn(
+            "An owner-supplied separate macOS user or host needs no app",
+            procedure,
+        )
         for text in (owner_sheet, procedure):
             self.assertNotIn("separately book", text)
             self.assertNotIn("book lifecycle task 6.2", text)

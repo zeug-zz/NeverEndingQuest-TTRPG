@@ -457,6 +457,23 @@ and teardown under `tmp/router-rollout/v2-network/n3/<run-id>/`. Do not book
 6.2 separately. Missing Linux owner-run arm64 evidence is BLOCKED/FAIL; do not
 substitute macOS or N0 evidence.
 
+For the macOS 6.1 installer step, use a disposable HOME and app directory under
+`tmp/` in this checkout, never the real HOME, `/Applications`, or the installed
+campaign. For example:
+
+```sh
+RUN_ROOT="$PWD/tmp/router-rollout/v2-network/n3/<run-id>/macos-install"
+mkdir -p "$RUN_ROOT/home" "$RUN_ROOT/apps" "$RUN_ROOT/tmp"
+HOME="$RUN_ROOT/home" TMPDIR="$RUN_ROOT/tmp" \
+  bash install_neverendingquest_macos.sh \
+  --install-network-sharing --app-dir="$RUN_ROOT/apps"
+```
+
+Record the installer's
+`App directory override: <dir> (sandbox install; /Applications not used)` line
+in the evidence. An owner-supplied separate macOS user or host needs no app
+directory override.
+
 ## macOS v6 rerun at the final SHA
 
 The macOS run is required again: attempt 28 is historical v5 evidence only and

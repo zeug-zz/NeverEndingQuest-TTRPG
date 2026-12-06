@@ -381,6 +381,12 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
         harness = self._create_shell_harness()
         for arguments in (
             ["--install-network-sharing", "--install-network-sharing"],
+            ["--app-dir"],
+            ["--app-dir", str(self.scratch / "app-dir")],
+            [
+                "--app-dir=" + str(self.scratch / "first-app-dir"),
+                "--app-dir=" + str(self.scratch / "second-app-dir"),
+            ],
             ["--unknown"],
             ["unexpected-position"],
             ["--help"],
@@ -396,6 +402,270 @@ class NetworkInstallerUpdateTests(unittest.TestCase):
                 self.assertFalse((harness.install_root / "party_tracker.json").exists())
                 self.assertFalse(harness.helper_log.exists())
                 self.assertFalse(harness.git_log.exists())
+
+    def test_macos_app_dir_defaults_to_applications(self) -> None:
+        harness = self._create_shell_harness()
+
+        completed = harness.run()
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn(
+            "Launcher app: /Applications/NeverEndingQuest Server.app",
+            completed.stdout,
+        )
+        self.assertNotIn("App directory override:", completed.stdout)
+
+    def test_macos_app_dir_override_success_and_network_flag_orders(self) -> None:
+        for network_flag_first in (False, True):
+            with self.subTest(network_flag_first=network_flag_first):
+                harness = self._create_shell_harness()
+                self._seed_shell_user_state(harness)
+                icon_source = harness.install_root / "dm_logo.png"
+                icon_source.write_bytes(b"fake icon input")
+                app_dir = harness.scratch / "sandbox app directory"
+                app_path = app_dir / "NeverEndingQuest Server.app"
+                user_state_before = _snapshot_user_state_hashes(
+                    harness.install_root
+                )
+                app_dir_argument = "--app-dir=" + str(app_dir)
+                arguments = (
+                    ["--install-network-sharing", app_dir_argument]
+                    if network_flag_first
+                    else [app_dir_argument, "--install-network-sharing"]
+                )
+
+                completed = harness.run(*arguments, input_text="y\n")
+
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertTrue(
+                    (app_path / "Contents/Resources/neq-launcher.marker").is_file()
+                )
+                override_line = (
+                    "App directory override: %s "
+                    "(sandbox install; /Applications not used)" % app_dir
+                )
+                self.assertEqual(completed.stdout.count(override_line), 2)
+                self.assertIn(str(app_path), completed.stdout)
+                self.assertTrue(
+                    (harness.home / "NeverEndingQuest-TTRPG" / "launch_game.command")
+                    .is_file()
+                )
+                self.assertFalse(harness.sudo_log.exists())
+                self.assertFalse(harness.open_log.exists())
+                self.assertEqual(
+                    harness.helper_log.read_text(encoding="ascii").strip(),
+                    "-m scripts.network_packaging.network_sharing_installer "
+                    "--install-root "
+                    + str(harness.install_root)
+                    + " --install",
+                )
+                self.assertEqual(
+                    _snapshot_user_state_hashes(harness.install_root),
+                    user_state_before,
+                )
+                for log_path in (
+                    harness.cp_log,
+                    harness.rm_log,
+                    harness.sudo_log,
+                    harness.open_log,
+                ):
+                    if log_path.exists():
+                        self.assertNotRegex(
+                            log_path.read_text(encoding="ascii"),
+                            r"(^|[\s])/?Applications(?:/|\s|$)",
+                        )
+
+    def test_macos_app_dir_override_rejects_invalid_values_before_mutation(self) -> None:
+        invalid_values = (
+            "relative/path",
+            "",
+            "/sandbox/../unsafe",
+            "/sandbox/line\nbreak",
+            "/sandbox/control\x01char",
+            "/",
+            "/" + ("a" * 1024),
+            "/sandbox/multiple-slashes//",
+        )
+        for value in invalid_values:
+            with self.subTest(value=repr(value)):
+                harness = self._create_shell_harness()
+                self._seed_shell_user_state(harness)
+                user_state_before = _snapshot_user_state_hashes(
+                    harness.install_root
+                )
+                completed = harness.run("--app-dir=" + value)
+
+                self.assertEqual(completed.returncode, 2)
+                if value:
+                    self.assertNotIn(value, completed.stderr)
+                self.assertFalse(harness.git_log.exists())
+                self.assertFalse(harness.python_log.exists())
+                self.assertFalse(harness.mktemp_log.exists())
+                self.assertFalse(harness.sudo_log.exists())
+                self.assertEqual(
+                    _snapshot_user_state_hashes(harness.install_root),
+                    user_state_before,
+                )
+                self.assertFalse((harness.install_root / ".venv").exists())
+
+    def test_macos_app_dir_override_trailing_slash_is_normalized(self) -> None:
+        harness = self._create_shell_harness()
+        app_dir = harness.scratch / "normalized app directory"
+
+        completed = harness.run("--app-dir=" + str(app_dir) + "/")
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue((app_dir / "NeverEndingQuest Server.app").is_dir())
+        self.assertIn(
+            "App directory override: %s (sandbox install; /Applications not used)"
+            % app_dir,
+            completed.stdout,
+        )
+
+    def test_macos_app_dir_override_treats_shell_metacharacters_as_literal(self) -> None:
+        harness = self._create_shell_harness()
+        self._seed_shell_user_state(harness)
+        sentinel = harness.scratch / "pwned"
+        app_dir = harness.scratch / "$(touch pwned);'quoted\"`backtick`"
+        user_state_before = _snapshot_user_state_hashes(harness.install_root)
+
+        completed = harness.run(
+            "--app-dir=" + str(app_dir),
+            input_text="y\n",
+            cwd=harness.scratch,
+        )
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue((app_dir / "NeverEndingQuest Server.app").is_dir())
+        self.assertFalse(sentinel.exists())
+        self.assertFalse(harness.open_log.exists())
+        self.assertFalse(harness.sudo_log.exists())
+        self.assertEqual(
+            _snapshot_user_state_hashes(harness.install_root), user_state_before
+        )
+
+    def test_macos_app_dir_override_refuses_symlinked_directory(self) -> None:
+        harness = self._create_shell_harness()
+        target_dir = harness.scratch / "real app directory"
+        target_dir.mkdir()
+        app_dir = harness.scratch / "symlink app directory"
+        app_dir.symlink_to(target_dir, target_is_directory=True)
+        self._seed_shell_user_state(harness)
+        user_state_before = _snapshot_user_state_hashes(harness.install_root)
+
+        completed = harness.run("--app-dir=" + str(app_dir))
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("must not be a symbolic link", completed.stderr)
+        self.assertFalse(harness.git_log.exists())
+        self.assertFalse(harness.mktemp_log.exists())
+        self.assertFalse(harness.sudo_log.exists())
+        self.assertEqual(
+            _snapshot_user_state_hashes(harness.install_root), user_state_before
+        )
+        self.assertEqual(list(target_dir.iterdir()), [])
+
+    def test_macos_app_dir_override_refuses_non_neq_bundle_byte_identically(
+        self,
+    ) -> None:
+        harness = self._create_shell_harness()
+        app_dir = harness.scratch / "existing app directory"
+        app_path = app_dir / "NeverEndingQuest Server.app"
+        resources = app_path / "Contents/Resources"
+        resources.mkdir(parents=True)
+        prior_bundle = resources / "user-data.bin"
+        prior_bundle.write_bytes(b"not an NEQ launcher")
+        prior_bytes = _snapshot_files(app_path)
+        self._seed_shell_user_state(harness)
+        user_state_before = _snapshot_user_state_hashes(harness.install_root)
+
+        completed = harness.run("--app-dir=" + str(app_dir))
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("Refusing to replace", completed.stderr)
+        self.assertEqual(_snapshot_files(app_path), prior_bytes)
+        self.assertFalse(harness.git_log.exists())
+        self.assertFalse(harness.mktemp_log.exists())
+        self.assertFalse(harness.sudo_log.exists())
+        self.assertEqual(
+            _snapshot_user_state_hashes(harness.install_root), user_state_before
+        )
+
+    def test_macos_app_dir_override_refuses_bundle_file_or_symlink(self) -> None:
+        for bundle_kind in ("file", "symlink"):
+            with self.subTest(bundle_kind=bundle_kind):
+                harness = self._create_shell_harness()
+                app_dir = harness.scratch / "invalid bundle app directory"
+                app_dir.mkdir()
+                app_path = app_dir / "NeverEndingQuest Server.app"
+                target = harness.scratch / "unrelated bundle target"
+                if bundle_kind == "file":
+                    app_path.write_bytes(b"not a bundle")
+                    prior_bytes = app_path.read_bytes()
+                else:
+                    target.mkdir()
+                    (target / "keep.bin").write_bytes(b"unrelated bundle")
+                    prior_bytes = (target / "keep.bin").read_bytes()
+                    app_path.symlink_to(target, target_is_directory=True)
+                self._seed_shell_user_state(harness)
+                user_state_before = _snapshot_user_state_hashes(
+                    harness.install_root
+                )
+
+                completed = harness.run("--app-dir=" + str(app_dir))
+
+                self.assertEqual(completed.returncode, 1)
+                self.assertIn("Refusing to replace", completed.stderr)
+                self.assertFalse(harness.git_log.exists())
+                self.assertFalse(harness.sudo_log.exists())
+                if bundle_kind == "file":
+                    self.assertEqual(app_path.read_bytes(), prior_bytes)
+                else:
+                    self.assertTrue(app_path.is_symlink())
+                    self.assertEqual((target / "keep.bin").read_bytes(), prior_bytes)
+                self.assertEqual(
+                    _snapshot_user_state_hashes(harness.install_root),
+                    user_state_before,
+                )
+
+    def test_macos_app_dir_override_replaces_marked_neq_bundle(self) -> None:
+        harness = self._create_shell_harness()
+        app_dir = harness.scratch / "existing NEQ app directory"
+        app_path = app_dir / "NeverEndingQuest Server.app"
+        marker = app_path / "Contents/Resources/neq-launcher.marker"
+        marker.parent.mkdir(parents=True)
+        marker.write_text(
+            "NEQ macOS launcher bundle marker v1\n", encoding="ascii"
+        )
+        (marker.parent / "old-launcher-data").write_bytes(b"old bundle")
+
+        completed = harness.run("--app-dir=" + str(app_dir))
+
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertTrue(marker.is_file())
+        self.assertFalse((marker.parent / "old-launcher-data").exists())
+        self.assertFalse(harness.sudo_log.exists())
+
+    def test_macos_app_dir_override_unwritable_directory_fails_without_sudo(
+        self,
+    ) -> None:
+        harness = self._create_shell_harness()
+        app_dir = harness.scratch / "unwritable app directory"
+        app_dir.mkdir()
+        app_dir.chmod(0o555)
+        self._seed_shell_user_state(harness)
+        user_state_before = _snapshot_user_state_hashes(harness.install_root)
+
+        completed = harness.run("--app-dir=" + str(app_dir))
+
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("not writable by the current user", completed.stderr)
+        self.assertFalse(harness.git_log.exists())
+        self.assertFalse(harness.mktemp_log.exists())
+        self.assertFalse(harness.sudo_log.exists())
+        self.assertEqual(
+            _snapshot_user_state_hashes(harness.install_root), user_state_before
+        )
 
     def test_shell_defaults_off_and_explicit_opt_in_calls_verified_helper(self) -> None:
         default_harness = self._create_shell_harness()
@@ -1080,6 +1350,10 @@ class _ShellHarness:
         self.python_log = scratch / "python.log"
         self.mktemp_log = scratch / "mktemp.log"
         self.uname_log = scratch / "uname.log"
+        self.cp_log = scratch / "cp.log"
+        self.rm_log = scratch / "rm.log"
+        self.sudo_log = scratch / "sudo.log"
+        self.open_log = scratch / "open.log"
         self._write_stubs()
 
     def _write_stubs(self) -> None:
@@ -1157,6 +1431,7 @@ exit 0
         self._write(
             "cp",
             """#!/bin/sh
+printf '%s\\n' "$*" >> "$CP_LOG"
 for argument in "$@"; do
     case "$argument" in
         /Applications|/Applications/*) exit 0 ;;
@@ -1168,16 +1443,61 @@ exec /bin/cp "$@"
         self._write(
             "rm",
             """#!/bin/sh
+printf '%s\\n' "$*" >> "$RM_LOG"
 for argument in "$@"; do
     case "$argument" in
         /Applications|/Applications/*) exit 0 ;;
     esac
 done
 exec /bin/rm "$@"
+            """,
+        )
+        self._write(
+            "sudo",
+            """#!/bin/sh
+printf '%s\\n' "$*" >> "$SUDO_LOG"
+exit 0
 """,
         )
-        self._write("sudo", "#!/bin/sh\nexit 0\n")
-        self._write("open", "#!/bin/sh\nexit 0\n")
+        self._write(
+            "open",
+            """#!/bin/sh
+printf '%s\\n' "$*" >> "$OPEN_LOG"
+exit 0
+""",
+        )
+        self._write(
+            "sips",
+            """#!/bin/sh
+output=""
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "--out" ]; then
+        output=$2
+        shift 2
+    else
+        shift
+    fi
+done
+[ -n "$output" ] || exit 2
+printf '%s\\n' 'fake image' > "$output"
+""",
+        )
+        self._write(
+            "iconutil",
+            """#!/bin/sh
+output=""
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = "-o" ]; then
+        output=$2
+        shift 2
+    else
+        shift
+    fi
+done
+[ -n "$output" ] || exit 2
+printf '%s\\n' 'fake icon' > "$output"
+""",
+        )
 
     def _write(self, name: str, body: str) -> None:
         path = self.bin_dir / name
@@ -1189,6 +1509,8 @@ exec /bin/rm "$@"
         *arguments: str,
         extra_env: dict[str, str] | None = None,
         unset_tmpdir: bool = False,
+        input_text: str = "n\n",
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         environment = os.environ.copy()
         environment.update(
@@ -1201,6 +1523,10 @@ exec /bin/rm "$@"
                 "PYTHON_LOG": str(self.python_log),
                 "MKTEMP_LOG": str(self.mktemp_log),
                 "UNAME_LOG": str(self.uname_log),
+                "CP_LOG": str(self.cp_log),
+                "RM_LOG": str(self.rm_log),
+                "SUDO_LOG": str(self.sudo_log),
+                "OPEN_LOG": str(self.open_log),
             }
         )
         if extra_env:
@@ -1209,9 +1535,9 @@ exec /bin/rm "$@"
             environment.pop("TMPDIR", None)
         return subprocess.run(
             ["bash", str(self.installer), *arguments],
-            cwd=PROJECT_ROOT,
+            cwd=PROJECT_ROOT if cwd is None else cwd,
             env=environment,
-            input="n\n",
+            input=input_text,
             text=True,
             capture_output=True,
             timeout=60,
