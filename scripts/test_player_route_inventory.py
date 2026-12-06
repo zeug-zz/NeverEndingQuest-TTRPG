@@ -24,7 +24,6 @@ from unittest import mock
 from flask import Flask
 from flask_socketio import SocketIO as FlaskSocketIO
 
-from utils.repo_paths import resolve_repository_path
 from utils.player_host_publication import PlayerHostChangeKind, _validated_notice
 from web.extensions.player import PLAYER_NAMESPACE, create_app
 from web.extensions.player.auth import PlayerSecurity
@@ -1036,7 +1035,7 @@ class PlayerRouteInventoryTests(unittest.TestCase):
             0,
         )
 
-    def test_player_projection_encounter_path_matches_original_resolved_path(self) -> None:
+    def test_player_projection_encounter_reader_preserves_original_contract(self) -> None:
         host_path = REPOSITORY_ROOT / "web" / "web_interface.py"
         host_tree, errors = _python_trees([host_path])
         self.assertEqual(errors, [])
@@ -1047,48 +1046,121 @@ class PlayerRouteInventoryTests(unittest.TestCase):
             and node.name == "_read_active_encounter"
         ]
         self.assertEqual(len(reader_nodes), 1)
+        reader = reader_nodes[0]
 
-        encounter_id = "same-encounter-id"
-        with tempfile.TemporaryDirectory(
-            prefix="player-encounter-reader-",
-            dir=str(REPOSITORY_ROOT / "tmp"),
-        ) as temporary:
-            runtime_root = Path(temporary)
-            relative_path = (
-                f"modules/encounters/encounter_{encounter_id}.json"
+        guards = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.If)
+            and any(
+                isinstance(child, ast.Call)
+                and _expression_name(child.func) == "isinstance"
+                and child.args
+                and isinstance(child.args[0], ast.Name)
+                and child.args[0].id == "encounter_id"
+                for child in ast.walk(node.test)
             )
-            fixture_path = runtime_root / relative_path
-            fixture_path.parent.mkdir(parents=True)
-            fixture_path.write_text("{}", encoding="ascii")
-            original_resolved_path = resolve_repository_path(
-                relative_path,
-                root=runtime_root,
-                allow_missing=False,
-            )
+        ]
+        self.assertEqual(len(guards), 1)
+        guard_test = guards[0].test
+        validation_expressions = (
+            "not isinstance(encounter_id, str)",
+            "not encounter_id.isascii()",
+            "not encounter_id",
+            "len(encounter_id) > 128",
+            "not encounter_id[0].isalnum()",
+            "any(not (character.isalnum() or character in '_-') "
+            "for character in encounter_id)",
+        )
+        guard_nodes = {
+            ast.dump(node, include_attributes=False)
+            for node in ast.walk(guard_test)
+        }
+        for expression in validation_expressions:
+            expected = ast.parse(expression, mode="eval").body
+            self.assertIn(ast.dump(expected, include_attributes=False), guard_nodes)
 
-            namespace: dict[str, object] = {
-                "INSTALL_ROOT": runtime_root,
-                "resolve_repository_path": resolve_repository_path,
-            }
-            isolated_tree = ast.Module(
-                body=[reader_nodes[0]],
-                type_ignores=[],
-            )
-            exec(
-                compile(isolated_tree, str(host_path), "exec"),
-                namespace,
-            )
-            player_reader = namespace["_read_active_encounter"]
-            self.assertTrue(callable(player_reader))
+        resolution_calls = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.Call)
+            and _expression_name(node.func) == "resolve_repository_path"
+        ]
+        self.assertEqual(len(resolution_calls), 1)
+        resolution_call = resolution_calls[0]
+        self.assertEqual(len(resolution_call.args), 1)
+        path_argument = resolution_call.args[0]
+        expected_path = ast.parse(
+            'f"modules/encounters/encounter_{encounter_id}.json"',
+            mode="eval",
+        ).body
+        self.assertEqual(
+            ast.dump(path_argument, include_attributes=False),
+            ast.dump(expected_path, include_attributes=False),
+        )
+        resolution_keywords = {
+            keyword.arg: keyword.value
+            for keyword in resolution_call.keywords
+        }
+        self.assertEqual(
+            ast.dump(resolution_keywords["root"], include_attributes=False),
+            ast.dump(ast.Name(id="INSTALL_ROOT", ctx=ast.Load()), include_attributes=False),
+        )
+        self.assertEqual(
+            ast.dump(
+                resolution_keywords["allow_missing"],
+                include_attributes=False,
+            ),
+            ast.dump(ast.Constant(value=False), include_attributes=False),
+        )
 
-            with mock.patch(
-                "utils.file_operations.safe_read_json",
-                return_value={"encounterId": encounter_id},
-            ) as safe_read:
-                result = player_reader(encounter_id)  # type: ignore[operator]
+        safe_read_calls = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.Call)
+            and _expression_name(node.func) == "safe_read_json"
+        ]
+        self.assertEqual(len(safe_read_calls), 1)
+        self.assertEqual(
+            ast.dump(safe_read_calls[0].args[0], include_attributes=False),
+            ast.dump(
+                ast.parse("str(encounter_path)", mode="eval").body,
+                include_attributes=False,
+            ),
+        )
 
-        self.assertEqual(result, {"encounterId": encounter_id})
-        safe_read.assert_called_once_with(str(original_resolved_path))
+        non_dict_guards = [
+            node
+            for node in ast.walk(reader)
+            if isinstance(node, ast.If)
+            and ast.dump(node.test, include_attributes=False)
+            == ast.dump(
+                ast.parse("not isinstance(encounter, dict)", mode="eval").body,
+                include_attributes=False,
+            )
+        ]
+        self.assertEqual(len(non_dict_guards), 1)
+        value_errors = [
+            node
+            for node in ast.walk(non_dict_guards[0])
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Call)
+            and _expression_name(node.exc.func) == "ValueError"
+        ]
+        self.assertEqual(len(value_errors), 1)
+
+        self.assertFalse(
+            any(
+                isinstance(node, ast.Name) and node.id == "ModulePathManager"
+                for node in ast.walk(reader)
+            )
+        )
+        self.assertFalse(
+            any(
+                isinstance(node, ast.Constant) and node.value == "Capture_Arena"
+                for node in ast.walk(reader)
+            )
+        )
 
     def test_player_app_registrations_equal_the_current_positive_allowlists(self) -> None:
         app = _player_app(self.player_bundle_root)

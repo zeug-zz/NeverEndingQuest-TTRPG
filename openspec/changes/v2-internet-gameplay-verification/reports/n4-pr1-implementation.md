@@ -32,11 +32,15 @@ campaign, commit, or push was used.
   against the guarded booked runtime root, and reads it through `safe_read_json`.
 - The player projection's extracted encounter reader retains the original strict
   ID validation and exact `resolve_repository_path("modules/encounters/encounter_<id>.json",
-  root=INSTALL_ROOT, allow_missing=False)` logic. A regression test executes
-  that reader in isolation and asserts the resolved path for a fixture ID equals
-  the original player path. A separate N4 test uses the non-`Capture_Arena`
-  active module `Booked Test Adventure`, verifies the path manager receives
-  `Booked_Test_Adventure`, and checks the encounter is read from the booked copy.
+  root=INSTALL_ROOT, allow_missing=False)` logic. A static AST regression test
+  asserts the ID-validation clauses, exact f-string path, root/options,
+  `safe_read_json(str(encounter_path))`, non-dict `ValueError`, and absence of
+  `ModulePathManager`/`Capture_Arena` from the player reader. A separate N4 test
+  uses the non-`Capture_Arena` active module `Booked Test Adventure`, verifies
+  the path manager receives `Booked_Test_Adventure`, and checks the encounter
+  is read from the booked copy. The CI eval-injection finding was fixed by
+  removing the test's dynamic function compilation/execution; the regression
+  is now structural AST inspection only.
 - Canary seeding uses `pc_manager.update_party_tracker()` and returns only an
   opaque handle. Action input enters the existing `user_input_queue`; a
   serialized in-process ledger deduplicates exact request IDs and refuses
@@ -70,7 +74,7 @@ Passed:
 
 ```text
 PYTHONPATH=. ../../.venv/bin/python -m unittest -q scripts.test_n4_host_controls scripts.test_player_route_inventory scripts.test_player_sharing_controls scripts.test_player_sharing_lifecycle
-Ran 74 tests in 4.007s
+Ran 74 tests in 4.136s
 OK
 
 PYTHONPATH=. ../../.venv/bin/python -m unittest -q scripts.test_player_runtime_integration
@@ -94,6 +98,9 @@ py_compile: PASS
 
 git diff --check
 git diff --check: PASS
+
+Added Python/JavaScript diff scan for builtin exec/eval/compile calls
+No added dynamic-execution calls; only re.compile regular-expression constants matched the broad token search.
 
 python3 -m json.tool scripts/test_manifest.json
 manifest JSON parse: PASS
