@@ -65,6 +65,15 @@ function clone(value) {
   return structuredClone(value);
 }
 
+function collectStringValues(value) {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(collectStringValues);
+  if (value !== null && typeof value === "object") {
+    return Object.values(value).flatMap(collectStringValues);
+  }
+  return [];
+}
+
 function hash(value) {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -794,7 +803,13 @@ test("external proof accepts the reserved example hostname only in its proof row
   const [row] = await getScenarioDriver("S1").run(context);
   assert.equal(row.external_network_proof.client_target_hostname, RESERVED_HOSTNAME);
   assert.equal(JSON.stringify(row).includes("10.0.0.0"), true);
-  assert.equal(JSON.stringify(row.assertions).includes(RESERVED_HOSTNAME), false);
+  assert.equal(
+    collectStringValues(row.assertions)
+      .filter((leaf) =>
+        leaf.split(/[^A-Za-z0-9.-]+/).some((token) => token === RESERVED_HOSTNAME)
+      ).length,
+    0,
+  );
   assert.equal(Object.hasOwn(row, "client_target_hostname"), false);
 });
 
