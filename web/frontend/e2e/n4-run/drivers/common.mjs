@@ -30,6 +30,10 @@ const RESULT_KEYS = Object.freeze([
   "external_network_proof",
   "assertions",
 ]);
+const FAILURE_INJECTION_RESULT_KEYS = Object.freeze([
+  ...RESULT_KEYS,
+  "failure_injection",
+]);
 const CLIENT_KEYS = Object.freeze([
   "os",
   "os_version",
@@ -136,7 +140,7 @@ function isPublicHttpsUrl(value) {
 function getScenarioId(context) {
   const scenario = context?.scenario;
   const id = typeof scenario === "string" ? scenario : scenario?.id;
-  if (typeof id !== "string" || !/^S[1-4]$/.test(id)) {
+  if (typeof id !== "string" || !/^S[1-6]$/.test(id)) {
     throw new N4RunError("scenario_registry_invalid");
   }
   return id;
@@ -342,8 +346,15 @@ export async function clientEvidence(client, scenario, partyShape) {
   });
 }
 
-export function resultRow(context, scenario, partyShape, evidence, assertions) {
-  return {
+export function resultRow(
+  context,
+  scenario,
+  partyShape,
+  evidence,
+  assertions,
+  failureInjection,
+) {
+  const row = {
     cell: `${context.cell.host}__${context.cell.client}`,
     scenario,
     party_shape: partyShape,
@@ -355,6 +366,10 @@ export function resultRow(context, scenario, partyShape, evidence, assertions) {
     external_network_proof: { ...evidence.externalNetworkProof },
     assertions,
   };
+  if (failureInjection !== undefined) {
+    row.failure_injection = failureInjection;
+  }
+  return row;
 }
 
 export function makeAssertions(assertionIds, values) {
@@ -463,7 +478,10 @@ export function resultSetFor(context, scenario, partyShapes, rows) {
   }
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
-    if (!exactKeys(row, RESULT_KEYS) ||
+    const rowKeys = row?.scenario === "S5" || row?.scenario === "S6"
+      ? FAILURE_INJECTION_RESULT_KEYS
+      : RESULT_KEYS;
+    if (!exactKeys(row, rowKeys) ||
         !isScenarioResult(row) ||
         row.cell !== `${context.cell.host}__${context.cell.client}` ||
         row.scenario !== scenario ||

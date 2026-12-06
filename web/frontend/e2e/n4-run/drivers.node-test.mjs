@@ -66,10 +66,12 @@ const EXPECTED_CONTRACT_METHODS = Object.freeze({
     "submitHostAction",
     "revokeSharing",
     "restartOwnedServer",
+    "cutAckNextSubmission",
     "stopOwned",
   ],
   TunnelController: [
     "start",
+    "companionStatus",
     "interruptOwnedCompanion",
     "waitRecovered",
     "stopOwned",
@@ -82,6 +84,8 @@ const EXPECTED_CONTRACT_METHODS = Object.freeze({
     "selectPc",
     "submit",
     "reconnect",
+    "attemptStaleSession",
+    "attemptStaleAsset",
     "probeHostOnlySurface",
     "disconnect",
     "exportBundle",
@@ -524,6 +528,38 @@ test("collector evidence sink seals the exact layout accepted by the Python coll
             observed: "observed synthetic outcome",
             verdict: "ok",
           })),
+          ...(row.scenario === "S5"
+            ? {
+              failure_injection: {
+                schema: "n4-failure-injection.v1",
+                scenario_id: "S5",
+                interruption: {
+                  start: 10,
+                  end: 11,
+                  seconds: 1,
+                  effective_cap_seconds: 60,
+                  pid_identity_hash: "8".repeat(64),
+                  target_checks: [],
+                  signal_sent: true,
+                },
+              },
+            }
+            : row.scenario === "S6"
+            ? {
+              failure_injection: {
+                schema: "n4-failure-injection.v1",
+                scenario_id: "S6",
+                submission_attempt_count: 1,
+                ack_lost_after_admission: true,
+                committed_before_ack_loss: true,
+                owned_restart_attempts: 1,
+                instance_identity_changed: true,
+                session_epoch_changed: true,
+                stale_session_refused_or_reauth_required: true,
+                stale_asset_refused_or_reload_required: true,
+              },
+            }
+            : {}),
         },
       );
       rowCount += 1;
@@ -590,6 +626,10 @@ test("sink refuses duplicate, secret-bearing, non-ASCII, and malformed evidence"
   const secretSink = createTestEvidenceSink({ root: rootForSecret });
   expectCode(
     () => secretSink.writeRun({ ...record, credential: "raw-value" }),
+    "evidence_secret_field",
+  );
+  expectCode(
+    () => secretSink.writeRun({ ...record, session_epoch: "raw-epoch" }),
     "evidence_secret_field",
   );
   expectCode(

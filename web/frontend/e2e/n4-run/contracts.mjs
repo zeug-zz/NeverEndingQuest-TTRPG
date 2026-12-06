@@ -24,6 +24,7 @@ const ERROR_CODES = Object.freeze([
   "teardown_schema_invalid",
   "duplicate_result_row",
   "unexpected_side_effect",
+  "recovery_unproven",
 ]);
 const ERROR_CODE_SET = new Set(ERROR_CODES);
 const RESULT_FIELDS = Object.freeze([
@@ -109,11 +110,13 @@ function freezeContract(description, methods) {
  * - submitHostAction({ action, requestId }) returns a SubmissionReceipt.
  * - revokeSharing() returns whether gate-owned sharing was revoked.
  * - restartOwnedServer() returns the new owned server instance identity.
+ * - cutAckNextSubmission() arms one acknowledgement cut on the owned host.
  * - stopOwned() returns stop and port-release observations for owned processes.
  *
  * TunnelController method contracts:
  * - start({ host, runId }) starts only the tunnel owned by this run and returns
  *   a public URL descriptor kept out of evidence.
+ * - companionStatus() returns bounded companion readiness and identity checks.
  * - interruptOwnedCompanion({ maxSeconds }) interrupts only the positively
  *   identified companion and returns a bounded interruption observation.
  * - waitRecovered({ deadlineMonotonic }) returns the recovery observation.
@@ -128,6 +131,8 @@ function freezeContract(description, methods) {
  * - submit({ action, requestId }) returns a SubmissionReceipt. A provider-call
  *   receipt additionally has cost_cents (integer or "unknown").
  * - reconnect() returns the authoritative reconnect observation.
+ * - attemptStaleSession({ priorIdentity }) and attemptStaleAsset({ priorIdentity })
+ *   return bounded stale-identity outcomes without exposing prior identities.
  * - probeHostOnlySurface({ operation }) returns the access-control outcome.
  * - disconnect() disconnects this client without controlling the host.
  * - exportBundle({ rows }) returns only redacted, row-scoped evidence,
@@ -169,10 +174,12 @@ export const ADAPTER_CONTRACTS = Object.freeze({
     "submitHostAction",
     "revokeSharing",
     "restartOwnedServer",
+    "cutAckNextSubmission",
     "stopOwned",
   ]),
   TunnelController: freezeContract("Owned tunnel lifecycle and recovery.", [
     "start",
+    "companionStatus",
     "interruptOwnedCompanion",
     "waitRecovered",
     "stopOwned",
@@ -185,6 +192,8 @@ export const ADAPTER_CONTRACTS = Object.freeze({
     "selectPc",
     "submit",
     "reconnect",
+    "attemptStaleSession",
+    "attemptStaleAsset",
     "probeHostOnlySurface",
     "disconnect",
     "exportBundle",
@@ -262,6 +271,7 @@ export const ADAPTER_CONTRACTS = Object.freeze({
  * @property {{os: string, os_version: string, browser: string, browser_version: string}} client
  * @property {Record<string, unknown>} external_network_proof
  * @property {AssertionRow[]} assertions
+ * @property {object=} failure_injection
  *
  * @typedef {object} RowIdentity
  * @property {string} host
@@ -389,6 +399,49 @@ function isDigestMap(value) {
     Object.entries(value).every(([key, digest]) => isText(key) && isDigest(digest));
 }
 
+function isRequestId(value) {
+  return typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 128 &&
+    /^[\x20-\x7e]+$/.test(value);
+}
+
+function isFailureInjectionSnapshot(value) {
+  return hasExactKeys(value, [
+    "healthy",
+    "request_receipts",
+    "pending_request_ids",
+    "client_build_id",
+    "asset_identity",
+    "event_cursor",
+  ]) &&
+    typeof value.healthy === "boolean" &&
+    Array.isArray(value.request_receipts) &&
+    value.request_receipts.every((receipt) =>
+      hasExactKeys(receipt, [
+        "request_id",
+        "request_count",
+        "receipt_count",
+        "applied_count",
+        "mutation_count",
+        "duplicate_count",
+      ]) &&
+      isRequestId(receipt.request_id) &&
+      [
+        receipt.request_count,
+        receipt.receipt_count,
+        receipt.applied_count,
+        receipt.mutation_count,
+        receipt.duplicate_count,
+      ].every(isCounter)
+    ) &&
+    Array.isArray(value.pending_request_ids) &&
+    value.pending_request_ids.every(isRequestId) &&
+    isText(value.client_build_id) &&
+    isText(value.asset_identity) &&
+    isCounter(value.event_cursor);
+}
+
 function isAssertionRow(value) {
   return hasExactKeys(value, ["id", "expected", "observed", "verdict"]) &&
     isText(value.id) &&
@@ -439,7 +492,7 @@ export function isExternalNetworkProof(value) {
 }
 
 export function isCanonicalSnapshot(value) {
-  return hasExactKeys(value, [
+  const snapshotFields = [
     "party_sha256",
     "character_sha256s",
     "encounter_sha256s",
@@ -452,7 +505,12 @@ export function isCanonicalSnapshot(value) {
     "event_order_hash",
     "mutation_count",
     "roster_count",
-  ]) &&
+  ];
+  if (!hasExactKeys(value, snapshotFields) &&
+      !hasExactKeys(value, [...snapshotFields, "failure_injection"])) {
+    return false;
+  }
+  return (
     isDigest(value.party_sha256) &&
     isDigestMap(value.character_sha256s) &&
     isDigestMap(value.encounter_sha256s) &&
@@ -480,7 +538,10 @@ export function isCanonicalSnapshot(value) {
     isDigest(value.event_order_hash) &&
     isCounter(value.mutation_count) &&
     Number.isSafeInteger(value.roster_count) &&
-    value.roster_count > 0;
+    value.roster_count > 0 &&
+    (!Object.hasOwn(value, "failure_injection") ||
+      isFailureInjectionSnapshot(value.failure_injection))
+  );
 }
 
 export function isCredentialHandle(value) {
@@ -541,7 +602,12 @@ export function isReservationDecision(value) {
 }
 
 export function isScenarioResult(value) {
-  return hasExactKeys(value, RESULT_FIELDS) &&
+  const failureInjectionScenario =
+    isRecord(value) && (value.scenario === "S5" || value.scenario === "S6");
+  const expectedFields = failureInjectionScenario
+    ? [...RESULT_FIELDS, "failure_injection"]
+    : RESULT_FIELDS;
+  return hasExactKeys(value, expectedFields) &&
     isText(value.cell) &&
     /^S[1-8]$/.test(value.scenario) &&
     (value.party_shape === "1pc" || value.party_shape === "4pc") &&
@@ -557,7 +623,9 @@ export function isScenarioResult(value) {
     value.assertions.length > 0 &&
     value.assertions.every(isAssertionRow) &&
     new Set(value.assertions.map((row) => row.id)).size ===
-      value.assertions.length;
+      value.assertions.length &&
+    (!failureInjectionScenario ||
+      isFailureInjectionRecord(value.failure_injection, value.scenario));
 }
 
 export function isRowIdentity(value) {
@@ -761,6 +829,40 @@ export function isInterruptionRecord(value) {
       (check.identity_hash === null || isDigest(check.identity_hash))
     ) &&
     typeof value.signal_sent === "boolean";
+}
+
+export function isFailureInjectionRecord(value, scenario) {
+  if (scenario === "S5") {
+    return hasExactKeys(value, ["schema", "scenario_id", "interruption"]) &&
+      value.schema === "n4-failure-injection.v1" &&
+      value.scenario_id === "S5" &&
+      isInterruptionRecord(value.interruption);
+  }
+  if (scenario === "S6") {
+    return hasExactKeys(value, [
+      "schema",
+      "scenario_id",
+      "submission_attempt_count",
+      "ack_lost_after_admission",
+      "committed_before_ack_loss",
+      "owned_restart_attempts",
+      "instance_identity_changed",
+      "session_epoch_changed",
+      "stale_session_refused_or_reauth_required",
+      "stale_asset_refused_or_reload_required",
+    ]) &&
+      value.schema === "n4-failure-injection.v1" &&
+      value.scenario_id === "S6" &&
+      isCounter(value.submission_attempt_count) &&
+      isCounter(value.owned_restart_attempts) &&
+      typeof value.ack_lost_after_admission === "boolean" &&
+      typeof value.committed_before_ack_loss === "boolean" &&
+      typeof value.instance_identity_changed === "boolean" &&
+      typeof value.session_epoch_changed === "boolean" &&
+      typeof value.stale_session_refused_or_reauth_required === "boolean" &&
+      typeof value.stale_asset_refused_or_reload_required === "boolean";
+  }
+  return false;
 }
 
 /**
