@@ -301,7 +301,7 @@ function callRows(fakes, adapter, method) {
   );
 }
 
-test("S1-S6 registry includes injected S5/S6 drivers and leaves S7/S8 missing", () => {
+test("S1-S8 registry includes injected S5/S6 drivers and rejects S9", () => {
   assert.deepEqual(Object.keys(SCENARIO_DRIVERS), [
     "S1",
     "S2",
@@ -309,10 +309,12 @@ test("S1-S6 registry includes injected S5/S6 drivers and leaves S7/S8 missing", 
     "S4",
     "S5",
     "S6",
+    "S7",
+    "S8",
   ]);
   assert.equal(typeof getScenarioDriver("S5").run, "function");
   assert.equal(typeof getScenarioDriver("S6").run, "function");
-  assert.throws(() => getScenarioDriver("S7"), {
+  assert.throws(() => getScenarioDriver("S9"), {
     code: "scenario_driver_missing",
   });
 });
