@@ -18,6 +18,8 @@ no relay, provider, booking, or companion launch. The companion remained mode
 SHA256 `39991ec74bc79e13917d5e7bc309870f7925d364808b33ec535fef2fc29eeaf2`
 were verified.
 
+Erratum (2026-12): the SHA256 above ends ...eaf2 in the original record; the authoritative pinned digest ends ...eaf8 (39991ec74bc79e13917d5e7bc309870f7925d364808b33ec535fef2fc29eeaf8, see packaging/opentunnel-v0.6.2.manifest.json and the archived N0 verdict); treated as a transcription typo, evidence line left unchanged.
+
 - Run `n3-l02-diagnostic-20261112-073939-44852` guarded the real host on
   `127.0.0.1:8360` with a Python network/child guard. Child-launch, `192.0.2.1`,
   and non-local DNS canaries were refused and recorded. With synthetic blank-key

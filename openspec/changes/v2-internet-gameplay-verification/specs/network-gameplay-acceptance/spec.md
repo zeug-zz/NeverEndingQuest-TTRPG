@@ -136,3 +136,230 @@ Each client bundle SHALL prove use of the public tunnel from outside the host LA
 #### Scenario: Evidence shows a direct, overridden, or invalid route
 - **WHEN** evidence shows a loopback/RFC1918/direct-LAN target, hosts-file/proxy override, non-public tunnel resolution, or TLS hostname/certificate mismatch
 - **THEN** the affected cell is FAIL and its evidence is not accepted as public-tunnel gameplay
+
+### Requirement: N4 client lanes SHALL be operated externally
+Every approved lane SHALL be operated by an operator on a network outside the host LAN. The agent SHALL run on the operator's device. The host SHALL NOT launch the client browser or count a host-launched browser as external evidence.
+
+#### Scenario: Operator uses an external client lane
+- **WHEN** an operator runs an approved lane from outside the host LAN
+- **THEN** the lane records the assigned external device/browser and no host-launched browser contributes evidence
+
+### Requirement: N4 client instructions SHALL be signed and booking-bound
+Before network activity, the agent SHALL verify a primary-signed per-cell script and a one-time token bound to booking, run, source, manifest, script digest, cell, scenario, and target. The agent SHALL use public HTTPS only, expose no inbound listener or callback, and return redacted evidence through the approved private channel.
+
+#### Scenario: Signed lane instructions match the approved booking
+- **WHEN** an operator starts a client lane with a signed step script and one-time token
+- **THEN** the agent verifies the signature and all booking/run/source/manifest/cell/scenario/target bindings before making a request and returns only a verified, redacted bundle
+
+#### Scenario: Instructions, token, or target do not match
+- **WHEN** the script signature, token scope, booking identity, or public target is missing, expired, reused, or mismatched
+- **THEN** the agent refuses before network activity, records a bounded BLOCKED result without secrets, and does not fall back to localhost, LAN, a host-launched browser, or another public hostname
+
+#### Scenario: Agent return or coordination is unavailable
+- **WHEN** the operator cannot return the signed agent bundle through the approved private channel
+- **THEN** the affected cell is BLOCKED; the host does not create an inbound listener or additional public exposure to receive it
+
+### Requirement: N4 host-control endpoints SHALL remain guarded and loopback-only
+R2 host-control endpoints SHALL require the dedicated harness flag and a validated isolated Capture_Arena copy, accept loopback requests only, and fail closed without side effects if a guard fails. They SHALL NOT create a listener or public route or be registered in the player ASGI/Socket.IO application. New routes SHALL be added to N1 inventory and negative player-surface tests.
+
+#### Scenario: R2 host controls run inside the guarded capture copy
+- **WHEN** the approved N4 harness calls a required host-control endpoint on loopback with the harness flag enabled and validated Capture_Arena-copy identity
+- **THEN** only the bounded N4 operation is performed, canonical state is read or mutated through canonical APIs, and the endpoint produces no public exposure
+
+#### Scenario: A host-control guard fails
+- **WHEN** the harness flag is absent, the copy/root/identity check fails, or a request arrives through a non-loopback interface
+- **THEN** the endpoint is unavailable and refuses without changing canonical state, signaling a process, or starting another listener
+
+#### Scenario: Player surface probes an N4 host-control route
+- **WHEN** the N1-derived route inventory or an external player probes a host-control route
+- **THEN** the route is classified host-only and is unreachable through the player ASGI/Socket.IO surface
+
+### Requirement: N4 host-side writes and restart controls SHALL preserve canonical ownership
+Host controls SHALL read canonical character, party, and encounter state and SHALL route all state changes through the repository's canonical mutation APIs. They SHALL NOT write direct SQL or ad hoc state files. A restart operation SHALL revalidate and signal only the server PID positively created and owned by the current N4 run; caller-supplied PIDs, process-name matching, and port-owner signaling are forbidden.
+
+#### Scenario: Host state is observed or changed for an N4 scenario
+- **WHEN** a guarded host control reads a snapshot or submits an approved host action
+- **THEN** evidence reflects canonical state and every write follows the canonical API without exposing secrets or canary values
+
+#### Scenario: N4 restarts its owned host
+- **WHEN** S6 requests a restart after acknowledgement loss
+- **THEN** only the current run's positively identified owned PID is restarted, and the new instance identity is observed before the client reconnects
+
+### Requirement: Tunnel hostname SHALL match the booked public target exactly
+The public tunnel hostname used by the N4 lane SHALL exactly match the hostname in the booked `--target-url`. `ProviderPort.identity` SHALL remain fail-closed until an Overseer ruling selects the booking-time model/provider route and the exact route is frozen in the approved manifest and booking.
+
+#### Scenario: Tunnel and booked target match
+- **WHEN** the primary starts the approved tunnel for a booked public target and the operator agent executes its signed steps
+- **THEN** the tunnel route and client target use the exact booked hostname and the provider identity is read only from the explicitly approved route without dispatching a provider call
+
+#### Scenario: Tunnel hostname or provider route is not approved
+- **WHEN** the observed tunnel hostname differs from the booked target or the booking-time provider route is missing or differs from the frozen manifest
+- **THEN** the runner refuses before gameplay/provider dispatch, preserves a BLOCKED result, and does not retarget or infer an identity
+
+### Requirement: N4 scenario drivers SHALL support asynchronous external-client execution
+The operator agent SHALL execute signed, bounded per-cell steps asynchronously while preserving the existing separate S1-S8 assertions and primary-owned evidence judgment. Waits and barriers SHALL be bounded; the agent SHALL not call guarded host endpoints, and a missing observation or timeout SHALL not be treated as success.
+
+#### Scenario: Asynchronous scenario step completes with required observation
+- **WHEN** the external agent runs a signed S1-S8 step and receives its expected public-client observation before the declared deadline
+- **THEN** the result is attached to its exact cell/scenario/party-shape row and the corresponding existing assertion is evaluated
+
+#### Scenario: Asynchronous step times out or lacks evidence
+- **WHEN** a public-client wait/barrier times out or a required observation is absent
+- **THEN** the row is BLOCKED, and the agent neither fabricates a successful assertion nor substitutes a host-side observation
+
+### Requirement: R2 host-control HTTP contracts SHALL be narrow and exact
+The host service SHALL expose only the five method/path pairs and exact request
+schemas defined in D16 of `design.md`. It SHALL reject unknown routes, query
+parameters, duplicate JSON keys, and invalid UTF-8.
+
+#### Scenario: A bounded host operation succeeds
+- **WHEN** the authorized local harness submits one exact, in-bound request
+- **THEN** the endpoint returns only its declared response shape and performs
+  no operation outside its row's listed state effect
+
+#### Scenario: R2 request is oversized, malformed, or replayed with new content
+- **WHEN** the authenticated harness exceeds the body bound, supplies malformed
+  or duplicate-key JSON, or reuses an ID with a different body
+- **THEN** the endpoint returns the D16 closed error response and does not
+  partially write canonical state or signal a process
+
+### Requirement: R2 success responses SHALL be bounded and redacted
+Success and error responses SHALL match D16's exact schemas, projections,
+status mapping, size limits, and replay behavior. The snapshot SHALL omit
+`failure_injection`; no response SHALL expose raw state, action text, process
+lists, credentials, or canary markers.
+
+#### Scenario: Bounded response contains only approved fields
+- **WHEN** an R2 operation succeeds or returns a closed error
+- **THEN** its status and body match D16 and contain no forbidden values
+
+### Requirement: R2 host operations SHALL preserve canonical ownership
+R2 handlers SHALL use D16's canonical readers and mutation paths. Only
+canary-seeding and action submission may write game state; acknowledgement cut
+is in-memory only, and restart may signal only the run-owned PID.
+
+#### Scenario: Each R2 operation stays within its allowed effect
+- **WHEN** an authorized host operation runs
+- **THEN** canonical writes and process signals are limited to its D16 contract
+
+### Requirement: R2 registration SHALL require process and copy identity
+Route registration SHALL require D17's exact process-start flag and validated
+Capture_Arena copy identity. The flag cannot be set by request traffic, and no
+route SHALL register when either prerequisite fails.
+
+#### Scenario: Opt-in or copy identity is absent
+- **WHEN** the exact flag or validated isolated-copy identity is missing
+- **THEN** no R2 route is registered and no operation can run
+
+### Requirement: R2 host controls SHALL reject non-host network paths
+R2 SHALL accept only the D17 numeric-loopback host listener and peer/Host
+authorities. It SHALL reject player/tunnel ingress and all forwarded or proxy
+headers before body processing.
+
+#### Scenario: A request arrives through a disallowed network path
+- **WHEN** the peer, Host authority, listener, or headers fail D17 checks
+- **THEN** the request is refused before parsing or side effects
+
+### Requirement: R2 authentication SHALL precede body and replay processing
+After process, copy, and network guards, R2 SHALL verify the per-run
+host-harness token before applying D16 body/schema checks and request-ID
+replay/admission. No side effect may occur before all applicable guards pass.
+
+#### Scenario: Authentication or later admission fails
+- **WHEN** token, schema, body, or replay validation fails
+- **THEN** no state write, acknowledgement cut, restart, or listener change occurs
+
+### Requirement: R2 guard refusals SHALL be uniform
+Every D17 guard refusal, including an unknown path on the enabled host
+listener, SHALL return HTTP 404 with exactly `{"error":"unavailable"}` and
+shall not disclose the failed guard.
+
+#### Scenario: Different guards fail with indistinguishable responses
+- **WHEN** requests fail different D17 guards
+- **THEN** each receives the same 404 status and exact unavailable body
+
+### Requirement: N1 inventory SHALL classify every R2 route as host-only
+The five D16 routes SHALL be classified `HOST_ONLY` by the existing
+N1-derived inventory. The positive player allowlist and N1 player spec SHALL
+remain unchanged, as specified in D18.
+
+#### Scenario: Inventory discovers all host-only R2 routes
+- **WHEN** the N1 inventory enumerates host routes
+- **THEN** it classifies each D16 route as host-only without changing player
+  allowlists
+
+### Requirement: Player dispatch SHALL deny every R2 route
+The N1 route-inventory test SHALL dispatch each actual D16 method/path and a
+bounded request to the player ASGI app. Every dispatch SHALL return 404 without
+secret or marker text.
+
+#### Scenario: Player application denies each R2 method and path
+- **WHEN** the inventory sends each R2 request to the player ASGI application
+- **THEN** every request returns 404 and leaks no secret or marker
+
+### Requirement: R2 negative tests SHALL cover the D18 guard matrix
+Provider-free tests SHALL cover every guard, malformed/replay/concurrent
+request, restart-ownership, and response/log leak case listed in D18.
+
+#### Scenario: A D18 negative case violates its required outcome
+- **WHEN** any required negative-matrix case is exercised
+- **THEN** its D18 refusal, side-effect, or leak-scan assertion is verified
+
+### Requirement: R2 SHALL preserve shared 1-PC and 4-PC behavior
+The same canonical schema SHALL support both party sizes; D18 tests SHALL
+verify roster counts of 1 and 4 without party-size-specific gates or state.
+
+#### Scenario: Snapshot supports both party-size regression shapes
+- **WHEN** equivalent 1-PC and 4-PC host snapshots are collected
+- **THEN** they use one schema and report the corresponding roster counts
+
+### Requirement: Signed operator scripts SHALL bind bounded public-client steps
+Scripts SHALL follow D19's exact schema, RFC 8785 digest/signature protocol,
+pinned key, booking window, target, and identity bindings. The agent SHALL
+verify them before any network request.
+
+#### Scenario: A valid script matches the booked cell
+- **WHEN** an operator starts a cell with a correctly signed, current script
+- **THEN** the agent verifies every D19 binding before network activity
+
+#### Scenario: Script signature or booking binding is invalid
+- **WHEN** signature, digest, time, target, or identity verification fails
+- **THEN** the agent refuses before network activity
+
+### Requirement: Agent steps SHALL use the bounded public-client allowlist
+Steps SHALL match D19's exact typed allowlist and condition-specific fields.
+Waits SHALL be bounded; requests SHALL use only the booked public HTTPS
+origin, never host controls, callbacks, listeners, alternate hosts, or a
+host-launched browser.
+
+#### Scenario: An unapproved step or target is supplied
+- **WHEN** a script contains an unknown step, field, URL, or host-control path
+- **THEN** the agent refuses without contacting that destination
+
+#### Scenario: S5 recovers without replay
+- **WHEN** the owned tunnel companion is interrupted during S5
+- **THEN** the agent waits and reconnects through the booked public URL without
+  replaying the accepted action or calling a host-control route
+
+### Requirement: Agent secrets SHALL be scoped and single-use
+The one-time secret SHALL follow D19's signed claim, hash-binding, expiry,
+replay, and private-ledger lifecycle. It SHALL be separate from player and
+host tokens and never enter argv, environment, logs, script, or evidence.
+
+#### Scenario: The scoped secret is valid and unexpired
+- **WHEN** the agent receives the matching secret and signed claims
+- **THEN** it consumes the secret before its first request and checks expiry
+  before every step
+
+#### Scenario: The secret is wrong, expired, or replayed
+- **WHEN** secret-hash, scope, expiry, or consumed-state validation fails
+- **THEN** the agent refuses before network activity without disclosing it
+
+### Requirement: Agent evidence SHALL be bounded and redacted
+Agent observations SHALL follow D19's exact typed output schemas and contain
+only approved hashes, statuses, enums, booleans, counters, and bounded evidence
+references. Raw state and secrets SHALL remain excluded.
+
+#### Scenario: A cell produces its evidence bundle
+- **WHEN** the agent collects observations for a signed cell
+- **THEN** it returns only the bounded, redacted outputs defined by D19
