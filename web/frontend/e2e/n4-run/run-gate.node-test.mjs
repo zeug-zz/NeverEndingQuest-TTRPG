@@ -21,6 +21,7 @@ import {
 import {
   N4RunError,
 } from "./contracts.mjs";
+import { assembleCollectorRecords } from "./finalize.mjs";
 import { createFakes } from "./fakes.mjs";
 import { authorizeLiveRun } from "./live/authorization.mjs";
 import {
@@ -1119,8 +1120,7 @@ test("one run part can be assembled into a complete synthetic matrix accepted by
     pythonPath: PYTHON_PATH,
   });
   sink.writePreflight(fixture.report);
-  sink.writeRun(syntheticRunRecord(part));
-  sink.writeProviderLedger(providerAttempts);
+  const runRecord = syntheticRunRecord(part);
   let rowCount = 0;
   for (const cell of fixture.manifest.matrix.cells) {
     for (const scenarioId of cell.scenarios) {
@@ -1154,8 +1154,12 @@ test("one run part can be assembled into a complete synthetic matrix accepted by
     }
   }
   assert.ok(rowCount > 0);
-  sink.writeTeardown(teardown);
-  sink.seal();
+  assembleCollectorRecords({
+    sink,
+    run: runRecord,
+    attempts: providerAttempts,
+    teardown,
+  });
 
   const env = {
     PATH: process.env.PATH ?? "",

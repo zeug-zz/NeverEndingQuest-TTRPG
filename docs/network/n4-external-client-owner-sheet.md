@@ -76,12 +76,11 @@ client-bundle/
 
 Bind rows to run ID, source SHA, manifest/booking/preflight digests, cell, scenario, and shape. Include
 OS/browser versions, UTC times, assertions, and D8 proof; exclude credentials, invitation, cookies, auth
-headers, browser profiles, unredacted screenshots, and unrelated host data.
+headers, profiles, unredacted screenshots, and unrelated host data.
 
-The canonical N3 writer sorts POSIX relative paths ordinally and writes LF rows with one final LF. N3
-`_verify_sums` checks lowercase 64-hex, two-space separators, safe paths, exact coverage, and hashes, but
-not order or final newline. N4 also requires LF-only content and final LF; use the canonical sorted
-recipe and safe ASCII path components.
+The canonical N3 writer sorts POSIX paths ordinally and writes LF rows with one final LF. N3
+`_verify_sums` checks lowercase 64-hex, separators, safe paths, coverage, and hashes, but not order or
+final newline. N4 requires LF-only content and final LF; use the sorted recipe and safe ASCII paths.
 
 ### macOS/Linux alternative
 At bundle root, excludes `SHA256SUMS`, byte-sorts paths, and writes lowercase digests using POSIX paths, two spaces, and a final LF:
@@ -135,16 +134,17 @@ Return the directory by the primary-approved private channel. ZIP is transport o
 to a fresh directory before using the directory-based verifier.
 ## 5. Verification and stop conditions
 
-The primary verifies, imports, and seals with the protocol's commands and exact identity. A verifier run
-without `--secret-file` is "format and structural checks only, not leak-checked": valid as a dry run,
-never an accepted handoff. The operator never needs or creates the primary's secret file.
-The primary calls the handoff leak-checked only when client `verify`, `import`, and host `collector verify`
-each ran with `--secret-file` and returned `READY_FOR_PRIMARY_REVIEW`. Import refuses existing rows and
-does not seal; seal after all imports. Any FAIL, BLOCKED, wrong identity/digest, or missing proof stops
-the handoff and is reported privately.
-The production `--run` path remains BLOCKED with `live_adapters_unavailable`
-even after booking-ID authorization. It validates prerequisites before the
-adapter boundary and never assigns PASS. Provider-free preflight proves neither
-DNS nor externality. Missing Windows operator/device/non-host-LAN means BLOCKED;
-localhost/LAN is never a substitute.
-Packaging-owned facilitator/player quickstarts are not present yet and are not fabricated here.
+The primary verifies/imports with exact identity and seals after all imports. Without `--secret-file`,
+verification is "format and structural checks only, not leak-checked"; it is never an accepted handoff.
+The handoff is leak-checked only when client `verify`, `import`, and host `collector verify` each ran
+with `--secret-file` and returned `READY_FOR_PRIMARY_REVIEW`. Import refuses existing rows and does not seal.
+
+After all parts and rows are present, the primary runs `node web/frontend/e2e/n4-gate.mjs --finalize`
+with the reviewed manifest, exact booking/N3 records, digests, evidence directory, and run ID. This
+provider-free step can happen after the booking window; each part's timestamps must be inside it. It
+checks complete identities/matrix, caps, and teardown, then assembles, seals, and returns the real
+collector's `READY_FOR_PRIMARY_REVIEW`, `FAIL`, or `BLOCKED` (never PASS). FAIL parts are assembled;
+BLOCKED parts or unproven teardown refuse without changing evidence. Unknown costs are omitted from
+numeric cap sums but the collector still blocks PASS. Live `--run` remains BLOCKED at the fail-closed
+adapter stub; preflight proves neither DNS nor externality. Missing Windows operator/device/non-host-LAN
+means BLOCKED; localhost/LAN is never a substitute. Any handoff failure is reported privately; packaging-owned quickstarts are neither present nor fabricated.

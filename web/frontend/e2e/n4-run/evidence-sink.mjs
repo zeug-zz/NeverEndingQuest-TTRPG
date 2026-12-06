@@ -202,7 +202,7 @@ function rowKey(identity) {
   ].join("/");
 }
 
-function inspectExistingRows(root, rowIdentities) {
+function inspectExistingRows(root, rowIdentities, rows) {
   const cellsRoot = join(root, "cells");
   try {
     lstatSync(cellsRoot);
@@ -251,12 +251,13 @@ function inspectExistingRows(root, rowIdentities) {
           throw new N4RunError("duplicate_result_row");
         }
         rowIdentities.add(key);
+        rows.push({ identity, value });
       }
     }
   }
 }
 
-function inspectExistingRunParts(root, runPartIds, expected) {
+function inspectExistingRunParts(root, runPartIds, expected, parts, options = {}) {
   const partsRoot = join(root, "run-parts");
   try {
     lstatSync(partsRoot);
@@ -266,14 +267,18 @@ function inspectExistingRunParts(root, runPartIds, expected) {
   }
   requireDirectory(partsRoot);
   for (const partId of listDirectory(partsRoot)) {
-    const parts = partId.split("__");
-    if (parts.length !== 3 ||
-        !/^[a-z0-9-]+$/.test(parts[0]) ||
-        !/^[a-z0-9-]+$/.test(parts[1]) ||
-        !/^S[1-8]$/.test(parts[2])) {
+    const pathParts = partId.split("__");
+    if (pathParts.length !== 3 ||
+        !/^[a-z0-9-]+$/.test(pathParts[0]) ||
+        !/^[a-z0-9-]+$/.test(pathParts[1]) ||
+        !/^S[1-8]$/.test(pathParts[2])) {
       throw new N4RunError("evidence_path_invalid");
     }
-    if (runPartIds.has(partId)) throw new N4RunError("duplicate_run_part");
+    if (runPartIds.has(partId)) {
+      throw new N4RunError(
+        options.finalize ? "finalize_duplicate_part" : "duplicate_run_part",
+      );
+    }
     runPartIds.add(partId);
     const partRoot = join(partsRoot, partId);
     requireDirectory(partRoot);
@@ -296,20 +301,42 @@ function inspectExistingRunParts(root, runPartIds, expected) {
       join(partRoot, "provider-attempts.json"),
       "provider_ledger_invalid",
     ).value;
-    const [host, client, scenario] = parts;
-    if (!isRunPartRecord(part) ||
-        part.run_id !== expected.runId ||
+    const [host, client, scenario] = pathParts;
+    const identity = isRunPartRecord(part)
+      ? `${part.cell}__${part.scenario}`
+      : null;
+    if (identity !== null && parts.some((entry) => entry.identity === identity)) {
+      throw new N4RunError(
+        options.finalize ? "finalize_duplicate_part" : "duplicate_run_part",
+      );
+    }
+    if (!isRunPartRecord(part)) {
+      throw new N4RunError("evidence_root_invalid");
+    }
+    if (part.run_id !== expected.runId ||
         part.source_sha !== expected.sourceSha ||
         part.manifest_sha256 !== expected.manifestDigest ||
         part.booking_digest !== expected.bookingDigest ||
         part.preflight_digest !== expected.preflightDigest ||
         part.host !== host ||
         part.cell !== `${host}__${client}` ||
-        part.scenario !== scenario ||
-        !isRunPartTeardownRecord(teardown) ||
-        !isProviderLedger(attempts)) {
-      throw new N4RunError("evidence_root_invalid");
+        part.scenario !== scenario) {
+      throw new N4RunError(
+        options.finalize ? "finalize_identity_drift" : "evidence_root_invalid",
+      );
     }
+    if (!isRunPartTeardownRecord(teardown)) {
+      throw new N4RunError("teardown_schema_invalid");
+    }
+    if (!isProviderLedger(attempts)) {
+      throw new N4RunError("provider_ledger_invalid");
+    }
+    parts.push({
+      identity,
+      part,
+      teardown,
+      attempts: attempts.attempts,
+    });
   }
 }
 
@@ -330,6 +357,12 @@ export function inspectResumeEvidenceRoot(options) {
   const entries = listDirectory(root);
   if (entries.includes("SHA256SUMS")) {
     throw new N4RunError("bundle_already_sealed");
+  }
+  if (options.finalize === true &&
+      entries.some((entry) =>
+        ["run.json", "teardown.json", "provider"].includes(entry)
+      )) {
+    throw new N4RunError("finalize_already_written");
   }
   if (entries.some((entry) =>
     !["preflight", "cells", "run-parts"].includes(entry)
@@ -368,13 +401,19 @@ export function inspectResumeEvidenceRoot(options) {
   }
   const rowIdentities = new Set();
   const runPartIds = new Set();
-  inspectExistingRows(root, rowIdentities);
-  inspectExistingRunParts(root, runPartIds, expected);
+  const rows = [];
+  const parts = [];
+  inspectExistingRows(root, rowIdentities, rows);
+  inspectExistingRunParts(root, runPartIds, expected, parts, {
+    finalize: options.finalize === true,
+  });
   return Object.freeze({
     preflightPath,
     preflightReportSha256,
     rowIdentities,
     runPartIds,
+    rows: Object.freeze(rows),
+    parts: Object.freeze(parts),
   });
 }
 
@@ -586,14 +625,15 @@ export function createEvidenceSink(options) {
   const root = resolve(options.root);
   assertSafeDirectory(root);
   const mode = options.mode ?? "fresh";
-  if (mode !== "fresh" && mode !== "resume") {
+  if (mode !== "fresh" && mode !== "resume" && mode !== "finalize") {
     throw new N4RunError("evidence_root_invalid");
   }
-  const resumeState = mode === "resume"
+  const resumeState = mode === "resume" || mode === "finalize"
     ? inspectResumeEvidenceRoot({
       root,
       expected: options.expected,
       preflightReportSha256: options.preflightReportSha256,
+      finalize: mode === "finalize",
     })
     : null;
   if (mode === "fresh" && listDirectory(root).length !== 0) {
@@ -620,7 +660,8 @@ export function createEvidenceSink(options) {
     if (mode === "resume") throw new N4RunError("evidence_write_failed");
   };
   const assertPreflightUnchanged = () => {
-    if (mode !== "resume" || resumeState === null) {
+    if ((mode !== "resume" && mode !== "finalize") ||
+        resumeState === null) {
       throw new N4RunError("evidence_root_invalid");
     }
     const current = readExistingJson(
