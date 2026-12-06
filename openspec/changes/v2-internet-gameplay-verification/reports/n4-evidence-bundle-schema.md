@@ -74,9 +74,10 @@ schema-valid prior rows/parts. It rejects sealed roots, unknown entries,
 symlinks, malformed part layouts, duplicate rows/part IDs, and evidence whose
 run/source/manifest/booking/preflight identities differ. The run-part writer
 does not finalize or seal the shared collector bundle; final aggregation and
-verification remain a separate step. PR-A1 intentionally has no production
-live-adapter factory, so a correctly gated production invocation records
-`BLOCKED` as `live_adapters_unavailable` without starting gameplay.
+verification remain a separate step. PR-A2 adds injected adapter contracts and
+controllers behind exact booking-ID authorization. The production port bridge
+remains dormant, so a correctly gated production invocation records `BLOCKED`
+as `live_adapters_unavailable` without starting gameplay or performing I/O.
 
 ## Client bundle
 

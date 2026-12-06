@@ -3,19 +3,16 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import test from "node:test";
 import {
   createEvidenceSink,
@@ -25,6 +22,28 @@ import {
   N4RunError,
 } from "./contracts.mjs";
 import { createFakes } from "./fakes.mjs";
+import { authorizeLiveRun } from "./live/authorization.mjs";
+import {
+  BOOKING_ID,
+  FIXTURE_SHA,
+  N4_CELL,
+  N4_CLIENT,
+  N4_HOST,
+  NOW_UTC,
+  PREREQUISITE_RECORDS_PATH,
+  PYTHON_PATH,
+  REPOSITORY_ROOT,
+  SOURCE_SHA,
+  TARGET_URL,
+  bookingRecord,
+  cleanupRunGateFixtures,
+  hash,
+  makeFixture,
+  n3PassRecord,
+  preflightReport,
+  sourceIdentity,
+  writeJson,
+} from "./run-gate-test-fixtures.mjs";
 import {
   N3_LIVE_MANIFEST_ID,
   N3_LIVE_MANIFEST_SHA256,
@@ -34,241 +53,12 @@ import {
 } from "./prerequisites.mjs";
 import { executeGate, main } from "../n4-gate.mjs";
 
-const REPOSITORY_ROOT = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../../../",
-);
-const TEMP_ROOT = join(REPOSITORY_ROOT, "tmp");
-const EVIDENCE_PARENT = join(
-  TEMP_ROOT,
-  "router-rollout",
-  "v2-network",
-);
-const DRAFT_PATH = join(
-  REPOSITORY_ROOT,
-  "openspec",
-  "changes",
-  "v2-internet-gameplay-verification",
-  "reports",
-  "n4-live-manifest.draft.json",
-);
-const PREREQUISITE_RECORDS_PATH = join(
-  REPOSITORY_ROOT,
-  "openspec",
-  "changes",
-  "v2-internet-gameplay-verification",
-  "reports",
-  "n4-prerequisite-records.md",
-);
-const SOURCE_SHA = "a".repeat(40);
-const FIXTURE_SHA = "3".repeat(64);
-const NOW_UTC = "2026-12-06T12:15:00Z";
-const N4_HOST = "macos-arm64";
-const N4_CLIENT = "windows-chrome";
-const N4_CELL = `${N4_HOST}:${N4_CLIENT}`;
-const TARGET_URL = "https://neq-n4.example.org/join";
-const PYTHON_PATH = process.env.N4_GATE_TEST_PYTHON ??
-  resolve(REPOSITORY_ROOT, ".venv/bin/python");
-const SCRATCH_ROOTS = new Set();
-
-test.after(() => {
-  for (const path of SCRATCH_ROOTS) {
-    rmSync(path, { recursive: true, force: true });
-  }
-});
-
-function hash(bytes) {
-  return createHash("sha256").update(bytes).digest("hex");
-}
-
-function createScratch() {
-  mkdirSync(TEMP_ROOT, { recursive: true });
-  const path = mkdtempSync(join(TEMP_ROOT, "n4-run-gate-test-"));
-  SCRATCH_ROOTS.add(path);
-  return path;
-}
-
-function createEvidenceRoot() {
-  mkdirSync(EVIDENCE_PARENT, { recursive: true });
-  const path = mkdtempSync(join(EVIDENCE_PARENT, "n4-run-part-test-"));
-  SCRATCH_ROOTS.add(path);
-  return path;
-}
-
-function writeJson(path, value) {
-  const bytes = Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "ascii");
-  writeFileSync(path, bytes);
-  return bytes;
-}
-
-function frozenManifest() {
-  const manifest = JSON.parse(readFileSync(DRAFT_PATH, "ascii"));
-  manifest.description = "Synthetic provider-free PR-A1 run-gate fixture.";
-  manifest.status = "frozen";
-  manifest.model_provider_route = "approved-synthetic-provider-route";
-  for (const cell of manifest.matrix.cells) cell.owner_approved = true;
-  return manifest;
-}
-
-function sourceIdentity() {
-  return {
-    git_sha: SOURCE_SHA,
-    git_worktree_state: "clean",
-    git_worktree_clean: true,
-  };
-}
-
-function preflightReport(runId, manifestDigest) {
-  return {
-    run_id: runId,
-    manifest_sha256: manifestDigest,
-    booking_digest: manifestDigest,
-    preflight_digest: manifestDigest,
-    source_identity: sourceIdentity(),
-    provider_attempts: 0,
-    tunnel_creations: 0,
-    network_contacts: 0,
-    checks: [
-      {
-        id: "run-id-format",
-        expected: "n4-<utc yyyymmddThhmmssZ>-<slug>",
-        observed: runId,
-        verdict: "READY_FOR_PRIMARY_REVIEW",
-      },
-      {
-        id: "manifest-digest-binding",
-        expected: "raw-byte SHA-256 matches booking and preflight digests",
-        observed: { booking_matches: true, preflight_matches: true },
-        verdict: "READY_FOR_PRIMARY_REVIEW",
-      },
-      {
-        id: "manifest-freeze-readiness",
-        expected: "freeze-ready",
-        observed: "freeze-ready",
-        verdict: "READY_FOR_PRIMARY_REVIEW",
-      },
-      {
-        id: "evidence-directory",
-        expected: "contained and empty before report write",
-        observed: "contained-and-empty",
-        verdict: "READY_FOR_PRIMARY_REVIEW",
-      },
-    ],
-    verdict: "READY_FOR_PRIMARY_REVIEW",
-  };
-}
-
-function bookingRecord(manifestDigest, preflightReportSha256) {
-  return {
-    schema: "neq.n4.booking-record.v1",
-    booking_id: "booking-pr-a1-run-test",
-    authorizing_ruling: "neq-n4-plan-accepted-20261205",
-    window_start_utc: "2026-12-06T12:00:00Z",
-    window_end_utc: "2026-12-06T13:00:00Z",
-    source_sha: SOURCE_SHA,
-    manifest_sha256: manifestDigest,
-    od6_preflight_report_sha256: preflightReportSha256,
-    approved_cells: [N4_CELL],
-    lock_token: "lock-token-pr-a1",
-    lock_holder: "primary",
-  };
-}
-
-function n3PassRecord() {
-  return {
-    schema: "neq.n4.n3-pass-record.v1",
-    authored_by: "primary",
-    source_sha: SOURCE_SHA,
-    judged_at_utc: "2026-12-06T12:10:00Z",
-    judging_ruling: "neq-n3-pass-pr-a1-fixture",
-    live_manifest_id: N3_LIVE_MANIFEST_ID,
-    live_manifest_sha256: N3_LIVE_MANIFEST_SHA256,
-    od6_preflight_manifest_sha256: OD6_PREFLIGHT_MANIFEST_SHA256,
-    macos: {
-      run_id: "n3-macos-pr-a1",
-      verdict_record_sha256: "1".repeat(64),
-      platform: "darwin-arm64",
-      rows_passed: 10,
-      rows_required: 10,
-    },
-    linux: {
-      run_id: "n3-linux-pr-a1",
-      evidence_tar_sha256: "2".repeat(64),
-      install_attestation_sha256: "3".repeat(64),
-      platform: "linux-arm64",
-      rows_passed: 10,
-      rows_required: 10,
-    },
-    packaging_6_1: {
-      macos_install_evidence_sha256: "4".repeat(64),
-      linux_install_evidence_sha256: "5".repeat(64),
-    },
-    overall_verdict: "PASS",
-  };
-}
-
-function makeFixture() {
-  const scratch = createScratch();
-  const evidenceDir = createEvidenceRoot();
-  const manifest = frozenManifest();
-  const manifestPath = join(scratch, "manifest.json");
-  const manifestBytes = writeJson(manifestPath, manifest);
-  const manifestDigest = hash(manifestBytes);
-  const runId = "n4-20261206T121500Z-pr-a1-run";
-  const report = preflightReport(runId, manifestDigest);
-  const seedSink = createEvidenceSink({
-    root: evidenceDir,
-    pythonPath: PYTHON_PATH,
-  });
-  seedSink.writePreflight(report);
-  const preflightBytes = readFileSync(
-    join(evidenceDir, "preflight", "n4-preflight-report.json"),
-  );
-  const reportSha256 = hash(preflightBytes);
-
-  const bookingPath = join(scratch, "booking.json");
-  const n3Path = join(scratch, "n3-pass.json");
-  writeJson(bookingPath, bookingRecord(manifestDigest, reportSha256));
-  writeJson(n3Path, n3PassRecord());
-  const cell = manifest.matrix.cells.find(
-    (entry) => entry.host === N4_HOST && entry.client === N4_CLIENT,
-  );
-  assert.ok(cell);
-  assert.ok(cell.scenarios.includes("S1"));
-
-  return {
-    scratch,
-    evidenceDir,
-    manifest,
-    manifestPath,
-    manifestDigest,
-    report,
-    preflightBytes,
-    reportSha256,
-    runId,
-    bookingPath,
-    n3Path,
-    cell,
-    options: {
-      mode: "run",
-      manifest: manifestPath,
-      bookingDigest: manifestDigest,
-      preflightDigest: manifestDigest,
-      evidenceDir,
-      runId,
-      python: PYTHON_PATH,
-      cell: N4_CELL,
-      scenario: "S1",
-      targetUrl: TARGET_URL,
-      bookingRecord: bookingPath,
-      n3PassRecord: n3Path,
-    },
-  };
-}
+test.after(cleanupRunGateFixtures);
 
 function dependencies(adapterFactory, overrides = {}) {
   return {
     adapterFactory,
+    liveAdaptersAuthorization: "booking-pr-a1-run-test",
     readWorkspaceIdentity: () => sourceIdentity(),
     nowUtc: () => NOW_UTC,
     runNowUtc: () => NOW_UTC,
@@ -295,10 +85,7 @@ function fakeFactory(options = {}) {
           model: "synthetic-model",
           provider: "synthetic-provider",
         },
-        sensitiveValues: [
-          "fake-invalid-handle",
-          "fake-player-handle-1",
-        ],
+        sensitiveValues: ["fake-invalid-handle", "fake-player-handle-1"],
       };
     },
   };
@@ -887,6 +674,43 @@ function prerequisiteRefusalCases() {
   return cases;
 }
 
+test("booking authorization requires an exact booking-ID match", () => {
+  assert.equal(authorizeLiveRun({
+    bookingId: "booking-pr-a1-run-test",
+    authorization: "booking-pr-a1-run-test",
+  }), true);
+  for (const authorization of [
+    null,
+    "",
+    "booking-pr-a1-run-test ",
+    "BOOKING-PR-A1-RUN-TEST",
+    "prefix-booking-pr-a1-run-test",
+  ]) {
+    assert.equal(authorizeLiveRun({
+      bookingId: "booking-pr-a1-run-test",
+      authorization,
+    }), false);
+  }
+
+  const hadAuthorization = Object.hasOwn(
+    process.env,
+    "N4_LIVE_ADAPTERS_AUTHORIZED",
+  );
+  const priorAuthorization = process.env.N4_LIVE_ADAPTERS_AUTHORIZED;
+  try {
+    delete process.env.N4_LIVE_ADAPTERS_AUTHORIZED;
+    assert.equal(authorizeLiveRun({ bookingId: "booking-pr-a1-run-test" }), false);
+    process.env.N4_LIVE_ADAPTERS_AUTHORIZED = "booking-pr-a1-run-test";
+    assert.equal(authorizeLiveRun({ bookingId: "booking-pr-a1-run-test" }), true);
+  } finally {
+    if (hadAuthorization) {
+      process.env.N4_LIVE_ADAPTERS_AUTHORIZED = priorAuthorization;
+    } else {
+      delete process.env.N4_LIVE_ADAPTERS_AUTHORIZED;
+    }
+  }
+});
+
 test("run prerequisite refusal matrix has zero factory calls and byte-identical evidence", async (t) => {
   const cases = prerequisiteRefusalCases();
   assert.ok(cases.length >= 40, `expected at least 40 cases; got ${cases.length}`);
@@ -931,6 +755,29 @@ test("run prerequisite refusal matrix has zero factory calls and byte-identical 
       }
     });
   }
+});
+
+test("unauthorized booking is BLOCKED without constructing a factory or changing evidence", async () => {
+  const fixture = makeFixture();
+  let factoryCalls = 0;
+  const factory = fakeFactory();
+  const before = snapshotTree(fixture.evidenceDir);
+  const result = await executeGate(
+    fixture.options,
+    dependencies(async (...args) => {
+      factoryCalls += 1;
+      return factory.adapterFactory(...args);
+    }, {
+      liveAdaptersAuthorization: "booking-pr-a1-run-test-extra",
+    }),
+  );
+  assert.equal(result.exitCode, 2);
+  assert.equal(result.output.row_status, "BLOCKED");
+  assert.equal(result.output.reason, "live_adapters_unavailable");
+  assert.equal(result.output.rows_written, 0);
+  assert.equal(result.output.part_written, false);
+  assert.equal(factoryCalls, 0);
+  assert.deepEqual(snapshotTree(fixture.evidenceDir), before);
 });
 
 test("documented fake booking and N3 examples are rejected by the verifier", () => {

@@ -162,7 +162,7 @@ Usage:
 Preflight is provider-free and records readiness only. Run mode records one
 approved cell/scenario part under the shared evidence directory. Exit 0 means
 row_status RECORDED; exit 2 means row_status FAIL or BLOCKED. CLI usage errors
-retain exit 64. No production live adapters are available in PR-A1.
+retain exit 64. PR-A2 keeps createRealPorts() fail-closed.
 `;
 
 class GateError extends Error {
@@ -864,6 +864,7 @@ export async function executeGate(parsedOptions, dependencies = {}) {
         root: evidenceDir,
         pythonPath,
         runId,
+        bookingId: finalRecords.booking.value.booking_id,
         sourceIdentity: finalSourceIdentity,
         manifest: JSON.parse(postValidationBytes.toString("ascii")),
         manifestDigest,
@@ -873,10 +874,12 @@ export async function executeGate(parsedOptions, dependencies = {}) {
         cell: postValidationCell,
         scenario: parsedOptions.scenario,
         targetUrl: parsedOptions.targetUrl,
+        repositoryRoot: REPOSITORY_ROOT,
         hostOnlyOperations: operations,
       },
       {
         adapterFactory: dependencies.adapterFactory,
+        liveAdaptersAuthorization: dependencies.liveAdaptersAuthorization,
         nowUtc: dependencies.runNowUtc,
       },
     );

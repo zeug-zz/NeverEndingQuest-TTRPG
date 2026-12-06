@@ -5,16 +5,21 @@
 This is a provider-free handoff protocol, not a booking or permission to play.
 The N4 `--run` path is wired to injected S1-S8 adapters and records one
 `row_status` (`RECORDED`, `FAIL`, or `BLOCKED`) with a resumable run part. It
-requires `--booking-record` and `--n3-pass-record`. PR-A1 intentionally has no
-production live-adapter factory, so a valid production request stops at
-`live_adapters_unavailable` before gameplay or external activity. Do not
-substitute a local or LAN run.
+requires `--booking-record` and `--n3-pass-record`. PR-A2 adds the controller
+and injected-port layer, but `createRealPorts()` remains a fail-closed stub
+that throws `live_adapters_unavailable`; no production gameplay or external
+activity is wired. See the [N4 live-adapter report](../../openspec/changes/v2-internet-gameplay-verification/reports/n4-live-adapters.md)
+for missing integrations and owner decisions. Do not substitute a local or
+LAN run.
 
 The N4 matrix is not owner-approved. The draft manifest and its digest are not
 frozen. Do not run a preflight or book a window until the primary supplies the
 approved, frozen manifest identity and the other prerequisites are satisfied.
 The packaging-owned facilitator and player quickstarts do not exist yet; this
 protocol does not create or pretend to link them.
+
+`N4_LIVE_ADAPTERS_AUTHORIZED` is only an exact booking-ID guard. It does not
+authorize a live run or make the production stub usable.
 
 ## Roles and handoff order
 
@@ -261,11 +266,17 @@ The JavaScript runner's provider-free preflight writes readiness evidence only.
 Its `--run` path accepts only a syntactically public HTTPS hostname, rejects
 credentials and local/IP targets, checks the cell/scenario against the
 manifest, verifies the booking/N3/preflight records, and invokes the injected
-S1-S8 adapter contract. Production currently returns BLOCKED with
-`live_adapters_unavailable`. `RECORDED` exits 0; `FAIL` and `BLOCKED` exit 2;
+S1-S8 adapter contract. `live/real-ports.mjs:createRealPorts()` is the
+dynamically loaded production stub; it fails closed with
+`live_adapters_unavailable` and performs no I/O. Before the adapter factory can
+be called, `N4_LIVE_ADAPTERS_AUTHORIZED` must exactly equal the verified
+booking ID; a missing or different value is BLOCKED without changing evidence.
+This environment guard is not a booking or live-run approval, and setting it
+does not activate the stub. `RECORDED` exits 0; `FAIL` and `BLOCKED` exit 2;
 CLI usage errors exit 64. Run mode never assigns PASS or finalizes the shared
-bundle. It does not resolve DNS or prove the network path. Help can be inspected
-without starting a browser, network request, tunnel, provider, or gameplay:
+bundle. It does not resolve DNS or prove the network path.
+Help can be inspected without starting a browser, network request, tunnel,
+provider, or gameplay:
 
 ```sh
 node web/frontend/e2e/n4-gate.mjs --help
@@ -302,7 +313,7 @@ node web/frontend/e2e/n4-gate.mjs --run --manifest "<reviewed-manifest>" --booki
 | `cell_not_in_manifest` | Cell is absent from the reviewed manifest; do not substitute another cell. |
 | `scenario_not_in_cell` | Scenario is not assigned to this cell; do not run it. |
 | `target_not_public_https` | Target fails the public-HTTPS syntax policy; stop, never use a local/LAN URL. |
-| `live_adapters_unavailable` | All prerequisites passed, but PR-A1 has no production adapter factory; no gameplay starts. |
+| `live_adapters_unavailable` | All prerequisites passed, but PR-A2's `createRealPorts()` is a fail-closed stub; no gameplay starts. |
 | `duplicate_result_row` | A required row already exists; run mode is append-only and will not overwrite it. |
 | `duplicate_run_part` | A run part for this cell/scenario already exists; do not overwrite or retry under the same identity. |
 | `bundle_already_sealed` | The shared evidence root has `SHA256SUMS`; use a new approved run identity rather than modifying a sealed bundle. |
