@@ -366,7 +366,11 @@ export function createEvidenceSink(options) {
     },
     writeResult(identity, result) {
       assertWritable();
-      if (!isRowIdentity(identity) || !isScenarioResult(result) ||
+      if (!isRowIdentity(identity)) {
+        throw new N4RunError("result_schema_invalid");
+      }
+      assertEvidenceValue({ identity, result }, sensitiveValues);
+      if (!isScenarioResult(result) ||
           result.cell !== `${identity.host}__${identity.client}` ||
           result.scenario !== identity.scenario ||
           result.party_shape !== identity.partyShape) {

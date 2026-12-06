@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 const ERROR_CODES = Object.freeze([
+  "adapter_failed",
   "adapter_contract_invalid",
   "evidence_file_exists",
   "evidence_non_ascii",
@@ -10,17 +11,69 @@ const ERROR_CODES = Object.freeze([
   "evidence_seal_failed",
   "evidence_write_failed",
   "evidence_secret_field",
+  "external_lane_unavailable",
   "preflight_schema_invalid",
   "provider_ledger_invalid",
+  "provider_budget_refused",
   "python_unavailable",
+  "receipt_invalid",
   "result_schema_invalid",
   "run_schema_invalid",
   "scenario_registry_invalid",
+  "scenario_driver_missing",
   "teardown_schema_invalid",
   "duplicate_result_row",
   "unexpected_side_effect",
 ]);
 const ERROR_CODE_SET = new Set(ERROR_CODES);
+const RESULT_FIELDS = Object.freeze([
+  "cell",
+  "scenario",
+  "party_shape",
+  "seed_identity",
+  "client",
+  "external_network_proof",
+  "assertions",
+]);
+const CLIENT_FIELDS = Object.freeze([
+  "os",
+  "os_version",
+  "browser",
+  "browser_version",
+]);
+const EXTERNAL_PROOF_FIELDS = Object.freeze([
+  "client_egress_sha256",
+  "host_egress_sha256",
+  "host_lan_cidrs",
+  "client_routes_avoid_host_lan",
+  "route_evidence_sha256",
+  "operator_attests_different_network",
+  "client_target_hostname",
+  "request_scheme",
+  "observed_at_utc",
+  "dns_a_records",
+  "dns_aaaa_records",
+  "tls_chain_valid",
+  "tls_hostname_match",
+  "tls_certificate_valid",
+  "certificate_fingerprint_sha256",
+  "hosts_file_override_absent",
+  "os_proxy_override_absent",
+  "browser_proxy_override_absent",
+  "request_target_not_local_or_private",
+  "no_direct_route_to_host_lan",
+  "host_access_only_configured_ingress",
+  "host_access_record_sha256",
+  "forwarded_client_ip_headers_trusted",
+]);
+const ACTION_RECEIPT_FIELDS = Object.freeze([
+  "accepted",
+  "applied",
+  "duplicate",
+  "busy",
+  "revision_after",
+  "mutation_count_after",
+]);
 
 export class N4RunError extends Error {
   constructor(code) {
@@ -50,8 +103,10 @@ function freezeContract(description, methods) {
  *   server; openBrowser is always false in this gate.
  * - startSharing({ host }) returns a private handoff descriptor and never
  *   persists the invitation or credential in evidence.
+ * - issuePlayerAccess(slot) and issueInvalidAccess() return opaque credential
+ *   handles; their secret values remain inside the adapter.
  * - snapshot() returns canonical read-only state and receipts.
- * - submitHostAction({ action, requestKey }) submits one host-owned action.
+ * - submitHostAction({ action, requestId }) returns a SubmissionReceipt.
  * - revokeSharing() returns whether gate-owned sharing was revoked.
  * - restartOwnedServer() returns the new owned server instance identity.
  * - stopOwned() returns stop and port-release observations for owned processes.
@@ -67,25 +122,27 @@ function freezeContract(description, methods) {
  *
  * PlayerClient method contracts:
  * - identity() returns OS/browser names and exact versions for the client lane.
- * - login({ credential, attemptKind }) returns status and a redacted outcome.
+ * - login(url, credentialHandle) returns { accepted, status }.
  * - snapshot() returns the client's read-only canonical projection.
  * - selectPc({ characterKey }) selects one party character.
- * - submit({ action, requestKey }) submits one player action and returns a
- *   receipt observation.
+ * - submit({ action, requestId }) returns a SubmissionReceipt. A provider-call
+ *   receipt additionally has cost_cents (integer or "unknown").
  * - reconnect() returns the authoritative reconnect observation.
  * - probeHostOnlySurface({ operation }) returns the access-control outcome.
  * - disconnect() disconnects this client without controlling the host.
- * - exportBundle({ rows }) returns only redacted, row-scoped evidence.
+ * - exportBundle({ rows }) returns only redacted, row-scoped evidence,
+ *   including external_network_proof.
  *
  * ProviderLedger method contracts:
- * - reserve({ host, scenario, task, model, provider, maxCostCents }) reserves
- *   budget before dispatch and returns a Reservation.
- * - record(ProviderReceipt) records one completed attempt without secrets.
+ * - reserve({ host, scenario, task, maxCostCents }) returns a grant or a closed
+ *   denial decision before dispatch.
+ * - record(reservation, receipt) records one completed attempt without secrets;
+ *   unknown/malformed cost is charged at reservation.maxCostCents.
  * - totals() returns attempts, known cost, and unknown-cost count.
  *
  * ExternalClientHandoff method contract:
  * - requestLane({ host, client, scenario, partyShape }) requests one external
- *   operator lane; the returned descriptor must not contain credentials.
+ *   operator lane; returns { client, url } and never credentials.
  *
  * EvidenceSink method contracts:
  * - writePreflight(PreflightReport) writes preflight/n4-preflight-report.json.
@@ -106,6 +163,8 @@ export const ADAPTER_CONTRACTS = Object.freeze({
     "prepareIsolatedCopy",
     "start",
     "startSharing",
+    "issuePlayerAccess",
+    "issueInvalidAccess",
     "snapshot",
     "submitHostAction",
     "revokeSharing",
@@ -166,12 +225,34 @@ export const ADAPTER_CONTRACTS = Object.freeze({
  * @property {CanonicalReceipt[]} receipts
  * @property {{active_character_revision: number, party_revision: number, encounter_revision: number}} revisions
  * @property {string} instance_id
+ * @property {string} session_epoch_hash
+ * @property {string} active_character_hash
+ * @property {"idle"|"processing"|"busy"} processing_state
+ * @property {string} event_order_hash
+ * @property {number} mutation_count
+ * @property {number} roster_count
+ *
+ * @typedef {CanonicalSnapshot} ClientSnapshot
+ *
+ * @typedef {object} CredentialHandle
+ * @property {"credential-handle"} kind
+ * @property {string} handle
+ *
+ * @typedef {object} SubmissionReceipt
+ * @property {boolean} accepted
+ * @property {boolean} applied
+ * @property {boolean} duplicate
+ * @property {boolean} busy
+ * @property {number} revision_after
+ * @property {number} mutation_count_after
+ *
+ * @typedef {SubmissionReceipt & {cost_cents: number|"unknown"}} ProviderCallReceipt
  *
  * @typedef {object} AssertionRow
  * @property {string} id
  * @property {string} expected
  * @property {string} observed
- * @property {"ok"|"failed"} verdict
+ * @property {"ok"|"fail"} verdict
  *
  * @typedef {object} ScenarioResult
  * @property {string} cell
@@ -188,26 +269,16 @@ export const ADAPTER_CONTRACTS = Object.freeze({
  * @property {string} scenario
  * @property {"1pc"|"4pc"} partyShape
  *
- * @typedef {object} Reservation
- * @property {string} reservation_id
- * @property {string} host
- * @property {string} scenario
- * @property {string} task
- * @property {number} attempt
- * @property {string} model
- * @property {string} provider
- * @property {number} max_cost_cents
+ * @typedef {object} ReservationDecision
+ * @property {boolean} granted
+ * @property {string=} reservationId
+ * @property {"cap_attempts"|"cap_cost"=} reason
  *
- * @typedef {object} ProviderReceipt
- * @property {string} reservation_id
- * @property {string} host
- * @property {string} scenario
- * @property {string} task
- * @property {number} attempt
- * @property {string} model
- * @property {string} provider
- * @property {boolean} retry_or_fallback
- * @property {number|"unknown"} cost_cents
+ * @typedef {object} Reservation
+ * @property {string} reservationId
+ * @property {number} maxCostCents
+ *
+ * @typedef {ProviderCallReceipt} ProviderReceipt
  *
  * @typedef {object} CollectorLedgerAttempt
  * @property {string} host
@@ -273,8 +344,19 @@ function isRecord(value) {
 }
 
 function hasExactKeys(value, keys) {
-  return isRecord(value) &&
-    Object.keys(value).sort().join("\0") === [...keys].sort().join("\0");
+  if (!isRecord(value)) return false;
+  const ownKeys = Reflect.ownKeys(value);
+  if (ownKeys.length !== keys.length ||
+      ownKeys.some((key) => typeof key !== "string") ||
+      ownKeys.sort().join("\0") !== [...keys].sort().join("\0")) {
+    return false;
+  }
+  return keys.every((key) => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    return descriptor !== undefined &&
+      Object.hasOwn(descriptor, "value") &&
+      descriptor.enumerable === true;
+  });
 }
 
 function isText(value) {
@@ -292,6 +374,16 @@ function isCounter(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
+function isTextList(value, pattern = /^[\x20-\x7e]+$/) {
+  return Array.isArray(value) &&
+    value.every((item) =>
+      typeof item === "string" &&
+      item.length > 0 &&
+      item.length <= 2048 &&
+      pattern.test(item)
+    );
+}
+
 function isDigestMap(value) {
   return isRecord(value) &&
     Object.entries(value).every(([key, digest]) => isText(key) && isDigest(digest));
@@ -302,7 +394,48 @@ function isAssertionRow(value) {
     isText(value.id) &&
     isText(value.expected) &&
     isText(value.observed) &&
-    (value.verdict === "ok" || value.verdict === "failed");
+    (value.verdict === "ok" || value.verdict === "fail");
+}
+
+export function isExternalNetworkProof(value) {
+  return hasExactKeys(value, EXTERNAL_PROOF_FIELDS) &&
+    isDigest(value.client_egress_sha256) &&
+    isDigest(value.host_egress_sha256) &&
+    isTextList(value.host_lan_cidrs, /^[0-9a-fA-F:.]+\/\d{1,3}$/) &&
+    value.host_lan_cidrs.length > 0 &&
+    value.client_routes_avoid_host_lan === true &&
+    isDigest(value.route_evidence_sha256) &&
+    value.operator_attests_different_network === true &&
+    typeof value.client_target_hostname === "string" &&
+    /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/.test(
+      value.client_target_hostname,
+    ) &&
+    !value.client_target_hostname.includes("..") &&
+    value.client_target_hostname !== "localhost" &&
+    !value.client_target_hostname.endsWith(".localhost") &&
+    !value.client_target_hostname.endsWith(".invalid") &&
+    !value.client_target_hostname.endsWith(".local") &&
+    value.request_scheme === "https" &&
+    typeof value.observed_at_utc === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(
+      value.observed_at_utc,
+    ) &&
+    isTextList(value.dns_a_records, /^[0-9.]+$/) &&
+    value.dns_a_records.length > 0 &&
+    isTextList(value.dns_aaaa_records, /^[0-9a-fA-F:]+$/) &&
+    value.dns_aaaa_records.length > 0 &&
+    value.tls_chain_valid === true &&
+    value.tls_hostname_match === true &&
+    value.tls_certificate_valid === true &&
+    isDigest(value.certificate_fingerprint_sha256) &&
+    value.hosts_file_override_absent === true &&
+    value.os_proxy_override_absent === true &&
+    value.browser_proxy_override_absent === true &&
+    value.request_target_not_local_or_private === true &&
+    value.no_direct_route_to_host_lan === true &&
+    value.host_access_only_configured_ingress === true &&
+    isDigest(value.host_access_record_sha256) &&
+    value.forwarded_client_ip_headers_trusted === false;
 }
 
 export function isCanonicalSnapshot(value) {
@@ -313,6 +446,12 @@ export function isCanonicalSnapshot(value) {
     "receipts",
     "revisions",
     "instance_id",
+    "session_epoch_hash",
+    "active_character_hash",
+    "processing_state",
+    "event_order_hash",
+    "mutation_count",
+    "roster_count",
   ]) &&
     isDigest(value.party_sha256) &&
     isDigestMap(value.character_sha256s) &&
@@ -324,35 +463,101 @@ export function isCanonicalSnapshot(value) {
       isCounter(receipt.event_cursor) &&
       isCounter(receipt.revision)
     ) &&
+    value.receipts.every((receipt, index) =>
+      index === 0 ||
+      receipt.event_cursor > value.receipts[index - 1].event_cursor
+    ) &&
     hasExactKeys(value.revisions, [
       "active_character_revision",
       "party_revision",
       "encounter_revision",
     ]) &&
     Object.values(value.revisions).every(isCounter) &&
-    isText(value.instance_id);
+    isText(value.instance_id) &&
+    isDigest(value.session_epoch_hash) &&
+    isDigest(value.active_character_hash) &&
+    ["idle", "processing", "busy"].includes(value.processing_state) &&
+    isDigest(value.event_order_hash) &&
+    isCounter(value.mutation_count) &&
+    Number.isSafeInteger(value.roster_count) &&
+    value.roster_count > 0;
+}
+
+export function isCredentialHandle(value) {
+  return hasExactKeys(value, ["kind", "handle"]) &&
+    Object.isFrozen(value) &&
+    value.kind === "credential-handle" &&
+    isText(value.handle);
+}
+
+export function isLoginResult(value) {
+  return hasExactKeys(value, ["accepted", "status"]) &&
+    typeof value.accepted === "boolean" &&
+    Number.isSafeInteger(value.status) &&
+    value.status >= 100 &&
+    value.status <= 599;
+}
+
+function isSubmissionReceiptBase(value) {
+  return hasExactKeys(value, ACTION_RECEIPT_FIELDS) &&
+    typeof value.accepted === "boolean" &&
+    typeof value.applied === "boolean" &&
+    typeof value.duplicate === "boolean" &&
+    typeof value.busy === "boolean" &&
+    isCounter(value.revision_after) &&
+    isCounter(value.mutation_count_after);
+}
+
+export function isSubmissionReceipt(value) {
+  return isSubmissionReceiptBase(value);
+}
+
+export function isProviderCallReceipt(value) {
+  return isRecord(value) &&
+    hasExactKeys(value, [...ACTION_RECEIPT_FIELDS, "cost_cents"]) &&
+    ACTION_RECEIPT_FIELDS.every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return descriptor && Object.hasOwn(descriptor, "value");
+    }) &&
+    isSubmissionReceiptBase(Object.fromEntries(
+      ACTION_RECEIPT_FIELDS.map((key) => [key, value[key]]),
+    )) &&
+    (value.cost_cents === "unknown" || isCounter(value.cost_cents));
+}
+
+const RESERVATION_DENIAL_REASONS = Object.freeze([
+  "cap_attempts",
+  "cap_cost",
+]);
+
+export function isReservationDecision(value) {
+  if (!isRecord(value) || typeof value.granted !== "boolean") return false;
+  if (value.granted) {
+    return hasExactKeys(value, ["granted", "reservationId"]) &&
+      isText(value.reservationId);
+  }
+  return hasExactKeys(value, ["granted", "reason"]) &&
+    RESERVATION_DENIAL_REASONS.includes(value.reason);
 }
 
 export function isScenarioResult(value) {
-  return isRecord(value) &&
-    ["cell", "scenario", "party_shape", "seed_identity", "client",
-      "external_network_proof", "assertions"].every((key) =>
-      Object.hasOwn(value, key)
-    ) &&
+  return hasExactKeys(value, RESULT_FIELDS) &&
     isText(value.cell) &&
     /^S[1-8]$/.test(value.scenario) &&
     (value.party_shape === "1pc" || value.party_shape === "4pc") &&
-    isRecord(value.seed_identity) &&
+    hasExactKeys(value.seed_identity, ["fixture_id", "sha256"]) &&
     isText(value.seed_identity.fixture_id) &&
     isDigest(value.seed_identity.sha256) &&
-    isRecord(value.client) &&
-    ["os", "os_version", "browser", "browser_version"].every((key) =>
+    hasExactKeys(value.client, CLIENT_FIELDS) &&
+    CLIENT_FIELDS.every((key) =>
       isText(value.client[key])
     ) &&
-    isRecord(value.external_network_proof) &&
+    isExternalNetworkProof(value.external_network_proof) &&
     Array.isArray(value.assertions) &&
     value.assertions.length > 0 &&
-    value.assertions.every(isAssertionRow);
+    value.assertions.every(isAssertionRow) &&
+    new Set(value.assertions.map((row) => row.id)).size ===
+      value.assertions.length;
 }
 
 export function isRowIdentity(value) {
@@ -367,49 +572,11 @@ export function isRowIdentity(value) {
 }
 
 export function isReservation(value) {
-  return hasExactKeys(value, [
-    "reservation_id",
-    "host",
-    "scenario",
-    "task",
-    "attempt",
-    "model",
-    "provider",
-    "max_cost_cents",
-  ]) &&
-    isText(value.reservation_id) &&
-    isText(value.host) &&
-    /^S[1-8]$/.test(value.scenario) &&
-    isText(value.task) &&
-    Number.isSafeInteger(value.attempt) &&
-    value.attempt > 0 &&
-    isText(value.model) &&
-    isText(value.provider) &&
-    isCounter(value.max_cost_cents);
+  return isReservationDecision(value);
 }
 
 export function isProviderReceipt(value) {
-  return hasExactKeys(value, [
-    "reservation_id",
-    "host",
-    "scenario",
-    "task",
-    "attempt",
-    "model",
-    "provider",
-    "retry_or_fallback",
-    "cost_cents",
-  ]) &&
-    isText(value.reservation_id) &&
-    isText(value.host) &&
-    /^S[1-8]$/.test(value.scenario) &&
-    isText(value.task) &&
-    Number.isSafeInteger(value.attempt) &&
-    value.attempt > 0 &&
-    isText(value.model) &&
-    isText(value.provider) &&
-    typeof value.retry_or_fallback === "boolean" &&
-    (value.cost_cents === "unknown" || isCounter(value.cost_cents));
+  return isProviderCallReceipt(value);
 }
 
 export function isLedgerTotals(value) {

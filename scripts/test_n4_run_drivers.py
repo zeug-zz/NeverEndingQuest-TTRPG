@@ -16,7 +16,10 @@ from pathlib import Path
 
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
-_NODE_TEST_PATH = "web/frontend/e2e/n4-run/drivers.node-test.mjs"
+_NODE_TEST_PATHS = (
+    "web/frontend/e2e/n4-run/drivers.node-test.mjs",
+    "web/frontend/e2e/n4-run/drivers/drivers-s1-s4.node-test.mjs",
+)
 _NODE_TIMEOUT_SECONDS = 120
 _FAIL_SUMMARY = re.compile(r"(?m)^\W*fail\s+0\s*$", re.IGNORECASE | re.ASCII)
 _PASS_SUMMARY = re.compile(r"(?m)^\W*pass\s+(\d+)\s*$", re.IGNORECASE | re.ASCII)
@@ -40,39 +43,40 @@ class N4RunDriverTests(unittest.TestCase):
         if node_path is None:
             self.fail("Node.js executable is required for N4 run-driver tests.")
 
-        try:
-            result = subprocess.run(
-                [
-                    node_path,
-                    "--test",
-                    "--test-reporter=tap",
-                    _NODE_TEST_PATH,
-                ],
-                cwd=_REPOSITORY_ROOT,
-                env=_test_environment(),
-                capture_output=True,
-                text=True,
-                timeout=_NODE_TIMEOUT_SECONDS,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            self.fail(
-                f"N4 run-driver tests exceeded the {_NODE_TIMEOUT_SECONDS}-second timeout."
-            )
+        for test_path in _NODE_TEST_PATHS:
+            try:
+                result = subprocess.run(
+                    [
+                        node_path,
+                        "--test",
+                        "--test-reporter=tap",
+                        test_path,
+                    ],
+                    cwd=_REPOSITORY_ROOT,
+                    env=_test_environment(),
+                    capture_output=True,
+                    text=True,
+                    timeout=_NODE_TIMEOUT_SECONDS,
+                    check=False,
+                )
+            except subprocess.TimeoutExpired:
+                self.fail(
+                    f"N4 run-driver tests exceeded the {_NODE_TIMEOUT_SECONDS}-second timeout."
+                )
 
-        output = f"{result.stdout}\n{result.stderr}"
-        self.assertEqual(0, result.returncode, output)
-        self.assertRegex(
-            output,
-            _FAIL_SUMMARY,
-            f"Node test output must report zero failures.\n{output}",
-        )
-        pass_summary = _PASS_SUMMARY.search(output)
-        self.assertIsNotNone(
-            pass_summary,
-            f"Node test output must report passing tests.\n{output}",
-        )
-        self.assertGreaterEqual(int(pass_summary.group(1)), 1, output)
+            output = f"{result.stdout}\n{result.stderr}"
+            self.assertEqual(0, result.returncode, output)
+            self.assertRegex(
+                output,
+                _FAIL_SUMMARY,
+                f"Node test output must report zero failures.\n{output}",
+            )
+            pass_summary = _PASS_SUMMARY.search(output)
+            self.assertIsNotNone(
+                pass_summary,
+                f"Node test output must report passing tests.\n{output}",
+            )
+            self.assertGreaterEqual(int(pass_summary.group(1)), 1, output)
 
 
 if __name__ == "__main__":
