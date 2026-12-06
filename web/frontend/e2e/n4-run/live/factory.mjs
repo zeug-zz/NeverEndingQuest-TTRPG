@@ -15,6 +15,7 @@ import {
 import { createProviderLedger } from "./provider-ledger.mjs";
 import { assertLivePorts } from "./ports.contract.mjs";
 import { isPublicDnsHostname } from "./public-host.mjs";
+import { N4_REAL_PORTS_FACTORY_TOKEN } from "./real-ports-guards.mjs";
 import { createTunnelController } from "./tunnel-controller.mjs";
 
 const DIGEST_PATTERN = /^[a-f0-9]{64}$/;
@@ -128,14 +129,16 @@ function createUnboundPlayerClient() {
 
 async function loadDefaultPorts(input) {
   const module = await import("./real-ports.mjs");
-  return module.createRealPorts(input);
+  return module.createRealPorts(input, {
+    factoryToken: N4_REAL_PORTS_FACTORY_TOKEN,
+  });
 }
 
 /**
  * Build the N4 adapter bundle only after the verified booking authorization
  * matches exactly. Tests inject fake ports; production ports load lazily and
- * currently fail closed because the external operator/tunnel integration is
- * not present in this repository.
+ * enforce their own exact booking-arm, factory-capability, and non-test guards.
+ * Player and handoff integrations remain fail-closed.
  *
  * @param {object} input
  * @param {{authorization?: string, ports?: object, loadRealPorts?: function}} dependencies

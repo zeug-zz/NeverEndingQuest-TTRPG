@@ -432,6 +432,9 @@ def check_closed_reasons(
         ))
     } | {
         "live_adapters_unavailable",
+        "external_client_agent_unavailable",
+        "real_port_method_unimplemented",
+        "tunnel_target_mismatch",
         "duplicate_result_row",
         "duplicate_run_part",
         "bundle_already_sealed",
@@ -524,8 +527,11 @@ def check_run_mode_documentation(
     ):
         normalized = " ".join(document.split())
         _require(
-            "`createRealPorts()`" in normalized and "fail-closed stub" in normalized,
-            f"{document_name} must identify the dormant production adapter stub",
+            "`createRealPorts()`" in normalized
+            and "PlayerPort" in normalized
+            and "ExternalClientHandoffPort" in normalized
+            and "fail-closed" in normalized,
+            f"{document_name} must identify the guarded R1 bridge and unavailable client ports",
         )
         _require(
             "n4-live-adapters.md" in document,
@@ -868,12 +874,16 @@ def check_live_adapter_report(report: str) -> None:
     normalized = " ".join(report.split())
     required = (
         "`createRealPorts()`",
-        "fail-closed stub",
+        "guarded",
         "`live_adapters_unavailable`",
         "HostPort",
         "OpenTunnel",
+        "ClockPort",
+        "PlayerPort",
         "ExternalClientHandoffPort",
         "ProviderPort",
+        "`external_client_agent_unavailable`",
+        "`real_port_method_unimplemented`",
         "owner decisions",
         "matrix",
         "provider route",

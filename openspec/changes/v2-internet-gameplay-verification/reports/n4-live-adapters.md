@@ -1,33 +1,46 @@
-# N4 PR-A2 live-adapter boundary report
+# N4 R1 live-adapter boundary report
 
 ## Status: not a live-run instruction
 
-PR-A2 supplies adapter controllers, exact injected-port contracts, deterministic
-fake ports, and provider-free tests. `web/frontend/e2e/n4-run/live/real-ports.mjs`
-exports `createRealPorts()`, a fail-closed stub that throws
-`live_adapters_unavailable` without performing I/O. The factory loads it lazily
-only after prerequisite checks and exact booking-ID authorization. That
-authorization is not a live-run approval and does not enable the stub.
+PR-A2 supplies the adapter controllers, exact injected-port contracts,
+deterministic fake ports, and provider-free tests. R1 adds guarded
+`createRealPorts()` implementations for the supported local host lifecycle,
+OpenTunnel lifecycle/recovery, explicit provider identity, and clock. The
+factory requires its private capability, exact matches for both
+`N4_LIVE_ADAPTERS_AUTHORIZED` and `N4_REAL_PORTS_ARMED` to the booking ID, and a
+non-test runtime. Those code guards are not a booking or permission to run.
+`live_adapters_unavailable` remains the stable refusal for missing guards or
+required explicit provider identity.
 
-All live adapters remain dormant. No gameplay process, listener/server, tunnel,
-browser, provider, or network activity was performed or is authorized by these
-artifacts. Fake port success is contract coverage only; it is not integration
-readiness or gameplay evidence.
+No real port was invoked: no gameplay process, listener/server, tunnel,
+browser, provider dispatch, or network request was performed. Adapter tests use
+injected spies only. This is not live integration evidence or a primary
+readiness judgment.
 
-## Remaining production integrations
+## Implemented R1 boundary
 
-| Boundary | Still required before a live run |
+| Boundary | R1 behavior and remaining limit |
 |---|---|
-| `HostPort` | A reviewed host bridge for isolated Capture_Arena preparation, venv startup with browser launch disabled, owned-PID tracking/termination, sharing and credential lifecycle, canonical snapshots/actions, restart identity, and independent teardown/port checks. |
-| `TunnelPort` | A reviewed OpenTunnel bridge that positively identifies the run-owned companion, bounds interruption/recovery, stops only the owned tunnel, and proves the public hostname unreachable after teardown. |
-| `PlayerPort` | A real external-browser/client bridge for public-URL login, snapshots, inputs, reconnect/revocation checks, stale-identity and unsafe-surface probes, and a redacted client evidence bundle. |
-| `ExternalClientHandoffPort` | The primary's out-of-band operator/device handoff and private return workflow; it must not place credentials or invitation material in logs or evidence. |
-| `ProviderPort` and `ProviderLedger` | A frozen route plus dispatch/receipt integration that records actual model/provider, retries, and priced or explicitly unknown cost, and refuses before any cap is exceeded. Current identity lookup alone does not dispatch or prove usage. |
-| `ClockPort` | A production UTC and monotonic clock source used for bounded run and recovery timing. |
+| `HostPort` | Prepares only the project-local `tmp/combat_capture` copy, starts the repository venv with browser opening disabled, tracks and terminates only its own PID, performs sharing/credential/revoke operations, and probes only ports 8360/8370 while recording 8357 untouched. `seedCanaries`, `snapshot`, `submitHostAction`, `cutAckNextSubmission`, and `restartOwnedServer` fail closed with `real_port_method_unimplemented`. |
+| `TunnelPort` | Uses the N0-pinned OpenTunnel executable digest for the selected supported arm64 host, stages and re-verifies the exact digest-checked bytes in the private per-run runtime tree before executing that staged path, uses an isolated project-local XDG/runtime profile and argv-only bounded invocations, checks the exact 8370 route, and provides owned-process interruption/recovery/stop plus a public-only DNS-pinned HTTPS teardown observation. No external browser or tunnel execution was performed. |
+| `ProviderPort` | Returns only an explicit provider/model identity bound to the manifest route; it does not dispatch provider calls. The N4 route remains deferred and the draft manifest has no frozen route. |
+| `ClockPort` | Exposes checked UTC/monotonic values and bounded sleep through the injected system boundary. |
+| `PlayerPort` | Every method fails closed with `external_client_agent_unavailable`; public-browser login/gameplay/evidence capture is not implemented. |
+| `ExternalClientHandoffPort` | Fails closed with `external_client_agent_unavailable`; no operator invitation or private return channel is implemented. |
 
-No production bridge may be inferred from N2/N3 scripts or activated by changing
-the booking-ID environment variable. Each integration needs its own bounded
-contract and provider-free negative tests before primary-owned live validation.
+The authoritative extracted-binary digests and relative runtime paths are
+`packaging/opentunnel-v0.6.2.manifest.json:26-27,37-38`. The Python manifest
+reader validates the supported pairs at
+`scripts/network_packaging/manifest.py:232-293` and enforces the exact
+relative-path derivation at `scripts/network_packaging/manifest.py:271-277`;
+the provider-free Node test invokes that reader and compares both values with
+the runtime table. A missing platform pin fails closed with
+`real_port_method_unimplemented`.
+
+Do not infer a production bridge from N2/N3 scripts, or activate the bridge by
+setting either environment variable alone. The checks and spy tests are
+provider-free; they do not authorize live execution or establish gameplay
+readiness.
 
 ## Remaining owner decisions and prerequisites
 
@@ -35,6 +48,11 @@ contract and provider-free negative tests before primary-owned live validation.
   supported browser-version policy; the draft matrix is not frozen.
 - Select and approve the N4 model/provider route. The D5 numeric caps were
   ratified by `neq-n4-plan-accepted-20261205`, but the route remains deferred.
+- Implement or explicitly defer the host-only S5/S6/S8 operations currently
+  fail-closed; the tunnel lifecycle alone cannot supply restart, canonical
+  snapshot, action, canary, or acknowledgement-cut evidence.
+- Implement the external-browser and operator handoff ports, then finish the
+  corresponding driver, collector, and remote-client verification work.
 - Confirm the native Linux arm64 host and the named external Windows operator,
   current Chrome/Edge devices, genuinely non-host-LAN network, and private
   evidence-return channel.

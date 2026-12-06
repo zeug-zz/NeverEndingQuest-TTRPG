@@ -2,10 +2,9 @@
 
 ## Stop: not a live-run instruction
 
-`--run` is wired to injected S1-S8 adapters, requires `--booking-record` and
-`--n3-pass-record`, and records `row_status` (`RECORDED`, `FAIL`, or `BLOCKED`).
-PR-A2 adds controllers, but `createRealPorts()` remains a fail-closed stub (`live_adapters_unavailable`); see the [adapter report](../../openspec/changes/v2-internet-gameplay-verification/reports/n4-live-adapters.md) for missing integrations and owner decisions.
-Factory access requires `N4_LIVE_ADAPTERS_AUTHORIZED` to exactly equal the verified booking ID; this is not booking/run permission.
+`--run` uses injected S1-S8 adapters, requires `--booking-record` and `--n3-pass-record`, and records `row_status` (`RECORDED`, `FAIL`, or `BLOCKED`). PR-A2 added controllers; R1 adds guarded host, OpenTunnel lifecycle/recovery, explicit provider-identity, and clock support. `live/real-ports.mjs` exports `createRealPorts()`.
+PlayerPort and ExternalClientHandoffPort remain fail-closed; unsupported host snapshot/action/restart controls return `real_port_method_unimplemented`. `live_adapters_unavailable` remains a closed refusal for missing authorization or provider identity. No real port or live operation was executed; see the [adapter report](../../openspec/changes/v2-internet-gameplay-verification/reports/n4-live-adapters.md) for remaining work and owner decisions.
+Factory access requires both `N4_LIVE_ADAPTERS_AUTHORIZED` and `N4_REAL_PORTS_ARMED` to exactly equal the verified booking ID, the factory capability, and a non-test runtime; these guards are not booking/run permission. Do not set either variable or invoke real ports outside the primary-orchestrator booked run.
 The matrix remains unapproved/unfrozen; localhost/LAN is not a substitute.
 
 **The Windows checksum commands below were not executable in the authoring sandbox. The primary MUST
