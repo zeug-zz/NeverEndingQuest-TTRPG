@@ -3,9 +3,12 @@
 ## Status and scope
 
 This is a provider-free handoff protocol, not a booking or permission to play.
-No client-side live scenario runner exists yet. The N4 gate's `--run` mode
-currently returns `BLOCKED` with `n4_run_not_implemented`; live scenario
-execution steps are TBD by tasks 5.x. Do not substitute a local or LAN run.
+The N4 `--run` path is wired to injected S1-S8 adapters and records one
+`row_status` (`RECORDED`, `FAIL`, or `BLOCKED`) with a resumable run part. It
+requires `--booking-record` and `--n3-pass-record`. PR-A1 intentionally has no
+production live-adapter factory, so a valid production request stops at
+`live_adapters_unavailable` before gameplay or external activity. Do not
+substitute a local or LAN run.
 
 The N4 matrix is not owner-approved. The draft manifest and its digest are not
 frozen. Do not run a preflight or book a window until the primary supplies the
@@ -27,9 +30,10 @@ protocol does not create or pretend to link them.
    and UTC observation time. Report only the requested redacted or hashed
    evidence; do not copy raw network identity or unrelated host details.
 3. **Operator** waits for primary-issued execution instructions. Do not
-   improvise gameplay steps: `--run` validates identity/target policy and then
-   returns BLOCKED with `n4_run_not_implemented`. There is no N4 browser
-   automation or public-URL scenario execution yet.
+   improvise gameplay steps. `--run` checks the exact manifest, booking,
+   primary-judged N3 PASS, and provider-free preflight before its injected
+   adapter boundary; production currently stops at
+   `live_adapters_unavailable`. No public-URL gameplay was performed.
 4. **Operator**, once a real driver is implemented and authorized, returns one
    bundle for the assigned cell. The primary verifies it before importing it.
 5. **Primary** verifies, imports, and seals all returned client rows, then runs
@@ -256,8 +260,11 @@ not leak-checked. Never accept that as the handoff leak scan.
 The JavaScript runner's provider-free preflight writes readiness evidence only.
 Its `--run` path accepts only a syntactically public HTTPS hostname, rejects
 credentials and local/IP targets, checks the cell/scenario against the
-manifest, then returns BLOCKED because the scenario driver is not implemented.
-It does not resolve DNS or prove the network path. Help can be inspected
+manifest, verifies the booking/N3/preflight records, and invokes the injected
+S1-S8 adapter contract. Production currently returns BLOCKED with
+`live_adapters_unavailable`. `RECORDED` exits 0; `FAIL` and `BLOCKED` exit 2;
+CLI usage errors exit 64. Run mode never assigns PASS or finalizes the shared
+bundle. It does not resolve DNS or prove the network path. Help can be inspected
 without starting a browser, network request, tunnel, provider, or gameplay:
 
 ```sh
@@ -265,6 +272,9 @@ node web/frontend/e2e/n4-gate.mjs --help
 
 # Primary-only, after owner approval and manifest freeze; not run in this task.
 node web/frontend/e2e/n4-gate.mjs --preflight --manifest "<reviewed-manifest>" --booking-digest "<booking-digest-64-hex>" --preflight-digest "<preflight-digest-64-hex>" --evidence-dir "tmp/router-rollout/v2-network/<run-id>" --run-id "<run-id>"
+
+# Run-mode argument shape only; do not execute until production adapters and all approvals exist.
+node web/frontend/e2e/n4-gate.mjs --run --manifest "<reviewed-manifest>" --booking-digest "<manifest-digest-64-hex>" --preflight-digest "<manifest-digest-64-hex>" --evidence-dir "tmp/router-rollout/v2-network/<run-id>" --cell "<host>:<client>" --scenario "<S1..S8>" --target-url "<public-https-url>" --booking-record "<booking-record-file>" --n3-pass-record "<judged-n3-pass-record-file>" --run-id "<run-id>"
 ```
 
 ## Closed failures and stop conditions
@@ -274,9 +284,42 @@ node web/frontend/e2e/n4-gate.mjs --preflight --manifest "<reviewed-manifest>" -
 | `usage_error` | A command or argument is invalid; stop and ask the primary for corrected instructions. |
 | `manifest_digest_mismatch` | Manifest bytes do not match the booking/preflight digest; stop. |
 | `manifest_cell_unapproved` | Cell is not owner-approved; BLOCKED pending owner review. |
+| `booking_record_invalid` | Booking record is missing, malformed, unsafe, has duplicate/unknown fields, or fails its exact schema; stop. |
+| `booking_not_started` | The approved booking window has not opened; wait for the booked window. |
+| `booking_expired` | The approved booking window has ended; obtain a new booking. |
+| `booking_sha_mismatch` | Booking SHA differs from the clean current source identity; stop. |
+| `booking_manifest_mismatch` | Booking manifest digest differs from the exact manifest bytes or booking digest argument; stop. |
+| `booking_cell_not_approved` | The requested cell is not listed in the booking; do not substitute another cell. |
+| `preflight_report_missing` | The matching provider-free N4 preflight report is absent; do not run. |
+| `preflight_report_invalid` | The preflight report is malformed or its run/source/digest identity is invalid; stop. |
+| `preflight_report_mismatch` | The report byte hash does not match the booking's `od6_preflight_report_sha256`; stop. |
+| `preflight_report_changed` | The report changed during run validation; preserve evidence and stop. |
+| `n3_pass_record_invalid` | The N3 PASS record is malformed, unsafe, has duplicate/unknown fields, placeholders, or fails its exact schema; stop. |
+| `n3_pass_single_leg` | The N3 record contains only one required platform leg; both macOS arm64 and native Linux arm64 PASS legs are required. |
+| `n3_pass_sha_mismatch` | N3 judged source SHA differs from the current booked SHA; stop. |
+| `n3_pass_digest_mismatch` | N3 live-manifest or OD-6 preflight-manifest digest differs from the frozen digest; stop. |
+| `n3_pass_not_judged_pass` | N3 verdict, 10/10 row counts, or packaging 6.1 evidence is not a complete PASS; stop. |
 | `cell_not_in_manifest` | Cell is absent from the reviewed manifest; do not substitute another cell. |
 | `scenario_not_in_cell` | Scenario is not assigned to this cell; do not run it. |
 | `target_not_public_https` | Target fails the public-HTTPS syntax policy; stop, never use a local/LAN URL. |
+| `live_adapters_unavailable` | All prerequisites passed, but PR-A1 has no production adapter factory; no gameplay starts. |
+| `duplicate_result_row` | A required row already exists; run mode is append-only and will not overwrite it. |
+| `duplicate_run_part` | A run part for this cell/scenario already exists; do not overwrite or retry under the same identity. |
+| `bundle_already_sealed` | The shared evidence root has `SHA256SUMS`; use a new approved run identity rather than modifying a sealed bundle. |
+| `teardown_unproven` | Required teardown evidence was not positively established; the part is BLOCKED. |
+| `scenario_assertion_failed` | An observed gameplay assertion failed; the part is FAIL and cannot be waived into PASS. |
+| `adapter_contract_invalid` | An injected adapter does not implement the exact closed contract; stop before dispatch. |
+| `adapter_failed` | An adapter operation failed; retain the BLOCKED part and stop. |
+| `provider_budget_refused` | The next provider reservation would exceed a frozen cap; dispatch is refused. |
+| `provider_ledger_invalid` | Provider reservation/receipt accounting is inconsistent; stop. |
+| `result_schema_invalid` | A result row does not match the collector schema; do not accept it. |
+| `run_schema_invalid` | Run-part identity or schema is invalid; do not accept it. |
+| `teardown_schema_invalid` | Teardown evidence does not match its exact schema; do not accept it. |
+| `evidence_root_invalid` | Evidence contains an unknown, unsafe, or mismatched entry; preserve and review it. |
+| `evidence_path_invalid` | An evidence path is unsafe or contains a symlink/non-regular entry; reject it. |
+| `evidence_file_exists` | An immutable evidence destination already exists; do not overwrite it. |
+| `evidence_non_ascii` | Evidence contains a non-ASCII path; reject it. |
+| `evidence_secret_field` | Evidence contains an invalid sensitive-value contract; stop and inspect privately. |
 | `client_source_sha_mismatch` | Returned client identity has the wrong source SHA; reject the bundle. |
 | `client_sums_format_invalid` | SHA256SUMS has invalid encoding, separator, path, or line ending; reject and report. |
 | `client_sums_invalid` | Checksum coverage or file content does not match; reject the bundle. |
@@ -284,7 +327,19 @@ node web/frontend/e2e/n4-gate.mjs --preflight --manifest "<reviewed-manifest>" -
 | `external_proof_invalid` | D8 evidence contradicts the public/external-network contract; FAIL. |
 | `bundle_marker_found` | A configured secret-marker scan found a marker; quarantine the bundle and report privately. |
 | `bundle_scan_failed` | Bundle scanning could not complete; do not accept it. |
-| `n4_run_not_implemented` | `--run` is intentionally BLOCKED until task 5.x implements scenario drivers. |
+| `evidence_write_failed` | An immutable evidence write failed; retain existing files and stop. |
+| `evidence_seal_failed` | Evidence sealing or checksum verification failed; do not claim readiness. |
+| `external_lane_unavailable` | The required external operator lane is unavailable; the affected row is BLOCKED. |
+| `receipt_invalid` | A gameplay receipt is malformed or inconsistent; stop. |
+| `recovery_unproven` | Reconnect/recovery behavior was not positively established; the affected row is BLOCKED. |
+| `revoke_unproven` | Gate-owned player access could not be proven revoked; stop and retain BLOCKED status. |
+| `unexpected_side_effect` | An operation exceeded the declared side-effect boundary; stop and preserve evidence. |
+| `host_only_inventory_missing` | The N1-derived host-only operation inventory is unavailable; S8 is BLOCKED. |
+| `scenario_registry_invalid` | Manifest scenario coverage does not match the registered S1-S8 driver contract; stop. |
+| `python_unavailable` | The configured repository Python executable is unavailable; stop before running. |
+| `manifest_validator_failed` | The manifest validator failed without a recognized closed reason; stop. |
+| `manifest_validator_timeout` | The manifest validator exceeded its bounded timeout; stop. |
+| `manifest_validator_output_exceeded` | The manifest validator exceeded its output limit; stop. |
 
 Stop and escalate privately if any secret appears in a screenshot, log, or
 bundle; the target is not public HTTPS; an unexpected host/admin surface is

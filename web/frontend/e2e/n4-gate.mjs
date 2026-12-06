@@ -27,6 +27,17 @@ import { fileURLToPath } from "node:url";
 import { atomicJsonWrite } from "./evidence-writer.mjs";
 import { redactEvidenceText } from "./redaction.mjs";
 import { readWorkspaceIdentity } from "./workspace-identity.mjs";
+import { N4RunError } from "./n4-run/contracts.mjs";
+import { inspectResumeEvidenceRoot } from "./n4-run/evidence-sink.mjs";
+import {
+  readPrerequisiteRecord,
+  verifyBookingRecord,
+  verifyN3PassRecord,
+} from "./n4-run/prerequisites.mjs";
+import {
+  executeRunGate,
+  loadHostOnlyOperations,
+} from "./n4-run/run-gate.mjs";
 
 const REPOSITORY_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const EVIDENCE_ROOT = resolve(REPOSITORY_ROOT, "tmp/router-rollout/v2-network");
@@ -84,7 +95,47 @@ const RUNNER_REASON_CODES = new Set([
   "cell_not_in_manifest",
   "scenario_invalid",
   "scenario_not_in_cell",
-  "n4_run_not_implemented",
+  "booking_record_invalid",
+  "booking_not_started",
+  "booking_expired",
+  "booking_sha_mismatch",
+  "booking_manifest_mismatch",
+  "booking_cell_not_approved",
+  "preflight_report_missing",
+  "preflight_report_invalid",
+  "preflight_report_mismatch",
+  "preflight_report_changed",
+  "n3_pass_record_invalid",
+  "n3_pass_single_leg",
+  "n3_pass_sha_mismatch",
+  "n3_pass_digest_mismatch",
+  "n3_pass_not_judged_pass",
+  "live_adapters_unavailable",
+  "duplicate_result_row",
+  "duplicate_run_part",
+  "bundle_already_sealed",
+  "teardown_unproven",
+  "scenario_assertion_failed",
+  "evidence_root_invalid",
+  "evidence_path_invalid",
+  "result_schema_invalid",
+  "run_schema_invalid",
+  "teardown_schema_invalid",
+  "provider_ledger_invalid",
+  "adapter_contract_invalid",
+  "adapter_failed",
+  "host_only_inventory_missing",
+  "scenario_registry_invalid",
+  "evidence_file_exists",
+  "evidence_non_ascii",
+  "evidence_secret_field",
+  "evidence_seal_failed",
+  "external_lane_unavailable",
+  "provider_budget_refused",
+  "receipt_invalid",
+  "recovery_unproven",
+  "revoke_unproven",
+  "unexpected_side_effect",
 ]);
 
 export const VERDICT_SET = Object.freeze([
@@ -105,11 +156,13 @@ Usage:
     --manifest <file> --booking-digest <hex> --preflight-digest <hex> \\
     --evidence-dir tmp/router-rollout/v2-network/<run-id> \\
     --cell <host>:<client> --scenario <S1..S8> --target-url <https-url> \\
+    --booking-record <file> --n3-pass-record <file> \\
     [--run-id <id>] [--python <path>]
 
-Preflight is provider-free and records readiness only. Run mode is blocked until
-the approved external-client scenario drivers are implemented. No browser,
-network, tunnel, provider, or gameplay action is started by this skeleton.
+Preflight is provider-free and records readiness only. Run mode records one
+approved cell/scenario part under the shared evidence directory. Exit 0 means
+row_status RECORDED; exit 2 means row_status FAIL or BLOCKED. CLI usage errors
+retain exit 64. No production live adapters are available in PR-A1.
 `;
 
 class GateError extends Error {
@@ -193,6 +246,8 @@ export function parseArguments(argv) {
         "--cell",
         "--scenario",
         "--target-url",
+        "--booking-record",
+        "--n3-pass-record",
       ].includes(token)
     ) {
       throw new GateError("usage_error");
@@ -213,7 +268,15 @@ export function parseArguments(argv) {
     "--preflight-digest",
     "--evidence-dir",
   ];
-  if (mode === "run") required.push("--cell", "--scenario", "--target-url");
+  if (mode === "run") {
+    required.push(
+      "--cell",
+      "--scenario",
+      "--target-url",
+      "--booking-record",
+      "--n3-pass-record",
+    );
+  }
   if (required.some((option) => !values.has(option))) {
     throw new GateError("usage_error");
   }
@@ -221,6 +284,8 @@ export function parseArguments(argv) {
     "--cell",
     "--scenario",
     "--target-url",
+    "--booking-record",
+    "--n3-pass-record",
   ].some((option) => values.has(option))) {
     throw new GateError("usage_error");
   }
@@ -237,6 +302,8 @@ export function parseArguments(argv) {
     cell: values.get("--cell") ?? null,
     scenario: values.get("--scenario") ?? null,
     targetUrl: values.get("--target-url") ?? null,
+    bookingRecord: values.get("--booking-record") ?? null,
+    n3PassRecord: values.get("--n3-pass-record") ?? null,
   };
 }
 
@@ -470,54 +537,36 @@ function assertDigestBindings(rawBytes, bookingDigest, preflightDigest) {
   return digest;
 }
 
-function checkExistingPreflightReport(evidenceDir, identity) {
-  const preflightDir = join(evidenceDir, "preflight");
-  assertNoSymlinkPath(preflightDir);
-  const preflightState = lstatIfPresent(preflightDir);
-  if (preflightState === null || !preflightState.isDirectory()) {
-    throw new GateError("preflight_report_invalid");
-  }
-  const entries = readdirSync(preflightDir);
-  if (entries.length !== 1 || entries[0] !== "n4-preflight-report.json") {
-    throw new GateError("preflight_report_invalid");
-  }
-  const reportPath = join(preflightDir, "n4-preflight-report.json");
-  const reportState = lstatIfPresent(reportPath);
-  if (reportState === null || reportState.isSymbolicLink() || !reportState.isFile()) {
-    throw new GateError("preflight_report_invalid");
-  }
-  try {
-    const report = JSON.parse(readFileSync(reportPath, "utf8"));
-    if (
-      report.verdict !== "READY_FOR_PRIMARY_REVIEW" ||
-      report.run_id !== identity.runId ||
-      report.manifest_sha256 !== identity.manifestDigest ||
-      report.booking_digest !== identity.bookingDigest ||
-      report.preflight_digest !== identity.preflightDigest ||
-      report.provider_attempts !== 0 ||
-      report.tunnel_creations !== 0 ||
-      report.network_contacts !== 0
-    ) {
-      throw new Error("preflight report identity mismatch");
-    }
-  } catch {
-    throw new GateError("preflight_report_invalid");
-  }
-}
-
-function validateEvidenceDirectory(evidenceDir, mode, identity) {
+function validateEvidenceDirectory(
+  evidenceDir,
+  mode,
+  identity,
+  sourceIdentity = null,
+) {
   const state = lstatIfPresent(evidenceDir);
-  if (state === null) return;
+  if (state === null) {
+    if (mode === "run") throw new N4RunError("preflight_report_missing");
+    return;
+  }
   if (state.isSymbolicLink() || !state.isDirectory()) {
     throw new GateError("evidence_dir_invalid");
   }
   const entries = readdirSync(evidenceDir);
   if (entries.length === 0) return;
   if (mode === "preflight") throw new GateError("evidence_dir_not_empty");
-  if (entries.length !== 1 || entries[0] !== "preflight") {
-    throw new GateError("evidence_dir_not_empty");
+  if (sourceIdentity === null) {
+    throw new N4RunError("preflight_report_missing");
   }
-  checkExistingPreflightReport(evidenceDir, identity);
+  return inspectResumeEvidenceRoot({
+    root: evidenceDir,
+    expected: {
+      runId: identity.runId,
+      sourceSha: sourceIdentity.git_sha,
+      manifestDigest: identity.manifestDigest,
+      bookingDigest: identity.bookingDigest,
+      preflightDigest: identity.preflightDigest,
+    },
+  });
 }
 
 async function runValidator(pythonPath, manifestPath) {
@@ -595,6 +644,7 @@ function validateCellScenario(rawBytes, cellIdentity, scenario) {
   if (!Array.isArray(cell.scenarios) || !cell.scenarios.includes(scenario)) {
     throw new GateError("scenario_not_in_cell");
   }
+  return cell;
 }
 
 function writePreflightReport(evidenceDir, report) {
@@ -622,7 +672,57 @@ function emitSafe(value) {
   console.log(redactEvidenceText(serialized, [], MAX_OUTPUT_BYTES));
 }
 
-async function executeGate(parsedOptions) {
+function currentUtcSeconds() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function sourceIdentityIsClean(identity) {
+  return identity !== null &&
+    typeof identity === "object" &&
+    identity.git_worktree_state === "clean" &&
+    identity.git_worktree_clean === true &&
+    typeof identity.git_sha === "string" &&
+    /^[a-f0-9]{40}$/.test(identity.git_sha);
+}
+
+function sameRawRecord(left, right) {
+  if (left.byteLength !== right.byteLength) return false;
+  return createHash("sha256").update(left).digest("hex") ===
+    createHash("sha256").update(right).digest("hex");
+}
+
+function readRunRecords(options) {
+  return {
+    booking: readPrerequisiteRecord(options.bookingRecord, "booking"),
+    n3: readPrerequisiteRecord(options.n3PassRecord, "n3-pass"),
+  };
+}
+
+function verifyRunRecords({
+  records,
+  sourceIdentity,
+  manifestDigest,
+  cell,
+  bookingDigest,
+  preflightReportSha256,
+  nowUtc,
+}) {
+  verifyBookingRecord({
+    record: records.booking.value,
+    sourceIdentity,
+    manifestDigest,
+    cell,
+    bookingDigest,
+    preflightReportSha256,
+    nowUtc,
+  });
+  verifyN3PassRecord({
+    record: records.n3.value,
+    sourceSha: sourceIdentity.git_sha,
+  });
+}
+
+export async function executeGate(parsedOptions, dependencies = {}) {
   const runId = parsedOptions.runId ?? generatedRunId();
   if (!validateRunId(runId)) throw new GateError("run_id_invalid");
   if (
@@ -656,7 +756,46 @@ async function executeGate(parsedOptions) {
     bookingDigest: parsedOptions.bookingDigest,
     preflightDigest: parsedOptions.preflightDigest,
   };
-  validateEvidenceDirectory(evidenceDir, parsedOptions.mode, identity);
+  let sourceIdentity = null;
+  let selectedCell = null;
+  let firstLayout = null;
+  let firstRecords = null;
+  const initialNowUtc = dependencies.nowUtc?.() ?? currentUtcSeconds();
+  const getWorkspaceIdentity =
+    dependencies.readWorkspaceIdentity ?? readWorkspaceIdentity;
+  if (parsedOptions.mode === "run") {
+    selectedCell = validateCellScenario(
+      rawManifest,
+      parsedOptions.cell,
+      parsedOptions.scenario,
+    );
+    try {
+      sourceIdentity = getWorkspaceIdentity(REPOSITORY_ROOT);
+    } catch {
+      throw new N4RunError("booking_sha_mismatch");
+    }
+    if (!sourceIdentityIsClean(sourceIdentity)) {
+      throw new N4RunError("booking_sha_mismatch");
+    }
+    firstLayout = validateEvidenceDirectory(
+      evidenceDir,
+      "run",
+      identity,
+      sourceIdentity,
+    );
+    firstRecords = readRunRecords(parsedOptions);
+    verifyRunRecords({
+      records: firstRecords,
+      sourceIdentity,
+      manifestDigest,
+      cell: parsedOptions.cell,
+      bookingDigest: parsedOptions.bookingDigest,
+      preflightReportSha256: firstLayout?.preflightReportSha256,
+      nowUtc: initialNowUtc,
+    });
+  } else {
+    validateEvidenceDirectory(evidenceDir, parsedOptions.mode, identity);
+  }
   await runValidator(pythonPath, manifestPath);
   const postValidationBytes = readManifest(manifestPath);
   const postValidationDigest = assertDigestBindings(
@@ -672,13 +811,78 @@ async function executeGate(parsedOptions) {
   }
 
   if (parsedOptions.mode === "run") {
-    validateCellScenario(postValidationBytes, parsedOptions.cell, parsedOptions.scenario);
-    return {
-      exitCode: 2,
-      output: {
-        verdict: "BLOCKED",
-        reason: "n4_run_not_implemented",
+    const postValidationCell = validateCellScenario(
+      postValidationBytes,
+      parsedOptions.cell,
+      parsedOptions.scenario,
+    );
+    if (postValidationCell.host !== selectedCell.host ||
+        postValidationCell.client !== selectedCell.client) {
+      throw new GateError("manifest_digest_mismatch");
+    }
+    let finalSourceIdentity;
+    try {
+      finalSourceIdentity = getWorkspaceIdentity(REPOSITORY_ROOT);
+    } catch {
+      throw new N4RunError("booking_sha_mismatch");
+    }
+    if (!sourceIdentityIsClean(finalSourceIdentity) ||
+        finalSourceIdentity.git_sha !== sourceIdentity.git_sha) {
+      throw new N4RunError("booking_sha_mismatch");
+    }
+    const finalNowUtc = dependencies.nowUtc?.() ?? currentUtcSeconds();
+    const finalLayout = validateEvidenceDirectory(
+      evidenceDir,
+      "run",
+      identity,
+      finalSourceIdentity,
+    );
+    if (firstLayout?.preflightReportSha256 !==
+        finalLayout?.preflightReportSha256) {
+      throw new N4RunError("preflight_report_changed");
+    }
+    const finalRecords = readRunRecords(parsedOptions);
+    verifyRunRecords({
+      records: finalRecords,
+      sourceIdentity: finalSourceIdentity,
+      manifestDigest,
+      cell: parsedOptions.cell,
+      bookingDigest: parsedOptions.bookingDigest,
+      preflightReportSha256: finalLayout?.preflightReportSha256,
+      nowUtc: finalNowUtc,
+    });
+    if (!sameRawRecord(firstRecords.booking.bytes, finalRecords.booking.bytes) ||
+        !sameRawRecord(firstRecords.n3.bytes, finalRecords.n3.bytes)) {
+      throw new N4RunError("booking_record_invalid");
+    }
+    const operations = parsedOptions.scenario === "S8"
+      ? dependencies.hostOnlyOperations ??
+        loadHostOnlyOperations(pythonPath, REPOSITORY_ROOT)
+      : undefined;
+    const result = await executeRunGate(
+      {
+        root: evidenceDir,
+        pythonPath,
+        runId,
+        sourceIdentity: finalSourceIdentity,
+        manifest: JSON.parse(postValidationBytes.toString("ascii")),
+        manifestDigest,
+        bookingDigest: parsedOptions.bookingDigest,
+        preflightDigest: parsedOptions.preflightDigest,
+        preflightReportSha256: finalLayout.preflightReportSha256,
+        cell: postValidationCell,
+        scenario: parsedOptions.scenario,
+        targetUrl: parsedOptions.targetUrl,
+        hostOnlyOperations: operations,
       },
+      {
+        adapterFactory: dependencies.adapterFactory,
+        nowUtc: dependencies.runNowUtc,
+      },
+    );
+    return {
+      exitCode: result.row_status === "RECORDED" ? 0 : 2,
+      output: result,
     };
   }
 
@@ -707,6 +911,8 @@ export async function main(argv = process.argv.slice(2)) {
   } catch (error) {
     const reason = error instanceof GateError
       ? error.reason
+      : error instanceof N4RunError
+      ? error.code
       : "manifest_validator_failed";
     const exitCode = reason === "usage_error" ? 64 : 2;
     emitSafe({

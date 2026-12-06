@@ -523,6 +523,13 @@ export async function stopHostSession(resources) {
 async function cleanup(resources) {
   let cleanupFailed = await cleanupClients(resources);
   if (resources.hostOwned) {
+    if (typeof resources.beforeHostStop === "function") {
+      try {
+        await resources.beforeHostStop();
+      } catch {
+        cleanupFailed = true;
+      }
+    }
     try {
       await stopHostSession(resources);
     } catch {
@@ -537,6 +544,7 @@ export async function runWithResources(context, work) {
     host: context.adapters?.HostController,
     hostOwned: false,
     clients: [],
+    beforeHostStop: context.beforeHostStop,
   };
   let value;
   let failure;

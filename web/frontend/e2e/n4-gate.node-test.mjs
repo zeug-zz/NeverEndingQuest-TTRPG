@@ -159,6 +159,10 @@ function baseRunArguments({
     scenario,
     "--target-url",
     targetUrl,
+    "--booking-record",
+    "tmp/n4-run-missing-booking.json",
+    "--n3-pass-record",
+    "tmp/n4-run-missing-n3-pass.json",
     "--run-id",
     runId,
     "--python",
@@ -641,7 +645,7 @@ test("run refuses an unapproved cell and a scenario omitted from an approved cel
   }
 });
 
-test("frozen fixture preflight writes a zero-activity report and run remains blocked without gameplay evidence", () => {
+test("frozen fixture preflight is provider-free and run refuses absent booking without evidence changes", () => {
   const scratch = createScratch();
   const evidenceDir = createEvidenceDirectory();
   try {
@@ -677,12 +681,14 @@ test("frozen fixture preflight writes a zero-activity report and run remains blo
     }));
     assert.equal(run.status, 2, run.stderr);
     assert.doesNotMatch(run.stdout, /\bPASS\b/, "runner must never emit PASS");
-    assert.deepEqual(parseOutput(run), {
-      verdict: "BLOCKED",
-      reason: "n4_run_not_implemented",
-    });
-    assert.equal(readFileSync(reportPath, "utf8").includes("n4_run_not_implemented"), false);
-    assert.deepEqual(snapshotPath(evidenceDir), beforeRun, "run skeleton must add no gameplay evidence");
+    const blocked = parseOutput(run);
+    assert.equal(blocked.verdict, "BLOCKED");
+    assert.ok([
+      "booking_sha_mismatch",
+      "booking_record_invalid",
+    ].includes(blocked.reason));
+    assert.equal(readFileSync(reportPath, "utf8").includes(blocked.reason), false);
+    assert.deepEqual(snapshotPath(evidenceDir), beforeRun, "refused run must add no gameplay evidence");
   } finally {
     cleanScratch(evidenceDir);
     cleanScratch(scratch);

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import re
 import shlex
@@ -25,6 +26,14 @@ _PROTOCOL_PATH = (
 _OWNER_SHEET_PATH = (
     _REPOSITORY_ROOT / "docs" / "network" / "n4-external-client-owner-sheet.md"
 )
+_PREREQUISITE_RECORDS_PATH = (
+    _REPOSITORY_ROOT
+    / "openspec"
+    / "changes"
+    / "v2-internet-gameplay-verification"
+    / "reports"
+    / "n4-prerequisite-records.md"
+)
 _DRAFT_PATH = (
     _REPOSITORY_ROOT
     / "openspec"
@@ -35,6 +44,9 @@ _DRAFT_PATH = (
 )
 _TEST_MANIFEST_PATH = _REPOSITORY_ROOT / "scripts" / "test_manifest.json"
 _RUNNER_PATH = _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-gate.mjs"
+_PREREQUISITES_PATH = (
+    _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-run" / "prerequisites.mjs"
+)
 _N4_GATE_COMMAND = "web/frontend/e2e/n4-gate.mjs"
 _PYTHON_CLI_MODULES = {
     "scripts.n4_gate.manifest": manifest._build_argument_parser,
@@ -193,11 +205,17 @@ def check_cli_commands(
     required_node_flags = {
         "--help",
         "--preflight",
+        "--run",
         "--manifest",
         "--booking-digest",
         "--preflight-digest",
         "--evidence-dir",
         "--run-id",
+        "--booking-record",
+        "--n3-pass-record",
+        "--cell",
+        "--scenario",
+        "--target-url",
     }
     _require(
         required_node_flags <= seen_node_flags,
@@ -318,6 +336,28 @@ def _javascript_reason_codes(source: str, name: str) -> set[str]:
     return set(re.findall(r'"([a-z][a-z0-9_]+)"', match.group(1)))
 
 
+def _javascript_array_reason_codes(source: str, name: str) -> set[str]:
+    match = re.search(
+        rf"const\s+{re.escape(name)}\s*=\s*Object\.freeze\(\s*\[(.*?)\]\s*\);",
+        source,
+        re.DOTALL,
+    )
+    _require(match is not None, f"cannot read {name} from N4 source")
+    return set(re.findall(r'"([a-z][a-z0-9_]+)"', match.group(1)))
+
+
+def _documented_reason_codes(protocol: str) -> set[str]:
+    start = protocol.find(_REASON_TABLE_HEADING)
+    _require(start >= 0, "protocol has no closed-reason table")
+    return set(
+        re.findall(
+            r"^\|\s*`([a-z][a-z0-9_]+)`\s*\|",
+            protocol[start:],
+            re.MULTILINE,
+        )
+    )
+
+
 def load_closed_reasons() -> set[str]:
     collector_source = (
         (_REPOSITORY_ROOT / "scripts" / "n4_gate" / "collector.py")
@@ -328,29 +368,214 @@ def load_closed_reasons() -> set[str]:
         .read_text(encoding="ascii")
     )
     runner_source = _RUNNER_PATH.read_text(encoding="utf-8")
+    contracts_source = (
+        _REPOSITORY_ROOT
+        / "web"
+        / "frontend"
+        / "e2e"
+        / "n4-run"
+        / "contracts.mjs"
+    ).read_text(encoding="utf-8")
     return (
         set(manifest.REASON_CODES)
         | _python_reason_codes(collector_source, "_LOCAL_REASON_CODES")
         | _python_reason_codes(client_source, "_LOCAL_REASON_CODES")
         | _javascript_reason_codes(runner_source, "PYTHON_REASON_CODES")
         | _javascript_reason_codes(runner_source, "RUNNER_REASON_CODES")
+        | _javascript_array_reason_codes(contracts_source, "ERROR_CODES")
     )
 
 
-def check_closed_reasons(protocol: str, known_reasons: set[str]) -> None:
-    start = protocol.find(_REASON_TABLE_HEADING)
-    _require(start >= 0, "protocol has no closed-reason table")
-    section = protocol[start:]
-    reason_codes = re.findall(
-        r"^\|\s*`([a-z][a-z0-9_]+)`\s*\|", section, re.MULTILINE
-    )
+def check_closed_reasons(
+    protocol: str,
+    known_reasons: set[str],
+    runner_reasons: set[str],
+) -> None:
+    reason_codes = _documented_reason_codes(protocol)
     _require(bool(reason_codes), "closed-reason table is empty")
     unknown = set(reason_codes) - known_reasons
     _require(not unknown, "unknown closed reason(s): " + ", ".join(sorted(unknown)))
+    required_run_reasons = {
+        reason
+        for reason in runner_reasons
+        if reason.startswith(("booking_", "n3_pass_", "preflight_report_"))
+    } | {
+        "live_adapters_unavailable",
+        "duplicate_result_row",
+        "duplicate_run_part",
+        "bundle_already_sealed",
+        "teardown_unproven",
+        "scenario_assertion_failed",
+    }
+    missing = required_run_reasons - reason_codes
     _require(
-        "n4_run_not_implemented" in protocol
-        and "n4_run_not_implemented" in known_reasons,
-        "run-not-implemented blocker must match the runner",
+        not missing,
+        "closed-reason table omits run-mode reason(s): "
+        + ", ".join(sorted(missing)),
+    )
+    _require(
+        "live_adapters_unavailable" in protocol
+        and "live_adapters_unavailable" in runner_reasons,
+        "production adapter refusal must match the runner",
+    )
+    _require(
+        "n4_run_not_implemented" not in protocol
+        and "n4_run_not_implemented" not in known_reasons,
+        "stale run-not-implemented blocker must be removed",
+    )
+
+
+def check_run_mode_documentation(
+    protocol: str,
+    owner_sheet: str,
+    runner_source: str,
+    node_help: str,
+) -> None:
+    for option in ("--booking-record", "--n3-pass-record"):
+        _require(
+            option in protocol,
+            f"protocol omits run prerequisite option {option}",
+        )
+        _require(
+            option in owner_sheet,
+            f"owner sheet omits run prerequisite option {option}",
+        )
+        _require(
+            option in runner_source and option in node_help,
+            f"runner does not expose run prerequisite option {option}",
+        )
+    _require(
+        "injected S1-S8 adapter" in " ".join(protocol.split()),
+        "protocol must state that --run is wired to injected S1-S8 adapters",
+    )
+    _require(
+        "injected S1-S8 adapter" in " ".join(owner_sheet.split()),
+        "owner sheet must state that --run is wired to injected S1-S8 adapters",
+    )
+    _require(
+        "row_status" in protocol
+        and all(status in protocol for status in ("RECORDED", "FAIL", "BLOCKED")),
+        "protocol must document the run-mode row statuses",
+    )
+    _require(
+        "row_status" in owner_sheet
+        and all(status in owner_sheet for status in ("RECORDED", "FAIL", "BLOCKED")),
+        "owner sheet must document the run-mode row statuses",
+    )
+    _require(
+        "live_adapters_unavailable" in runner_source,
+        "runner must expose the production live-adapter refusal",
+    )
+    _require(
+        "live_adapters_unavailable" in owner_sheet,
+        "owner sheet must document the production live-adapter refusal",
+    )
+
+
+def _python_string_assignment(path: Path, name: str) -> str:
+    tree = ast.parse(path.read_text(encoding="ascii"), filename=str(path))
+    for statement in tree.body:
+        if isinstance(statement, ast.Assign):
+            targets = statement.targets
+        elif isinstance(statement, ast.AnnAssign):
+            targets = [statement.target]
+        else:
+            continue
+        if any(
+            isinstance(target, ast.Name) and target.id == name
+            for target in targets
+        ):
+            value = ast.literal_eval(statement.value)
+            _require(type(value) is str, f"{name} is not a string literal")
+            return value
+    raise AssertionError(f"cannot read {name} from {path.name}")
+
+
+def check_prerequisite_digest_parity() -> None:
+    live_source_path = _REPOSITORY_ROOT / "scripts" / "n3_live_lifecycle_gate.py"
+    od6_source_path = (
+        _REPOSITORY_ROOT / "scripts" / "n3_linux_leg" / "runner_protocol.py"
+    )
+    prerequisite_source = _PREREQUISITES_PATH.read_text(encoding="ascii")
+
+    def javascript_string(name: str) -> str:
+        match = re.search(
+            rf"export const {re.escape(name)}\s*=\s*\"([a-z0-9-]+)\";",
+            prerequisite_source,
+        )
+        _require(match is not None, f"cannot read {name} from N4 verifier")
+        return match.group(1)
+
+    def javascript_digest(name: str) -> str:
+        match = re.search(
+            rf"export const {re.escape(name)}\s*=\s*\"([a-f0-9]{{64}})\";",
+            prerequisite_source,
+        )
+        _require(match is not None, f"cannot read {name} from N4 verifier")
+        return match.group(1)
+
+    _require(
+        javascript_string("N3_LIVE_MANIFEST_ID")
+        == _python_string_assignment(live_source_path, "MANIFEST_ID"),
+        "N4 N3 live-manifest ID differs from the authoritative N3 source",
+    )
+    _require(
+        javascript_digest("N3_LIVE_MANIFEST_SHA256")
+        == _python_string_assignment(live_source_path, "FROZEN_MANIFEST_SHA256"),
+        "N4 N3 live-manifest digest differs from the authoritative N3 source",
+    )
+    _require(
+        javascript_digest("OD6_PREFLIGHT_MANIFEST_SHA256")
+        == _python_string_assignment(
+            od6_source_path,
+            "OD6_PREFLIGHT_MANIFEST_SHA256",
+        ),
+        "N4 OD-6 preflight-manifest digest differs from runner_protocol.py",
+    )
+
+
+def check_prerequisite_record_document(document: str) -> None:
+    expected_fields = (
+        "schema",
+        "booking_id",
+        "authorizing_ruling",
+        "window_start_utc",
+        "window_end_utc",
+        "source_sha",
+        "manifest_sha256",
+        "od6_preflight_report_sha256",
+        "approved_cells",
+        "lock_token",
+        "lock_holder",
+        "authored_by",
+        "judged_at_utc",
+        "judging_ruling",
+        "live_manifest_id",
+        "live_manifest_sha256",
+        "od6_preflight_manifest_sha256",
+        "macos",
+        "linux",
+        "packaging_6_1",
+        "overall_verdict",
+        "run_id",
+        "verdict_record_sha256",
+        "evidence_tar_sha256",
+        "install_attestation_sha256",
+        "platform",
+        "rows_passed",
+        "rows_required",
+        "macos_install_evidence_sha256",
+        "linux_install_evidence_sha256",
+    )
+    missing = [field for field in expected_fields if f"`{field}`" not in document]
+    _require(
+        not missing,
+        "prerequisite record document omits field(s): " + ", ".join(missing),
+    )
+    _require(
+        "n4-prerequisite-example:booking" in document
+        and "n4-prerequisite-example:n3-pass" in document,
+        "prerequisite record document must mark both rejected examples",
     )
 
 
@@ -546,10 +771,20 @@ class N4GameplayDocsTests(unittest.TestCase):
         cls.node_help = result.stdout + result.stderr
         cls.protocol = _read_ascii(_PROTOCOL_PATH)
         cls.owner_sheet = _read_ascii(_OWNER_SHEET_PATH)
-        cls.documents = [cls.protocol, cls.owner_sheet]
+        cls.prerequisite_records = _read_ascii(_PREREQUISITE_RECORDS_PATH)
+        cls.documents = [
+            cls.protocol,
+            cls.owner_sheet,
+            cls.prerequisite_records,
+        ]
+        cls.runner_source = _RUNNER_PATH.read_text(encoding="utf-8")
         cls.draft = json.loads(_read_ascii(_DRAFT_PATH))
         cls.python_surfaces = _python_cli_surfaces()
         cls.closed_reasons = load_closed_reasons()
+        cls.runner_reasons = _javascript_reason_codes(
+            cls.runner_source,
+            "RUNNER_REASON_CODES",
+        )
 
     def test_matrix_lanes_and_every_manifest_cell_match_owner_sheet(self) -> None:
         check_matrix(self.owner_sheet, self.draft)
@@ -570,10 +805,24 @@ class N4GameplayDocsTests(unittest.TestCase):
             self.node_help,
         )
 
-    def test_closed_reasons_and_unimplemented_run_mode_match_code(self) -> None:
-        check_closed_reasons(self.protocol, self.closed_reasons)
+    def test_closed_reasons_and_run_mode_match_code(self) -> None:
+        check_closed_reasons(
+            self.protocol,
+            self.closed_reasons,
+            self.runner_reasons,
+        )
+        check_run_mode_documentation(
+            self.protocol,
+            self.owner_sheet,
+            self.runner_source,
+            self.node_help,
+        )
         for document in self.documents:
-            self.assertIn("n4_run_not_implemented", document)
+            self.assertNotIn("n4_run_not_implemented", document)
+
+    def test_prerequisite_record_schema_and_frozen_digest_sources_match(self) -> None:
+        check_prerequisite_record_document(self.prerequisite_records)
+        check_prerequisite_digest_parity()
 
     def test_primary_marker_scan_commands_and_operator_boundary(self) -> None:
         check_primary_secret_file_contract(self.protocol, self.owner_sheet)
@@ -627,7 +876,11 @@ class N4GameplayDocsTests(unittest.TestCase):
             "client_sums_invalid", "client_sums_unsupported", 1
         )
         with self.assertRaises(AssertionError):
-            check_closed_reasons(wrong_reason, self.closed_reasons)
+            check_closed_reasons(
+                wrong_reason,
+                self.closed_reasons,
+                self.runner_reasons,
+            )
 
         without_umask = self.protocol.replace("umask 077", "umask 027", 1)
         with self.assertRaises(AssertionError):
