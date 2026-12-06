@@ -161,15 +161,21 @@ test("real ports remain lazy-only and the production stub has no I/O surface", (
     new URL("./real-ports.mjs", import.meta.url),
     "utf8",
   );
+  const sysSource = readFileSync(
+    new URL("./real-ports-sys.mjs", import.meta.url),
+    "utf8",
+  );
   assert.match(factorySource, /await import\("\.\/real-ports\.mjs"\)/);
   assert.doesNotMatch(
     factorySource,
     /^\s*import\s+[^;\n]*["']\.\/real-ports\.mjs["']/m,
   );
   assert.match(realPortsSource, /export async function createRealPorts/);
-  assert.match(realPortsSource, /throw new N4RunError\("live_adapters_unavailable"\)/);
   assert.doesNotMatch(
     realPortsSource,
-    /from ["']node:(?:child_process|fs|http|https|net|tls|dgram)["']|\b(?:fetch|exec|spawn|createServer)\s*\(|\bprocess\./,
+    /from ["']node:(?:child_process|fs|http|https|net|tls|dgram)["']/,
   );
+  assert.doesNotMatch(realPortsSource, /(?<!sys\.)\bprocess\./);
+  assert.match(realPortsSource, /assertRealPortsArmed/);
+  assert.match(sysSource, /export function createNodeRealPortsSys/);
 });
