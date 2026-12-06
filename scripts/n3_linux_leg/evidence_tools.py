@@ -20,10 +20,22 @@ from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO
 
 if __package__ == "scripts.n3_linux_leg":
-    from scripts.n3_linux_leg import leak_check, runner_protocol
+    from scripts.n3_linux_leg import (
+        install_player_bundle_offline,
+        leak_check,
+        runner_protocol,
+    )
 else:
+    import install_player_bundle_offline
     import leak_check
     import runner_protocol
+
+from scripts.network_packaging.player_assets_manifest import (
+    PlayerAssetPin,
+    PlayerAssetsManifestError,
+    load_player_assets_manifest,
+)
+from scripts.network_packaging import installed_attestation
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -35,12 +47,23 @@ _SHA_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)\Z")
 _SUM_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._/-]+)\Z")
 _MAX_JSON_BYTES = 8 * 1024 * 1024
 _MAX_ARCHIVE_BYTES = 8 * 1024 * 1024 * 1024
+_MAX_INSTALL_ATTESTATION_BYTES = 64 * 1024
+_FULL_SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 
 
 class _Failure(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    value: dict[str, object] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("duplicate_key")
+        value[key] = item
+    return value
 
 
 def _safe_regular(path: Path) -> os.stat_result:
@@ -102,7 +125,9 @@ def _read_json(path: Path) -> dict[str, Any]:
         raise _Failure("evidence_json_too_large")
     try:
         raw = path.read_bytes()
-        document = json.loads(raw.decode("utf-8"))
+        document = json.loads(
+            raw.decode("utf-8"), object_pairs_hook=_unique_json_object
+        )
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
         raise _Failure("evidence_json_invalid") from None
     if not isinstance(document, dict):
@@ -476,6 +501,24 @@ def _verify_live_evidence(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         raise _Failure("row_coverage_invalid")
     runtime_identity = _read_json(root / "runtime-identity.json")
     companion_identity = _read_json(root / "companion-identity.json")
+    player_identity, player_pin = _verified_player_identity(
+        root / "player-identity.json"
+    )
+    image_identity = _read_json(root / "image-identity.json")
+    requirements_lock = REPO_ROOT / "requirements-lock.txt"
+    _safe_regular(requirements_lock)
+    requirements_lock_sha256 = _hash_regular_file(requirements_lock)
+    if (
+        set(image_identity) != {"requirements_lock_sha256", "pip_freeze_sha256"}
+        or not isinstance(image_identity.get("requirements_lock_sha256"), str)
+        or image_identity.get("requirements_lock_sha256") != requirements_lock_sha256
+        or not isinstance(image_identity.get("pip_freeze_sha256"), str)
+        or re.fullmatch(
+            r"[0-9a-f]{64}", image_identity["pip_freeze_sha256"]
+        )
+        is None
+    ):
+        raise _Failure("image_identity_invalid")
     postcheck_info = _safe_regular(root / "host-postcheck.txt")
     if postcheck_info.st_size > 16 * 1024:
         raise _Failure("host_postcheck_invalid")
@@ -509,6 +552,27 @@ def _verify_live_evidence(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         or companion_identity.get("platform") != "linux-arm64"
         or companion_identity.get("relative_path") != expected_companion_path
         or companion_identity.get("sha256") != LINUX_COMPANION_SHA256
+        or set(companion_identity)
+        != {
+            "platform",
+            "relative_path",
+            "sha256",
+            "runtime_manifest_sha256",
+        }
+        or not isinstance(
+            companion_identity.get("runtime_manifest_sha256"), str
+        )
+        or re.fullmatch(
+            r"[0-9a-f]{64}",
+            companion_identity.get("runtime_manifest_sha256", ""),
+        )
+        is None
+        or player_identity.get("version") != player_pin.version
+        or player_identity.get("build_id") != player_pin.client_build_id
+        or player_identity.get("bundle_sha256") != player_pin.outer_sha256
+        or player_identity.get("manifest_sha256")
+        != player_pin.player_manifest_sha256
+        or player_identity.get("relative_path") != "web/frontend/dist"
         or postcheck.get("host_uname_s") != "Linux"
         or postcheck.get("host_uname_m") not in {"aarch64", "arm64"}
         or postcheck.get("container_platform") != "linux/arm64"
@@ -546,6 +610,85 @@ def _verify_live_evidence(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     return run_record, summary
 
 
+def _verified_player_identity(
+    identity_path: Path,
+) -> tuple[dict[str, str], PlayerAssetPin]:
+    identity_document = _read_json(identity_path)
+    try:
+        identity = install_player_bundle_offline.validate_player_identity_document(
+            identity_document
+        )
+    except (TypeError, ValueError):
+        raise _Failure("player_identity_invalid") from None
+
+    registry_path = REPO_ROOT / "packaging" / "player-assets.manifest.json"
+    try:
+        registry_info = _safe_regular(registry_path)
+        if registry_info.st_size > 1024 * 1024:
+            raise _Failure("player_registry_invalid")
+        registry = load_player_assets_manifest(registry_path)
+    except _Failure:
+        raise
+    except (OSError, PlayerAssetsManifestError, RuntimeError, TypeError, ValueError):
+        raise _Failure("player_registry_invalid") from None
+    if not registry.versions:
+        raise _Failure("player_bundle_unavailable")
+    pin = registry.versions.get(identity["version"])
+    if pin is None:
+        raise _Failure("player_identity_mismatch")
+    if (
+        identity["build_id"] != pin.client_build_id
+        or identity["bundle_sha256"] != pin.outer_sha256
+        or identity["manifest_sha256"] != pin.player_manifest_sha256
+        or identity["relative_path"] != "web/frontend/dist"
+    ):
+        raise _Failure("player_identity_mismatch")
+    return identity, pin
+
+
+def _verify_install_attestation(
+    path: Path,
+    run_record: dict[str, Any],
+    companion_identity: dict[str, Any],
+    player_identity: dict[str, str],
+) -> None:
+    try:
+        raw = runner_protocol._read_private_file(
+            path, _MAX_INSTALL_ATTESTATION_BYTES
+        )
+        document = json.loads(
+            raw.decode("ascii"), object_pairs_hook=_unique_json_object
+        )
+        validated = installed_attestation.validate_attestation_document(
+            document, expected_platform="linux-arm64"
+        )
+    except (
+        OSError,
+        UnicodeError,
+        json.JSONDecodeError,
+        runner_protocol.ProtocolError,
+        installed_attestation.AttestationError,
+        TypeError,
+        ValueError,
+    ):
+        raise _Failure("install_attestation_invalid") from None
+    expected_sha = run_record.get("sha")
+    companion = validated["companion"]
+    if validated.get("sha") != expected_sha:
+        raise _Failure("install_attestation_sha_mismatch")
+    if (
+        companion.get("sha256") != companion_identity.get("sha256")
+        or companion.get("relative_path") != companion_identity.get("relative_path")
+        or validated.get("runtime_manifest_path")
+        != installed_attestation._RUNTIME_MANIFEST
+        or validated.get("runtime_manifest_sha256")
+        != companion_identity.get("runtime_manifest_sha256")
+    ):
+        raise _Failure("install_attestation_companion_mismatch")
+    if validated.get("player") != player_identity:
+        raise _Failure("install_attestation_player_mismatch")
+
+
 def _validate_optional_secret(secret_file: str | None) -> None:
     if secret_file is None:
         return
@@ -555,8 +698,14 @@ def _validate_optional_secret(secret_file: str | None) -> None:
         raise _Failure("secret_file_invalid") from None
 
 
-def _verify_evidence(evidence_argument: str, secret_file: str | None) -> int:
+def _verify_evidence(
+    evidence_argument: str,
+    secret_file: str | None,
+    install_attestation_path: str | None = None,
+) -> int:
     _validate_optional_secret(secret_file)
+    if install_attestation_path == "":
+        raise _Failure("install_attestation_invalid")
     evidence = Path(evidence_argument)
     if evidence.is_symlink():
         raise _Failure("evidence_file_unsafe")
@@ -596,6 +745,17 @@ def _verify_evidence(evidence_argument: str, secret_file: str | None) -> int:
         raise _Failure("evidence_missing")
     try:
         run_record, summary = _verify_live_evidence(root)
+        companion_identity = _read_json(root / "companion-identity.json")
+        player_identity, _pin = _verified_player_identity(
+            root / "player-identity.json"
+        )
+        if install_attestation_path is not None:
+            _verify_install_attestation(
+                Path(install_attestation_path),
+                run_record,
+                companion_identity,
+                player_identity,
+            )
         if secret_file is not None:
             report, status, _needles = leak_check.run_check(secret_file, [str(root)])
             if status != 0 or report.get("result") != "PASS":
@@ -607,6 +767,24 @@ def _verify_evidence(evidence_argument: str, secret_file: str | None) -> int:
             if verdict not in {"PASS", "FAIL", "BLOCKED"}:
                 verdict = "UNKNOWN"
             print("%s %s" % (row["row_id"], verdict))
+        attestation_state = (
+            "checked" if install_attestation_path is not None else "absent"
+        )
+        checked = install_attestation_path is not None
+        if not checked:
+            print(
+                "WARNING: install attestation absent; primary judgement requires it"
+            )
+        print(
+            json.dumps(
+                {
+                    "install_attestation": attestation_state,
+                    "install_attestation_checked": checked,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
         print("EVIDENCE VERIFIED")
         return 0
     finally:
@@ -628,6 +806,7 @@ def _build_parser() -> argparse.ArgumentParser:
     verification = subparsers.add_parser("verify-evidence")
     verification.add_argument("--evidence", required=True)
     verification.add_argument("--secret-file")
+    verification.add_argument("--install-attestation")
     return parser
 
 
@@ -646,7 +825,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.operation == "write-sums":
             write_top_level_sums(Path(args.directory))
             return 0
-        return _verify_evidence(args.evidence, args.secret_file)
+        return _verify_evidence(
+            args.evidence, args.secret_file, args.install_attestation
+        )
     except _Failure as exc:
         print("FAIL " + exc.reason)
         return 1
