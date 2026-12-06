@@ -17,6 +17,7 @@ import {
 } from "./evidence-sink.mjs";
 import { runAndWrite } from "./drivers/common.mjs";
 import { assertScenarioCoverage } from "./scenario-registry.mjs";
+import { authorizeLiveRun } from "./live/authorization.mjs";
 
 const ADAPTER_NAMES = Object.freeze(
   Object.keys(ADAPTER_CONTRACTS).filter((name) => name !== "EvidenceSink"),
@@ -358,11 +359,15 @@ function partIdFor(host, client, scenario) {
 }
 
 /**
- * Production intentionally has no real N4 adapters in PR-A1.
- * The stub is invoked only after all prerequisite and evidence checks pass.
+ * Load the production adapter bundle only after executeRunGate has checked
+ * prerequisites, evidence identity, and booking-specific authorization.
  */
-export async function productionAdapterFactory() {
-  throw new N4RunError("live_adapters_unavailable");
+export async function productionAdapterFactory(input) {
+  const module = await import("./live/factory.mjs");
+  return module.createLiveAdapterBundle({
+    ...input,
+    repositoryRoot: REPOSITORY_ROOT,
+  });
 }
 
 /**
@@ -376,12 +381,14 @@ export async function executeRunGate(input, dependencies = {}) {
     root,
     pythonPath,
     runId,
+    bookingId,
     sourceIdentity,
     manifest,
     manifestDigest,
     bookingDigest,
     preflightDigest,
     preflightReportSha256,
+    repositoryRoot,
     cell,
     scenario,
     targetUrl,
@@ -424,6 +431,17 @@ export async function executeRunGate(input, dependencies = {}) {
   if (layout.runPartIds.has(partId)) {
     throw new N4RunError("duplicate_run_part");
   }
+  if (!authorizeLiveRun({
+    bookingId,
+    authorization: dependencies.liveAdaptersAuthorization,
+  })) {
+    return {
+      row_status: "BLOCKED",
+      reason: "live_adapters_unavailable",
+      rows_written: 0,
+      part_written: false,
+    };
+  }
 
   const state = {
     hostOwned: false,
@@ -455,11 +473,16 @@ export async function executeRunGate(input, dependencies = {}) {
   try {
     const result = await factory({
       runId,
+      bookingId,
       sourceIdentity,
       manifest,
+      manifestDigest,
+      bookingDigest,
+      preflightDigest,
       cell,
       scenario,
       targetUrl,
+      repositoryRoot,
     });
     sink = createEvidenceSink({
       root,

@@ -10,6 +10,7 @@
     "test": "vitest",
     "build": "vite build && node scripts/write-manifest.mjs",
     "test:manifest": "node --test scripts/write-manifest.node-test.mjs",
+    "test:n4-live-adapters": "node --test e2e/n4-run/live/*.node-test.mjs e2e/n4-run/run-gate.node-test.mjs",
     "test:e2e": "playwright test",
     "test:n2-gate": "node e2e/n2-gate.mjs",
     "test:n4-gate": "node e2e/n4-gate.mjs"

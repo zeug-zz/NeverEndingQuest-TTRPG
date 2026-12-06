@@ -4,9 +4,9 @@
 
 `--run` is wired to injected S1-S8 adapters, requires `--booking-record` and
 `--n3-pass-record`, and records `row_status` (`RECORDED`, `FAIL`, or `BLOCKED`).
-PR-A1 has no production adapter; a valid request stops at
-`live_adapters_unavailable` before gameplay. This is not permission to book or
-run; the matrix remains unapproved/unfrozen and localhost/LAN is not a substitute.
+PR-A2 adds controllers, but `createRealPorts()` remains a fail-closed stub (`live_adapters_unavailable`); see the [adapter report](../../openspec/changes/v2-internet-gameplay-verification/reports/n4-live-adapters.md) for missing integrations and owner decisions.
+Factory access requires `N4_LIVE_ADAPTERS_AUTHORIZED` to exactly equal the verified booking ID; this is not booking/run permission.
+The matrix remains unapproved/unfrozen; localhost/LAN is not a substitute.
 
 **The Windows checksum commands below were not executable in the authoring sandbox. The primary MUST
 verify the first real operator dry run with `client_bundle verify` before any booked window.**
@@ -142,9 +142,9 @@ The primary calls the handoff leak-checked only when client `verify`, `import`, 
 each ran with `--secret-file` and returned `READY_FOR_PRIMARY_REVIEW`. Import refuses existing rows and
 does not seal; seal after all imports. Any FAIL, BLOCKED, wrong identity/digest, or missing proof stops
 the handoff and is reported privately.
-The current production `--run` path is BLOCKED with `live_adapters_unavailable`.
-It validates the booking, N3 PASS, and preflight before the injected adapter
-boundary; its status is never a final PASS. Provider-free preflight writes
-readiness only; it does not resolve DNS or prove externality. No Windows
-operator/device/non-host-LAN means BLOCKED; localhost/LAN is never a substitute.
+The production `--run` path remains BLOCKED with `live_adapters_unavailable`
+even after booking-ID authorization. It validates prerequisites before the
+adapter boundary and never assigns PASS. Provider-free preflight proves neither
+DNS nor externality. Missing Windows operator/device/non-host-LAN means BLOCKED;
+localhost/LAN is never a substitute.
 Packaging-owned facilitator/player quickstarts are not present yet and are not fabricated here.

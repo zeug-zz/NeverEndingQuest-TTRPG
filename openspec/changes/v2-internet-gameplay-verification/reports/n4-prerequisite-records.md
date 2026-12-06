@@ -1,10 +1,11 @@
-# N4 PR-A1 prerequisite records
+# N4 prerequisite records and adapter authorization
 
 This note documents the exact record shapes consumed by the N4 `--run` gate.
 These records are inputs to a fail-closed check, not proof by themselves that a
-live run is authorized. PR-A1 adds no production adapter and does not authorize
-booking, gameplay, provider traffic, tunnel creation, or external network
-activity.
+live run is authorized. PR-A2 adds injected adapter contracts and controllers,
+but the production host/tunnel/player port bridge remains dormant and fails
+closed. No booking, gameplay, provider traffic, tunnel creation, or external
+network activity is authorized by this implementation.
 
 ## Booking record
 
@@ -94,8 +95,14 @@ digest arguments, selected manifest cell/scenario, clean exact source SHA,
 matching provider-free preflight report and report-byte hash, booking window,
 booking bindings and approved cell, and the primary-judged N3 record. It
 repeats source, preflight, booking, and N3 checks after manifest validation;
-record bytes must remain unchanged. A refusal does not call the adapter
-factory or modify the evidence root.
+record bytes must remain unchanged. It then requires
+`N4_LIVE_ADAPTERS_AUTHORIZED` to exactly equal the verified `booking_id`.
+Missing or non-identical authorization does not call the adapter factory or
+modify the evidence root. Matching authorization is only an additional code
+gate: `live/real-ports.mjs:createRealPorts()` remains a fail-closed stub that
+throws `live_adapters_unavailable` without I/O. Remaining integrations and
+owner decisions are listed in
+[`n4-live-adapters.md`](n4-live-adapters.md).
 
 | Closed reason | Condition |
 |---|---|
@@ -115,7 +122,7 @@ factory or modify the evidence root.
 | `n3_pass_digest_mismatch` | N3 v6 manifest ID/digest or OD-6 preflight-manifest digest differs from the frozen source values. |
 | `n3_pass_not_judged_pass` | Overall verdict is not PASS, a leg is not 10/10, or either packaging 6.1 hash is absent/invalid. |
 | `manifest_digest_mismatch` | Either manifest-bound CLI digest differs from the raw manifest SHA-256. |
-| `live_adapters_unavailable` | Prerequisites passed, but production adapter wiring is intentionally unavailable in PR-A1. |
+| `live_adapters_unavailable` | Prerequisites passed but booking-ID authorization is absent/non-identical, or PR-A2's `createRealPorts()` fail-closed stub refuses production activation. An authorization mismatch does not call the factory or modify evidence. |
 | `duplicate_result_row` | The selected manifest result row already exists. |
 | `duplicate_run_part` | The selected cell/scenario run-part already exists. |
 | `bundle_already_sealed` | The shared evidence root already contains `SHA256SUMS`. |
@@ -138,7 +145,10 @@ invocation record under
 Teardown is attempted in `finally`; unproven fields remain false. A refusal
 before adapter invocation writes no gameplay rows or run part.
 
-PR-A2 is planned to add `--finalize` as a separate operation. It will validate
+PR-A2 adds the injected adapter/controller layer and exact booking-ID
+authorization, but does not activate production host/tunnel/player ports:
+`createRealPorts()` remains a fail-closed stub.
+`--finalize` remains a separate operation. It will validate
 that all run parts, selected result rows, preflight, booking/N3 identities,
 provider attempts, and teardown records share the same run/source/manifest and
 booking/preflight bindings; then it will assemble the collector's top-level

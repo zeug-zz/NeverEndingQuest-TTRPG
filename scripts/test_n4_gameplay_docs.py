@@ -26,6 +26,14 @@ _PROTOCOL_PATH = (
 _OWNER_SHEET_PATH = (
     _REPOSITORY_ROOT / "docs" / "network" / "n4-external-client-owner-sheet.md"
 )
+_LIVE_ADAPTER_REPORT_PATH = (
+    _REPOSITORY_ROOT
+    / "openspec"
+    / "changes"
+    / "v2-internet-gameplay-verification"
+    / "reports"
+    / "n4-live-adapters.md"
+)
 _PREREQUISITE_RECORDS_PATH = (
     _REPOSITORY_ROOT
     / "openspec"
@@ -43,7 +51,25 @@ _DRAFT_PATH = (
     / "n4-live-manifest.draft.json"
 )
 _TEST_MANIFEST_PATH = _REPOSITORY_ROOT / "scripts" / "test_manifest.json"
+_PACKAGE_PATH = _REPOSITORY_ROOT / "web" / "frontend" / "package.json"
 _RUNNER_PATH = _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-gate.mjs"
+_RUN_GATE_PATH = (
+    _REPOSITORY_ROOT
+    / "web"
+    / "frontend"
+    / "e2e"
+    / "n4-run"
+    / "run-gate.mjs"
+)
+_AUTHORIZATION_PATH = (
+    _REPOSITORY_ROOT
+    / "web"
+    / "frontend"
+    / "e2e"
+    / "n4-run"
+    / "live"
+    / "authorization.mjs"
+)
 _PREREQUISITES_PATH = (
     _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-run" / "prerequisites.mjs"
 )
@@ -429,6 +455,8 @@ def check_run_mode_documentation(
     protocol: str,
     owner_sheet: str,
     runner_source: str,
+    run_gate_source: str,
+    authorization_source: str,
     node_help: str,
 ) -> None:
     for option in ("--booking-record", "--n3-pass-record"):
@@ -469,6 +497,36 @@ def check_run_mode_documentation(
     _require(
         "live_adapters_unavailable" in owner_sheet,
         "owner sheet must document the production live-adapter refusal",
+    )
+    for document_name, document in (
+        ("protocol", protocol),
+        ("owner sheet", owner_sheet),
+    ):
+        normalized = " ".join(document.split())
+        _require(
+            "`createRealPorts()`" in normalized and "fail-closed stub" in normalized,
+            f"{document_name} must identify the dormant production adapter stub",
+        )
+        _require(
+            "n4-live-adapters.md" in document,
+            f"{document_name} must link the live-adapter report",
+        )
+        _require(
+            "N4_LIVE_ADAPTERS_AUTHORIZED" in document and
+            "exactly equal" in document,
+            f"{document_name} must document exact booking-ID authorization",
+        )
+    _require(
+        "N4_LIVE_ADAPTERS_AUTHORIZED" in authorization_source and
+        "authorization === bookingId" in authorization_source,
+        "adapter authorization must compare the exact booking ID",
+    )
+    authorization_check = run_gate_source.find("if (!authorizeLiveRun")
+    factory_call = run_gate_source.find("const result = await factory")
+    _require(
+        authorization_check >= 0 and
+        factory_call > authorization_check,
+        "booking authorization must precede adapter factory invocation",
     )
 
 
@@ -752,6 +810,60 @@ def check_test_manifest() -> None:
     _require(index + 1 == len(paths) or path < paths[index + 1], "manifest entry is not sorted")
 
 
+def check_live_adapter_test_registration() -> None:
+    package = json.loads(_PACKAGE_PATH.read_text(encoding="ascii"))
+    scripts = package.get("scripts")
+    _require(
+        isinstance(scripts, dict) and
+        scripts.get("test:n4-live-adapters") ==
+        "node --test e2e/n4-run/live/*.node-test.mjs e2e/n4-run/run-gate.node-test.mjs",
+        "package.json must register the focused N4 adapter and gate tests",
+    )
+    wrapper_source = (
+        _REPOSITORY_ROOT / "scripts" / "test_n4_run_drivers.py"
+    ).read_text(encoding="ascii")
+    match = re.search(
+        r"_NODE_TEST_PATHS\s*=\s*\((.*?)\n\)",
+        wrapper_source,
+        re.DOTALL,
+    )
+    _require(match is not None, "N4 test wrapper has no Node test path list")
+    registered = set(
+        re.findall(r'"(web/frontend/e2e/n4-run/[^"]+\.node-test\.mjs)"', match.group(1))
+    )
+    live_test_root = _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-run" / "live"
+    expected = {
+        path.relative_to(_REPOSITORY_ROOT).as_posix()
+        for path in live_test_root.glob("*.node-test.mjs")
+    }
+    _require(expected, "no N4 live adapter Node tests were found")
+    missing = expected - registered
+    _require(
+        not missing,
+        "N4 CI wrapper omits live adapter test(s): " + ", ".join(sorted(missing)),
+    )
+
+
+def check_live_adapter_report(report: str) -> None:
+    normalized = " ".join(report.split())
+    required = (
+        "`createRealPorts()`",
+        "fail-closed stub",
+        "`live_adapters_unavailable`",
+        "HostPort",
+        "OpenTunnel",
+        "ExternalClientHandoffPort",
+        "ProviderPort",
+        "owner decisions",
+        "matrix",
+        "provider route",
+        "native Linux arm64",
+        "N3 PASS",
+    )
+    for item in required:
+        _require(item in normalized, f"N4 adapter report omits {item}")
+
+
 class N4GameplayDocsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -771,13 +883,19 @@ class N4GameplayDocsTests(unittest.TestCase):
         cls.node_help = result.stdout + result.stderr
         cls.protocol = _read_ascii(_PROTOCOL_PATH)
         cls.owner_sheet = _read_ascii(_OWNER_SHEET_PATH)
+        cls.live_adapter_report = _read_ascii(_LIVE_ADAPTER_REPORT_PATH)
         cls.prerequisite_records = _read_ascii(_PREREQUISITE_RECORDS_PATH)
         cls.documents = [
             cls.protocol,
             cls.owner_sheet,
+            cls.live_adapter_report,
             cls.prerequisite_records,
         ]
         cls.runner_source = _RUNNER_PATH.read_text(encoding="utf-8")
+        cls.run_gate_source = _RUN_GATE_PATH.read_text(encoding="utf-8")
+        cls.authorization_source = _AUTHORIZATION_PATH.read_text(
+            encoding="utf-8"
+        )
         cls.draft = json.loads(_read_ascii(_DRAFT_PATH))
         cls.python_surfaces = _python_cli_surfaces()
         cls.closed_reasons = load_closed_reasons()
@@ -815,6 +933,8 @@ class N4GameplayDocsTests(unittest.TestCase):
             self.protocol,
             self.owner_sheet,
             self.runner_source,
+            self.run_gate_source,
+            self.authorization_source,
             self.node_help,
         )
         for document in self.documents:
@@ -858,6 +978,10 @@ class N4GameplayDocsTests(unittest.TestCase):
         self.assertIn("scripts/test_n4_gameplay_docs.py", combined)
         self.assertIn("scripts/test_manifest.json", combined)
         check_test_manifest()
+
+    def test_live_adapter_node_tests_are_registered(self) -> None:
+        check_live_adapter_test_registration()
+        check_live_adapter_report(self.live_adapter_report)
 
     def test_mutated_docs_are_rejected_by_the_same_checkers(self) -> None:
         stale_flag = self.protocol.replace("--manifest", "--stale-flag", 1)
