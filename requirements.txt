@@ -7,9 +7,9 @@ openai>=1.0.0,<3
 # Web interface framework
 Flask>=2.3.0
 Flask-SocketIO>=5.7.0
-python-socketio>=5.18.1
+python-socketio>=5.19.0
 websocket-client==1.9.2
-uvicorn>=0.54.0
+uvicorn>=0.55.0
 websockets>=17.4
 
 # JSON schema validation for game data
