@@ -68,6 +68,7 @@ class PlayerRuntimeGateway:
         busy_probe: Callable[[], bool],
         echo_input: Callable[[Mapping[str, object]], None],
         snapshot_reader: Callable[[], PlayerSnapshot],
+        ack_cut_consumer: Callable[[], bool] | None = None,
     ) -> None:
         self._runtime_queue = runtime_queue
         self._read_party_state = read_party_state
@@ -75,7 +76,19 @@ class PlayerRuntimeGateway:
         self._busy_probe = busy_probe
         self._echo_input = echo_input
         self._snapshot_reader = snapshot_reader
+        self._ack_cut_consumer = ack_cut_consumer
         self._admission_lock = threading.Lock()
+
+    # TABLETOP MODE: The host may inject its guarded, one-shot S6 test seam.
+    def _consume_ack_cut(self) -> bool:
+        """Consume the host's armed receipt cut, failing open on callback errors."""
+        consumer = self._ack_cut_consumer
+        if consumer is None:
+            return False
+        try:
+            return consumer() is True
+        except Exception:
+            return False
 
     def admit_input(self, command: PlayerInputCommand) -> PlayerInputAdmission:
         """Validate current character identity, then enqueue once without waiting."""

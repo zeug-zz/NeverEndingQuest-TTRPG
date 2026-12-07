@@ -809,6 +809,16 @@ class PlayerApplication:
         if not self.security.authorize_socket_event(sid):
             return
         if "request_id" in receipt:
+            # TABLETOP MODE: Drop only an accepted submission's receipt after the
+            # host-only R2 consumer atomically claims its one-shot S6 cut.
+            if receipt.get("status") == "accepted":
+                consume_ack_cut = getattr(self.gateway, "_consume_ack_cut", None)
+                if callable(consume_ack_cut):
+                    try:
+                        if consume_ack_cut() is True:
+                            return
+                    except Exception:
+                        pass
             await self.socket_server.emit(
                 "player.input.receipt",
                 receipt,

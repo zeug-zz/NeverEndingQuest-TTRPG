@@ -1,18 +1,17 @@
-# PR-1 R2 Guarded Host Controls Implementation Evidence
+# PR-1 R2 Guarded Host Controls and PR-1b S6 Follow-up Evidence
 
-> **OVERSEER DECISION REQUIRED - S6 CUT-ACK DEVIATION:** The host endpoint
-> successfully arms the one-shot in-memory acknowledgement cut, but receipt
-> interception is **NOT wired**. Implementing interception requires player-side
-> changes, which are forbidden in PR-1. This implementation therefore cannot
-> claim actual S6 acknowledgement loss; the Overseer must decide the approved
-> host-side interception design or a later scope that permits player changes.
+> **PR-1b review pending:** PR-1 intentionally delivered the host-only cut-arm
+> endpoint without player-side receipt interception. The PR-1b follow-up below
+> wires the accepted-submission receipt cut through a host-injected, guarded
+> consumer. This report does not assign an independent security-review verdict.
 
 ## Scope and status
 
-This report records provider-free implementation evidence for tasks 7.2.1-7.2.8.
-Those task boxes remain unchecked pending planner verification and the blocking
-independent security review in task 7.2.9. Task 7.1 is approved under ruling
-`neq-n-pr252-plan-approved-20261206`.
+The first part retains provider-free implementation evidence for PR-1 tasks
+7.2.1-7.2.8; their completion and the blocking 7.2.9 review were later recorded
+under PR #253 and ruling `neq-n-pr253-secreview-20261206`. Task 7.1 is approved
+under ruling `neq-n-pr252-plan-approved-20261206`. The final section records the
+separate PR-1b S6 follow-up; tasks 7.2.10 and 7.2.11 remain unchecked.
 
 No provider, tunnel, browser, public listener, booking, gameplay run, installed
 campaign, commit, or push was used.
@@ -46,11 +45,11 @@ campaign, commit, or push was used.
   serialized in-process ledger deduplicates exact request IDs and refuses
   changed-body replay.
 - The cut endpoint is in-memory, exact-replay-safe, and permits one arm per
-  process run. Per the explicit PR-1 boundary, `player/app.py` and
-  `player/runtime_gateway.py` were reverted; no player receipt suppression is
-  wired here. This is a scope deviation for Overseer review: D16's arm contract
-  is implemented, but actual S6 acknowledgement loss needs a separately
-  approved host-side interception/design before the live adapter can claim it.
+  process run. In PR-1, `player/app.py` and `player/runtime_gateway.py` were
+  intentionally left unchanged by its scope restriction. PR-1b now wires the
+  one-shot consumer through the host factory into the gateway and suppresses
+  only an accepted submission receipt; see the dedicated follow-up evidence
+  below.
 - The inspected player-file diff added an accepted-receipt drop branch and an
   optional runtime-gateway callback. Neither is needed for N1 inventory dispatch,
   so both files were restored with `git checkout --`; the matching `web_interface.py`
@@ -154,7 +153,7 @@ URL-substring checks.
 entry for `scripts/test_n4_host_controls.py`. The test-runner candidate lister
 omits this new untracked test unless it is staged; no staging was done.
 
-## Review handoff
+## Historical PR-1 review handoff
 
 The endpoint restart boundary can signal only the host process captured when
 the guarded routes were registered; the request cannot select a PID. The
@@ -165,6 +164,75 @@ process and the HostPort one-restart-per-run enforcement before PR-1 merge.
 The local HostPort adapter mapping remains deferred; D16 requires that bridge
 to validate the safe digest/count response against its own PID registry before
 returning the `{instanceId,pids,stoppedPids}` contract. Player receipt
-interception is also not wired in this PR, so task 7.2.9 must resolve the
-host-side S6 acknowledgement-cut integration before live S6 can claim coverage.
-Task 7.2.9 remains a blocking independent review; no security finding is waived.
+interception was not wired in PR-1. That historical S6 deviation is addressed
+by the PR-1b implementation recorded below. Task 7.2.9 review passed under
+`neq-n-pr253-secreview-20261206`; PR-1b has its own blocking review in task
+7.2.11.
+
+## PR-1b S6 acknowledgement-cut follow-up
+
+### Implementation
+
+- `web/extensions/n4_host_controls/__init__.py` publishes the registered
+  `HostControlState` and validated copy identity only after successful R2
+  registration. Its process-local consumer checks the startup flag, current
+  copy identity, and both ledger cut flags under the registration and ledger
+  locks. Disabled, unregistered, invalid-copy, or exceptional cases do not
+  consume the cut.
+- `web/web_interface.py` injects that host-owned callback into
+  `PlayerRuntimeGateway`; `web/extensions/player/app.py` does not import R2 and
+  calls the gateway's private consumer only for accepted receipts after the
+  submission admission and authorization checks.
+- A cut drops only that accepted receipt emission. The player queue and retained
+  deduplicated receipt are unchanged, so same-request-ID retries return the
+  original receipt without reapplying the action. Later accepted submissions
+  deliver their normal receipt.
+- `scripts/test_n4_ack_cut.py` covers disabled/unregistered and invalid-copy
+  behavior, one-shot and concurrent consumption, accepted-only suppression,
+  subsequent receipt delivery, same-ID retry, action application, 1-PC/4-PC
+  shapes, separate-client receipt scoping, log/receipt secret absence, and the
+  absence of a player-controlled cut surface. It also asserts the production
+  host factory injects the R2 consumer.
+- Added the core provider-free suite to `scripts/test_manifest.json`.
+
+### Verification
+
+```text
+TMPDIR=tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. ../../.venv/bin/python -m unittest -q scripts.test_n4_ack_cut scripts.test_n4_host_controls scripts.test_player_route_inventory scripts.test_player_sharing_controls scripts.test_player_sharing_lifecycle scripts.test_player_runtime_integration
+Ran 93 tests in 5.004s
+OK
+
+TMPDIR=tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. ../../.venv/bin/python -m unittest -q scripts.test_player_active_pc_revision scripts.test_gameplay_sync
+Ran 64 tests in 1.158s
+OK
+
+TMPDIR=tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. ../../.venv/bin/python -m unittest -q scripts.test_player_capabilities
+Ran 13 tests
+FAILED (failures=1): test_public_login_shell_assets_are_unauthenticated_and_game_data_free
+Player client assets failed preflight (missing_bundle); web/frontend/dist is absent.
+
+OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate --specs
+Totals: 481 passed, 0 failed (existing unrelated warnings).
+
+OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate v2-internet-gameplay-verification --strict
+Change 'v2-internet-gameplay-verification' is valid.
+
+python3 scripts/check_ascii_compliance.py --summary-only
+ASCII_CHECK scanned_files=0 files_with_violations=0 violations=0 fixed_files=0 fixed_chars=0
+Direct ASCII byte scan of all 5 changed Python files: PASS.
+
+git diff --check
+PASS.
+
+Added-line security scan for dynamic execution tokens, absolute home/tmp paths,
+and embedded URLs: 0 findings. scripts/test_manifest.json parses successfully.
+```
+
+The ASCII utility scanned zero files because this worktree is beneath the
+policy-excluded `tmp/` path; the direct byte scan covered every changed Python
+source. The player-capability failure is the previously known local
+`missing_bundle` condition, not caused by this change.
+
+Task 7.2.10 remains unchecked for planner verification; task 7.2.11 remains
+unchecked pending the independent Overseer security review. No live gameplay,
+provider, tunnel, browser, listener, or installed campaign was used.
