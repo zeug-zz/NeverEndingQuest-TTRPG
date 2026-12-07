@@ -849,7 +849,7 @@ def check_live_adapter_test_registration() -> None:
         _REPOSITORY_ROOT / "scripts" / "test_n4_run_drivers.py"
     ).read_text(encoding="ascii")
     match = re.search(
-        r"_NODE_TEST_PATHS\s*=\s*\((.*?)\n\)",
+        r"(?m)^_NODE_TEST_PATHS\s*=\s*\((.*?)\n\)",
         wrapper_source,
         re.DOTALL,
     )

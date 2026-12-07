@@ -2878,6 +2878,10 @@
       "browser_markers": [],
       "needs_config": false,
       "node_test_paths": [
+        "web/frontend/e2e/n4-run/external-client-real-https.node-test.mjs",
+        "web/frontend/e2e/n4-run/external-client-real-ws.node-test.mjs",
+        "web/frontend/e2e/n4-run/external-client-real-prompt-ledger.node-test.mjs",
+        "web/frontend/e2e/n4-run/external-client-real-main.node-test.mjs",
         "web/frontend/e2e/n4-run/external-client-instructions.node-test.mjs"
       ]
     },
