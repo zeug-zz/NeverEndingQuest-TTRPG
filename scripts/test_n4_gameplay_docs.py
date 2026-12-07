@@ -26,6 +26,13 @@ _PROTOCOL_PATH = (
 _OWNER_SHEET_PATH = (
     _REPOSITORY_ROOT / "docs" / "network" / "n4-external-client-owner-sheet.md"
 )
+_FACILITATOR_QUICKSTART_PATH = (
+    _REPOSITORY_ROOT / "docs" / "network" / "facilitator-quickstart.md"
+)
+_PLAYER_QUICKSTART_PATH = (
+    _REPOSITORY_ROOT / "docs" / "network" / "player-join-reconnect.md"
+)
+_AGENT_ROOT = _REPOSITORY_ROOT / "web" / "frontend" / "e2e" / "n4-run" / "agent"
 _LIVE_ADAPTER_REPORT_PATH = (
     _REPOSITORY_ROOT
     / "openspec"
@@ -894,6 +901,107 @@ def check_live_adapter_report(report: str) -> None:
         _require(item in normalized, f"N4 adapter report omits {item}")
 
 
+def check_signed_operator_protocol(protocol: str, owner_sheet: str) -> None:
+    normalized_protocol = " ".join(protocol.split())
+    required = (
+        "node agent-main.mjs",
+        "Node.js >= 22",
+        "n4-operator-step-script.v1",
+        "RFC 8785",
+        "detached Ed25519",
+        "public-key SHA-256",
+        "one-time token",
+        "no-echo TTY",
+        "never appear in argv",
+        "tunnel_target_mismatch",
+        "120 seconds",
+        "windows_private_ledger_unavailable",
+        "inert by default",
+        "one-shot",
+        "No launcher-driven lane counts as N4 evidence",
+    )
+    for item in required:
+        _require(item in normalized_protocol, f"operator protocol omits {item}")
+    normalized = normalized_protocol
+    for item in (
+        "primary-signed",
+        "booking",
+        "run",
+        "source SHA",
+        "cell",
+        "party shape",
+        "hostname",
+        "UTC validity",
+        "public DNS",
+        "TLS",
+        "redirects",
+        "proxy/TLS-override",
+        "fixed player route table",
+        "0700",
+        "0600",
+        "operator clock check",
+        "drops only an accepted receipt",
+        "never the action",
+        "players cannot arm",
+        "Provider identity",
+        "real ports",
+    ):
+        _require(item in normalized, f"operator protocol omits {item}")
+    normalized_owner = " ".join(owner_sheet.split())
+    _require(
+        "Node.js >= 22" in normalized_owner
+        and "non-host network" in normalized_owner
+        and "clock check" in normalized_owner
+        and "interactive TTY" in normalized_owner
+        and "no proxy environment" in normalized_owner
+        and "BLOCKED until the private-ledger ACL helper PR" in normalized_owner,
+        "owner sheet omits signed-agent preconditions or Windows blocker",
+    )
+
+
+def check_quickstart_operator_notes(facilitator: str, player: str) -> None:
+    for name, text, audience in (
+        ("facilitator", facilitator, "facilitator"),
+        ("player", player, "player"),
+    ):
+        _require(
+            "N4 internet verification is operator-run" in text
+            and f"ordinary {audience}" in text
+            and "n4-external-client-protocol.md#signed-operator-agent" in text,
+            f"{name} quickstart omits the operator-run N4 note",
+        )
+
+
+def check_agent_source_contract() -> None:
+    schema_source = (_AGENT_ROOT / "step-script-schema.mjs").read_text(encoding="utf-8")
+    main_source = (_AGENT_ROOT / "agent-main.mjs").read_text(encoding="utf-8")
+    runner_source = (_AGENT_ROOT / "step-runner.mjs").read_text(encoding="utf-8")
+    integrity_source = (_AGENT_ROOT / "agent-integrity.mjs").read_text(encoding="utf-8")
+    _require(
+        'STEP_SCRIPT_SCHEMA_ID = "n4-operator-step-script.v1"' in schema_source,
+        "documented operator script schema differs from agent constant",
+    )
+    _require("Number(match[1]) < 22" in main_source, "agent Node minimum changed")
+    _require(
+        "MAX_START_WAIT_MS = 120_000" in runner_source,
+        "documented S4 wait differs from runner maximum",
+    )
+    _require(
+        "APPROVED_AGENT_FILE_DIGESTS" in integrity_source,
+        "launcher integrity digest registry is missing",
+    )
+    host_source = "\n".join(
+        path.read_text(encoding="ascii")
+        for path in (_REPOSITORY_ROOT / "web" / "extensions" / "n4_host_controls").glob("*.py")
+    )
+    _require(
+        "consume_armed_ack_cut" in host_source
+        and "cut_armed" in host_source
+        and "accepted" in host_source,
+        "R2 accepted-only acknowledgement cut contract changed",
+    )
+
+
 class N4GameplayDocsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -913,6 +1021,8 @@ class N4GameplayDocsTests(unittest.TestCase):
         cls.node_help = result.stdout + result.stderr
         cls.protocol = _read_ascii(_PROTOCOL_PATH)
         cls.owner_sheet = _read_ascii(_OWNER_SHEET_PATH)
+        cls.facilitator_quickstart = _read_ascii(_FACILITATOR_QUICKSTART_PATH)
+        cls.player_quickstart = _read_ascii(_PLAYER_QUICKSTART_PATH)
         cls.live_adapter_report = _read_ascii(_LIVE_ADAPTER_REPORT_PATH)
         cls.prerequisite_records = _read_ascii(_PREREQUISITE_RECORDS_PATH)
         cls.documents = [
@@ -998,6 +1108,16 @@ class N4GameplayDocsTests(unittest.TestCase):
     def test_docs_have_no_raw_url_or_secret_material(self) -> None:
         check_safe_urls_and_secrets(self.documents)
 
+    def test_signed_operator_agent_protocol_matches_implementation(self) -> None:
+        check_signed_operator_protocol(self.protocol, self.owner_sheet)
+        check_agent_source_contract()
+
+    def test_quickstarts_distinguish_operator_verification_from_ordinary_play(self) -> None:
+        check_quickstart_operator_notes(
+            self.facilitator_quickstart,
+            self.player_quickstart,
+        )
+
     def test_owner_sheet_size_and_ascii(self) -> None:
         self.assertLessEqual(len(self.owner_sheet.splitlines()), 150)
         for path in (_PROTOCOL_PATH, _OWNER_SHEET_PATH, Path(__file__)):
@@ -1065,6 +1185,24 @@ class N4GameplayDocsTests(unittest.TestCase):
                 self.python_surfaces,
                 self.node_help,
             )
+
+        without_agent_command = self.protocol.replace("node agent-main.mjs", "node agent-cli.mjs")
+        with self.assertRaises(AssertionError):
+            check_signed_operator_protocol(without_agent_command, self.owner_sheet)
+
+        without_windows_blocker = self.protocol.replace(
+            "windows_private_ledger_unavailable",
+            "windows_ledger_available",
+        )
+        with self.assertRaises(AssertionError):
+            check_signed_operator_protocol(without_windows_blocker, self.owner_sheet)
+
+        without_browser_boundary = self.protocol.replace(
+            "No launcher-driven",
+            "Launcher-driven",
+        )
+        with self.assertRaises(AssertionError):
+            check_signed_operator_protocol(without_browser_boundary, self.owner_sheet)
 
 
 if __name__ == "__main__":

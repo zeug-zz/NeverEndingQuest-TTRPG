@@ -30,14 +30,49 @@ still evaluated by the collector, which blocks them from PASS.
 The N4 matrix is not owner-approved. The draft manifest and its digest are not
 frozen. Do not run a preflight or book a window until the primary supplies the
 approved, frozen manifest identity and the other prerequisites are satisfied.
-The packaging-owned facilitator and player quickstarts do not exist yet; this
-protocol does not create or pretend to link them.
+The packaging-owned facilitator and player quickstarts describe ordinary play,
+not the separately authorized operator-run N4 verification.
 
 `N4_LIVE_ADAPTERS_AUTHORIZED` and `N4_REAL_PORTS_ARMED` must both exactly match
 the booking ID, and the factory capability is also required. The real-port
 factory refuses in test environments. These code-level guards do not approve a
 booking, preflight, or live run; do not set either variable or invoke real
 ports unless the primary-orchestrator prerequisites and booking are satisfied.
+
+## Signed operator agent
+
+Only the assigned operator device runs `node agent-main.mjs` (Node.js >= 22)
+from the independently verified signed bundle, on a network outside the host
+network. The operator manually operates the assigned real browser lane; the
+agent is a thin public-HTTPS client, not a browser lane. No launcher-driven
+lane counts as N4 evidence.
+
+The primary-signed per-cell `n4-operator-step-script.v1` script is RFC 8785
+canonical JSON (UTF-8 bytes) with a detached Ed25519 signature, and the operator
+pins the public-key SHA-256. Signed claims bind booking, run,
+source SHA, cell, party shape, hostname, enrolled agent key, and UTC validity
+windows. The launcher verifies its own packaged-file digests before execution.
+The booking names the pre-minted target URL; the tunnel-reported hostname must
+equal the `--target-url` hostname exactly or the runner refuses with
+`tunnel_target_mismatch`.
+
+Enter the booking-bound one-time token only at the no-echo TTY prompt. It is
+consumed before requests and must never appear in argv, environment, logs, or
+evidence. The agent pins public DNS answers, validates TLS, refuses redirects
+and proxy/TLS-override environment settings, and uses only its fixed player
+route table; it never calls `/api/n4` host controls. Its private replay ledger
+uses directory mode 0700 and file mode 0600.
+
+For S4, repeated submissions are back-to-back with the same request ID; clients
+align races on `not_before_utc`, and the runner waits at most 120 seconds.
+The booking requires an operator clock check. R2 host controls are inert by
+default and require the process-start flag plus validated copy identity. S6
+acknowledgement cutting is one-shot: it drops only an accepted receipt, never
+the action; players cannot arm the cut.
+
+Windows fails closed with `windows_private_ledger_unavailable` until the
+planned ACL-helper PR. Windows Chrome and Edge lanes are BLOCKED until then.
+Provider identity and real ports also remain fail-closed/incomplete.
 
 ## Roles and handoff order
 
