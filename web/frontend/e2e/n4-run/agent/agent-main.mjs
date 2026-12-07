@@ -32,6 +32,11 @@ import {
   validateBookedTargetUrl,
 } from "./real/pinned-origin.mjs";
 import { writeOperatorClientBundleNode } from "./real/bundle-writer.mjs";
+import {
+  createWindowsPrivateAclAdapter,
+  WINDOWS_PRIVATE_ACL_ERROR_CODES,
+  WINDOWS_PRIVATE_ACL_SCRIPT_SHA256,
+} from "./real/windows-private-acl.mjs";
 
 const SCRIPT_SCHEMA = "n4-operator-step-script.v1";
 const SCRIPT_MAX_BYTES = 512 * 1024;
@@ -93,7 +98,6 @@ function assertSupportedNodeVersion(version) {
 async function readAgentBundleFile(path, fsModule = nativeFs) {
   if (typeof path !== "string" ||
       !Object.hasOwn(APPROVED_AGENT_FILE_DIGESTS, path) ||
-      !fsConstants.O_NOFOLLOW ||
       typeof fsModule?.lstat !== "function" ||
       typeof fsModule?.open !== "function") {
     throw mainError("agent_integrity_file_unavailable");
@@ -110,6 +114,7 @@ async function readAgentBundleFile(path, fsModule = nativeFs) {
     throw mainError("agent_integrity_file_unavailable");
   }
   if (before.isSymbolicLink?.() !== false ||
+      (before.attributes & 0x400) !== 0 ||
       before.isFile?.() !== true ||
       before.size > MAX_AGENT_FILE_BYTES) {
     throw mainError("agent_integrity_file_invalid");
@@ -118,10 +123,11 @@ async function readAgentBundleFile(path, fsModule = nativeFs) {
   try {
     handle = await fsModule.open(
       fullPath,
-      fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
+      fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0),
     );
     const opened = await handle.stat();
     if (opened.isSymbolicLink?.() !== false ||
+        (opened.attributes & 0x400) !== 0 ||
         opened.isFile?.() !== true ||
         opened.size > MAX_AGENT_FILE_BYTES ||
         before.dev !== opened.dev ||
@@ -154,9 +160,6 @@ function readOperatorFile({
     if (typeof path !== "string" || path.length === 0) {
       throw mainError("agent_input_path_invalid");
     }
-    if (!fsConstants.O_NOFOLLOW) {
-      throw mainError("agent_input_no_follow_unavailable");
-    }
     const fullPath = resolve(path);
     let before;
     try {
@@ -166,6 +169,7 @@ function readOperatorFile({
     }
     const maxBytes = role === "script" ? SCRIPT_MAX_BYTES : CLAIMS_MAX_BYTES;
     if (before.isSymbolicLink?.() !== false ||
+        (before.attributes & 0x400) !== 0 ||
         before.isFile?.() !== true ||
         before.size > maxBytes ||
         (Number.isSafeInteger(uid) && before.uid !== uid)) {
@@ -175,10 +179,11 @@ function readOperatorFile({
     try {
       handle = await fsModule.open(
         fullPath,
-        fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW,
+        fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0),
       );
       const opened = await handle.stat();
       if (opened.isSymbolicLink?.() !== false ||
+          (opened.attributes & 0x400) !== 0 ||
           opened.isFile?.() !== true ||
           opened.size > maxBytes ||
           before.dev !== opened.dev ||
@@ -227,6 +232,8 @@ function makeDefaultReplayConsumer({
   platform,
   uid,
   ledgerDirectory,
+  privateAcl,
+  env,
 }) {
   if (replayLedger !== undefined) {
     if (replayLedger === null ||
@@ -235,11 +242,17 @@ function makeDefaultReplayConsumer({
     }
     return replayLedger.consumeReplayLedger.bind(replayLedger);
   }
-  if (platform === "win32") {
+  if (platform === "win32" && ledgerDirectory !== undefined) {
     throw mainError("windows_private_ledger_unavailable");
   }
   const ledger = ledgerDirectory === undefined
-    ? createDefaultPrivateReplayLedgerFs({ fsModule, platform, uid })
+    ? createDefaultPrivateReplayLedgerFs({
+        fsModule,
+        platform,
+        uid,
+        privateAcl,
+        env,
+      })
     : createPrivateReplayLedgerFs({
         directory: ledgerDirectory,
         fsModule,
@@ -283,6 +296,7 @@ export function createOperatorAgentBoundary({
   fsModule = nativeFs,
   ledgerDirectory,
   replayLedger,
+  privateAcl: injectedPrivateAcl,
   trustedPublicKeySha256,
   targetUrl: configuredTargetUrl,
   readFile: readFileAdapter,
@@ -341,12 +355,20 @@ export function createOperatorAgentBoundary({
   if (configuredTargetUrl !== undefined) {
     validateTargetUrl(configuredTargetUrl);
   }
+  const privateAcl = platform === "win32"
+    ? injectedPrivateAcl ?? createWindowsPrivateAclAdapter({
+        env,
+        platform,
+      })
+    : undefined;
   const consumeReplayLedger = makeDefaultReplayConsumer({
     replayLedger,
     fsModule,
     platform,
     uid,
     ledgerDirectory,
+    privateAcl,
+    env,
   });
   const clock = Object.freeze({
     nowUtc: async () => canonicalNow(now),
@@ -490,13 +512,77 @@ export function createOperatorAgentBoundary({
     readToken,
     sys: system,
     runner,
-    writeBundle,
+    writeBundle: (input) => writeBundle({
+      ...input,
+      privateAcl,
+      platform,
+    }),
   };
   Object.defineProperty(boundary, "targetUrl", {
     enumerable: true,
     get: () => targetUrl ?? "",
   });
   return Object.freeze(boundary);
+}
+
+export async function runPrivateLedgerSelfCheck({
+  platform = process.platform,
+  env = process.env,
+  fsModule = nativeFs,
+  privateAcl: injectedPrivateAcl,
+  execFile,
+} = {}) {
+  try {
+    if (platform !== "win32") {
+      throw mainError("windows_private_ledger_unavailable");
+    }
+    const privateAcl = injectedPrivateAcl ?? createWindowsPrivateAclAdapter({
+      env,
+      platform,
+      execFile,
+    });
+    const result = await privateAcl.selfCheck();
+    if (typeof result?.resultSha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(result.resultSha256)) {
+      throw mainError("windows_private_acl_output_invalid");
+    }
+    return Object.freeze({
+      status: "PASS",
+      reason: "windows_private_ledger_self_check_pass",
+      scriptSha256: WINDOWS_PRIVATE_ACL_SCRIPT_SHA256,
+      resultSha256: result.resultSha256,
+    });
+  } catch (error) {
+    const reason = WINDOWS_PRIVATE_ACL_ERROR_CODES.includes(error?.code)
+      ? error.code
+      : "windows_private_ledger_unavailable";
+    return Object.freeze({
+      status: "FAIL",
+      reason,
+      scriptSha256: WINDOWS_PRIVATE_ACL_SCRIPT_SHA256,
+      resultSha256: null,
+    });
+  }
+}
+
+export function renderPrivateLedgerSelfCheck(result) {
+  const scriptDigest = WINDOWS_PRIVATE_ACL_SCRIPT_SHA256;
+  const hasResultDigest = /^[a-f0-9]{64}$/.test(result?.resultSha256 ?? "");
+  const passed = result?.status === "PASS" &&
+    result.reason === "windows_private_ledger_self_check_pass" &&
+    hasResultDigest &&
+    result.scriptSha256 === WINDOWS_PRIVATE_ACL_SCRIPT_SHA256;
+  const status = passed ? "[PASS]" : "[FAIL]";
+  const reason = passed
+    ? "windows_private_ledger_self_check_pass"
+    : result?.status !== "PASS" &&
+        WINDOWS_PRIVATE_ACL_ERROR_CODES.includes(result?.reason)
+      ? result.reason
+      : "windows_private_acl_output_invalid";
+  const resultDigest = passed
+    ? ` result_sha256=${result.resultSha256}`
+    : "";
+  return `${status} ${reason} script_sha256=${scriptDigest}${resultDigest}\n`;
 }
 
 /**
@@ -513,13 +599,12 @@ export async function runOperatorAgentMain({
     assertSupportedNodeVersion(
       dependencies.nodeVersion ?? process.versions.node,
     );
-    if ((dependencies.platform ?? process.platform) === "win32" &&
-        dependencies.replayLedger === undefined) {
-      throw mainError("windows_private_ledger_unavailable");
-    }
     const fileReader = dependencies.agentFileReader ??
       ((path) => readAgentBundleFile(path, dependencies.fsModule ?? nativeFs));
     await verifyApprovedAgentFiles({ readFile: fileReader });
+    if (argv.length === 1 && argv[0] === "--check-private-ledger") {
+      return runPrivateLedgerSelfCheck(dependencies);
+    }
     const {
       agentFileReader: _agentFileReader,
       nodeVersion: _nodeVersion,
@@ -542,15 +627,22 @@ function isDirectExecution() {
 }
 
 if (isDirectExecution()) {
+  const argv = process.argv.slice(2);
   const result = await runOperatorAgentMain({
-    argv: process.argv.slice(2),
+    argv,
     dependencies: {
       env: process.env,
       trustedPublicKeySha256:
         process.env.N4_AGENT_TRUSTED_PUBLIC_KEY_SHA256,
     },
   });
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  if (result.status !== "READY_FOR_PRIMARY_REVIEW") process.exitCode = 2;
+  const selfCheck = argv.length === 1 &&
+    argv[0] === "--check-private-ledger";
+  process.stdout.write(selfCheck
+    ? renderPrivateLedgerSelfCheck(result)
+    : `${JSON.stringify(result)}\n`);
+  if (selfCheck
+    ? result.status !== "PASS"
+    : result.status !== "READY_FOR_PRIMARY_REVIEW") process.exitCode = 2;
 }
 

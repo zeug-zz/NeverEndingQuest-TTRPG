@@ -70,9 +70,17 @@ default and require the process-start flag plus validated copy identity. S6
 acknowledgement cutting is one-shot: it drops only an accepted receipt, never
 the action; players cannot arm the cut.
 
-Windows fails closed with `windows_private_ledger_unavailable` until the
-planned ACL-helper PR. Windows Chrome and Edge lanes are BLOCKED until then.
-Provider identity and real ports also remain fail-closed/incomplete.
+Native Windows Node now has an approved, digest-pinned PowerShell ACL helper
+behind one fixed-argument `execFile` call with `shell: false`. The replay ledger
+is resolved under OS LocalApplicationData; returned bundles must use a new leaf
+on a local, non-OneDrive, ACL-capable volume. Do not repair an unsafe parent.
+Before use, run `node agent-main.mjs --check-private-ledger` on native Windows;
+continue only on `[PASS]`. WSL2 is not a native Windows substitute and does not
+count as a Windows lane. The owner-held live Windows self-check and task 7.8
+security review remain outstanding, so Windows lanes remain BLOCKED (Chrome
+and Edge). The self-check is not N4 gameplay evidence. Provider identity and
+real ports also remain fail-closed/incomplete. An unavailable or unsafe native
+Windows ledger still fails closed with `windows_private_ledger_unavailable`.
 
 ## Roles and handoff order
 
@@ -223,13 +231,66 @@ digits, `.`, `_`, or `-`; paths in `SHA256SUMS` use `/`. Never include the
 invitation, credential, cookies, authorization headers, browser profile,
 unredacted screenshots, or unrelated host data.
 
-Generate checksums as shown in the owner sheet. The canonical N3 writer sorts
-POSIX relative paths using ordinal ordering and writes LF-separated rows with
-one final LF. N3 `_verify_sums` checks lowercase 64-hex digests, exactly two
-spaces, safe relative paths, complete file coverage, and content hashes; it
-does not itself enforce ordering or a final newline. The N4 client-bundle
-format check additionally requires LF-only content and a final LF. Use the
-canonical sorted form so the client output matches the N3 writer.
+## Bundle checksum generation
+
+Generate `SHA256SUMS` at the bundle root, excluding `SHA256SUMS` itself. The
+canonical N3 writer sorts POSIX relative paths using ordinal ordering and writes
+LF-separated rows with one final LF. N3 `_verify_sums` checks lowercase 64-hex
+digests, exactly two spaces, safe relative paths, complete file coverage, and
+content hashes; it does not itself enforce ordering or a final newline. The N4
+client-bundle format check additionally requires LF-only content and a final
+LF. Use the canonical sorted form so client output matches the N3 writer.
+
+### macOS/Linux
+
+At bundle root, exclude `SHA256SUMS`, byte-sort paths, and write lowercase
+digests using POSIX paths, two spaces, and a final LF:
+
+```sh
+set -e
+hash_file() {
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print tolower($1)}'
+    else shasum -a 256 "$1" | awk '{print tolower($1)}'
+    fi
+}
+find . -type f ! -path './SHA256SUMS' -print | LC_ALL=C sort | while IFS= read -r file; do
+    digest=$(hash_file "$file")
+    case "$digest" in ''|*[!0-9a-f]*) exit 1 ;; esac
+    [ "${#digest}" -eq 64 ] || exit 1
+    printf '%s  %s\n' "$digest" "${file#./}"
+done > SHA256SUMS
+```
+
+### Windows PowerShell 5.1 and PowerShell 7
+
+Run in the bundle root. The recipe sorts ordinally, uses lowercase hex and `/`
+paths, and writes UTF-8 without a BOM.
+
+```powershell
+$root = (Get-Location).Path
+$sumPath = Join-Path $root 'SHA256SUMS'
+$relativePaths = [System.Collections.Generic.List[string]]::new()
+Get-ChildItem -LiteralPath $root -File -Recurse -Force | ForEach-Object {
+    if ($_.FullName -ne $sumPath) {
+        $relativePaths.Add($_.FullName.Substring($root.Length + 1).Replace('\', '/'))
+    }
+}
+$relativePaths.Sort([System.StringComparer]::Ordinal)
+$lines = [System.Collections.Generic.List[string]]::new()
+foreach ($relative in $relativePaths) {
+    $fullPath = Join-Path $root ($relative.Replace('/', '\'))
+    $digest = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $lines.Add("$digest  $relative")
+}
+$text = ($lines -join "`n") + "`n"
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+[System.IO.File]::WriteAllText($sumPath, $text, $utf8NoBom)
+```
+
+`ToLowerInvariant()` lowercases the digest; `UTF8Encoding($false)` disables the
+BOM; `` `n `` is LF; two spaces separate digest/path; the final `` + "`n" ``
+adds one LF. Do not use `Set-Content`, which may alter encoding or line endings.
+The concise operator sheet links here for the platform-specific recipes.
 
 Return only the bundle directory through the primary-approved private channel.
 A ZIP may be used only as a transport container. The primary must extract it

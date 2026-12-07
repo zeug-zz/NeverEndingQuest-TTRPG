@@ -15,6 +15,7 @@ import {
   verifyOperatorInstructionSheet,
 } from "./agent/instructions.mjs";
 import { APPROVED_AGENT_FILE_DIGESTS } from "./agent/agent-integrity.mjs";
+import { WINDOWS_PRIVATE_ACL_SCRIPT_SHA256 } from "./agent/real/windows-private-acl.mjs";
 import {
   parseOperatorAgentArgv,
   runOperatorAgentCli,
@@ -207,6 +208,13 @@ test("the booking sheet binds signatures, the exact target, proof, return, expir
   assert.match(sheet, new RegExp(fixture.trustedPublicKeySha256));
   assert.match(sheet, /Approved agent file digests/);
   assert.match(sheet, /Approved launcher file SHA-256/);
+  assert.match(sheet, new RegExp(WINDOWS_PRIVATE_ACL_SCRIPT_SHA256));
+  assert.match(sheet, /native Windows Node\.js/);
+  assert.match(sheet, /WSL2 is not a Windows runtime substitute/);
+  assert.match(sheet, /--check-private-ledger/);
+  assert.match(sheet, /LocalApplicationData/);
+  assert.match(sheet, /Never repair an unsafe parent ACL/);
+  assert.match(sheet, /owner-held live Windows self-check and task 7\.8 security review pass/);
   assert.match(sheet, /verify every supplied package file against the approved per-file digest list/);
   assert.match(sheet, /node agent-main\.mjs/);
   for (const [path, digest] of Object.entries(APPROVED_AGENT_FILE_DIGESTS)) {

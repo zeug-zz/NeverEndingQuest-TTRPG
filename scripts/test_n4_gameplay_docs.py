@@ -692,9 +692,9 @@ def check_safe_urls_and_secrets(documents: list[str]) -> None:
         )
 
 
-def check_owner_sheet_power_shell(owner_sheet: str) -> None:
-    blocks = re.findall(r"```powershell\n(.*?)```", owner_sheet, re.DOTALL)
-    _require(len(blocks) == 1, "owner sheet must have one PowerShell recipe")
+def check_protocol_power_shell(protocol: str, owner_sheet: str) -> None:
+    blocks = re.findall(r"```powershell\n(.*?)```", protocol, re.DOTALL)
+    _require(len(blocks) == 1, "protocol must have one PowerShell recipe")
     recipe = blocks[0]
     required_fragments = (
         ".ToLowerInvariant()",
@@ -707,8 +707,13 @@ def check_owner_sheet_power_shell(owner_sheet: str) -> None:
     for fragment in required_fragments:
         _require(fragment in recipe, f"PowerShell recipe omits {fragment}")
     _require(
-        "PowerShell 5.1 and PowerShell 7" in owner_sheet,
-        "PowerShell compatibility is not stated",
+        "PowerShell 5.1 and PowerShell 7" in protocol,
+        "protocol does not state PowerShell compatibility",
+    )
+    _require(
+        "Windows PowerShell 5.1/7" in owner_sheet
+        and "#bundle-checksum-generation" in owner_sheet,
+        "owner sheet must link the Windows checksum recipe",
     )
     _require(
         "not executable in the authoring" in owner_sheet,
@@ -716,10 +721,14 @@ def check_owner_sheet_power_shell(owner_sheet: str) -> None:
     )
 
 
-def check_owner_sheet_unix_checksum(owner_sheet: str) -> None:
-    blocks = re.findall(r"```sh\n(.*?)```", owner_sheet, re.DOTALL)
-    _require(len(blocks) == 1, "owner sheet must have one macOS/Linux checksum recipe")
-    recipe = blocks[0]
+def check_protocol_unix_checksum(protocol: str, owner_sheet: str) -> None:
+    blocks = re.findall(r"```sh\n(.*?)```", protocol, re.DOTALL)
+    recipes = [block for block in blocks if 'sha256sum "$1"' in block]
+    _require(
+        len(recipes) == 1,
+        "protocol must have exactly one macOS/Linux checksum recipe",
+    )
+    recipe = recipes[0]
     required_fragments = (
         'sha256sum "$1"',
         'shasum -a 256 "$1"',
@@ -732,6 +741,10 @@ def check_owner_sheet_unix_checksum(owner_sheet: str) -> None:
     )
     for fragment in required_fragments:
         _require(fragment in recipe, f"macOS/Linux checksum recipe omits {fragment}")
+    _require(
+        "#bundle-checksum-generation" in owner_sheet,
+        "owner sheet must link the platform checksum recipes",
+    )
 
 
 def check_primary_secret_file_contract(protocol: str, owner_sheet: str) -> None:
@@ -915,7 +928,17 @@ def check_signed_operator_protocol(protocol: str, owner_sheet: str) -> None:
         "never appear in argv",
         "tunnel_target_mismatch",
         "120 seconds",
-        "windows_private_ledger_unavailable",
+        "An unavailable or unsafe native Windows ledger still fails closed with "
+        "`windows_private_ledger_unavailable`.",
+        "PowerShell ACL helper",
+        "fixed-argument `execFile` call",
+        "shell: false",
+        "LocalApplicationData",
+        "non-OneDrive",
+        "--check-private-ledger",
+        "WSL2 is not a native Windows substitute",
+        "owner-held live Windows self-check",
+        "task 7.8 security review",
         "inert by default",
         "one-shot",
         "No launcher-driven lane counts as N4 evidence",
@@ -954,8 +977,16 @@ def check_signed_operator_protocol(protocol: str, owner_sheet: str) -> None:
         and "clock check" in normalized_owner
         and "interactive TTY" in normalized_owner
         and "no proxy environment" in normalized_owner
-        and "BLOCKED until the private-ledger ACL helper PR" in normalized_owner,
-        "owner sheet omits signed-agent preconditions or Windows blocker",
+        and "Windows lanes remain BLOCKED" in normalized_owner
+        and "approved, digest-pinned PowerShell ACL helper" in normalized_owner
+        and "node agent-main.mjs --check-private-ledger" in normalized_owner
+        and "--check-private-ledger" in normalized_owner
+        and "native Windows Node.js" in normalized_owner
+        and "WSL2 does not count as a Windows lane" in normalized_owner
+        and "WSL2 is not a Windows runtime substitute" in normalized_owner
+        and "owner-held live Windows self-check" in normalized_owner
+        and "task 7.8" in normalized_owner,
+        "owner sheet omits signed-agent preconditions or Windows self-check blocker",
     )
 
 
@@ -1100,10 +1131,10 @@ class N4GameplayDocsTests(unittest.TestCase):
         )
 
     def test_windows_checksum_recipe_is_strict_and_cross_version(self) -> None:
-        check_owner_sheet_power_shell(self.owner_sheet)
+        check_protocol_power_shell(self.protocol, self.owner_sheet)
 
     def test_macos_linux_checksum_recipe_is_canonical(self) -> None:
-        check_owner_sheet_unix_checksum(self.owner_sheet)
+        check_protocol_unix_checksum(self.protocol, self.owner_sheet)
 
     def test_docs_have_no_raw_url_or_secret_material(self) -> None:
         check_safe_urls_and_secrets(self.documents)
@@ -1191,11 +1222,20 @@ class N4GameplayDocsTests(unittest.TestCase):
             check_signed_operator_protocol(without_agent_command, self.owner_sheet)
 
         without_windows_blocker = self.protocol.replace(
-            "windows_private_ledger_unavailable",
-            "windows_ledger_available",
+            "An unavailable or unsafe native\n"
+            "Windows ledger still fails closed with "
+            "`windows_private_ledger_unavailable`.",
+            "Native Windows ACL helper is approved.",
         )
         with self.assertRaises(AssertionError):
             check_signed_operator_protocol(without_windows_blocker, self.owner_sheet)
+
+        without_windows_self_check = self.protocol.replace(
+            "--check-private-ledger",
+            "--check-ledger",
+        )
+        with self.assertRaises(AssertionError):
+            check_signed_operator_protocol(without_windows_self_check, self.owner_sheet)
 
         without_browser_boundary = self.protocol.replace(
             "No launcher-driven",

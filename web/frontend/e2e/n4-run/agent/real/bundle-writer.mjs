@@ -6,25 +6,13 @@ import {
 } from "node:crypto";
 import {
   constants as fsConstants,
-  closeSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  writeFileSync,
 } from "node:fs";
-import {
-  basename,
-  dirname,
-  extname,
-  join,
-  relative,
-  resolve,
-} from "node:path";
+import * as nativeFsSync from "node:fs";
+import * as nodePath from "node:path";
+import { win32 as win32Path } from "node:path";
 import { authorizationReceiptSha256 } from "../authorization.mjs";
 import { canonicalize } from "../canonical-json.mjs";
+import { validateWindowsPrivatePath } from "./windows-private-acl.mjs";
 
 const DIRECTORY_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -94,29 +82,42 @@ function safeJson(value, seen = new Set()) {
   seen.delete(value);
 }
 
-function assertMode(path, kind) {
-  const stat = lstatSync(path);
+function assertMode(path, kind, platform, fsModule) {
+  const stat = fsModule.lstatSync(path);
   const expected = kind === "directory" ? DIRECTORY_MODE : FILE_MODE;
   if (stat.isSymbolicLink() ||
+      (platform === "win32" && !Number.isInteger(stat.attributes)) ||
+      (stat.attributes & 0x400) !== 0 ||
       (kind === "directory" ? !stat.isDirectory() : !stat.isFile()) ||
-      stat.uid !== process.getuid() ||
-      (stat.mode & 0o7777) !== expected) {
+      (platform !== "win32" &&
+       (stat.uid !== process.getuid() ||
+        (stat.mode & 0o7777) !== expected))) {
     throw bundleError("agent_bundle_path_unsafe");
   }
 }
 
-function ensureDirectory(path) {
-  try {
-    mkdirSync(path, { mode: DIRECTORY_MODE });
-  } catch (error) {
-    if (error?.code !== "EEXIST") {
-      throw bundleError("agent_bundle_directory_unavailable");
-    }
+function ensureDirectory(root, target, platform, fsModule, pathModule) {
+  const relativePath = pathModule.relative(root, target);
+  if (relativePath === ".." ||
+      relativePath.startsWith(`..${pathModule.sep}`) ||
+      pathModule.isAbsolute(relativePath)) {
+    throw bundleError("agent_bundle_path_unsafe");
   }
-  assertMode(path, "directory");
+  let current = root;
+  for (const component of relativePath.split(pathModule.sep).filter(Boolean)) {
+    current = pathModule.join(current, component);
+    try {
+      fsModule.mkdirSync(current, { mode: DIRECTORY_MODE });
+    } catch (error) {
+      if (error?.code !== "EEXIST") {
+        throw bundleError("agent_bundle_directory_unavailable");
+      }
+    }
+    assertMode(current, "directory", platform, fsModule);
+  }
 }
 
-function writeNewFile(path, value) {
+function writeNewFile(path, value, platform, fsModule) {
   const text = JSON.stringify(value);
   if (/[^\x00-\x7f]/.test(text)) {
     throw bundleError("agent_bundle_non_ascii");
@@ -124,15 +125,15 @@ function writeNewFile(path, value) {
   const bytes = Buffer.from(text, "ascii");
   let descriptor;
   try {
-    descriptor = openSync(path, OPEN_CREATE, FILE_MODE);
-    writeFileSync(descriptor, bytes);
-    closeSync(descriptor);
+    descriptor = fsModule.openSync(path, OPEN_CREATE, FILE_MODE);
+    fsModule.writeFileSync(descriptor, bytes);
+    fsModule.closeSync(descriptor);
     descriptor = undefined;
-    assertMode(path, "file");
+    assertMode(path, "file", platform, fsModule);
   } catch {
     if (descriptor !== undefined) {
       try {
-        closeSync(descriptor);
+        fsModule.closeSync(descriptor);
       } catch {
         // A bounded failure is returned below.
       }
@@ -141,10 +142,10 @@ function writeNewFile(path, value) {
   }
 }
 
-function writeJson(root, pathParts, value) {
-  const fullPath = join(root, ...pathParts);
-  ensureDirectory(dirname(fullPath));
-  writeNewFile(fullPath, value);
+function writeJson(root, pathParts, value, platform, fsModule, pathModule) {
+  const fullPath = pathModule.join(root, ...pathParts);
+  ensureDirectory(root, pathModule.dirname(fullPath), platform, fsModule, pathModule);
+  writeNewFile(fullPath, value, platform, fsModule);
 }
 
 function bindingFor(authorization, claims, scenario) {
@@ -270,19 +271,19 @@ function validateRow(row, { authorization, claims }) {
   safeJson(row.result);
 }
 
-function writeSums(root) {
+function writeSums(root, platform, fsModule, pathModule) {
   const files = [];
   const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const fullPath = join(directory, entry.name);
-      const stat = lstatSync(fullPath);
+    for (const entry of fsModule.readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = pathModule.join(directory, entry.name);
+      const stat = fsModule.lstatSync(fullPath);
       if (stat.isSymbolicLink()) {
         throw bundleError("agent_bundle_path_unsafe");
       }
       if (stat.isDirectory()) {
         visit(fullPath);
       } else if (stat.isFile()) {
-        const relativePath = relative(root, fullPath).split("\\").join("/");
+        const relativePath = pathModule.relative(root, fullPath).split("\\").join("/");
         if (relativePath !== "SHA256SUMS" &&
             !/^[A-Za-z0-9._/-]+$/.test(relativePath)) {
           throw bundleError("agent_bundle_filename_invalid");
@@ -296,19 +297,19 @@ function writeSums(root) {
   visit(root);
   files.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
   const content = `${files.map(([relativePath, path]) =>
-    `${digest(readFileSync(path))}  ${relativePath}`).join("\n")}\n`;
+    `${digest(fsModule.readFileSync(path))}  ${relativePath}`).join("\n")}\n`;
   const bytes = Buffer.from(content, "ascii");
   let descriptor;
   try {
-    descriptor = openSync(join(root, "SHA256SUMS"), OPEN_CREATE, FILE_MODE);
-    writeFileSync(descriptor, bytes);
-    closeSync(descriptor);
+    descriptor = fsModule.openSync(pathModule.join(root, "SHA256SUMS"), OPEN_CREATE, FILE_MODE);
+    fsModule.writeFileSync(descriptor, bytes);
+    fsModule.closeSync(descriptor);
     descriptor = undefined;
-    assertMode(join(root, "SHA256SUMS"), "file");
+    assertMode(pathModule.join(root, "SHA256SUMS"), "file", platform, fsModule);
   } catch {
     if (descriptor !== undefined) {
       try {
-        closeSync(descriptor);
+        fsModule.closeSync(descriptor);
       } catch {
         // A bounded failure is returned below.
       }
@@ -325,36 +326,63 @@ function writeSums(root) {
  * @param {{segments:object[],outputDirectory:string}} input
  * @returns {object}
  */
-export function writeOperatorClientBundleNode({
+export async function writeOperatorClientBundleNode({
   segments,
   outputDirectory,
+  privateAcl,
+  platform = process.platform,
+  fsModule = nativeFsSync,
+  pathModule,
 } = {}) {
   if (!Array.isArray(segments) ||
       segments.length !== 1 ||
       typeof outputDirectory !== "string" ||
       outputDirectory.length === 0 ||
-      !fsConstants.O_NOFOLLOW ||
+      (platform !== "win32" && !fsConstants.O_NOFOLLOW) ||
       !fsConstants.O_EXCL) {
     throw bundleError("agent_bundle_input_invalid");
   }
   const normalized = segments.map(validateSegment);
   const { authorization, claims, started, ended } = normalized[0];
-  const outputPath = resolve(outputDirectory);
-  if (basename(outputPath) === "" ||
-      basename(outputPath) === "." ||
-      basename(outputPath) === "..") {
+  if (platform === "win32" &&
+      (!privateAcl ||
+       typeof privateAcl.checkParent !== "function" ||
+       typeof privateAcl.protectDirectory !== "function" ||
+       typeof privateAcl.verifyDirectory !== "function" ||
+       typeof privateAcl.verifyTree !== "function")) {
+    throw bundleError("windows_private_bundle_unavailable");
+  }
+  const paths = pathModule ?? (platform === "win32" ? win32Path : nodePath);
+  const outputPath = platform === "win32"
+    ? validateWindowsPrivatePath(outputDirectory)
+    : paths.resolve(outputDirectory);
+  if (paths.basename(outputPath) === "" ||
+      paths.basename(outputPath) === "." ||
+      paths.basename(outputPath) === "..") {
     throw bundleError("agent_bundle_path_invalid");
   }
   let rootCreated = false;
   try {
-    mkdirSync(outputPath, { mode: DIRECTORY_MODE });
+    if (platform === "win32") {
+      await privateAcl.checkParent(paths.dirname(outputPath));
+      const siblings = fsModule.readdirSync(paths.dirname(outputPath));
+      const foldedLeaf = paths.basename(outputPath).toLowerCase();
+      if (siblings.some((name) => name.toLowerCase() === foldedLeaf)) {
+        throw bundleError("windows_private_bundle_unavailable");
+      }
+    }
+    fsModule.mkdirSync(outputPath, { mode: DIRECTORY_MODE });
     rootCreated = true;
-    assertMode(outputPath, "directory");
+    assertMode(outputPath, "directory", platform, fsModule);
+    if (platform === "win32") {
+      await privateAcl.protectDirectory(outputPath);
+      await privateAcl.verifyDirectory(outputPath);
+    }
     const rows = segments[0].rows;
     const seen = new Set();
     for (const row of rows) {
       validateRow(row, normalized[0]);
-      const key = `${row.scenario}\0${row.party_shape}`;
+      const key = `${row.scenario.toLowerCase()}\0${row.party_shape.toLowerCase()}`;
       if (seen.has(key)) throw bundleError("agent_bundle_row_duplicate");
       seen.add(key);
     }
@@ -368,7 +396,7 @@ export function writeOperatorClientBundleNode({
             : left.party_shape > right.party_shape
               ? 1
               : 0);
-    writeNewFile(join(outputPath, "client.json"), {
+    writeNewFile(paths.join(outputPath, "client.json"), {
       run_id: claims.run_id,
       source_sha: claims.source_sha,
       manifest_sha256: claims.manifest_sha256,
@@ -386,22 +414,26 @@ export function writeOperatorClientBundleNode({
       started_utc: new Date(started).toISOString().replace(".000Z", "Z"),
       ended_utc: new Date(ended).toISOString().replace(".000Z", "Z"),
       operator_label: claims.operator_label,
-    });
+    }, platform, fsModule);
     for (const row of orderedRows) {
       writeJson(outputPath, [
         "results",
         row.scenario,
         row.party_shape,
         "result.json",
-      ], row.result);
+      ], row.result, platform, fsModule, paths);
       writeJson(outputPath, [
         "artifacts",
         row.scenario,
         row.party_shape,
         "agent-binding.json",
-      ], bindingFor(authorization, claims, row.scenario));
+      ], bindingFor(authorization, claims, row.scenario), platform, fsModule, paths);
     }
-    const sums = writeSums(outputPath);
+    const sums = writeSums(outputPath, platform, fsModule, paths);
+    if (platform === "win32") {
+      await privateAcl.verifyDirectory(outputPath);
+      await privateAcl.verifyTree(outputPath);
+    }
     return Object.freeze({
       status: "READY_FOR_PRIMARY_REVIEW",
       bundle_path: outputPath,
@@ -409,14 +441,17 @@ export function writeOperatorClientBundleNode({
       row_count: orderedRows.length,
     });
   } catch (error) {
-    if (rootCreated) {
+    if (rootCreated && platform !== "win32") {
       try {
-        rmSync(outputPath, { recursive: true, force: true });
+        fsModule.rmSync(outputPath, { recursive: true, force: true });
       } catch {
         // The sanitized failure below is the only public result.
       }
     }
     if (error?.code?.startsWith("agent_bundle_")) throw error;
+    if (platform === "win32") {
+      throw bundleError("windows_private_bundle_unavailable");
+    }
     throw bundleError("agent_bundle_write_failed");
   }
 }

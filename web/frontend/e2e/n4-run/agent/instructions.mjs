@@ -3,6 +3,7 @@
 
 import { verifySignedScript } from "./verify-script.mjs";
 import { APPROVED_AGENT_FILE_DIGESTS } from "./agent-integrity.mjs";
+import { WINDOWS_PRIVATE_ACL_SCRIPT_SHA256 } from "./real/windows-private-acl.mjs";
 
 const INPUT_KEYS = Object.freeze([
   "scriptBytes",
@@ -18,7 +19,7 @@ const SECRET_CHANNEL = /(?:token|secret|password|credential|invitation|cookie|pr
 const SAFE_REASON = /^[a-z][a-z0-9_]{0,63}$/;
 
 export const APPROVED_AGENT_INTEGRITY_SHA256 =
-  "36ce98f9e0aaf9bd3cebd2d106d947f0e296dcb1731b31f58c49a246300ee8e9";
+  "9115a2a64bed925b3b67e46411a1624f9e2f2b87242bfad9649faca5976c4d01";
 
 function exactKeys(value, keys) {
   return value !== null &&
@@ -68,6 +69,7 @@ function renderInstructionSheet(verified, privateReturnChannel) {
     `- Script expires at (UTC): ${claims.not_after_utc}`,
     `- Primary public-key SHA-256 pin (DER SPKI): ${primaryKeySha256}`,
     `- Approved launcher file SHA-256: ${APPROVED_AGENT_FILE_DIGESTS["agent/agent-main.mjs"]}`,
+    `- Windows ACL script-text SHA-256: ${WINDOWS_PRIVATE_ACL_SCRIPT_SHA256}`,
     "",
     "## Approved agent file digests",
     "verify every supplied package file against the approved per-file digest list before running the launcher.",
@@ -78,7 +80,7 @@ function renderInstructionSheet(verified, privateReturnChannel) {
     "1. Confirm the booking, run, source SHA, manifest digest, cell, scenarios, party shape, and hostname above match the approved booking packet.",
     "2. Confirm the primary public-key SHA-256 pin matches the independently received trust pin. The agent verifies the signed claims, Ed25519 step-script signature, script digest, and all booking bindings before its first request.",
     "3. Confirm the signed script is within its UTC validity window. The agent checks expiry before every step and stops at the stated expiry.",
-    "4. Use Node.js 22 or newer and the assigned operator device, OS, and browser lane only. Do not launch a browser on the host.",
+    "4. Use Node.js 22 or newer and the assigned operator device, OS, and browser lane only. Native Windows lanes require native Windows Node.js; WSL2 is not a Windows runtime substitute. Do not launch a browser on the host.",
     "5. Confirm the operator device is on a network outside the host LAN. Record client and host egress hashes, host LAN CIDRs, route evidence, and the operator's different-network attestation.",
     "6. Record DNS A/AAAA answers for the exact hostname, public-address status, TLS chain and validity, certificate SAN hostname match, and certificate fingerprint.",
     "7. Confirm no hosts-file override, OS proxy override, or browser proxy override is active. Record route evidence showing no loopback, RFC1918, or direct host-LAN target.",
@@ -86,11 +88,13 @@ function renderInstructionSheet(verified, privateReturnChannel) {
     "## Run and return",
     "1. Use only the signed step script and claims file named for this booking. Do not edit or retarget either file.",
     "2. Confirm N4_AGENT_TRUSTED_PUBLIC_KEY_SHA256 is set to the independently approved pin. The launcher refuses if its trust pin is unset or invalid.",
-    "3. Run `node agent-main.mjs --script <SIGNED_SCRIPT_FILE> --claims <SIGNED_CLAIMS_FILE> --bundle-out <NEW_OUTPUT_DIRECTORY>` from the supplied package directory.",
-    "4. Enter the separately delivered one-time agent token only at the hidden no-echo prompt. It is consumed before the first request; never place it in argv, environment, files, logs, or evidence.",
-    "5. Obtain the player invitation and player credential separately through the approved out-of-band handoff. Enter credentials only through the agent's credential boundary; never include them in this sheet, command line, logs, or returned evidence.",
-    "6. The agent may contact only the exact booked public HTTPS hostname above. Do not use a redirect, alias, LAN address, callback, or host-control endpoint.",
-    "7. Return only the generated checksummed bundle through the approved private evidence channel. Do not return credentials, invitations, cookies, authorization headers, or signing material.",
+    "3. On native Windows, first run `node agent-main.mjs --check-private-ledger`. Continue only after `[PASS]`; it uses a disposable local marker and makes no network request. Windows lanes remain BLOCKED until the owner-held live Windows self-check and task 7.8 security review pass.",
+    "4. On Windows, keep the replay ledger under the OS-resolved LocalApplicationData folder and choose a new bundle leaf on a local, non-OneDrive, ACL-capable volume. Never repair an unsafe parent ACL; stop if the helper refuses.",
+    "5. Run `node agent-main.mjs --script <SIGNED_SCRIPT_FILE> --claims <SIGNED_CLAIMS_FILE> --bundle-out <NEW_OUTPUT_DIRECTORY>` from the supplied package directory.",
+    "6. Enter the separately delivered one-time agent token only at the hidden no-echo prompt. It is consumed before the first request; never place it in argv, environment, files, logs, or evidence.",
+    "7. Obtain the player invitation and player credential separately through the approved out-of-band handoff. Enter credentials only through the agent's credential boundary; never include them in this sheet, command line, logs, or returned evidence.",
+    "8. The agent may contact only the exact booked public HTTPS hostname above. Do not use a redirect, alias, LAN address, callback, or host-control endpoint.",
+    "9. Return only the generated checksummed bundle through the approved private evidence channel. Do not return credentials, invitations, cookies, authorization headers, or signing material.",
     `- Approved private return channel: ${privateReturnChannel}`,
     "",
     "## Stop conditions",
