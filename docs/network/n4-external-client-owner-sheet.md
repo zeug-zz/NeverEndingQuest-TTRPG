@@ -3,15 +3,20 @@
 ## Stop: not a live-run instruction
 
 `--run` uses injected S1-S8 adapters, requires `--booking-record` and `--n3-pass-record`, and records `row_status` (`RECORDED`, `FAIL`, or `BLOCKED`). PR-A2 added controllers; R1 adds guarded host, OpenTunnel lifecycle/recovery, explicit provider-identity, and clock support. `live/real-ports.mjs` exports `createRealPorts()`.
-PlayerPort and ExternalClientHandoffPort remain fail-closed; unsupported host snapshot/action/restart controls return `real_port_method_unimplemented`. `live_adapters_unavailable` remains a closed refusal for missing authorization or provider identity. No real port or live operation was executed; see the [adapter report](../../openspec/changes/v2-internet-gameplay-verification/reports/n4-live-adapters.md) for remaining work and owner decisions.
+PlayerPort and ExternalClientHandoffPort remain fail-closed; unsupported host snapshot/action/restart controls return `real_port_method_unimplemented`. `live_adapters_unavailable` remains a closed refusal for missing authorization or provider identity. No live operation was executed; see the [adapter report](../../openspec/changes/v2-internet-gameplay-verification/reports/n4-live-adapters.md) for remaining work and owner decisions.
 Factory access requires both `N4_LIVE_ADAPTERS_AUTHORIZED` and `N4_REAL_PORTS_ARMED` to exactly equal the verified booking ID, the factory capability, and a non-test runtime; these guards are not booking/run permission. Do not set either variable or invoke real ports outside the primary-orchestrator booked run.
 The matrix remains unapproved/unfrozen; localhost/LAN is not a substitute.
+
+## Signed operator run
+See [protocol](n4-external-client-protocol.md#signed-operator-agent). Requires
+Node.js >= 22, non-host network, clock check, interactive TTY, and no proxy
+environment. Windows Chrome and Edge remain BLOCKED until the private-ledger
+ACL helper PR.
 
 **The Windows checksum commands below were not executable in the authoring sandbox. The primary MUST
 verify the first real operator dry run with `client_bundle verify` before any booked window.**
 
 ## 1. Before the window
-
 - [ ] Receive the run sheet and invitation/credential out of band. Type the credential only into the
       browser login form; never write it to a file, notes, screenshots, shell history, logs, or bundle.
 - [ ] Match run ID, cell, scenario, party shape, full source SHA, manifest SHA-256, booking digest, and
@@ -23,7 +28,6 @@ verify the first real operator dry run with `client_bundle verify` before any bo
       the leaf SHA-256 fingerprint only by the primary-approved method.
 
 ## 2. Matrix and scenarios
-
 Both host lanes are crossed with each client lane for 12 cells. Windows Chrome and Edge are primary
 lanes (S1-S8); other scenario sets are pending owner approval. The reviewed manifest controls the run.
 
@@ -48,7 +52,6 @@ lanes (S1-S8); other scenario sets are pending owner approval. The reviewed mani
 | S8 | `1pc`, `4pc` | Host-only operations and private data are denied. |
 
 ## 3. External-network proof
-
 1. Compare redacted/hashed client and host egress identities; attest a different network. Egress
    comparison alone is not proof.
 2. Resolve the exact invitation hostname for A/AAAA; confirm all answers are public. Never record its URL.
@@ -62,7 +65,6 @@ Map each observation to its exact protocol D8 field. Record UTC time and only re
 Missing, private, overridden, or mismatched proof means STOP/BLOCKED, not repair-and-go.
 
 ## 4. Bundle, checksums, and private return
-
 Do not invent gameplay steps or hand-author result JSON. When a real driver exists, return its bundle:
 
 ```text
@@ -132,7 +134,6 @@ alter encoding or line endings.
 Return the directory by the primary-approved private channel. ZIP is transport only; primary extracts it
 to a fresh directory before using the directory-based verifier.
 ## 5. Verification and stop conditions
-
 The primary verifies/imports with exact identity and seals after all imports. Without `--secret-file`,
 verification is "format and structural checks only, not leak-checked"; it is never an accepted handoff.
 The handoff is leak-checked only when client `verify`, `import`, and host `collector verify` each ran

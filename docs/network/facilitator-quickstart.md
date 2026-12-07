@@ -1,5 +1,8 @@
 # Facilitator quickstart
 
+N4 internet verification is operator-run, not part of ordinary facilitator
+flows. See the [signed operator protocol](n4-external-client-protocol.md#signed-operator-agent).
+
 ## Before sharing
 
 Network sharing is optional and default-off. Installing its components requires

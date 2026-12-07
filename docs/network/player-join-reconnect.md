@@ -1,5 +1,8 @@
 # Player join and reconnect
 
+N4 internet verification is operator-run, not part of ordinary player
+flows. See the [signed operator protocol](n4-external-client-protocol.md#signed-operator-agent).
+
 ## Join
 
 Ask the facilitator for the invitation and player credential privately. Open
