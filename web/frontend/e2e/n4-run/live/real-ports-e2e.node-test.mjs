@@ -30,13 +30,52 @@ const NOW_UTC = "2026-12-06T12:15:00Z";
 
 test.after(cleanupRunGateFixtures);
 
-function createSpySys(hostLane) {
+function sortedJson(value) {
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) =>
+      `${JSON.stringify(key)}:${sortedJson(value[key])}`
+    ).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function fakeSnapshot(instanceId) {
+  return {
+    active_character_hash: FIXTURE_SHA,
+    character_sha256s: { character_001: FIXTURE_SHA },
+    encounter_sha256s: {},
+    event_order_hash: FIXTURE_SHA,
+    instance_id: instanceId,
+    mutation_count: 0,
+    party_sha256: FIXTURE_SHA,
+    processing_state: "idle",
+    receipts: [],
+    revisions: {
+      active_character_revision: 1,
+      encounter_revision: 0,
+      party_revision: 1,
+    },
+    roster_count: 1,
+    session_epoch_hash: FIXTURE_SHA,
+  };
+}
+
+function createSpySys(hostLane, settings = {}) {
   const calls = [];
   const directories = new Set([
     REPOSITORY_ROOT,
     `${REPOSITORY_ROOT}/tmp`,
   ]);
   const files = new Map();
+  const fileModes = new Map();
+  const state = {
+    hostControlsEnabled: false,
+    hostControlBindings: null,
+    instanceId: null,
+    harnessToken: null,
+    hostAuthorizationChecks: [],
+  };
   let sandboxExists = false;
   let nextPid = 93000;
   let monotonic = 100;
@@ -67,6 +106,7 @@ function createSpySys(hostLane) {
             isDirectory: false,
             isFile: true,
             isSymbolicLink: false,
+            mode: fileModes.get(path) ?? 0o600,
             size: files.get(path).byteLength,
           };
         }
@@ -100,13 +140,30 @@ function createSpySys(hostLane) {
         directories.add(path);
       },
       async writeFile(path, value, options) {
-        calls.push(["fs.writeFile", path, value, options]);
+        if (path === `${SANDBOX}/.n4-harness-token`) {
+          state.harnessToken = typeof value === "string"
+            ? value
+            : new TextDecoder().decode(value);
+        }
+        const loggedValue = path === `${SANDBOX}/.n4-harness-token`
+          ? "[redacted]"
+          : value;
+        calls.push(["fs.writeFile", path, loggedValue, options]);
         files.set(
           path,
           typeof value === "string"
             ? new TextEncoder().encode(value)
             : new Uint8Array(value),
         );
+        fileModes.set(path, options?.mode ?? 0o600);
+      },
+      async rename(source, destination) {
+        calls.push(["fs.rename", source, destination]);
+        if (!files.has(source)) throw noEntry();
+        files.set(destination, files.get(source));
+        fileModes.set(destination, fileModes.get(source));
+        files.delete(source);
+        fileModes.delete(source);
       },
       async removeTree(path) {
         calls.push(["fs.removeTree", path]);
@@ -187,6 +244,17 @@ function createSpySys(hostLane) {
           exitError: null,
           exitResult: null,
         };
+        state.hostControlsEnabled =
+          options.env.NEQ_N4_R2_HOST_CONTROLS === "1" &&
+          settings.hostControlsDisabled !== true;
+        state.hostControlBindings = {
+          booking_id: options.env.NEQ_N4_BOOKING_ID,
+          run_id: options.env.NEQ_N4_RUN_ID,
+          source_sha: options.env.NEQ_N4_SOURCE_SHA,
+          manifest_sha256: options.env.NEQ_N4_MANIFEST_SHA256,
+          instance_id: options.env.NEQ_N4_INSTANCE_ID,
+        };
+        state.instanceId = options.env.NEQ_N4_INSTANCE_ID ?? null;
         calls.push(["process.spawn", command, args, options, handle.pid]);
         return handle;
       },
@@ -205,13 +273,126 @@ function createSpySys(hostLane) {
     },
     net: {
       async request(url, options) {
-        calls.push(["net.request", url, options]);
-        if (url.startsWith("https://")) {
+        const loggedOptions = {
+          ...options,
+          ...(options.headers === undefined ? {} : {
+            headers: {
+              ...options.headers,
+              ...(Object.hasOwn(options.headers, "Authorization")
+                ? { Authorization: "[redacted]" }
+                : {}),
+            },
+          }),
+        };
+        calls.push(["net.request", url, loggedOptions]);
+        const parsedUrl = new URL(url);
+        if (parsedUrl.protocol === "https:") {
           const error = new Error("synthetic public-network refusal");
           error.code = "ECONNREFUSED";
           throw error;
         }
-        if (url.endsWith("/api/player-sharing/status")) {
+        if ([
+          "/api/n4/host/snapshot",
+          "/api/n4/host/seed-canaries",
+          "/api/n4/host/submit-action",
+          "/api/n4/host/cut-ack-next-submission",
+          "/api/n4/host/restart-owned-server",
+        ].includes(parsedUrl.pathname)) {
+          const markerPath = `${SANDBOX}/.n4-capture-arena.json`;
+          const tokenPath = `${SANDBOX}/.n4-harness-token`;
+          let marker = null;
+          try {
+            marker = JSON.parse(new TextDecoder().decode(files.get(markerPath)));
+          } catch {
+            marker = null;
+          }
+          const token = files.has(tokenPath)
+            ? new TextDecoder().decode(files.get(tokenPath))
+            : null;
+          state.hostAuthorizationChecks.push(
+            token !== null &&
+            options.headers.Authorization === `Bearer ${token}`,
+          );
+          const guardValid = state.hostControlsEnabled === true &&
+            settings.copyIdentityInvalid !== true &&
+            parsedUrl.protocol === "http:" &&
+            parsedUrl.hostname === "127.0.0.1" &&
+            parsedUrl.port === "8360" &&
+            parsedUrl.search === "" &&
+            options.headers.Host === "127.0.0.1:8360" &&
+            token !== null &&
+            options.headers.Authorization === `Bearer ${token}` &&
+            marker !== null &&
+            marker.booking_id === state.hostControlBindings?.booking_id &&
+            marker.run_id === state.hostControlBindings?.run_id &&
+            marker.source_sha === state.hostControlBindings?.source_sha &&
+            marker.manifest_sha256 ===
+              state.hostControlBindings?.manifest_sha256 &&
+            marker.instance_id === state.hostControlBindings?.instance_id &&
+            marker.instance_id === state.instanceId;
+          const override = settings.hostControlResponses?.[parsedUrl.pathname];
+          if (!guardValid) {
+            return {
+              statusCode: 404,
+              headers: { "content-type": "application/json" },
+              body: '{"error":"unavailable"}',
+            };
+          }
+          if (override !== undefined) {
+            return typeof override === "function"
+              ? override({ url: parsedUrl, options, state })
+              : override;
+          }
+          let requestBody = {};
+          if (typeof options.body === "string") {
+            requestBody = JSON.parse(options.body);
+          }
+          let body;
+          if (parsedUrl.pathname === "/api/n4/host/snapshot" &&
+              options.method === "GET") {
+            body = fakeSnapshot(state.instanceId);
+          } else if (parsedUrl.pathname === "/api/n4/host/seed-canaries" &&
+              options.method === "POST") {
+            body = { kind: "canary-handle", handle: "opaque-canary-handle" };
+          } else if (parsedUrl.pathname === "/api/n4/host/submit-action" &&
+              options.method === "POST") {
+            body = {
+              accepted: true,
+              applied: true,
+              duplicate: false,
+              busy: false,
+              revision_after: 2,
+              mutation_count_after: 1,
+            };
+          } else if (parsedUrl.pathname ===
+              "/api/n4/host/cut-ack-next-submission" &&
+              options.method === "POST") {
+            body = { cut: true };
+          } else if (parsedUrl.pathname ===
+              "/api/n4/host/restart-owned-server" &&
+              options.method === "POST") {
+            body = {
+              instance_id_sha256: createHash("sha256")
+                .update(requestBody.instanceId)
+                .digest("hex"),
+              running_count: 1,
+              stopped_count: 1,
+              restarted: true,
+            };
+          } else {
+            return {
+              statusCode: 404,
+              headers: { "content-type": "application/json" },
+              body: '{"error":"unavailable"}',
+            };
+          }
+          return {
+            statusCode: 200,
+            headers: { "content-type": "application/json" },
+            body: sortedJson(body),
+          };
+        }
+        if (parsedUrl.pathname === "/api/player-sharing/status") {
           return {
             statusCode: 200,
             body: JSON.stringify({
@@ -220,7 +401,7 @@ function createSpySys(hostLane) {
             }),
           };
         }
-        if (url.endsWith("/api/player-sharing/start")) {
+        if (parsedUrl.pathname === "/api/player-sharing/start") {
           return {
             statusCode: 200,
             body: JSON.stringify({
@@ -229,7 +410,7 @@ function createSpySys(hostLane) {
             }),
           };
         }
-        if (url.endsWith("/api/player-sharing/issue-access")) {
+        if (parsedUrl.pathname === "/api/player-sharing/issue-access") {
           return {
             statusCode: 200,
             body: JSON.stringify({
@@ -249,7 +430,7 @@ function createSpySys(hostLane) {
       },
     },
   };
-  return { sys, calls };
+  return { sys, calls, state };
 }
 
 function runInput(fixture, scenario) {
@@ -303,6 +484,118 @@ async function executeSpyOnlyCell(scenario) {
   });
   return { calls, factoryCalls, fixture, output };
 }
+
+test("R2 HostPort methods stay behind the fake local host-control server", async () => {
+  const fixture = makeFixture({ scenario: "S6", cellId: N4_CELL });
+  const { sys, calls, state } = createSpySys(fixture.cell.host);
+  const input = runInput(fixture, "S6");
+  const { HostPort } = await createRealPorts(input, {
+    sys,
+    factoryToken: N4_REAL_PORTS_FACTORY_TOKEN,
+  });
+  const hostLane = fixture.cell.host;
+  const pythonPath = `${REPOSITORY_ROOT}/.venv/bin/python`;
+  await HostPort.prepareIsolatedCopy({
+    runId: fixture.runId,
+    host: hostLane,
+    partyShape: "1pc",
+    fixtureId: "n4-capture-arena-seed-v1",
+    repositoryRoot: REPOSITORY_ROOT,
+    sandboxRoot: SANDBOX,
+    sandboxRelativePath: "tmp/combat_capture",
+    pythonPath,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+  });
+  const started = await HostPort.spawn({
+    host: hostLane,
+    sandboxRoot: SANDBOX,
+    sandboxRelativePath: "tmp/combat_capture",
+    pythonPath,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+    env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
+  });
+  const base = {
+    host: hostLane,
+    sandboxRoot: SANDBOX,
+    instanceId: started.instanceId,
+  };
+  const canary = await HostPort.seedCanaries({
+    ...base,
+    partyShape: "1pc",
+  });
+  const snapshot = await HostPort.snapshot(base);
+  const receipt = await HostPort.submitHostAction({
+    ...base,
+    action: "/look",
+    requestId: "n4-e2e-submit-1",
+  });
+  assert.deepEqual(canary, {
+    kind: "canary-handle",
+    handle: "opaque-canary-handle",
+  });
+  assert.equal(snapshot.instance_id, started.instanceId);
+  assert.deepEqual(receipt, {
+    accepted: true,
+    applied: true,
+    duplicate: false,
+    busy: false,
+    revision_after: 2,
+    mutation_count_after: 1,
+  });
+  assert.deepEqual(await HostPort.cutAckNextSubmission(base), { cut: true });
+  const restarted = await HostPort.restartOwnedServer({
+    host: hostLane,
+    sandboxRoot: SANDBOX,
+    pythonPath,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+    env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
+    instanceId: started.instanceId,
+    ownedPids: started.pids,
+  });
+  assert.notEqual(restarted.instanceId, started.instanceId);
+  assert.deepEqual(restarted.stoppedPids, started.pids);
+  assert.deepEqual(await HostPort.kill({
+    ...base,
+    instanceId: restarted.instanceId,
+    pid: restarted.pids[0],
+  }), { stopped: true });
+
+  const hostRequests = calls.filter(([name, url]) => {
+    if (name !== "net.request") return false;
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" &&
+      parsed.hostname === "127.0.0.1" &&
+      parsed.port === "8360" &&
+      [
+        "/api/n4/host/snapshot",
+        "/api/n4/host/seed-canaries",
+        "/api/n4/host/submit-action",
+        "/api/n4/host/cut-ack-next-submission",
+        "/api/n4/host/restart-owned-server",
+      ].includes(parsed.pathname);
+  });
+  assert.equal(hostRequests.length, 6);
+  assert.equal(state.hostAuthorizationChecks.every(Boolean), true);
+  assert.equal(state.hostControlsEnabled, true);
+  assert.notEqual(state.harnessToken, null);
+  assert.equal(JSON.stringify([canary, snapshot, receipt]).includes(
+    state.harnessToken,
+  ), false);
+  assert.equal(calls.some(([name, url]) =>
+    name === "net.request" && new URL(url).port === "8357"
+  ), false);
+  assert.equal(calls.filter(([name]) => name === "process.spawn").length, 2);
+  assert.equal(
+    calls.filter(([name]) => name === "process.runBounded").length,
+    1,
+  );
+});
 
 test("run-gate refuses unauthorized live-adapter loading before any system I/O", async () => {
   const fixture = makeFixture({ scenario: "S1", cellId: N4_CELL });
@@ -370,15 +663,22 @@ test("registered real-port run-gate cells are spy-only and fail closed with prov
       ).length, 1);
       const networkCalls = calls.filter(([name]) => name === "net.request");
       assert.ok(networkCalls.length > 0);
-      assert.equal(networkCalls.every(([, url]) =>
-        url.startsWith("http://127.0.0.1:8360/") ||
-        url === `https://${FAKE_HOSTNAME}/`
-      ), true);
+      assert.equal(networkCalls.every(([, url]) => {
+        const parsedUrl = new URL(url);
+        return (parsedUrl.protocol === "http:" &&
+          parsedUrl.hostname === "127.0.0.1" &&
+          parsedUrl.port === "8360") ||
+          (parsedUrl.protocol === "https:" &&
+            parsedUrl.hostname === FAKE_HOSTNAME &&
+            parsedUrl.port === "" &&
+            parsedUrl.pathname === "/" &&
+            parsedUrl.search === "");
+      }), true);
       assert.equal(calls.some(([name, , , options]) =>
         name === "process.spawn" && options.shell !== false
       ), false);
       assert.equal(calls.some(([name, url]) =>
-        name === "net.request" && String(url).includes(":8357")
+        name === "net.request" && new URL(url).port === "8357"
       ), false);
     });
   }

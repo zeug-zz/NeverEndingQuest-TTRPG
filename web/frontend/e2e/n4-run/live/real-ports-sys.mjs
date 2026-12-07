@@ -318,6 +318,7 @@ export function createNodeRealPortsSys({
           isDirectory: stat.isDirectory(),
           isFile: stat.isFile(),
           isSymbolicLink: stat.isSymbolicLink(),
+          mode: stat.mode & 0o777,
           size: stat.size,
         });
       },
@@ -405,6 +406,9 @@ export function createNodeRealPortsSys({
       },
       writeFile(path, data, options) {
         return fs.writeFile(path, data, options);
+      },
+      rename(source, destination) {
+        return fs.rename(source, destination);
       },
       chmod(path, mode) {
         return fs.chmod(path, mode);

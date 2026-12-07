@@ -3,7 +3,12 @@
 
 import { isAbsolute, join, resolve } from "node:path";
 
-import { N4RunError } from "../contracts.mjs";
+import {
+  isCanaryHandle,
+  isCanonicalSnapshot,
+  isSubmissionReceipt,
+  N4RunError,
+} from "../contracts.mjs";
 import {
   LIVE_PORT_CONTRACTS,
 } from "./ports.contract.mjs";
@@ -31,6 +36,15 @@ const VERIFIER_PATTERN =
 const HOST_UNAVAILABLE_CODE = "live_adapters_unavailable";
 const PROCESS_STOP_TIMEOUT_MS = 5000;
 const PROCESS_KILL_TIMEOUT_MS = 2000;
+const HOST_CONTROL_TIMEOUT_MS = 5000;
+const HOST_CONTROL_MAX_BYTES = 64 * 1024;
+const HOST_CONTROL_ROUTES = Object.freeze({
+  seedCanaries: "/api/n4/host/seed-canaries",
+  snapshot: "/api/n4/host/snapshot",
+  submitHostAction: "/api/n4/host/submit-action",
+  cutAckNextSubmission: "/api/n4/host/cut-ack-next-submission",
+  restartOwnedServer: "/api/n4/host/restart-owned-server",
+});
 const STARTUP_TIMEOUT_SECONDS = 25;
 const STARTUP_POLL_SECONDS = 0.25;
 const TUNNEL_START_TIMEOUT_SECONDS = 25;
@@ -45,6 +59,14 @@ const BASE_ENV_KEYS = Object.freeze([
   "TEMP",
   "TMP",
   "TMPDIR",
+]);
+const HOST_CONTROL_ENV_KEYS = Object.freeze([
+  "NEQ_N4_R2_HOST_CONTROLS",
+  "NEQ_N4_BOOKING_ID",
+  "NEQ_N4_RUN_ID",
+  "NEQ_N4_SOURCE_SHA",
+  "NEQ_N4_MANIFEST_SHA256",
+  "NEQ_N4_INSTANCE_ID",
 ]);
 const TUNNEL_ENV_KEYS = Object.freeze([
   ...BASE_ENV_KEYS,
@@ -137,6 +159,63 @@ function randomHex(sys, byteCount = 16) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function randomBase64Url(sys, byteCount = 32) {
+  const bytes = sys.crypto.randomBytes(byteCount);
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength !== byteCount) {
+    throw unavailable();
+  }
+  const alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  let encoded = "";
+  for (let offset = 0; offset < bytes.length; offset += 3) {
+    const first = bytes[offset];
+    const second = bytes[offset + 1] ?? 0;
+    const third = bytes[offset + 2] ?? 0;
+    const value = (first << 16) | (second << 8) | third;
+    encoded += alphabet[(value >>> 18) & 63];
+    encoded += alphabet[(value >>> 12) & 63];
+    if (offset + 1 < bytes.length) encoded += alphabet[(value >>> 6) & 63];
+    if (offset + 2 < bytes.length) encoded += alphabet[value & 63];
+  }
+  return encoded;
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  if (isRecord(value)) {
+    return `{${Object.keys(value).sort().map((key) =>
+      `${JSON.stringify(key)}:${canonicalJson(value[key])}`
+    ).join(",")}}`;
+  }
+  const encoded = JSON.stringify(value);
+  if (encoded === undefined) throw unavailable();
+  return encoded;
+}
+
+function parseHostControlResponse(response, maxBytes) {
+  if (!isRecord(response) ||
+      !Number.isSafeInteger(response.statusCode) ||
+      response.statusCode !== 200 ||
+      typeof response.body !== "string" ||
+      textBytes(response.body).byteLength > maxBytes ||
+      !isRecord(response.headers) ||
+      response.headers["content-type"] !== "application/json") {
+    throw newPortError();
+  }
+  let body;
+  try {
+    body = JSON.parse(response.body);
+  } catch {
+    throw newPortError();
+  }
+  if (!isRecord(body) || canonicalJson(body) !== response.body) {
+    throw newPortError();
+  }
+  return body;
+}
+
 function rootPaths(repositoryRoot) {
   const root = resolve(repositoryRoot);
   if (!isAbsolute(repositoryRoot) ||
@@ -217,6 +296,13 @@ function createRealHostPort(sys, input, rootInfo) {
   let prepared = false;
   let server = null;
   let sharingStarted = false;
+  let hostHarnessToken = null;
+  let activeOwnerKey = null;
+  let pendingInstanceId = null;
+  let instanceSequence = 0;
+  let requestSequence = 0;
+  let cutAttempted = false;
+  let restartAttempted = false;
 
   const ownerKey = (instanceId) =>
     `${input.bookingId}:${runId}:${instanceId}`;
@@ -225,6 +311,144 @@ function createRealHostPort(sys, input, rootInfo) {
     rootInfo.tmpRoot,
     rootInfo.sandboxRoot,
   ]);
+
+  function nextInstanceId() {
+    instanceSequence += 1;
+    return `n4-instance-${instanceSequence}-${randomHex(sys, 8)}`;
+  }
+
+  function nextRequestId(label) {
+    requestSequence += 1;
+    return `n4-${label}-${requestSequence}-${randomHex(sys, 8)}`;
+  }
+
+  function captureMarker(instanceId, expectedRunId = runId) {
+    const source = input.sourceIdentity;
+    if (!exactKeys(source, [
+      "git_sha",
+      "git_worktree_state",
+      "git_worktree_clean",
+    ]) ||
+        typeof source.git_sha !== "string" ||
+        !/^[a-f0-9]{40}$/.test(source.git_sha) ||
+        source.git_worktree_state !== "clean" ||
+        source.git_worktree_clean !== true ||
+        !digest(input.manifestDigest) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.bookingId) ||
+        !RUN_ID_PATTERN.test(expectedRunId) ||
+        !safeText(instanceId, 256)) {
+      throw newPortError();
+    }
+    return Object.freeze({
+      schema_id: "n4-capture-arena.v1",
+      booking_id: input.bookingId,
+      run_id: expectedRunId,
+      source_sha: source.git_sha,
+      manifest_sha256: input.manifestDigest,
+      instance_id: instanceId,
+      fixture_id: "Capture_Arena",
+      resolved_real_path: rootInfo.sandboxRoot,
+      host_port: HOST_PORT,
+      player_port: PLAYER_PORT,
+    });
+  }
+
+  async function assertPrivateHarnessFile(path, expectedBytes) {
+    let metadata;
+    try {
+      metadata = await sys.fs.lstat(path);
+    } catch {
+      throw newPortError();
+    }
+    if (!isRecord(metadata) ||
+        metadata.isFile !== true ||
+        metadata.isSymbolicLink !== false ||
+        metadata.mode !== 0o600 ||
+        metadata.size !== expectedBytes) {
+      throw newPortError();
+    }
+  }
+
+  async function writeCaptureMarker(
+    instanceId,
+    { initial = false, expectedRunId = runId } = {},
+  ) {
+    const markerPath = join(rootInfo.sandboxRoot, ".n4-capture-arena.json");
+    const markerBytes = JSON.stringify(captureMarker(instanceId, expectedRunId));
+    const markerSize = textBytes(markerBytes).byteLength;
+    if (markerSize > 8192) throw newPortError();
+    if (initial) {
+      await sys.fs.writeFile(markerPath, markerBytes, {
+        flag: "wx",
+        mode: 0o600,
+      });
+    } else {
+      const temporaryPath =
+        `${markerPath}.${randomHex(sys, 8)}.tmp`;
+      try {
+        await sys.fs.writeFile(temporaryPath, markerBytes, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        await sys.fs.rename(temporaryPath, markerPath);
+      } catch {
+        try {
+          await sys.fs.removeTree(temporaryPath);
+        } catch {
+          // A failed metadata cleanup does not change the closed refusal.
+        }
+        throw newPortError();
+      }
+    }
+    await assertPrivateHarnessFile(markerPath, markerSize);
+  }
+
+  async function installHarnessBinding(
+    instanceId,
+    { initial = false, expectedRunId = runId } = {},
+  ) {
+    const tokenPath = join(rootInfo.sandboxRoot, ".n4-harness-token");
+    if (initial) {
+      const token = randomBase64Url(sys);
+      try {
+        await sys.fs.writeFile(tokenPath, token, {
+          flag: "wx",
+          mode: 0o600,
+        });
+        await assertPrivateHarnessFile(tokenPath, 43);
+        await writeCaptureMarker(instanceId, {
+          initial: true,
+          expectedRunId,
+        });
+        hostHarnessToken = token;
+      } catch {
+        try {
+          await sys.fs.removeTree(tokenPath);
+          await sys.fs.removeTree(
+            join(rootInfo.sandboxRoot, ".n4-capture-arena.json"),
+          );
+        } catch {
+          // Preserve the closed refusal if harness metadata cleanup fails.
+        }
+        throw newPortError();
+      }
+    } else {
+      if (hostHarnessToken === null) throw newPortError();
+      await writeCaptureMarker(instanceId, { expectedRunId });
+    }
+  }
+
+  function hostControlEnvironment(instanceId, expectedRunId = runId) {
+    const source = input.sourceIdentity;
+    return {
+      NEQ_N4_R2_HOST_CONTROLS: "1",
+      NEQ_N4_BOOKING_ID: input.bookingId,
+      NEQ_N4_RUN_ID: expectedRunId,
+      NEQ_N4_SOURCE_SHA: source.git_sha,
+      NEQ_N4_MANIFEST_SHA256: input.manifestDigest,
+      NEQ_N4_INSTANCE_ID: instanceId,
+    };
+  }
 
   async function inspectPath(path) {
     if (!rootPathSet.has(path)) throw new N4RunError("evidence_path_invalid");
@@ -311,7 +535,11 @@ function createRealHostPort(sys, input, rootInfo) {
     return sandbox;
   }
 
-  function safeChildEnvironment(additions, includeVerifier = false) {
+  function safeChildEnvironment(
+    additions,
+    includeVerifier = false,
+    includeHostControls = false,
+  ) {
     return makeSafeEnvironment(
       sys.env,
       {
@@ -324,11 +552,12 @@ function createRealHostPort(sys, input, rootInfo) {
         ...BASE_ENV_KEYS,
         "NEQ_OPEN_BROWSER",
         ...(includeVerifier ? ["NEQ_PLAYER_PASSWORD_VERIFIER"] : []),
+        ...(includeHostControls ? HOST_CONTROL_ENV_KEYS : []),
       ],
     );
   }
 
-  async function createServerProcess(request) {
+  async function spawnServerProcess(instanceId, ownedKey) {
     const verifier = sys.env.NEQ_PLAYER_PASSWORD_VERIFIER;
     if (typeof verifier !== "string" || !VERIFIER_PATTERN.test(verifier)) {
       throw newPortError();
@@ -340,7 +569,8 @@ function createRealHostPort(sys, input, rootInfo) {
       TMPDIR: rootInfo.sandboxRoot,
       NEQ_OPEN_BROWSER: "0",
       NEQ_PLAYER_PASSWORD_VERIFIER: verifier,
-    }, true);
+      ...hostControlEnvironment(instanceId),
+    }, true, true);
     let handle;
     try {
       handle = await sys.process.spawn(
@@ -360,9 +590,10 @@ function createRealHostPort(sys, input, rootInfo) {
     if (!isRecord(handle) || !Number.isSafeInteger(handle.pid) || handle.pid <= 0) {
       throw newPortError();
     }
-    const instanceId = `n4-instance-${handle.pid}-${randomHex(sys, 8)}`;
-    const key = ownerKey(instanceId);
-    pidRegistry.set(key, new Map([[handle.pid, handle]]));
+    const owned = pidRegistry.get(ownedKey) ?? new Map();
+    if (owned.has(handle.pid)) throw newPortError();
+    owned.set(handle.pid, handle);
+    pidRegistry.set(ownedKey, owned);
 
     try {
       await withRealPortTimeout(
@@ -393,16 +624,17 @@ function createRealHostPort(sys, input, rootInfo) {
           throw newPortError();
         },
         (STARTUP_TIMEOUT_SECONDS + 2) * 1000,
-        async () => { await terminateOwned(key, handle.pid); },
+        async () => { await terminateOwned(ownedKey, handle.pid); },
       );
     } catch (error) {
-      await terminateOwned(key, handle.pid);
+      await terminateOwned(ownedKey, handle.pid);
       throw error;
     }
     server = Object.freeze({
       handle,
-      host: request.host,
+      host: selectedHost,
       instanceId,
+      ownerKey: ownedKey,
       pythonPath: rootInfo.pythonPath,
       sandboxRoot: rootInfo.sandboxRoot,
     });
@@ -413,9 +645,29 @@ function createRealHostPort(sys, input, rootInfo) {
     const owned = pidRegistry.get(key);
     const handle = owned?.get(pid);
     if (handle === undefined) return false;
+    const untrack = () => {
+      owned.delete(pid);
+      if (owned.size === 0) pidRegistry.delete(key);
+    };
     try {
+      if (handle.exitResult !== null && handle.exitResult !== undefined) {
+        untrack();
+        return true;
+      }
       const signalled = await sys.process.signal(handle, "SIGTERM");
-      if (signalled !== true) return false;
+      if (signalled !== true) {
+        try {
+          await withRealPortTimeout(
+            sys,
+            () => sys.process.waitForExit(handle),
+            PROCESS_STOP_TIMEOUT_MS,
+          );
+        } catch {
+          return false;
+        }
+        untrack();
+        return true;
+      }
       try {
         await withRealPortTimeout(
           sys,
@@ -435,8 +687,7 @@ function createRealHostPort(sys, input, rootInfo) {
           return false;
         }
       }
-      owned.delete(pid);
-      if (owned.size === 0) pidRegistry.delete(key);
+      untrack();
       return true;
     } catch {
       return false;
@@ -478,6 +729,83 @@ function createRealHostPort(sys, input, rootInfo) {
     return parsed.body;
   }
 
+  async function hostControlRequest(method, path, body, maxResponseBytes) {
+    if (hostHarnessToken === null ||
+        !Object.values(HOST_CONTROL_ROUTES).includes(path) ||
+        (method !== "GET" && method !== "POST") ||
+        !Number.isSafeInteger(maxResponseBytes) ||
+        maxResponseBytes < 1 ||
+        maxResponseBytes > HOST_CONTROL_MAX_BYTES) {
+      throw newPortError();
+    }
+    const headers = {
+      Host: `127.0.0.1:${HOST_PORT}`,
+      Authorization: `Bearer ${hostHarnessToken}`,
+    };
+    if (method === "POST") headers["Content-Type"] = "application/json";
+    if ((method === "GET" && body !== undefined) ||
+        (method === "POST" && !isRecord(body))) {
+      throw newPortError();
+    }
+    let bodyText;
+    if (method === "POST") {
+      bodyText = JSON.stringify(body);
+      if (typeof bodyText !== "string" ||
+          textBytes(bodyText).byteLength > 8 * 1024) {
+        throw newPortError();
+      }
+    }
+    let response;
+    try {
+      response = await sys.net.request(
+        `http://127.0.0.1:${HOST_PORT}${path}`,
+        {
+          method,
+          headers,
+          body: bodyText,
+          timeoutMs: HOST_CONTROL_TIMEOUT_MS,
+          maxResponseBytes,
+        },
+      );
+    } catch {
+      throw newPortError();
+    }
+    return parseHostControlResponse(response, maxResponseBytes);
+  }
+
+  async function validatedSnapshot(instanceId) {
+    const result = await hostControlRequest(
+      "GET",
+      HOST_CONTROL_ROUTES.snapshot,
+      undefined,
+      HOST_CONTROL_MAX_BYTES,
+    );
+    const fields = [
+      "party_sha256",
+      "character_sha256s",
+      "encounter_sha256s",
+      "receipts",
+      "revisions",
+      "instance_id",
+      "session_epoch_hash",
+      "active_character_hash",
+      "processing_state",
+      "event_order_hash",
+      "mutation_count",
+      "roster_count",
+    ];
+    if (!exactKeys(result, fields) ||
+        !isCanonicalSnapshot(result) ||
+        result.instance_id !== instanceId ||
+        Object.keys(result.character_sha256s)
+          .some((key) => !/^character_\d{3}$/.test(key)) ||
+        Object.keys(result.encounter_sha256s)
+          .some((key) => !/^encounter_\d{3}$/.test(key))) {
+      throw newPortError();
+    }
+    return Object.freeze(result);
+  }
+
   const hostPort = {
     inspectPath: async ({ path }) => inspectPath(path),
 
@@ -510,6 +838,7 @@ function createRealHostPort(sys, input, rootInfo) {
       ];
       if (!exactKeys(request, expectedKeys) ||
           !RUN_ID_PATTERN.test(request.runId) ||
+          request.runId !== input.runId ||
           !HOST_LANES.has(request.host) ||
           request.host !== hostLane(sys) ||
           !["1pc", "4pc"].includes(request.partyShape) ||
@@ -521,6 +850,16 @@ function createRealHostPort(sys, input, rootInfo) {
           request.hostPort !== HOST_PORT ||
           request.playerPort !== PLAYER_PORT ||
           request.openBrowser !== false ||
+          !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.bookingId) ||
+          !exactKeys(input.sourceIdentity, [
+            "git_sha",
+            "git_worktree_state",
+            "git_worktree_clean",
+          ]) ||
+          !/^[a-f0-9]{40}$/.test(input.sourceIdentity?.git_sha ?? "") ||
+          input.sourceIdentity?.git_worktree_state !== "clean" ||
+          input.sourceIdentity?.git_worktree_clean !== true ||
+          !digest(input.manifestDigest) ||
           runId !== null ||
           server !== null) {
         throw newPortError();
@@ -528,6 +867,7 @@ function createRealHostPort(sys, input, rootInfo) {
       const sandbox = await validateSandbox();
       if (sandbox.exists) throw new N4RunError("evidence_path_invalid");
       const selectedSha = await fixtureDigest(request.fixtureId);
+      const instanceId = nextInstanceId();
       const env = safeChildEnvironment({ NEQ_OPEN_BROWSER: "0" });
       const party = request.partyShape === "1pc" ? "1" : "4";
       const result = await sys.process.runBounded(
@@ -560,10 +900,15 @@ function createRealHostPort(sys, input, rootInfo) {
           preparedSandbox.realPath !== rootInfo.sandboxRoot) {
         throw new N4RunError("evidence_path_invalid");
       }
+      await installHarnessBinding(instanceId, {
+        initial: true,
+        expectedRunId: request.runId,
+      });
       runId = request.runId;
       selectedHost = request.host;
       fixtureId = request.fixtureId;
       fixtureSha256 = selectedSha;
+      pendingInstanceId = instanceId;
       prepared = true;
       return Object.freeze({
         fixtureId,
@@ -601,7 +946,14 @@ function createRealHostPort(sys, input, rootInfo) {
       if (!sandbox.exists || !sandbox.isDirectory || sandbox.isSymlink) {
         throw new N4RunError("evidence_path_invalid");
       }
-      return createServerProcess(request);
+      if (pendingInstanceId === null || hostHarnessToken === null) {
+        throw newPortError();
+      }
+      const instanceId = pendingInstanceId;
+      pendingInstanceId = null;
+      const ownedKey = ownerKey(instanceId);
+      activeOwnerKey = ownedKey;
+      return spawnServerProcess(instanceId, ownedKey);
     },
 
     async kill(request) {
@@ -611,7 +963,7 @@ function createRealHostPort(sys, input, rootInfo) {
         throw newPortError();
       }
       requireServer(request);
-      const key = ownerKey(request.instanceId);
+      const key = server.ownerKey ?? ownerKey(request.instanceId);
       const stopped = await terminateOwned(key, request.pid);
       const remainingOwned = pidRegistry.get(key);
       if (stopped && remainingOwned !== undefined && remainingOwned.size !== 0) {
@@ -749,11 +1101,196 @@ function createRealHostPort(sys, input, rootInfo) {
       return result.ok === true;
     },
 
-    async restartOwnedServer() { throw methodUnimplemented(); },
-    async seedCanaries() { throw methodUnimplemented(); },
-    async snapshot() { throw methodUnimplemented(); },
-    async submitHostAction() { throw methodUnimplemented(); },
-    async cutAckNextSubmission() { throw methodUnimplemented(); },
+    async restartOwnedServer(request) {
+      const requestKeys = [
+        "host",
+        "sandboxRoot",
+        "pythonPath",
+        "hostPort",
+        "playerPort",
+        "openBrowser",
+        "env",
+        "instanceId",
+        "ownedPids",
+      ];
+      if (!exactKeys(request, requestKeys) ||
+          request.host !== selectedHost ||
+          request.sandboxRoot !== rootInfo.sandboxRoot ||
+          request.pythonPath !== rootInfo.pythonPath ||
+          request.hostPort !== HOST_PORT ||
+          request.playerPort !== PLAYER_PORT ||
+          request.openBrowser !== false ||
+          !exactKeys(request.env, ["NEQ_OPEN_BROWSER"]) ||
+          request.env.NEQ_OPEN_BROWSER !== "0" ||
+          !Array.isArray(request.ownedPids) ||
+          request.ownedPids.length !== 1 ||
+          !Number.isSafeInteger(request.ownedPids[0]) ||
+          request.ownedPids[0] <= 0 ||
+          restartAttempted) {
+        throw newPortError();
+      }
+      const current = requireServer(request);
+      const key = current.ownerKey;
+      const owned = pidRegistry.get(key);
+      const oldPid = current.handle.pid;
+      if (key !== activeOwnerKey ||
+          owned === undefined ||
+          owned.size !== 1 ||
+          owned.get(oldPid) !== current.handle ||
+          request.ownedPids[0] !== oldPid) {
+        throw newPortError();
+      }
+      restartAttempted = true;
+
+      let instanceDigest;
+      try {
+        instanceDigest = await sys.crypto.sha256(textBytes(current.instanceId));
+      } catch {
+        throw newPortError();
+      }
+      if (!digest(instanceDigest)) throw newPortError();
+      const response = await hostControlRequest(
+        "POST",
+        HOST_CONTROL_ROUTES.restartOwnedServer,
+        {
+          requestId: nextRequestId("restart"),
+          instanceId: current.instanceId,
+        },
+        256,
+      );
+      if (!exactKeys(response, [
+        "instance_id_sha256",
+        "running_count",
+        "stopped_count",
+        "restarted",
+      ]) ||
+          response.instance_id_sha256 !== instanceDigest ||
+          response.running_count !== 1 ||
+          response.stopped_count !== 1 ||
+          response.restarted !== true) {
+        throw newPortError();
+      }
+
+      const stopped = await terminateOwned(key, oldPid);
+      const afterStop = pidRegistry.get(key);
+      if (!stopped ||
+          current.handle.exitResult == null && current.handle.exitError == null ||
+          afterStop !== undefined && afterStop.has(oldPid)) {
+        throw newPortError();
+      }
+      server = null;
+      credentials.clear();
+      sharingStarted = false;
+
+      const nextId = nextInstanceId();
+      if (nextId === current.instanceId) throw newPortError();
+      await installHarnessBinding(nextId);
+      const started = await spawnServerProcess(nextId, key);
+      const currentOwned = pidRegistry.get(key);
+      if (started.instanceId !== nextId ||
+          started.pids.length !== 1 ||
+          started.pids[0] === oldPid ||
+          currentOwned === undefined ||
+          currentOwned.size !== 1 ||
+          !currentOwned.has(started.pids[0]) ||
+          currentOwned.has(oldPid) ||
+          server?.ownerKey !== key ||
+          server.instanceId !== nextId) {
+        throw newPortError();
+      }
+      return Object.freeze({
+        instanceId: nextId,
+        pids: started.pids,
+        stoppedPids: Object.freeze([oldPid]),
+      });
+    },
+
+    async seedCanaries(request) {
+      if (!exactKeys(request, [
+        "partyShape",
+        "host",
+        "sandboxRoot",
+        "instanceId",
+      ]) ||
+          !["1pc", "4pc"].includes(request.partyShape)) {
+        throw newPortError();
+      }
+      requireServer(request);
+      const result = await hostControlRequest(
+        "POST",
+        HOST_CONTROL_ROUTES.seedCanaries,
+        {
+          requestId: nextRequestId("seed"),
+          partyShape: request.partyShape,
+        },
+        1024,
+      );
+      const handle = Object.freeze(result);
+      if (!exactKeys(result, ["kind", "handle"]) ||
+          !safeText(result.handle, 128) ||
+          !isCanaryHandle(handle)) {
+        throw newPortError();
+      }
+      return Object.freeze({ kind: "canary-handle", handle: result.handle });
+    },
+
+    async snapshot(request) {
+      if (!exactKeys(request, ["host", "sandboxRoot", "instanceId"])) {
+        throw newPortError();
+      }
+      const current = requireServer(request);
+      return validatedSnapshot(current.instanceId);
+    },
+
+    async submitHostAction(request) {
+      if (!exactKeys(request, [
+        "action",
+        "requestId",
+        "host",
+        "sandboxRoot",
+        "instanceId",
+      ]) ||
+          !safeText(request.action, 4096) ||
+          !safeText(request.requestId, 128)) {
+        throw newPortError();
+      }
+      requireServer(request);
+      const result = await hostControlRequest(
+        "POST",
+        HOST_CONTROL_ROUTES.submitHostAction,
+        {
+          action: request.action,
+          requestId: request.requestId,
+        },
+        1024,
+      );
+      if (!isSubmissionReceipt(result)) throw newPortError();
+      return Object.freeze(result);
+    },
+
+    async cutAckNextSubmission(request) {
+      if (!exactKeys(request, ["host", "sandboxRoot", "instanceId"]) ||
+          cutAttempted) {
+        throw newPortError();
+      }
+      const current = requireServer(request);
+      cutAttempted = true;
+      const confirmation = await validatedSnapshot(current.instanceId);
+      if (confirmation.instance_id !== current.instanceId ||
+          hostHarnessToken === null) {
+        throw newPortError();
+      }
+      const result = await hostControlRequest(
+        "POST",
+        HOST_CONTROL_ROUTES.cutAckNextSubmission,
+        { requestId: nextRequestId("cut") },
+        256,
+      );
+      if (!exactKeys(result, ["cut"]) || result.cut !== true) {
+        throw newPortError();
+      }
+      return Object.freeze({ cut: true });
+    },
   };
   return Object.freeze(hostPort);
 }

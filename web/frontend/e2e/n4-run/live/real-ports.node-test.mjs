@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import test from "node:test";
 
+import { isCanonicalSnapshot } from "../contracts.mjs";
 import { REPOSITORY_ROOT } from "../run-gate-test-fixtures.mjs";
 import { N4_REAL_PORTS_FACTORY_TOKEN } from "./real-ports-guards.mjs";
+import { createNodeRealPortsSys } from "./real-ports-sys.mjs";
 import { createRealPorts } from "./real-ports.mjs";
 
 const BOOKING_ID = "booking-real-ports-test";
@@ -26,10 +26,50 @@ const OPENTUNNEL_SOURCE_PATH =
 const VERIFIER =
   "neq-scrypt$v1$32768$8$1$" + "b".repeat(32) + "$" + "c".repeat(64);
 
+function sortedJson(value) {
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) =>
+      `${JSON.stringify(key)}:${sortedJson(value[key])}`
+    ).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function fakeSnapshot(instanceId) {
+  return {
+    active_character_hash: DIGEST,
+    character_sha256s: { character_001: DIGEST },
+    encounter_sha256s: {},
+    event_order_hash: DIGEST,
+    instance_id: instanceId,
+    mutation_count: 0,
+    party_sha256: DIGEST,
+    processing_state: "idle",
+    receipts: [],
+    revisions: {
+      active_character_revision: 1,
+      encounter_revision: 0,
+      party_revision: 1,
+    },
+    roster_count: 1,
+    session_epoch_hash: DIGEST,
+  };
+}
+
 function createSpySys(options = {}) {
+  const settings = options;
   const calls = [];
   const files = new Map();
-  const state = { sourceReplaced: false };
+  const fileModes = new Map();
+  const state = {
+    sourceReplaced: false,
+    hostControlsEnabled: false,
+    hostControlBindings: null,
+    instanceId: null,
+    harnessToken: null,
+    hostAuthorizationChecks: [],
+  };
   const directories = new Set([
     ROOT,
     `${ROOT}/tmp`,
@@ -61,6 +101,7 @@ function createSpySys(options = {}) {
             isDirectory: false,
             isFile: true,
             isSymbolicLink: false,
+            mode: options.privateHarnessFileMode ?? fileModes.get(path) ?? 0o600,
             size: files.get(path).byteLength,
           };
         }
@@ -123,11 +164,32 @@ function createSpySys(options = {}) {
         directories.add(path);
       },
       async writeFile(path, contents, writeOptions) {
-        calls.push(["fs.writeFile", path, contents, writeOptions]);
+        if (path === `${SANDBOX}/.n4-harness-token`) {
+          state.harnessToken = typeof contents === "string"
+            ? contents
+            : new TextDecoder().decode(contents);
+        }
+        const loggedContents = path === `${SANDBOX}/.n4-harness-token`
+          ? "[redacted]"
+          : contents;
+        calls.push(["fs.writeFile", path, loggedContents, writeOptions]);
         const bytes = typeof contents === "string"
           ? new TextEncoder().encode(contents)
           : new Uint8Array(contents);
         files.set(path, bytes);
+        fileModes.set(path, writeOptions?.mode ?? 0o600);
+      },
+      async rename(source, destination) {
+        calls.push(["fs.rename", source, destination]);
+        if (!files.has(source)) {
+          const error = new Error("synthetic missing file");
+          error.code = "ENOENT";
+          throw error;
+        }
+        files.set(destination, files.get(source));
+        fileModes.set(destination, fileModes.get(source));
+        files.delete(source);
+        fileModes.delete(source);
       },
       async removeTree(path) {
         calls.push(["fs.removeTree", path]);
@@ -211,6 +273,17 @@ function createSpySys(options = {}) {
       },
       async spawn(command, args, options) {
         calls.push(["process.spawn", command, args, options]);
+        state.hostControlsEnabled =
+          options.env.NEQ_N4_R2_HOST_CONTROLS === "1" &&
+          settings.hostControlsDisabled !== true;
+        state.hostControlBindings = {
+          booking_id: options.env.NEQ_N4_BOOKING_ID,
+          run_id: options.env.NEQ_N4_RUN_ID,
+          source_sha: options.env.NEQ_N4_SOURCE_SHA,
+          manifest_sha256: options.env.NEQ_N4_MANIFEST_SHA256,
+          instance_id: options.env.NEQ_N4_INSTANCE_ID,
+        };
+        state.instanceId = options.env.NEQ_N4_INSTANCE_ID ?? null;
         return { pid: pid++, exitResult: null };
       },
       async signal(handle, signal) {
@@ -228,14 +301,129 @@ function createSpySys(options = {}) {
     },
     net: {
       async request(url, options) {
-        calls.push(["net.request", url, options]);
-        if (url.startsWith("https://") &&
+        const loggedOptions = {
+          ...options,
+          ...(options.headers === undefined ? {} : {
+            headers: {
+              ...options.headers,
+              ...(Object.hasOwn(options.headers, "Authorization")
+                ? { Authorization: "[redacted]" }
+                : {}),
+            },
+          }),
+        };
+        calls.push(["net.request", url, loggedOptions]);
+        const parsedUrl = new URL(url);
+        if (parsedUrl.protocol === "https:" &&
             typeof options.publicNetworkFailureCode === "string") {
           const error = new Error("synthetic network failure");
           error.code = options.publicNetworkFailureCode;
           throw error;
         }
-        if (url.endsWith("/api/player-sharing/status")) {
+        if ([
+          "/api/n4/host/snapshot",
+          "/api/n4/host/seed-canaries",
+          "/api/n4/host/submit-action",
+          "/api/n4/host/cut-ack-next-submission",
+          "/api/n4/host/restart-owned-server",
+        ].includes(parsedUrl.pathname)) {
+          const markerPath = `${SANDBOX}/.n4-capture-arena.json`;
+          const tokenPath = `${SANDBOX}/.n4-harness-token`;
+          let marker = null;
+          try {
+            marker = JSON.parse(new TextDecoder().decode(files.get(markerPath)));
+          } catch {
+            marker = null;
+          }
+          const token = files.has(tokenPath)
+            ? new TextDecoder().decode(files.get(tokenPath))
+            : null;
+          state.hostAuthorizationChecks.push(
+            token !== null &&
+            options.headers.Authorization === `Bearer ${token}`,
+          );
+          const guardValid = state.hostControlsEnabled === true &&
+            settings.copyIdentityInvalid !== true &&
+            parsedUrl.protocol === "http:" &&
+            parsedUrl.hostname === "127.0.0.1" &&
+            parsedUrl.port === "8360" &&
+            parsedUrl.search === "" &&
+            options.headers.Host === "127.0.0.1:8360" &&
+            token !== null &&
+            options.headers.Authorization === `Bearer ${token}` &&
+            marker !== null &&
+            marker.booking_id === state.hostControlBindings?.booking_id &&
+            marker.run_id === state.hostControlBindings?.run_id &&
+            marker.source_sha === state.hostControlBindings?.source_sha &&
+            marker.manifest_sha256 === state.hostControlBindings?.manifest_sha256 &&
+            marker.instance_id === state.hostControlBindings?.instance_id &&
+            marker.instance_id === state.instanceId &&
+            marker.booking_id === BOOKING_ID &&
+            marker.run_id === RUN_ID;
+          const override =
+            settings.hostControlResponses?.[parsedUrl.pathname];
+          if (!guardValid) {
+            return {
+              statusCode: 404,
+              headers: { "content-type": "application/json" },
+              body: '{"error":"unavailable"}',
+            };
+          }
+          if (override !== undefined) {
+            return typeof override === "function"
+              ? override({ url: parsedUrl, options, state })
+              : override;
+          }
+          let requestBody = {};
+          if (typeof options.body === "string") {
+            requestBody = JSON.parse(options.body);
+          }
+          let body;
+          if (parsedUrl.pathname === "/api/n4/host/snapshot" &&
+              options.method === "GET") {
+            body = fakeSnapshot(state.instanceId);
+          } else if (parsedUrl.pathname === "/api/n4/host/seed-canaries" &&
+              options.method === "POST") {
+            body = { kind: "canary-handle", handle: "opaque-canary-handle" };
+          } else if (parsedUrl.pathname === "/api/n4/host/submit-action" &&
+              options.method === "POST") {
+            body = {
+              accepted: true,
+              applied: true,
+              duplicate: false,
+              busy: false,
+              revision_after: 2,
+              mutation_count_after: 1,
+            };
+          } else if (parsedUrl.pathname ===
+              "/api/n4/host/cut-ack-next-submission" &&
+              options.method === "POST") {
+            body = { cut: true };
+          } else if (parsedUrl.pathname ===
+              "/api/n4/host/restart-owned-server" &&
+              options.method === "POST") {
+            body = {
+              instance_id_sha256: createHash("sha256")
+                .update(requestBody.instanceId)
+                .digest("hex"),
+              running_count: 1,
+              stopped_count: 1,
+              restarted: true,
+            };
+          } else {
+            return {
+              statusCode: 404,
+              headers: { "content-type": "application/json" },
+              body: '{"error":"unavailable"}',
+            };
+          }
+          return {
+            statusCode: 200,
+            headers: { "content-type": "application/json" },
+            body: sortedJson(body),
+          };
+        }
+        if (parsedUrl.pathname === "/api/player-sharing/status") {
           return {
             statusCode: 200,
             body: JSON.stringify({
@@ -244,7 +432,7 @@ function createSpySys(options = {}) {
             }),
           };
         }
-        if (url.endsWith("/api/player-sharing/start")) {
+        if (parsedUrl.pathname === "/api/player-sharing/start") {
           return {
             statusCode: 200,
             body: JSON.stringify({
@@ -253,7 +441,7 @@ function createSpySys(options = {}) {
             }),
           };
         }
-        if (url.endsWith("/api/player-sharing/issue-access")) {
+        if (parsedUrl.pathname === "/api/player-sharing/issue-access") {
           return {
             statusCode: 200,
             body: JSON.stringify({
@@ -307,7 +495,7 @@ function createSpySys(options = {}) {
   if (options.publicNetworkFailureCode) {
     const request = sys.net.request;
     sys.net.request = async (url, requestOptions) => {
-      if (url.startsWith("https://")) {
+      if (new URL(url).protocol === "https:") {
         const error = new Error("synthetic network failure");
         error.code = options.publicNetworkFailureCode;
         calls.push(["net.request", url, requestOptions]);
@@ -322,17 +510,54 @@ function createSpySys(options = {}) {
 function createPorts(sys, {
   targetUrl = TARGET_URL,
   providerIdentity = undefined,
+  bookingId = BOOKING_ID,
+  runId = RUN_ID,
 } = {}) {
   return createRealPorts({
-    bookingId: BOOKING_ID,
-    runId: RUN_ID,
+    bookingId,
+    runId,
     repositoryRoot: ROOT,
     targetUrl,
+    sourceIdentity: {
+      git_sha: "d".repeat(40),
+      git_worktree_state: "clean",
+      git_worktree_clean: true,
+    },
+    manifestDigest: DIGEST,
     manifest: { model_provider_route: "approved-route" },
     ...(providerIdentity === undefined ? {} : { providerIdentity }),
   }, {
     sys,
     factoryToken: N4_REAL_PORTS_FACTORY_TOKEN,
+  });
+}
+
+async function prepareAndSpawnHost(HostPort, {
+  runId = RUN_ID,
+  partyShape = "1pc",
+} = {}) {
+  await HostPort.prepareIsolatedCopy({
+    runId,
+    host: "linux-arm64",
+    partyShape,
+    fixtureId: "n4-capture-arena-seed-v1",
+    repositoryRoot: ROOT,
+    sandboxRoot: SANDBOX,
+    sandboxRelativePath: "tmp/combat_capture",
+    pythonPath: `${ROOT}/.venv/bin/python`,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+  });
+  return HostPort.spawn({
+    host: "linux-arm64",
+    sandboxRoot: SANDBOX,
+    sandboxRelativePath: "tmp/combat_capture",
+    pythonPath: `${ROOT}/.venv/bin/python`,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+    env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
   });
 }
 
@@ -354,41 +579,23 @@ function parseJavaScriptOpenTunnelPins() {
   ]));
 }
 
-function readPythonOpenTunnelPins() {
-  const pythonPath = process.env.N4_GATE_TEST_PYTHON ??
-    resolve(REPOSITORY_ROOT, ".venv", "bin", "python");
-  const script = [
-    "import json",
-    "from pathlib import Path",
-    "from scripts.network_packaging.manifest import load_pinned_manifest",
-    "manifest = load_pinned_manifest(Path('packaging/opentunnel-v0.6.2.manifest.json'))",
-    "print(json.dumps({key: {'relativePath': pin.runtime_path, 'sha256': pin.sha256} for key, pin in sorted(manifest.platforms.items())}, sort_keys=True))",
-  ].join("; ");
-  const result = spawnSync(
-    pythonPath,
-    ["-c", script],
+function readOpenTunnelManifestPins() {
+  const manifest = JSON.parse(readFileSync(
+    `${REPOSITORY_ROOT}/packaging/opentunnel-v0.6.2.manifest.json`,
+    "ascii",
+  ));
+  return Object.fromEntries(manifest.platforms.map((platform) => [
+    `${platform.os}-${platform.arch}`,
     {
-      cwd: REPOSITORY_ROOT,
-      env: {
-        PATH: process.env.PATH ?? "",
-        PYTHONPATH: REPOSITORY_ROOT,
-        PYTHONDONTWRITEBYTECODE: "1",
-        PYTHONNOUSERSITE: "1",
-      },
-      encoding: "utf8",
-      maxBuffer: 16 * 1024,
-      shell: false,
-      timeout: 10_000,
+      relativePath: platform.runtime_path,
+      sha256: platform.sha256,
     },
-  );
-  assert.equal(result.error, undefined, result.error?.message);
-  assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout.trim());
+  ]));
 }
 
-test("OpenTunnel pins and relative paths match the Python-validated source manifest", () => {
+test("OpenTunnel pins and relative paths match the source manifest without child processes", () => {
   const javascriptPins = parseJavaScriptOpenTunnelPins();
-  const pythonPins = readPythonOpenTunnelPins();
+  const manifestPins = readOpenTunnelManifestPins();
   assert.deepEqual(Object.keys(javascriptPins).sort(), [
     "linux-arm64",
     "macos-arm64",
@@ -396,7 +603,7 @@ test("OpenTunnel pins and relative paths match the Python-validated source manif
   assert.deepEqual({
     "darwin-arm64": javascriptPins["macos-arm64"],
     "linux-arm64": javascriptPins["linux-arm64"],
-  }, pythonPins);
+  }, manifestPins);
 });
 
 test("real HostPort prepares only the booked Capture_Arena copy with argv-only invocation", async () => {
@@ -473,7 +680,7 @@ test("real HostPort starts, shares, issues opaque credential handles, and kills 
     env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
   });
   assert.deepEqual(started.pids, [83601]);
-  assert.match(started.instanceId, /^n4-instance-83601-[a-f0-9]{16}$/);
+  assert.match(started.instanceId, /^n4-instance-1-[a-f0-9]{16}$/);
   const spawnCall = calls.find(([name]) => name === "process.spawn");
   assert.equal(spawnCall[1], `${ROOT}/.venv/bin/python`);
   assert.deepEqual(spawnCall[2], [`${SANDBOX}/web/web_interface.py`]);
@@ -481,6 +688,15 @@ test("real HostPort starts, shares, issues opaque credential handles, and kills 
   assert.equal(spawnCall[3].cwd, SANDBOX);
   assert.equal(spawnCall[3].env.NEQ_OPEN_BROWSER, "0");
   assert.equal(spawnCall[3].env.NEQ_PLAYER_PASSWORD_VERIFIER, VERIFIER);
+  assert.equal(spawnCall[3].env.NEQ_N4_R2_HOST_CONTROLS, "1");
+  assert.equal(spawnCall[3].env.NEQ_N4_BOOKING_ID, BOOKING_ID);
+  assert.equal(spawnCall[3].env.NEQ_N4_RUN_ID, RUN_ID);
+  assert.equal(spawnCall[3].env.NEQ_N4_SOURCE_SHA, "d".repeat(40));
+  assert.equal(spawnCall[3].env.NEQ_N4_MANIFEST_SHA256, DIGEST);
+  assert.match(
+    spawnCall[3].env.NEQ_N4_INSTANCE_ID,
+    /^n4-instance-1-[a-f0-9]{16}$/,
+  );
   assert.equal(Object.hasOwn(spawnCall[3].env, "N4_REAL_PORTS_ARMED"), false);
   assert.equal(Object.hasOwn(spawnCall[3].env, "NODE_OPTIONS"), false);
 
@@ -536,8 +752,535 @@ test("real HostPort starts, shares, issues opaque credential handles, and kills 
     [8360, 8370],
   );
   assert.equal(calls.some(([name, url]) =>
-    name === "net.request" && String(url).includes(":8357")
+    name === "net.request" && new URL(url).port === "8357"
   ), false);
+});
+
+test("real HostPort uses the exact guarded R2 routes and retains restart ownership", async () => {
+  const { sys, calls, state } = createSpySys();
+  const { HostPort } = await createPorts(sys);
+  const started = await prepareAndSpawnHost(HostPort, { partyShape: "4pc" });
+  const baseRequest = {
+    host: "linux-arm64",
+    sandboxRoot: SANDBOX,
+    instanceId: started.instanceId,
+  };
+
+  const canary = await HostPort.seedCanaries({
+    ...baseRequest,
+    partyShape: "4pc",
+  });
+  const snapshot = await HostPort.snapshot(baseRequest);
+  const receipt = await HostPort.submitHostAction({
+    ...baseRequest,
+    action: "/look",
+    requestId: "n4-submit-request-1",
+  });
+  const cut = await HostPort.cutAckNextSubmission(baseRequest);
+  assert.deepEqual(canary, {
+    kind: "canary-handle",
+    handle: "opaque-canary-handle",
+  });
+  assert.equal(isCanonicalSnapshot(snapshot), true);
+  assert.equal(snapshot.instance_id, started.instanceId);
+  assert.deepEqual(receipt, {
+    accepted: true,
+    applied: true,
+    duplicate: false,
+    busy: false,
+    revision_after: 2,
+    mutation_count_after: 1,
+  });
+  assert.deepEqual(cut, { cut: true });
+
+  const hostRequests = calls.filter(([name, url]) => {
+    if (name !== "net.request") return false;
+    const parsed = new URL(url);
+    return [
+      "/api/n4/host/snapshot",
+      "/api/n4/host/seed-canaries",
+      "/api/n4/host/submit-action",
+      "/api/n4/host/cut-ack-next-submission",
+      "/api/n4/host/restart-owned-server",
+    ].includes(parsed.pathname);
+  });
+  assert.deepEqual(hostRequests.map(([, url]) => new URL(url).pathname), [
+    "/api/n4/host/seed-canaries",
+    "/api/n4/host/snapshot",
+    "/api/n4/host/submit-action",
+    "/api/n4/host/snapshot",
+    "/api/n4/host/cut-ack-next-submission",
+  ]);
+  const harnessToken = state.harnessToken;
+  for (const [name, url, requestOptions] of hostRequests) {
+    const parsed = new URL(url);
+    assert.equal(parsed.protocol, "http:");
+    assert.equal(parsed.hostname, "127.0.0.1");
+    assert.equal(parsed.port, "8360");
+    assert.equal(parsed.search, "");
+    assert.equal(parsed.hash, "");
+    assert.equal(requestOptions.headers.Host, "127.0.0.1:8360");
+    assert.equal(requestOptions.headers.Authorization, "[redacted]");
+    assert.equal(requestOptions.timeoutMs, 5000);
+    const expectedHeaderKeys = requestOptions.method === "GET"
+      ? ["Authorization", "Host"]
+      : ["Authorization", "Content-Type", "Host"];
+    assert.deepEqual(Object.keys(requestOptions.headers).sort(), expectedHeaderKeys);
+    if (requestOptions.method === "GET") {
+      assert.equal(requestOptions.body, undefined);
+      assert.equal(Object.hasOwn(requestOptions.headers, "Content-Type"), false);
+      assert.equal(requestOptions.maxResponseBytes, 64 * 1024);
+    } else {
+      assert.equal(requestOptions.headers["Content-Type"], "application/json");
+      const body = JSON.parse(requestOptions.body);
+      assert.equal(requestOptions.body, JSON.stringify(body));
+      if (parsed.pathname === "/api/n4/host/seed-canaries") {
+        assert.deepEqual(Object.keys(body).sort(), ["partyShape", "requestId"]);
+        assert.equal(body.partyShape, "4pc");
+        assert.equal(requestOptions.maxResponseBytes, 1024);
+      } else if (parsed.pathname === "/api/n4/host/submit-action") {
+        assert.deepEqual(Object.keys(body).sort(), ["action", "requestId"]);
+        assert.equal(body.action, "/look");
+        assert.equal(body.requestId, "n4-submit-request-1");
+        assert.equal(requestOptions.maxResponseBytes, 1024);
+      } else if (parsed.pathname ===
+          "/api/n4/host/cut-ack-next-submission") {
+        assert.deepEqual(Object.keys(body), ["requestId"]);
+        assert.equal(requestOptions.maxResponseBytes, 256);
+      }
+    }
+    assert.equal(name, "net.request");
+  }
+  assert.equal(JSON.stringify([canary, snapshot, receipt, cut])
+    .includes(harnessToken), false);
+  assert.equal(JSON.stringify(calls).includes(harnessToken), false);
+  assert.equal(state.hostAuthorizationChecks.every(Boolean), true);
+  assert.equal(Object.hasOwn(snapshot, "pids"), false);
+  assert.equal(Object.hasOwn(snapshot, "canary_markers"), false);
+  assert.equal(calls.some(([name, url]) =>
+    name === "net.request" && new URL(url).port === "8357"
+  ), false);
+  assert.deepEqual(
+    calls.filter(([name]) => name === "net.probeLoopbackPort")
+      .map(([, port]) => port)
+      .filter((port) => port === 8357),
+    [],
+  );
+
+  await assert.rejects(
+    HostPort.cutAckNextSubmission(baseRequest),
+    { code: "live_adapters_unavailable" },
+  );
+  assert.equal(calls.filter(([name, url]) =>
+    name === "net.request" &&
+    new URL(url).pathname === "/api/n4/host/cut-ack-next-submission"
+  ).length, 1);
+
+  const restarted = await HostPort.restartOwnedServer({
+    host: "linux-arm64",
+    sandboxRoot: SANDBOX,
+    pythonPath: `${ROOT}/.venv/bin/python`,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+    env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
+    instanceId: started.instanceId,
+    ownedPids: started.pids,
+  });
+  assert.equal(restarted.instanceId === started.instanceId, false);
+  assert.deepEqual(restarted.pids, [83602]);
+  assert.deepEqual(restarted.stoppedPids, [83601]);
+  const restartRequest = calls.find(([name, url, requestOptions]) =>
+    name === "net.request" &&
+    new URL(url).pathname === "/api/n4/host/restart-owned-server" &&
+    requestOptions?.method === "POST"
+  );
+  assert.ok(restartRequest);
+  assert.deepEqual(Object.keys(JSON.parse(restartRequest[2].body)).sort(), [
+    "instanceId",
+    "requestId",
+  ]);
+  assert.equal(JSON.parse(restartRequest[2].body).instanceId, started.instanceId);
+  assert.equal(calls.filter(([name]) => name === "fs.rename").length, 1);
+  assert.equal(calls.filter(([name, url]) =>
+    name === "net.request" && new URL(url).port === "8357"
+  ).length, 0);
+});
+
+test("real HostPort refuses wrong run, booking, instance, and stale PID ownership", async () => {
+  const { sys, calls } = createSpySys();
+  const { HostPort } = await createPorts(sys);
+  const callsBeforeInvalidPrepare = calls.length;
+  const prepareRequest = {
+    runId: `${RUN_ID}-wrong`,
+    host: "linux-arm64",
+    partyShape: "1pc",
+    fixtureId: "n4-capture-arena-seed-v1",
+    repositoryRoot: ROOT,
+    sandboxRoot: SANDBOX,
+    sandboxRelativePath: "tmp/combat_capture",
+    pythonPath: `${ROOT}/.venv/bin/python`,
+    hostPort: 8360,
+    playerPort: 8370,
+    openBrowser: false,
+  };
+  await assert.rejects(
+    HostPort.prepareIsolatedCopy(prepareRequest),
+    { code: "live_adapters_unavailable" },
+  );
+  assert.equal(calls.length, callsBeforeInvalidPrepare);
+  const callsBeforeWrongBooking = calls.length;
+  await assert.rejects(
+    createPorts(sys, { bookingId: "booking-wrong" }),
+    { code: "live_adapters_unavailable" },
+  );
+  assert.equal(calls.length, callsBeforeWrongBooking);
+  const started = await prepareAndSpawnHost(HostPort);
+  const base = {
+    host: "linux-arm64",
+    sandboxRoot: SANDBOX,
+    instanceId: started.instanceId,
+  };
+  await assert.rejects(
+    HostPort.snapshot({ ...base, instanceId: "n4-instance-not-owned" }),
+    { code: "live_adapters_unavailable" },
+  );
+  await assert.rejects(
+    HostPort.seedCanaries({
+      ...base,
+      partyShape: "1pc",
+      runId: RUN_ID,
+    }),
+    { code: "live_adapters_unavailable" },
+  );
+  await assert.rejects(
+    HostPort.restartOwnedServer({
+      host: "linux-arm64",
+      sandboxRoot: SANDBOX,
+      pythonPath: `${ROOT}/.venv/bin/python`,
+      hostPort: 8360,
+      playerPort: 8370,
+      openBrowser: false,
+      env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
+      instanceId: started.instanceId,
+      ownedPids: [99999],
+    }),
+    { code: "live_adapters_unavailable" },
+  );
+  await assert.rejects(
+    HostPort.restartOwnedServer({
+      host: "linux-arm64",
+      sandboxRoot: SANDBOX,
+      pythonPath: `${ROOT}/.venv/bin/python`,
+      hostPort: 8357,
+      playerPort: 8370,
+      openBrowser: false,
+      env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
+      instanceId: started.instanceId,
+      ownedPids: started.pids,
+    }),
+    { code: "live_adapters_unavailable" },
+  );
+  assert.equal(calls.filter(([name, url]) => {
+    if (name !== "net.request") return false;
+    return [
+      "/api/n4/host/snapshot",
+      "/api/n4/host/seed-canaries",
+      "/api/n4/host/restart-owned-server",
+    ].includes(new URL(url).pathname);
+  }).length, 0);
+  assert.equal(calls.filter(([name]) => name === "process.signal").length, 0);
+});
+
+test("real HostPort restart refuses booking, run, manifest, source, and instance identity drift", async (t) => {
+  const bindings = [
+    ["booking_id", "booking-other"],
+    ["run_id", `${RUN_ID}-other`],
+    ["manifest_sha256", "b".repeat(64)],
+    ["source_sha", "c".repeat(40)],
+    ["instance_id", "n4-instance-forged"],
+  ];
+  for (const [field, value] of bindings) {
+    await t.test(field, async () => {
+      const { sys, calls, state } = createSpySys();
+      const { HostPort } = await createPorts(sys);
+      const started = await prepareAndSpawnHost(HostPort);
+      state.hostControlBindings[field] = value;
+      await assert.rejects(
+        HostPort.restartOwnedServer({
+          host: "linux-arm64",
+          sandboxRoot: SANDBOX,
+          pythonPath: `${ROOT}/.venv/bin/python`,
+          hostPort: 8360,
+          playerPort: 8370,
+          openBrowser: false,
+          env: Object.freeze({ NEQ_OPEN_BROWSER: "0" }),
+          instanceId: started.instanceId,
+          ownedPids: started.pids,
+        }),
+        { code: "live_adapters_unavailable" },
+      );
+      assert.equal(calls.filter(([name, url]) =>
+        name === "net.request" &&
+        new URL(url).pathname === "/api/n4/host/restart-owned-server"
+      ).length, 1);
+      assert.equal(calls.filter(([name]) => name === "process.signal").length, 0);
+      assert.equal(calls.filter(([name]) => name === "process.spawn").length, 1);
+    });
+  }
+});
+
+test("real HostPort enforces the D16 canary-handle byte and length bounds", async () => {
+  const { sys, calls } = createSpySys({
+    hostControlResponses: {
+      "/api/n4/host/seed-canaries": {
+        statusCode: 200,
+        headers: { "content-type": "application/json" },
+        body: sortedJson({
+          kind: "canary-handle",
+          handle: "x".repeat(129),
+        }),
+      },
+    },
+  });
+  const { HostPort } = await createPorts(sys);
+  const started = await prepareAndSpawnHost(HostPort);
+  await assert.rejects(
+    HostPort.seedCanaries({
+      host: "linux-arm64",
+      sandboxRoot: SANDBOX,
+      instanceId: started.instanceId,
+      partyShape: "1pc",
+    }),
+    { code: "live_adapters_unavailable" },
+  );
+  assert.equal(calls.filter(([name, url]) =>
+    name === "net.request" &&
+    new URL(url).pathname === "/api/n4/host/seed-canaries"
+  ).length, 1);
+});
+
+test("real HostPort rejects non-loopback targets without invoking an HTTP client", async () => {
+  let requestCalls = 0;
+  const inertClient = {
+    request() {
+      requestCalls += 1;
+      throw new Error("inert client must not be called");
+    },
+  };
+  const sys = createNodeRealPortsSys({
+    httpClient: inertClient,
+    httpsClient: inertClient,
+    resolveHost: async () => [],
+  });
+  await assert.rejects(
+    sys.net.request(
+      "http://192.0.2.4:8360/api/n4/host/snapshot",
+      {
+        method: "GET",
+        headers: { Host: "192.0.2.4:8360" },
+        timeoutMs: 1000,
+        maxResponseBytes: 256,
+      },
+    ),
+    { message: "request_contract_invalid" },
+  );
+  assert.equal(requestCalls, 0);
+});
+
+test("real HostPort refuses a harness token without exact private-file mode", async () => {
+  const { sys, calls } = createSpySys({ privateHarnessFileMode: 0o640 });
+  const { HostPort } = await createPorts(sys);
+  await assert.rejects(
+    prepareAndSpawnHost(HostPort),
+    { code: "live_adapters_unavailable" },
+  );
+  assert.equal(calls.filter(([name]) => name === "process.spawn").length, 0);
+  assert.equal(calls.filter(([name, url]) =>
+    name === "net.request" &&
+    [
+      "/api/n4/host/snapshot",
+      "/api/n4/host/seed-canaries",
+      "/api/n4/host/submit-action",
+      "/api/n4/host/cut-ack-next-submission",
+      "/api/n4/host/restart-owned-server",
+    ].includes(new URL(url).pathname)
+  ).length, 0);
+});
+
+test("real HostPort rejects redirects, oversized and malformed R2 responses", async (t) => {
+  const cases = [
+    {
+      name: "redirect",
+      response: {
+        statusCode: 302,
+        headers: {
+          "content-type": "application/json",
+          location: "http://127.0.0.1:8360/api/n4/host/elsewhere",
+        },
+        body: "{}",
+      },
+    },
+    {
+      name: "oversized",
+      response: {
+        statusCode: 200,
+        headers: { "content-type": "application/json" },
+        body: "x".repeat(64 * 1024 + 1),
+      },
+    },
+    {
+      name: "malformed-json",
+      response: {
+        statusCode: 200,
+        headers: { "content-type": "application/json" },
+        body: "{",
+      },
+    },
+    {
+      name: "missing-content-type",
+      response: {
+        statusCode: 200,
+        headers: {},
+        body: "{}",
+      },
+    },
+    {
+      name: "noncanonical-json",
+      response: {
+        statusCode: 200,
+        headers: { "content-type": "application/json" },
+        body: "{ }",
+      },
+    },
+  ];
+  for (const item of cases) {
+    await t.test(item.name, async () => {
+      const { sys, calls } = createSpySys({
+        hostControlResponses: {
+          "/api/n4/host/snapshot": item.response,
+        },
+      });
+      const { HostPort } = await createPorts(sys);
+      const started = await prepareAndSpawnHost(HostPort);
+      await assert.rejects(
+        HostPort.snapshot({
+          host: "linux-arm64",
+          sandboxRoot: SANDBOX,
+          instanceId: started.instanceId,
+        }),
+        { code: "live_adapters_unavailable" },
+      );
+      const snapshotCalls = calls.filter(([name, url]) =>
+        name === "net.request" &&
+        new URL(url).pathname === "/api/n4/host/snapshot"
+      );
+      assert.equal(snapshotCalls.length, 1);
+      assert.equal(snapshotCalls[0][2].maxResponseBytes, 64 * 1024);
+    });
+  }
+});
+
+test("real HostPort requires guarded snapshot confirmation before cutting acknowledgements", async (t) => {
+  const deniedCases = [
+    { name: "process-start flag missing", settings: { hostControlsDisabled: true } },
+    { name: "validated copy identity missing", settings: { copyIdentityInvalid: true } },
+  ];
+  for (const item of deniedCases) {
+    await t.test(item.name, async () => {
+      const { sys, calls, state } = createSpySys(item.settings);
+      const { HostPort } = await createPorts(sys);
+      const started = await prepareAndSpawnHost(HostPort);
+      await assert.rejects(
+        HostPort.cutAckNextSubmission({
+          host: "linux-arm64",
+          sandboxRoot: SANDBOX,
+          instanceId: started.instanceId,
+        }),
+        { code: "live_adapters_unavailable" },
+      );
+      assert.equal(state.hostAuthorizationChecks.length, 1);
+      assert.equal(calls.filter(([name, url]) =>
+        name === "net.request" &&
+        new URL(url).pathname === "/api/n4/host/cut-ack-next-submission"
+      ).length, 0);
+    });
+  }
+
+  await t.test("forged guard fields are not accepted as identity confirmation", async () => {
+    const { sys, calls } = createSpySys({
+      hostControlResponses: {
+        "/api/n4/host/snapshot": ({ state }) => ({
+          statusCode: 200,
+          headers: { "content-type": "application/json" },
+          body: sortedJson({
+            ...fakeSnapshot(state.instanceId),
+            copy_identity_valid: true,
+            process_start_enabled: true,
+          }),
+        }),
+      },
+    });
+    const { HostPort } = await createPorts(sys);
+    const started = await prepareAndSpawnHost(HostPort);
+    await assert.rejects(
+      HostPort.cutAckNextSubmission({
+        host: "linux-arm64",
+        sandboxRoot: SANDBOX,
+        instanceId: started.instanceId,
+      }),
+      { code: "live_adapters_unavailable" },
+    );
+    assert.equal(calls.filter(([name, url]) =>
+      name === "net.request" &&
+      new URL(url).pathname === "/api/n4/host/cut-ack-next-submission"
+    ).length, 0);
+  });
+
+  for (const [name, response] of [
+    [
+      "extra cut response fields",
+      {
+        statusCode: 200,
+        headers: { "content-type": "application/json" },
+        body: '{"cut":true,"instance_id":"forged"}',
+      },
+    ],
+    [
+      "false cut confirmation",
+      {
+        statusCode: 200,
+        headers: { "content-type": "application/json" },
+        body: '{"cut":false}',
+      },
+    ],
+  ]) {
+    await t.test(name, async () => {
+      const { sys, calls } = createSpySys({
+        hostControlResponses: {
+          "/api/n4/host/cut-ack-next-submission": response,
+        },
+      });
+      const { HostPort } = await createPorts(sys);
+      const started = await prepareAndSpawnHost(HostPort);
+      await assert.rejects(
+        HostPort.cutAckNextSubmission({
+          host: "linux-arm64",
+          sandboxRoot: SANDBOX,
+          instanceId: started.instanceId,
+        }),
+        { code: "live_adapters_unavailable" },
+      );
+      assert.equal(calls.filter(([name, url]) =>
+        name === "net.request" &&
+        new URL(url).pathname === "/api/n4/host/snapshot"
+      ).length, 1);
+      assert.equal(calls.filter(([name, url]) =>
+        name === "net.request" &&
+        new URL(url).pathname === "/api/n4/host/cut-ack-next-submission"
+      ).length, 1);
+    });
+  }
 });
 
 test("real TunnelPort verifies its pinned executable, exact route, bounded recovery, and public teardown", async () => {
@@ -647,7 +1390,7 @@ test("real TunnelPort verifies its pinned executable, exact route, bounded recov
     [[83601, "SIGKILL"], [83602, "SIGTERM"]],
   );
   assert.equal(calls.some(([name, url]) =>
-    name === "net.request" && String(url).includes(":8357")
+    name === "net.request" && new URL(url).port === "8357"
   ), false);
 });
 
@@ -780,7 +1523,7 @@ test("real ProviderPort requires explicit route-bound identity; player and hando
   );
   await assert.rejects(
     ports.HostPort.snapshot(),
-    { code: "real_port_method_unimplemented" },
+    { code: "live_adapters_unavailable" },
   );
   await assert.rejects(
     ports.PlayerPort.identity(),
