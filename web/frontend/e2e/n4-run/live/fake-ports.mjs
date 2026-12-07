@@ -5,6 +5,27 @@ import { LIVE_PORT_CONTRACTS, assertLivePorts } from "./ports.contract.mjs";
 
 const DIGEST = "1".repeat(64);
 
+function defaultHostSnapshot(instanceId) {
+  return Object.freeze({
+    party_sha256: DIGEST,
+    character_sha256s: Object.freeze({ character_001: DIGEST }),
+    encounter_sha256s: Object.freeze({}),
+    receipts: Object.freeze([]),
+    revisions: Object.freeze({
+      active_character_revision: 0,
+      encounter_revision: 0,
+      party_revision: 0,
+    }),
+    instance_id: instanceId,
+    session_epoch_hash: DIGEST,
+    active_character_hash: DIGEST,
+    processing_state: "idle",
+    event_order_hash: DIGEST,
+    mutation_count: 0,
+    roster_count: 1,
+  });
+}
+
 function defaultExternalProof() {
   return {
     client_egress_sha256: "1".repeat(64),
@@ -70,8 +91,15 @@ const DEFAULTS = Object.freeze({
       kind: "canary-handle",
       handle: "fake-canary",
     }),
-    snapshot: () => ({ instanceId: "fake-instance-1" }),
-    submitHostAction: () => ({ accepted: true }),
+    snapshot: () => defaultHostSnapshot(),
+    submitHostAction: () => ({
+      accepted: true,
+      applied: true,
+      duplicate: false,
+      busy: false,
+      revision_after: 0,
+      mutation_count_after: 0,
+    }),
     revokeSharing: () => true,
     restartOwnedServer: ({ ownedPids = [] } = {}) => ({
       instanceId: "fake-instance-2",
@@ -174,6 +202,10 @@ function cloneCallValue(value) {
 export function createFakePorts({ overrides = {}, failures = {} } = {}) {
   const calls = [];
   const ports = {};
+  const fakeHostState = {
+    instanceId: "fake-instance-1",
+    pids: [83601],
+  };
 
   for (const [name, contract] of Object.entries(LIVE_PORT_CONTRACTS)) {
     const portOverrides = overrides[name] ?? {};
@@ -199,8 +231,28 @@ export function createFakePorts({ overrides = {}, failures = {} } = {}) {
         if (failure) {
           throw new Error(typeof failure === "string" ? failure : "fake_port_failure");
         }
-        const operation = portOverrides[method] ?? DEFAULTS[name][method];
-        return operation(...args);
+        const operation = portOverrides[method] ??
+          (name === "HostPort" && method === "snapshot"
+            ? () => defaultHostSnapshot(fakeHostState.instanceId)
+            : DEFAULTS[name][method]);
+        const result = await operation(...args);
+        if (name === "HostPort" &&
+            method === "spawn" &&
+            portOverrides[method] === undefined &&
+            result !== null &&
+            typeof result === "object") {
+          fakeHostState.instanceId = result.instanceId;
+          fakeHostState.pids = [...result.pids];
+        }
+        if (name === "HostPort" &&
+            method === "restartOwnedServer" &&
+            portOverrides[method] === undefined &&
+            result !== null &&
+            typeof result === "object") {
+          fakeHostState.instanceId = result.instanceId;
+          fakeHostState.pids = [...result.pids];
+        }
+        return result;
       };
     }
     ports[name] = Object.freeze(implementation);

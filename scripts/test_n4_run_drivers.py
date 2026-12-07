@@ -25,6 +25,7 @@ _REAL_AGENT_NODE_TEST_PATHS = (
 )
 _NODE_TEST_PATHS = (
     *_REAL_AGENT_NODE_TEST_PATHS,
+    "web/frontend/e2e/n4-run/external-client-real-ports.node-test.mjs",
     "web/frontend/e2e/n4-run/external-client-schema.node-test.mjs",
     "web/frontend/e2e/n4-run/external-client-agent.node-test.mjs",
     "web/frontend/e2e/n4-run/external-client-runner.node-test.mjs",
@@ -70,7 +71,11 @@ def _test_environment() -> dict[str, str]:
 class N4RunDriverTests(unittest.TestCase):
     def test_agent_node_tests_are_registered_in_manifest(self) -> None:
         node_test = "web/frontend/e2e/n4-run/external-client-instructions.node-test.mjs"
+        real_ports_test = (
+            "web/frontend/e2e/n4-run/external-client-real-ports.node-test.mjs"
+        )
         self.assertIn(node_test, _NODE_TEST_PATHS)
+        self.assertIn(real_ports_test, _NODE_TEST_PATHS)
 
         manifest_path = _REPOSITORY_ROOT / "scripts" / "test_manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -80,7 +85,11 @@ class N4RunDriverTests(unittest.TestCase):
         ]
         self.assertEqual(len(entries), 1)
         registered_paths = entries[0].get("node_test_paths", [])
-        for test_path in (*_REAL_AGENT_NODE_TEST_PATHS, node_test):
+        for test_path in (
+            *_REAL_AGENT_NODE_TEST_PATHS,
+            real_ports_test,
+            node_test,
+        ):
             self.assertIn(test_path, _NODE_TEST_PATHS)
             self.assertIn(test_path, registered_paths)
             self.assertTrue((_REPOSITORY_ROOT / test_path).is_file())
