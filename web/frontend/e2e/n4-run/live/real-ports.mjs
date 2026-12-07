@@ -22,6 +22,10 @@ import {
 } from "./real-ports-guards.mjs";
 import { createNodeRealPortsSys } from "./real-ports-sys.mjs";
 import { isPublicDnsHostname } from "./public-host.mjs";
+import {
+  createRealExternalClientPorts,
+  isValidRealExternalClientBooking,
+} from "./real-external-client.mjs";
 
 const FIXTURE_ID = "n4-capture-arena-seed-v1";
 const HOST_PORT = 8360;
@@ -2056,6 +2060,186 @@ function createUnavailablePort(contract, code = HOST_UNAVAILABLE_CODE) {
   return Object.freeze(port);
 }
 
+const EXTERNAL_CLIENT_BOOKING_DATA_KEYS = Object.freeze([
+  "manifestPath",
+  "secretFile",
+  "bookingNotBeforeUtc",
+  "bookingNotAfterUtc",
+  "privateReturnChannel",
+  "agentKeySha256",
+  "client",
+  "operatorLabel",
+  "seedIdentity",
+  "operationIds",
+  "scenarioPlans",
+]);
+
+const EXTERNAL_CLIENT_BOUNDARY_KEYS = Object.freeze([
+  "bookingData",
+  "clock",
+  "keySource",
+  "outOfBandPresenter",
+  "returnedBundle",
+  "verifiedBundle",
+  "runLedger",
+  "agentTokenSys",
+  "process",
+  "fs",
+  "env",
+]);
+
+function strictDataRecord(value, requiredKeys, optionalKeys = []) {
+  if (value === null ||
+      typeof value !== "object" ||
+      Array.isArray(value)) {
+    return false;
+  }
+  try {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype !== Object.prototype && prototype !== null) return false;
+    const keys = Reflect.ownKeys(value);
+    if (keys.some((key) => typeof key !== "string")) return false;
+    const allowed = new Set([...requiredKeys, ...optionalKeys]);
+    if (keys.some((key) => !allowed.has(key)) ||
+        requiredKeys.some((key) => !keys.includes(key))) {
+      return false;
+    }
+    return keys.every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return descriptor !== undefined &&
+        Object.hasOwn(descriptor, "value") &&
+        descriptor.get === undefined &&
+        descriptor.set === undefined;
+    });
+  } catch {
+    return false;
+  }
+}
+
+function externalClientBoundaryIsValid(boundary) {
+  if (!strictDataRecord(boundary, EXTERNAL_CLIENT_BOUNDARY_KEYS) ||
+      !strictDataRecord(boundary.bookingData, EXTERNAL_CLIENT_BOOKING_DATA_KEYS) ||
+      !strictDataRecord(boundary.clock, ["nowUtc", "monotonic", "sleep"]) ||
+      !strictDataRecord(boundary.keySource, ["getPrimarySigningKey"]) ||
+      !strictDataRecord(boundary.outOfBandPresenter, ["present"]) ||
+      !strictDataRecord(boundary.returnedBundle, ["locate"]) ||
+      !strictDataRecord(boundary.verifiedBundle, ["read"]) ||
+      !strictDataRecord(boundary.runLedger, ["recordLaneRequest"]) ||
+      !strictDataRecord(boundary.process, ["runBounded"]) ||
+      !strictDataRecord(
+        boundary.fs,
+        ["lstat", "realpath", "readFileBounded"],
+      ) ||
+      !strictDataRecord(
+        boundary.env,
+        ["N4_GATE_TEST_PYTHON"],
+        ["PATH"],
+      ) ||
+      !strictDataRecord(boundary.agentTokenSys, ["clock", "crypto", "fs"]) ||
+      !strictDataRecord(boundary.agentTokenSys.clock, ["nowUtc"]) ||
+      !strictDataRecord(boundary.agentTokenSys.crypto, ["randomBytes"]) ||
+      !strictDataRecord(
+        boundary.agentTokenSys.fs,
+        ["writeIssuerLedger"],
+      )) {
+    return false;
+  }
+
+  const verifierProcess = boundary.process;
+  return typeof boundary.clock.nowUtc === "function" &&
+    typeof boundary.clock.monotonic === "function" &&
+    typeof boundary.clock.sleep === "function" &&
+    typeof boundary.keySource.getPrimarySigningKey === "function" &&
+    typeof boundary.outOfBandPresenter.present === "function" &&
+    typeof boundary.returnedBundle.locate === "function" &&
+    typeof boundary.verifiedBundle.read === "function" &&
+    typeof boundary.runLedger.recordLaneRequest === "function" &&
+    typeof verifierProcess.runBounded === "function" &&
+    typeof boundary.fs.lstat === "function" &&
+    typeof boundary.fs.realpath === "function" &&
+    typeof boundary.fs.readFileBounded === "function" &&
+    typeof boundary.env.N4_GATE_TEST_PYTHON === "string" &&
+    (boundary.env.PATH === undefined ||
+      typeof boundary.env.PATH === "string") &&
+    typeof boundary.agentTokenSys.clock.nowUtc === "function" &&
+    typeof boundary.agentTokenSys.crypto.randomBytes === "function" &&
+    typeof boundary.agentTokenSys.fs.writeIssuerLedger === "function";
+}
+
+function externalClientBookingFromInput(input, bookingData) {
+  if (!isRecord(input) ||
+      !exactKeys(input.sourceIdentity, [
+        "git_sha",
+        "git_worktree_state",
+        "git_worktree_clean",
+      ]) ||
+      typeof input.bookingId !== "string" ||
+      typeof input.runId !== "string" ||
+      !/^[a-f0-9]{40}$/.test(input.sourceIdentity.git_sha ?? "") ||
+      input.sourceIdentity.git_worktree_state !== "clean" ||
+      input.sourceIdentity.git_worktree_clean !== true ||
+      !digest(input.manifestDigest) ||
+      !digest(input.bookingDigest) ||
+      !digest(input.preflightDigest) ||
+      typeof input.targetUrl !== "string") {
+    return null;
+  }
+  return {
+    bookingId: input.bookingId,
+    runId: input.runId,
+    sourceSha: input.sourceIdentity.git_sha,
+    manifestSha256: input.manifestDigest,
+    manifestPath: bookingData.manifestPath,
+    secretFile: bookingData.secretFile,
+    bookingDigest: input.bookingDigest,
+    preflightDigest: input.preflightDigest,
+    bookingNotBeforeUtc: bookingData.bookingNotBeforeUtc,
+    bookingNotAfterUtc: bookingData.bookingNotAfterUtc,
+    targetUrl: input.targetUrl,
+    privateReturnChannel: bookingData.privateReturnChannel,
+    agentKeySha256: bookingData.agentKeySha256,
+    client: bookingData.client,
+    operatorLabel: bookingData.operatorLabel,
+    seedIdentity: bookingData.seedIdentity,
+    operationIds: bookingData.operationIds,
+    scenarioPlans: bookingData.scenarioPlans,
+  };
+}
+
+function createExternalClientPorts(input, sys) {
+  try {
+    const descriptor = isRecord(sys)
+      ? Object.getOwnPropertyDescriptor(sys, "externalClient")
+      : undefined;
+    if (descriptor === undefined ||
+        !Object.hasOwn(descriptor, "value") ||
+        !externalClientBoundaryIsValid(descriptor.value)) {
+      return null;
+    }
+    const boundary = descriptor.value;
+    const booking = externalClientBookingFromInput(input, boundary.bookingData);
+    if (booking === null || !isValidRealExternalClientBooking(booking)) {
+      return null;
+    }
+
+    const externalSys = {
+      env: boundary.env,
+      clock: boundary.clock,
+      keySource: boundary.keySource,
+      outOfBandPresenter: boundary.outOfBandPresenter,
+      returnedBundle: boundary.returnedBundle,
+      verifiedBundle: boundary.verifiedBundle,
+      runLedger: boundary.runLedger,
+      agentTokenSys: boundary.agentTokenSys,
+      process: boundary.process,
+      fs: boundary.fs,
+    };
+    return createRealExternalClientPorts({ sys: externalSys, booking });
+  } catch {
+    return null;
+  }
+}
+
 function createProviderPort(input) {
   return Object.freeze({
     async identity(request) {
@@ -2097,17 +2281,19 @@ export async function createRealPorts(input, {
     throw unavailable();
   }
   const rootInfo = rootPaths(input.repositoryRoot);
+  const externalClientPorts = createExternalClientPorts(input, sys);
   const ports = {
     HostPort: createRealHostPort(sys, input, rootInfo),
     TunnelPort: createRealTunnelPort(sys, input, rootInfo),
-    PlayerPort: createUnavailablePort(
+    PlayerPort: externalClientPorts?.PlayerPort ?? createUnavailablePort(
       LIVE_PORT_CONTRACTS.PlayerPort,
       "external_client_agent_unavailable",
     ),
-    ExternalClientHandoffPort: createUnavailablePort(
-      LIVE_PORT_CONTRACTS.ExternalClientHandoffPort,
-      "external_client_agent_unavailable",
-    ),
+    ExternalClientHandoffPort:
+      externalClientPorts?.ExternalClientHandoffPort ?? createUnavailablePort(
+        LIVE_PORT_CONTRACTS.ExternalClientHandoffPort,
+        "external_client_agent_unavailable",
+      ),
     ProviderPort: createProviderPort(input),
     ClockPort: createClockPort(sys),
   };

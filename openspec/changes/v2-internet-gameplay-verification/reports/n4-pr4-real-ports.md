@@ -98,4 +98,87 @@ gameplay, or server activity.
 
 ## Status
 
-Part A evidence only. Task 7.5 remains unchecked for planner verification.
+Provider-free Part A and Part B implementation evidence is recorded below.
+Task 7.5 remains unchecked for planner verification.
+
+## Part B - External-client ports
+
+### Design and implementation status
+
+Part B wires `live/real-external-client.mjs` into `createRealPorts` for
+`PlayerPort` and `ExternalClientHandoffPort` only when `sys.externalClient`
+matches the exact required boundary shape. Missing, malformed, or identity-
+invalid inputs keep both ports on `createUnavailablePort(...,
+"external_client_agent_unavailable")`. The adapter receives booking, run,
+source SHA, manifest digest, booking/preflight digests, and target URL from the
+already-validated `createRealPorts` input; supplemental booking fields and the
+injected I/O boundaries come from `sys.externalClient`.
+
+The adapter signs a canonical D19 script, issues the one-time token through the
+existing token module, sends it only to the injected out-of-band presenter,
+records only identifiers/digests, waits on the injected monotonic clock for a
+returned bundle, and runs the Python verifier through the injected argv-only
+`runBounded` boundary. PlayerPort results are read only from the injected
+verified-bundle projection. Hostname comparison is parsed and exact. No direct
+network client or process launcher was added.
+
+`createNodeRealPortsSys` intentionally supplies no `externalClient` boundary,
+key source, presenter, or bundle reader, so the ordinary real runtime remains
+fail-closed. The production key-source, token-presenter, returned-bundle/
+waiter, verifier-spawn, and verified-bundle-reader contracts are still an
+explicit booking-time open gap; no production implementation was guessed.
+Provider-free wiring tests inject fakes and cover absent/malformed boundaries,
+successful handoff and verified PlayerPort reads, booking identity projection,
+and token/private-key non-disclosure from returned outputs. The new Node suite
+is registered in the Python wrapper and test manifest. Windows client lanes
+remain blocked; no ACL workaround is introduced.
+
+### Decisions and residual risks
+
+- Any malformed verifier output, identity mismatch, missing method result,
+  boundary failure, or wait timeout maps to the existing
+  `external_client_agent_unavailable` code. The Python verifier's refusal is
+  never converted into a new `N4RunError` code.
+- Fake-only tests cover signing/token issuance, out-of-band delivery,
+  argv/env allowlisting, timeout, bundle identity and verifier refusals,
+  one-PC/four-PC shapes, Windows refusal, verified-lane reads, and real-port
+  wiring. These tests do not establish a production booking-time boundary or
+  the actual returned bundle's signed step-result projection.
+- The registration and docs-sync discovery are now updated and tested.
+- The production external-client trust, token presentation, return, and bundle
+  reading integrations remain open. This is provider-free plumbing only; task
+  7.5 remains unchecked and no live run is authorized.
+
+### Verification
+
+The focused external-client Node suite passed 15/15; the focused combined
+external-client/real-ports/sys suites passed 51/51. The full requested Node
+suite ran 403 tests: 401 passed and 2 failed, both known N3 handoff leak-scanner
+cases, with `N4_GATE_TEST_PYTHON` set to the repository venv. The dedicated
+`scripts.test_n4_run_drivers` wrapper ran 2 tests and failed only its nested
+Node-suite wrapper for those same two cases. The combined Python command ran
+18 tests and had 3 scanner-related failures: that wrapper failure plus two
+`scripts.test_n4_gate_client_bundle` subtests blocked by the local
+`bundle_scan_empty`/`bundle_scan_failed` behavior. `scripts.test_n4_gate_runner`
+passes 1 test. `scripts.test_n4_gameplay_docs` passes 16 tests, including
+anchored `_NODE_TEST_PATHS` discovery. Strict OpenSpec validation, syntax
+checks, `git diff --check`, and forbidden-pattern greps pass. The repository
+ASCII scanner reports zero files under `tmp/`; direct ASCII checks cover all
+changed files. No live/network/tunnel/browser/provider/process/gameplay
+activity was performed.
+
+### What still blocks the live gate
+
+- Overseer ruling for the booking-time provider route, frozen into manifest and
+  booking; `ProviderPort.identity` remains fail-closed.
+- Windows operator lanes remain blocked pending the approved Windows ACL
+  helper; no workaround is implemented.
+- Owner-supplied matrix/caps/manifest approvals, external operator/devices,
+  private return channel, tunnel/certificate budget, and native host support.
+- Production booking-time key-source, token-ledger, out-of-band presenter,
+  returned-bundle/waiter, verifier-spawn, and verified bundle-reader contracts;
+  the injected wiring and test registration are implemented, but production
+  boundaries remain absent and fail-closed.
+- N3 PASS, fresh exact-SHA provider-free preflight with zero infrastructure
+  failures, explicit Overseer booking, and the primary orchestrator's live
+  evidence and verdict.
