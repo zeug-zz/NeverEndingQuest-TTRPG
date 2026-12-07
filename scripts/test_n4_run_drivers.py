@@ -46,6 +46,7 @@ _NODE_TEST_PATHS = (
     "web/frontend/e2e/n4-run/live/real-ports-guards.node-test.mjs",
     "web/frontend/e2e/n4-run/live/real-ports.node-test.mjs",
     "web/frontend/e2e/n4-run/live/real-ports-sys.node-test.mjs",
+    "web/frontend/e2e/n4-run/live/verifier-interpreter.node-test.mjs",
     "web/frontend/e2e/n4-run/live/tunnel-controller.node-test.mjs",
     "web/frontend/e2e/n4-run/drivers/drivers-s1-s4.node-test.mjs",
     "web/frontend/e2e/n4-run/drivers/drivers-s5-s6.node-test.mjs",
@@ -74,8 +75,12 @@ class N4RunDriverTests(unittest.TestCase):
         real_ports_test = (
             "web/frontend/e2e/n4-run/external-client-real-ports.node-test.mjs"
         )
+        verifier_interpreter_test = (
+            "web/frontend/e2e/n4-run/live/verifier-interpreter.node-test.mjs"
+        )
         self.assertIn(node_test, _NODE_TEST_PATHS)
         self.assertIn(real_ports_test, _NODE_TEST_PATHS)
+        self.assertIn(verifier_interpreter_test, _NODE_TEST_PATHS)
 
         manifest_path = _REPOSITORY_ROOT / "scripts" / "test_manifest.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -88,6 +93,7 @@ class N4RunDriverTests(unittest.TestCase):
         for test_path in (
             *_REAL_AGENT_NODE_TEST_PATHS,
             real_ports_test,
+            verifier_interpreter_test,
             node_test,
         ):
             self.assertIn(test_path, _NODE_TEST_PATHS)

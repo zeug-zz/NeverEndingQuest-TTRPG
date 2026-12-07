@@ -26,6 +26,7 @@ import {
   createRealExternalClientPorts,
   isValidRealExternalClientBooking,
 } from "./real-external-client.mjs";
+import { resolveVerifierInterpreter } from "./verifier-interpreter.mjs";
 
 const FIXTURE_ID = "n4-capture-arena-seed-v1";
 const HOST_PORT = 8360;
@@ -2126,14 +2127,14 @@ function externalClientBoundaryIsValid(boundary) {
       !strictDataRecord(boundary.verifiedBundle, ["read"]) ||
       !strictDataRecord(boundary.runLedger, ["recordLaneRequest"]) ||
       !strictDataRecord(boundary.process, ["runBounded"]) ||
-      !strictDataRecord(
-        boundary.fs,
-        ["lstat", "realpath", "readFileBounded"],
+       !strictDataRecord(
+         boundary.fs,
+         ["lstat", "realpath", "readlink", "readFileBounded"],
       ) ||
       !strictDataRecord(
         boundary.env,
-        ["N4_GATE_TEST_PYTHON"],
-        ["PATH"],
+        [],
+        ["N4_VERIFIER_PYTHON", "PATH"],
       ) ||
       !strictDataRecord(boundary.agentTokenSys, ["clock", "crypto", "fs"]) ||
       !strictDataRecord(boundary.agentTokenSys.clock, ["nowUtc"]) ||
@@ -2157,8 +2158,10 @@ function externalClientBoundaryIsValid(boundary) {
     typeof verifierProcess.runBounded === "function" &&
     typeof boundary.fs.lstat === "function" &&
     typeof boundary.fs.realpath === "function" &&
+    typeof boundary.fs.readlink === "function" &&
     typeof boundary.fs.readFileBounded === "function" &&
-    typeof boundary.env.N4_GATE_TEST_PYTHON === "string" &&
+    (boundary.env.N4_VERIFIER_PYTHON === undefined ||
+      typeof boundary.env.N4_VERIFIER_PYTHON === "string") &&
     (boundary.env.PATH === undefined ||
       typeof boundary.env.PATH === "string") &&
     typeof boundary.agentTokenSys.clock.nowUtc === "function" &&
@@ -2206,7 +2209,7 @@ function externalClientBookingFromInput(input, bookingData) {
   };
 }
 
-function createExternalClientPorts(input, sys) {
+async function createExternalClientPorts(input, sys) {
   try {
     const descriptor = isRecord(sys)
       ? Object.getOwnPropertyDescriptor(sys, "externalClient")
@@ -2221,6 +2224,19 @@ function createExternalClientPorts(input, sys) {
     if (booking === null || !isValidRealExternalClientBooking(booking)) {
       return null;
     }
+    const hasExplicitInterpreter = Object.hasOwn(
+      boundary.env,
+      "N4_VERIFIER_PYTHON",
+    );
+    const verifierInterpreter = await resolveVerifierInterpreter({
+      checkoutRoot: input.repositoryRoot,
+      explicitPath: hasExplicitInterpreter
+        ? boundary.env.N4_VERIFIER_PYTHON
+        : undefined,
+      explicitPathSet: hasExplicitInterpreter,
+      fs: boundary.fs,
+    });
+    if (verifierInterpreter === null) return null;
 
     const externalSys = {
       env: boundary.env,
@@ -2233,6 +2249,7 @@ function createExternalClientPorts(input, sys) {
       agentTokenSys: boundary.agentTokenSys,
       process: boundary.process,
       fs: boundary.fs,
+      verifierInterpreter,
     };
     return createRealExternalClientPorts({ sys: externalSys, booking });
   } catch {
@@ -2281,7 +2298,7 @@ export async function createRealPorts(input, {
     throw unavailable();
   }
   const rootInfo = rootPaths(input.repositoryRoot);
-  const externalClientPorts = createExternalClientPorts(input, sys);
+  const externalClientPorts = await createExternalClientPorts(input, sys);
   const ports = {
     HostPort: createRealHostPort(sys, input, rootInfo),
     TunnelPort: createRealTunnelPort(sys, input, rootInfo),
