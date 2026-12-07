@@ -118,8 +118,8 @@ function createHarness({
   const sys = {
     env: {
       PATH: "/usr/bin",
-      N4_GATE_TEST_PYTHON: "/srv/n4-fake-root/bin/python",
     },
+    verifierInterpreter: "/srv/n4-fake-root/bin/python",
     clock: {
       nowUtc: async () => FIXED_TIME,
       monotonic: async () => monotonic,
@@ -193,6 +193,9 @@ function createHarness({
         isSymbolicLink: false,
       }),
       realpath: async (path) => path,
+      readlink: async () => {
+        throw new Error("synthetic non-symlink path");
+      },
       readFileBounded: async () => Buffer.from("{}"),
     },
     process: {
@@ -272,8 +275,8 @@ function externalClientBoundary(harness) {
     process: harness.sys.process,
     fs: harness.sys.fs,
     env: {
-      N4_GATE_TEST_PYTHON: harness.sys.env.N4_GATE_TEST_PYTHON,
       PATH: harness.sys.env.PATH,
+      N4_VERIFIER_PYTHON: `${ROOT}/tools/python`,
     },
   };
 }
@@ -345,6 +348,22 @@ test("Node production sys does not supply external-client trust or bundle bounda
 test("real port wiring uses only a strict fake boundary and keeps secrets out of outputs", async () => {
   const harness = createHarness();
   const boundary = externalClientBoundary(harness);
+  const originalLstat = boundary.fs.lstat.bind(boundary.fs);
+  boundary.fs = {
+    ...boundary.fs,
+    lstat: async (path) => {
+      if (path === `${ROOT}/tools/python`) {
+        return {
+          isDirectory: false,
+          isFile: true,
+          isSymbolicLink: false,
+          mode: 0o100755,
+        };
+      }
+      return originalLstat(path);
+    },
+    realpath: async (path) => path,
+  };
   const input = realPortsInput(harness.booking);
   const ports = await createRealPorts(input, {
     sys: realPortsSys(harness, boundary),
@@ -453,7 +472,7 @@ test("lane request signs the cell script, delivers its token only out of band, a
   assert.equal(harness.ledger.length, 2);
   assert.equal(harness.argvCalls.length, 1);
   const call = harness.argvCalls[0];
-  assert.equal(call.command, harness.sys.env.N4_GATE_TEST_PYTHON);
+  assert.equal(call.command, harness.sys.verifierInterpreter);
   assert.deepEqual(call.args.slice(1, 3), [
     "verify",
     "/srv/n4-fake-root/returned",
@@ -476,6 +495,163 @@ test("lane request signs the cell script, delivers its token only out of band, a
   assert.equal(publicRecords.includes(harness.presented[0].claimsBytes.toString()), false);
   assert.equal(publicRecords.includes(harness.presented[0].scriptBytes.toString()), false);
   assert.equal(publicRecords.includes(harness.privateKeyPem), false);
+});
+
+test("armed production wiring never reads the test-only interpreter key", async () => {
+  const harness = createHarness();
+  const boundary = externalClientBoundary(harness);
+  const originalLstat = boundary.fs.lstat.bind(boundary.fs);
+  boundary.fs = {
+    ...boundary.fs,
+    lstat: async (path) => {
+      if (path === `${ROOT}/tools/python`) {
+        return {
+          isDirectory: false,
+          isFile: true,
+          isSymbolicLink: false,
+          mode: 0o100755,
+        };
+      }
+      return originalLstat(path);
+    },
+    realpath: async (path) => path,
+  };
+  boundary.env = new Proxy(boundary.env, {
+    get(target, key, receiver) {
+      if (key === "N4_GATE_TEST_PYTHON") {
+        throw new Error("test-only interpreter key must not be read");
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const ports = await createWiredRealPorts(harness, boundary);
+
+  await ports.ExternalClientHandoffPort.requestLane(laneRequest());
+  assert.equal(harness.argvCalls.length, 1);
+  assert.equal(harness.argvCalls[0].command, `${ROOT}/tools/python`);
+});
+
+test("wired boundary resolves the default repository venv when no override is set", async () => {
+  const harness = createHarness();
+  const boundary = externalClientBoundary(harness);
+  const defaultInterpreter = `${ROOT}/.venv/bin/python`;
+  const linkedInterpreter = `${ROOT}/.venv/bin/python3.13`;
+  const defaultTarget = "/opt/fake/python@3.13/bin/python3.13";
+  const originalLstat = boundary.fs.lstat.bind(boundary.fs);
+  boundary.env = { PATH: boundary.env.PATH };
+  boundary.fs = {
+    ...boundary.fs,
+    lstat: async (path) => {
+      if (path === `${ROOT}/.venv/pyvenv.cfg`) {
+        return {
+          isDirectory: false,
+          isFile: true,
+          isSymbolicLink: false,
+          mode: 0o100644,
+        };
+      }
+      if (path === `${ROOT}/.venv/bin`) {
+        return {
+          isDirectory: true,
+          isFile: false,
+          isSymbolicLink: false,
+          mode: 0o040755,
+        };
+      }
+      if (path === defaultInterpreter) {
+        return {
+          isDirectory: false,
+          isFile: false,
+          isSymbolicLink: true,
+          mode: 0o120777,
+        };
+      }
+      if (path === linkedInterpreter) {
+        return {
+          isDirectory: false,
+          isFile: false,
+          isSymbolicLink: true,
+          mode: 0o120777,
+        };
+      }
+      if (path === defaultTarget) {
+        return {
+          isDirectory: false,
+          isFile: true,
+          isSymbolicLink: false,
+          mode: 0o100755,
+        };
+      }
+      return originalLstat(path);
+    },
+    realpath: async (path) => path === defaultInterpreter ||
+      path === linkedInterpreter
+      ? defaultTarget
+      : path,
+    readlink: async (path) => {
+      if (path === defaultInterpreter) return "python3.13";
+      if (path === linkedInterpreter) return defaultTarget;
+      throw new Error("synthetic non-symlink path");
+    },
+  };
+  const ports = await createWiredRealPorts(harness, boundary);
+
+  await ports.ExternalClientHandoffPort.requestLane(laneRequest());
+  assert.equal(harness.argvCalls[0].command, defaultInterpreter);
+});
+
+test("invalid explicit verifier does not fall back to a valid default venv", async () => {
+  const harness = createHarness();
+  const boundary = externalClientBoundary(harness);
+  const originalLstat = boundary.fs.lstat.bind(boundary.fs);
+  boundary.env.N4_VERIFIER_PYTHON = `${ROOT}/tools/missing-python`;
+  boundary.fs = {
+    ...boundary.fs,
+    lstat: async (path) => {
+      if (path === `${ROOT}/.venv/pyvenv.cfg`) {
+        return {
+          isDirectory: false,
+          isFile: true,
+          isSymbolicLink: false,
+          mode: 0o100644,
+        };
+      }
+      if (path === `${ROOT}/.venv/bin`) {
+        return {
+          isDirectory: true,
+          isFile: false,
+          isSymbolicLink: false,
+          mode: 0o040755,
+        };
+      }
+      if (path === `${ROOT}/.venv/bin/python`) {
+        return {
+          isDirectory: false,
+          isFile: false,
+          isSymbolicLink: true,
+          mode: 0o120777,
+        };
+      }
+      if (path === `${ROOT}/.venv/lib/python`) {
+        return {
+          isDirectory: false,
+          isFile: true,
+          isSymbolicLink: false,
+          mode: 0o100755,
+        };
+      }
+      return originalLstat(path);
+    },
+    realpath: async (path) =>
+      path === `${ROOT}/.venv/bin/python`
+        ? `${ROOT}/.venv/lib/python`
+        : path,
+  };
+  const ports = await createWiredRealPorts(harness, boundary);
+
+  await assertWiringUnavailable(ports);
+  assert.equal(harness.presented.length, 0);
+  assert.equal(harness.argvCalls.length, 0);
 });
 
 test("one-PC and four-PC lane bookings use the requested party shape", async () => {

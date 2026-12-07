@@ -34,6 +34,21 @@ const TEST_ENV_KEYS = Object.freeze([
   "VITEST",
 ]);
 
+export function isTestEnvironment(env) {
+  if (env === null || typeof env !== "object") return true;
+  if (Object.hasOwn(env, "N4_GATE_TEST_PYTHON")) return true;
+  return TEST_ENV_KEYS.some((key) => {
+    if (key === "N4_GATE_TEST_PYTHON" || !Object.hasOwn(env, key)) {
+      return false;
+    }
+    const value = env[key];
+    return typeof value === "string" &&
+      value.length > 0 &&
+      value !== "false" &&
+      value !== "0";
+  });
+}
+
 function finiteBound(value, minimum, maximum) {
   return Number.isSafeInteger(value) && value >= minimum && value <= maximum;
 }
@@ -292,13 +307,7 @@ export function createNodeRealPortsSys({
     env,
     runtime: Object.freeze({
       isTestEnvironment() {
-        return TEST_ENV_KEYS.some((key) => {
-          const value = env[key];
-          return typeof value === "string" &&
-            value.length > 0 &&
-            value !== "false" &&
-            value !== "0";
-        });
+        return isTestEnvironment(env);
       },
       hostLane() {
         if (process.platform === "darwin" && process.arch === "arm64") {
@@ -324,6 +333,9 @@ export function createNodeRealPortsSys({
       },
       realpath(path) {
         return fs.realpath(path);
+      },
+      readlink(path) {
+        return fs.readlink(path);
       },
       async readFileBounded(path, maxBytes) {
         if (!finiteBound(maxBytes, 1, MAX_FILE_BYTES)) {

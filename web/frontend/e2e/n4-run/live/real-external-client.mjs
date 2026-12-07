@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 import { sign as signBytes } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { N4RunError } from "../contracts.mjs";
@@ -582,11 +582,15 @@ export function createRealExternalClientPorts({ sys, booking: rawBooking } = {})
           typeof sys.returnedBundle?.locate !== "function" ||
           typeof sys.verifiedBundle?.read !== "function" ||
           typeof sys.runLedger?.recordLaneRequest !== "function" ||
-          typeof sys.process?.runBounded !== "function" ||
-          typeof sys.fs?.lstat !== "function" ||
-          typeof sys.fs?.realpath !== "function" ||
-          typeof sys.fs?.readFileBounded !== "function" ||
-          typeof sys.env?.N4_GATE_TEST_PYTHON !== "string") {
+           typeof sys.process?.runBounded !== "function" ||
+           typeof sys.fs?.lstat !== "function" ||
+           typeof sys.fs?.realpath !== "function" ||
+           typeof sys.fs?.readlink !== "function" ||
+           typeof sys.fs?.readFileBounded !== "function" ||
+          typeof sys.verifierInterpreter !== "string" ||
+          !isAbsolute(sys.verifierInterpreter) ||
+          resolve(sys.verifierInterpreter) !== sys.verifierInterpreter ||
+          /[\0\r\n]/.test(sys.verifierInterpreter)) {
         failClosed();
       }
       const request = validateRequest(rawRequest, booking);
@@ -705,8 +709,7 @@ export function createRealExternalClientPorts({ sys, booking: rawBooking } = {})
       } catch {
         failClosed();
       }
-      const python = sys.env.N4_GATE_TEST_PYTHON;
-      if (!python.startsWith("/") || /[\0\r\n]/.test(python)) failClosed();
+      const python = sys.verifierInterpreter;
       const result = await injected(() =>
         sys.process.runBounded(
           python,

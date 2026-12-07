@@ -3,9 +3,68 @@
 
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import process from "node:process";
 import test from "node:test";
 
-import { createNodeRealPortsSys } from "./real-ports-sys.mjs";
+import {
+  createNodeRealPortsSys,
+  isTestEnvironment,
+} from "./real-ports-sys.mjs";
+import {
+  N4_REAL_PORTS_FACTORY_TOKEN,
+  assertRealPortsArmed,
+} from "./real-ports-guards.mjs";
+
+test("test interpreter presence prevents arming without reading the key", () => {
+  const bookingId = "booking-test-interpreter";
+  const absentEnv = new Proxy({
+    N4_LIVE_ADAPTERS_AUTHORIZED: bookingId,
+    N4_REAL_PORTS_ARMED: bookingId,
+  }, {
+    get(target, key, receiver) {
+      if (key === "N4_GATE_TEST_PYTHON") {
+        throw new Error("absent test key must not be read");
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  assert.equal(isTestEnvironment(absentEnv), false);
+  assert.equal(assertRealPortsArmed({
+    input: { bookingId },
+    sys: {
+      env: absentEnv,
+      runtime: {
+        isTestEnvironment: () => isTestEnvironment(absentEnv),
+      },
+    },
+    factoryToken: N4_REAL_PORTS_FACTORY_TOKEN,
+  }), bookingId);
+
+  const original = process.env.N4_GATE_TEST_PYTHON;
+  process.env.N4_GATE_TEST_PYTHON = "/srv/n4-fake-root/bin/python";
+  try {
+    const sys = createNodeRealPortsSys();
+    assert.equal(sys.runtime.isTestEnvironment(), true);
+    assert.throws(() => assertRealPortsArmed({
+      input: { bookingId },
+      sys: {
+        ...sys,
+        env: {
+          ...sys.env,
+          N4_LIVE_ADAPTERS_AUTHORIZED: bookingId,
+          N4_REAL_PORTS_ARMED: bookingId,
+        },
+      },
+      factoryToken: N4_REAL_PORTS_FACTORY_TOKEN,
+    }), { code: "live_adapters_unavailable" });
+  } finally {
+    if (original === undefined) {
+      delete process.env.N4_GATE_TEST_PYTHON;
+    } else {
+      process.env.N4_GATE_TEST_PYTHON = original;
+    }
+  }
+});
 
 function createSpyHttpsClient(calls) {
   return {

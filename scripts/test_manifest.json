@@ -2883,6 +2883,7 @@
         "web/frontend/e2e/n4-run/external-client-real-prompt-ledger.node-test.mjs",
         "web/frontend/e2e/n4-run/external-client-real-main.node-test.mjs",
         "web/frontend/e2e/n4-run/external-client-real-ports.node-test.mjs",
+        "web/frontend/e2e/n4-run/live/verifier-interpreter.node-test.mjs",
         "web/frontend/e2e/n4-run/external-client-instructions.node-test.mjs"
       ]
     },
