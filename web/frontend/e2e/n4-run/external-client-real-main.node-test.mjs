@@ -6,17 +6,22 @@ import { builtinModules } from "node:module";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
+  constants as fsConstants,
   readFileSync,
 } from "node:fs";
 import { dirname, resolve } from "node:path";
+import { win32 as winPath } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   createOperatorAgentBoundary,
+  renderPrivateLedgerSelfCheck,
+  runPrivateLedgerSelfCheck,
   runOperatorAgentMain,
 } from "./agent/agent-main.mjs";
 import { APPROVED_AGENT_FILE_DIGESTS } from "./agent/agent-integrity.mjs";
 import { createPinnedPlayerClient } from "./agent/real/player-client.mjs";
+import { writeOperatorClientBundleNode } from "./agent/real/bundle-writer.mjs";
 import {
   makeSignedFixture,
   SCRIPT_START,
@@ -78,7 +83,7 @@ function bundleRow(fixture) {
   };
 }
 
-function fakeDependencies(fixture, calls) {
+function fakeDependencies(fixture, calls, overrides = {}) {
   const client = {
     async login(input) {
       calls.client.push(["login", input.targetUrl]);
@@ -208,7 +213,93 @@ function fakeDependencies(fixture, calls) {
       tunnel: 0,
       hostControl: 0,
     },
+    ...overrides,
   };
+}
+
+function makeVirtualWindowsBundleFs({ siblingNames = [] } = {}) {
+  const events = [];
+  const entries = new Map([
+    ["C:\\Data", { kind: "directory", data: Buffer.alloc(0) }],
+    ...siblingNames.map((name) => [
+      winPath.join("C:\\Data", name),
+      { kind: "directory", data: Buffer.alloc(0) },
+    ]),
+  ]);
+  const descriptors = new Map();
+  let nextDescriptor = 1;
+  const stats = (entry) => ({
+    size: entry.data.length,
+    attributes: 0,
+    uid: 1,
+    mode: entry.kind === "directory" ? 0o40700 : 0o100600,
+    isDirectory: () => entry.kind === "directory",
+    isFile: () => entry.kind === "file",
+    isSymbolicLink: () => false,
+  });
+  const fsModule = {
+    mkdirSync(path) {
+      events.push(["mkdir", path]);
+      if (entries.has(path)) {
+        const error = new Error("exists");
+        error.code = "EEXIST";
+        throw error;
+      }
+      if (!entries.has(winPath.dirname(path))) throw new Error("missing-parent");
+      entries.set(path, { kind: "directory", data: Buffer.alloc(0) });
+    },
+    lstatSync(path) {
+      events.push(["lstat", path]);
+      const entry = entries.get(path);
+      if (!entry) throw new Error("missing-path");
+      return stats(entry);
+    },
+    readdirSync(directory, options = {}) {
+      events.push(["readdir", directory]);
+      const children = [...entries.keys()]
+        .filter((path) => path !== directory &&
+          winPath.dirname(path).toLowerCase() === directory.toLowerCase())
+        .map((path) => winPath.basename(path));
+      const names = directory === "C:\\Data"
+        ? [...new Set([...children, ...siblingNames])]
+        : children;
+      return options.withFileTypes
+        ? names.map((name) => ({ name }))
+        : names;
+    },
+    openSync(path, flags) {
+      events.push(["open", path]);
+      if ((flags & fsConstants.O_EXCL) !== 0 && entries.has(path)) {
+        const error = new Error("exists");
+        error.code = "EEXIST";
+        throw error;
+      }
+      const entry = { kind: "file", data: Buffer.alloc(0) };
+      entries.set(path, entry);
+      const descriptor = nextDescriptor++;
+      descriptors.set(descriptor, { path, entry });
+      return descriptor;
+    },
+    writeFileSync(descriptor, bytes) {
+      const file = descriptors.get(descriptor);
+      if (!file) throw new Error("bad-descriptor");
+      events.push(["write", file.path]);
+      file.entry.data = Buffer.from(bytes);
+    },
+    closeSync(descriptor) {
+      descriptors.delete(descriptor);
+    },
+    readFileSync(path) {
+      const entry = entries.get(path);
+      if (!entry || entry.kind !== "file") throw new Error("bad-read");
+      return Buffer.from(entry.data);
+    },
+    rmSync(path) {
+      events.push(["rm", path]);
+      entries.delete(path);
+    },
+  };
+  return { events, fsModule };
 }
 
 test("agent main wires signed authorization, replay, player, collection, and bundle through injected fakes", async () => {
@@ -277,6 +368,165 @@ test("agent main wires signed authorization, replay, player, collection, and bun
     tunnel: 0,
     hostControl: 0,
   });
+});
+
+test("Windows returned bundle verifies a new root before bytes and its full tree after writes", async () => {
+  const fixture = await makeSignedFixture({ nowUtc: SCRIPT_START });
+  const calls = {
+    agentFiles: [],
+    readFile: [],
+    promptToken: 0,
+    credentials: [],
+    ledger: [],
+    realFilesystem: 0,
+    dns: 0,
+    network: 0,
+    clientFactory: 0,
+    client: [],
+    collect: [],
+    rows: 0,
+    bundle: 0,
+  };
+  let segments;
+  const fakeAcl = {
+    async checkParent() {},
+    async protectDirectory() {},
+    async verifyDirectory() {},
+    async verifyTree() {},
+  };
+  const dependencies = fakeDependencies(fixture, calls, {
+    platform: "win32",
+    privateAcl: fakeAcl,
+    writeBundle: async ({ segments: supplied }) => {
+      segments = supplied;
+      return {
+        status: "READY_FOR_PRIMARY_REVIEW",
+        bundle_sha256: "7".repeat(64),
+        row_count: supplied[0].rows.length,
+      };
+    },
+  });
+  const mainResult = await runOperatorAgentMain({
+    argv: [
+      "--script", "signed-script.json",
+      "--claims", "signed-claims.json",
+      "--bundle-out", "C:\\Data\\bundle",
+    ],
+    dependencies,
+  });
+  assert.equal(mainResult.status, "READY_FOR_PRIMARY_REVIEW");
+  assert.ok(Array.isArray(segments));
+
+  const virtual = makeVirtualWindowsBundleFs();
+  const events = virtual.events;
+  const acl = {
+    async checkParent(path) {
+      events.push(["check-parent", path]);
+    },
+    async protectDirectory(path) {
+      events.push(["protect-directory", path]);
+    },
+    async verifyDirectory(path) {
+      events.push(["verify-directory", path]);
+    },
+    async verifyTree(path) {
+      events.push(["verify-tree", path]);
+    },
+  };
+  const result = await writeOperatorClientBundleNode({
+    segments,
+    outputDirectory: "C:\\Data\\bundle",
+    privateAcl: acl,
+    platform: "win32",
+    fsModule: virtual.fsModule,
+    pathModule: winPath,
+  });
+  assert.equal(result.status, "READY_FOR_PRIMARY_REVIEW");
+  const firstWrite = events.findIndex(([kind]) => kind === "write");
+  const rootVerify = events.findIndex(([kind]) => kind === "verify-directory");
+  const treeVerify = events.findIndex(([kind]) => kind === "verify-tree");
+  const lastWrite = events.findLastIndex(([kind]) => kind === "write");
+  assert.ok(rootVerify >= 0 && rootVerify < firstWrite);
+  assert.ok(treeVerify > lastWrite);
+  assert.equal(events.some(([kind]) => kind === "rm"), false);
+
+  const verifyFailureFs = makeVirtualWindowsBundleFs();
+  const verifyFailureAcl = {
+    async checkParent() {},
+    async protectDirectory() {},
+    async verifyDirectory() {
+      const error = new TypeError("windows_private_acl_verification_failed");
+      error.code = "windows_private_acl_verification_failed";
+      throw error;
+    },
+    async verifyTree() {
+      throw new Error("unexpected-tree-verify");
+    },
+  };
+  await assert.rejects(
+    writeOperatorClientBundleNode({
+      segments,
+      outputDirectory: "C:\\Data\\bundle",
+      privateAcl: verifyFailureAcl,
+      platform: "win32",
+      fsModule: verifyFailureFs.fsModule,
+      pathModule: winPath,
+    }),
+    /windows_private_bundle_unavailable/,
+  );
+  assert.equal(
+    verifyFailureFs.events.some(([kind]) => kind === "write"),
+    false,
+  );
+  assert.equal(
+    verifyFailureFs.events.some(([kind]) => kind === "rm"),
+    false,
+  );
+
+  const unsafeParentFs = makeVirtualWindowsBundleFs();
+  await assert.rejects(
+    writeOperatorClientBundleNode({
+      segments,
+      outputDirectory: "C:\\Data\\bundle",
+      privateAcl: {
+        async checkParent() {
+          const error = new TypeError("windows_private_acl_parent_unsafe");
+          error.code = "windows_private_acl_parent_unsafe";
+          throw error;
+        },
+        async protectDirectory() {},
+        async verifyDirectory() {},
+        async verifyTree() {},
+      },
+      platform: "win32",
+      fsModule: unsafeParentFs.fsModule,
+      pathModule: winPath,
+    }),
+    /windows_private_bundle_unavailable/,
+  );
+  assert.equal(
+    unsafeParentFs.events.some(([kind]) => kind === "mkdir"),
+    false,
+  );
+  assert.equal(
+    unsafeParentFs.events.some(([kind]) => kind === "write"),
+    false,
+  );
+
+  const collisionFs = makeVirtualWindowsBundleFs({ siblingNames: ["Bundle"] });
+  await assert.rejects(
+    writeOperatorClientBundleNode({
+      segments,
+      outputDirectory: "C:\\Data\\bundle",
+      privateAcl: acl,
+      platform: "win32",
+      fsModule: collisionFs.fsModule,
+      pathModule: winPath,
+    }),
+    /windows_private_bundle_unavailable/,
+  );
+  assert.equal(collisionFs.events.some(([kind]) => kind === "mkdir"), false);
+  assert.equal(collisionFs.events.some(([kind]) => kind === "write"), false);
 });
 
 test("invalid one-time token is refused before replay consumption or network", async () => {
@@ -397,7 +647,7 @@ test("agent main fails closed on trust, proxy, canary, and missing proof boundar
       replayLedger: undefined,
       platform: "win32",
     }),
-    /windows_private_ledger_unavailable/,
+    /windows_private_acl_executable_unavailable/,
   );
   assert.throws(
     () => createOperatorAgentBoundary({
@@ -536,4 +786,119 @@ test("approved per-file digests match the launcher import graph", () => {
     const actual = createHash("sha256").update(bytes).digest("hex");
     assert.equal(actual, APPROVED_AGENT_FILE_DIGESTS[path], path);
   }
+});
+
+test("Windows private-ledger self-check emits only a closed code and SHA-256 digests", async () => {
+  const success = await runPrivateLedgerSelfCheck({
+    platform: "win32",
+    privateAcl: {
+      async selfCheck() {
+        return { resultSha256: "a".repeat(64) };
+      },
+    },
+  });
+  assert.deepEqual(Object.keys(success).sort(), [
+    "reason",
+    "resultSha256",
+    "scriptSha256",
+    "status",
+  ]);
+  const output = renderPrivateLedgerSelfCheck(success);
+  assert.match(
+    output,
+    /^\[PASS\] windows_private_ledger_self_check_pass script_sha256=[a-f0-9]{64} result_sha256=[a-f0-9]{64}\n$/,
+  );
+  assert.doesNotMatch(output, /[A-Za-z]:\\|\/Users\/|\/home\/|SID|token|stderr|ACL text/i);
+  const spoofedPass = renderPrivateLedgerSelfCheck({
+    status: "PASS",
+    reason: "windows_private_ledger_self_check_pass",
+    scriptSha256: "b".repeat(64),
+    resultSha256: "a".repeat(64),
+  });
+  assert.match(
+    spoofedPass,
+    /^\[FAIL\] windows_private_acl_output_invalid script_sha256=[a-f0-9]{64}\n$/,
+  );
+  assert.doesNotMatch(spoofedPass, /script_sha256=b{64}/);
+
+  const failure = await runPrivateLedgerSelfCheck({
+    platform: "win32",
+    privateAcl: {
+      async selfCheck() {
+        const error = new TypeError("sensitive path and SID");
+        error.code = "windows_private_acl_verification_failed";
+        throw error;
+      },
+    },
+  });
+  const failureOutput = renderPrivateLedgerSelfCheck(failure);
+  assert.match(
+    failureOutput,
+    /^\[FAIL\] windows_private_acl_verification_failed script_sha256=[a-f0-9]{64}\n$/,
+  );
+  assert.doesNotMatch(failureOutput, /sensitive|path|SID/i);
+
+  const nonWindows = await runPrivateLedgerSelfCheck({ platform: "linux" });
+  assert.match(
+    renderPrivateLedgerSelfCheck(nonWindows),
+    /^\[FAIL\] windows_private_ledger_unavailable script_sha256=[a-f0-9]{64}\n$/,
+  );
+});
+
+test("real-agent graph has exactly one child_process edge and excludes client-bundle-cli", () => {
+  const builtins = new Set(
+    builtinModules.flatMap((name) => [name, `node:${name}`]),
+  );
+  const visited = new Set();
+  const queue = [resolve(AGENT_ROOT, "agent-main.mjs")];
+  const importPattern =
+    /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?["']([^"']+)["']/g;
+
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const source = readFileSync(file, "utf8");
+    importPattern.lastIndex = 0;
+    let match;
+    while ((match = importPattern.exec(source)) !== null) {
+      const specifier = match[1];
+      if (specifier.startsWith("node:")) {
+        assert.equal(builtins.has(specifier), true, specifier);
+        continue;
+      }
+      if (specifier.startsWith(".")) {
+        const imported = resolve(dirname(file), specifier);
+        if (imported.startsWith(`${AGENT_ROOT}/`)) queue.push(imported);
+      }
+    }
+  }
+
+  const childProcessImports = [...visited].filter((file) =>
+    /(?:from\s*|import\s*)["']node:child_process["']/.test(
+      readFileSync(file, "utf8"),
+    )
+  );
+  assert.deepEqual(
+    childProcessImports.map((file) => file.slice(AGENT_ROOT.length + 1)),
+    ["real/windows-private-acl.mjs"],
+  );
+  const aclSource = readFileSync(
+    resolve(AGENT_ROOT, "real/windows-private-acl.mjs"),
+    "utf8",
+  );
+  assert.match(aclSource, /\bexecFile\s*\(/);
+  assert.doesNotMatch(
+    aclSource,
+    /\b(?:exec|spawn|spawnSync|execSync|execFileSync)\s*\(/,
+  );
+  assert.doesNotMatch(aclSource, /\b(?:icacls|cmd\.exe|COMSPEC)\b/i);
+  assert.equal(
+    visited.has(resolve(AGENT_ROOT, "client-bundle-cli.mjs")),
+    false,
+  );
+  assert.match(
+    readFileSync(resolve(AGENT_ROOT, "client-bundle-cli.mjs"), "utf8"),
+    /node:child_process/,
+  );
 });

@@ -10,8 +10,16 @@ The matrix remains unapproved/unfrozen; localhost/LAN is not a substitute.
 ## Signed operator run
 See [protocol](n4-external-client-protocol.md#signed-operator-agent). Requires
 Node.js >= 22, non-host network, clock check, interactive TTY, and no proxy
-environment. Windows Chrome and Edge remain BLOCKED until the private-ledger
-ACL helper PR.
+environment. Native Windows has the approved, digest-pinned PowerShell ACL
+helper described in the protocol. Use native Windows Node.js for Windows lanes;
+WSL2 does not count as a Windows lane. WSL2 is not a Windows runtime
+substitute. Before a run, execute
+`node agent-main.mjs --check-private-ledger` and continue only on `[PASS]`.
+Use OS-resolved LocalApplicationData and a new bundle leaf on a local,
+non-OneDrive, ACL-capable volume. Stop rather than repairing an unsafe parent.
+The self-check is not gameplay evidence. Windows lanes remain BLOCKED until the
+owner-held live Windows self-check passes and task 7.8's independent Overseer
+security review passes.
 
 **The Windows checksum commands below were not executable in the authoring sandbox. The primary MUST
 verify the first real operator dry run with `client_bundle verify` before any booked window.**
@@ -79,57 +87,11 @@ Bind rows to run ID, source SHA, manifest/booking/preflight digests, cell, scena
 OS/browser versions, UTC times, assertions, and D8 proof; exclude credentials, invitation, cookies, auth
 headers, profiles, unredacted screenshots, and unrelated host data.
 
-The canonical N3 writer sorts POSIX paths ordinally and writes LF rows with one final LF. N3
-`_verify_sums` checks lowercase 64-hex, separators, safe paths, coverage, and hashes, but not order or
-final newline. N4 requires LF-only content and final LF; use the sorted recipe and safe ASCII paths.
-
-### macOS/Linux alternative
-At bundle root, excludes `SHA256SUMS`, byte-sorts paths, and writes lowercase digests using POSIX paths, two spaces, and a final LF:
-
-```sh
-set -e
-hash_file() {
-    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print tolower($1)}'
-    else shasum -a 256 "$1" | awk '{print tolower($1)}'
-    fi
-}
-find . -type f ! -path './SHA256SUMS' -print | LC_ALL=C sort | while IFS= read -r file; do
-    digest=$(hash_file "$file")
-    case "$digest" in ''|*[!0-9a-f]*) exit 1 ;; esac
-    [ "${#digest}" -eq 64 ] || exit 1
-    printf '%s  %s\n' "$digest" "${file#./}"
-done > SHA256SUMS
-```
-
-### Windows PowerShell 5.1 and PowerShell 7
-
-Run in the bundle root. This excludes root `SHA256SUMS`, sorts ordinally, uses lowercase hex and `/` paths,
-and writes UTF-8 without a BOM.
-
-```powershell
-$root = (Get-Location).Path
-$sumPath = Join-Path $root 'SHA256SUMS'
-$relativePaths = [System.Collections.Generic.List[string]]::new()
-Get-ChildItem -LiteralPath $root -File -Recurse -Force | ForEach-Object {
-    if ($_.FullName -ne $sumPath) {
-        $relativePaths.Add($_.FullName.Substring($root.Length + 1).Replace('\', '/'))
-    }
-}
-$relativePaths.Sort([System.StringComparer]::Ordinal)
-$lines = [System.Collections.Generic.List[string]]::new()
-foreach ($relative in $relativePaths) {
-    $fullPath = Join-Path $root ($relative.Replace('/', '\'))
-    $digest = (Get-FileHash -LiteralPath $fullPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $lines.Add("$digest  $relative")
-}
-$text = ($lines -join "`n") + "`n"
-$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-[System.IO.File]::WriteAllText($sumPath, $text, $utf8NoBom)
-```
-
-`ToLowerInvariant()` lowercases the digest; `UTF8Encoding($false)` disables the BOM; `` `n `` is LF;
-two spaces separate digest/path; the final `` + "`n" `` adds one LF. Do not use `Set-Content`, which may
-alter encoding or line endings.
+Generate checksums using the strict [protocol recipe](n4-external-client-protocol.md#bundle-checksum-generation),
+which covers macOS/Linux and Windows PowerShell 5.1/7. The Windows checksum
+command was not executable in the authoring sandbox. The primary MUST verify
+the first real operator dry run with `client_bundle verify` before any booked
+window.
 
 Return the directory by the primary-approved private channel. ZIP is transport only; primary extracts it
 to a fresh directory before using the directory-based verifier.
