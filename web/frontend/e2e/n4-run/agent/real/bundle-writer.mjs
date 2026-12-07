@@ -1,0 +1,433 @@
+// SPDX-FileCopyrightText: 2024 MoonlightByte
+// SPDX-License-Identifier: Fair-Source-1.0
+
+import {
+  createHash,
+} from "node:crypto";
+import {
+  constants as fsConstants,
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import {
+  basename,
+  dirname,
+  extname,
+  join,
+  relative,
+  resolve,
+} from "node:path";
+import { authorizationReceiptSha256 } from "../authorization.mjs";
+import { canonicalize } from "../canonical-json.mjs";
+
+const DIRECTORY_MODE = 0o700;
+const FILE_MODE = 0o600;
+const OPEN_CREATE =
+  fsConstants.O_WRONLY |
+  fsConstants.O_CREAT |
+  fsConstants.O_EXCL |
+  (fsConstants.O_NOFOLLOW ?? 0);
+const SCENARIO = /^S[1-8]$/;
+const PARTY_SHAPE = /^(?:1pc|4pc)$/;
+const SHA256 = /^[a-f0-9]{64}$/;
+const SOURCE_SHA = /^[a-f0-9]{40}$/;
+const UTC_SECOND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const SAFE_ARTIFACT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function bundleError(code) {
+  const error = new TypeError(code);
+  error.code = code;
+  return error;
+}
+
+function exactKeys(value, keys) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const own = Reflect.ownKeys(value);
+  return own.length === keys.length &&
+    own.every((key) => typeof key === "string") &&
+    [...own].sort().join("\0") === [...keys].sort().join("\0");
+}
+
+function digest(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function canonicalUtc(value) {
+  if (typeof value !== "string" || !UTC_SECOND.test(value)) return null;
+  const milliseconds = Date.parse(value);
+  if (!Number.isFinite(milliseconds) ||
+      new Date(milliseconds).toISOString().replace(".000Z", "Z") !== value) {
+    return null;
+  }
+  return milliseconds;
+}
+
+function safeJson(value, seen = new Set()) {
+  if (value === null ||
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value))) {
+    return;
+  }
+  if (typeof value !== "object" || seen.has(value)) {
+    throw bundleError("agent_bundle_json_invalid");
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const child of value) safeJson(child, seen);
+  } else {
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key !== "string") {
+        throw bundleError("agent_bundle_json_invalid");
+      }
+      safeJson(value[key], seen);
+    }
+  }
+  seen.delete(value);
+}
+
+function assertMode(path, kind) {
+  const stat = lstatSync(path);
+  const expected = kind === "directory" ? DIRECTORY_MODE : FILE_MODE;
+  if (stat.isSymbolicLink() ||
+      (kind === "directory" ? !stat.isDirectory() : !stat.isFile()) ||
+      stat.uid !== process.getuid() ||
+      (stat.mode & 0o7777) !== expected) {
+    throw bundleError("agent_bundle_path_unsafe");
+  }
+}
+
+function ensureDirectory(path) {
+  try {
+    mkdirSync(path, { mode: DIRECTORY_MODE });
+  } catch (error) {
+    if (error?.code !== "EEXIST") {
+      throw bundleError("agent_bundle_directory_unavailable");
+    }
+  }
+  assertMode(path, "directory");
+}
+
+function writeNewFile(path, value) {
+  const text = JSON.stringify(value);
+  if (/[^\x00-\x7f]/.test(text)) {
+    throw bundleError("agent_bundle_non_ascii");
+  }
+  const bytes = Buffer.from(text, "ascii");
+  let descriptor;
+  try {
+    descriptor = openSync(path, OPEN_CREATE, FILE_MODE);
+    writeFileSync(descriptor, bytes);
+    closeSync(descriptor);
+    descriptor = undefined;
+    assertMode(path, "file");
+  } catch {
+    if (descriptor !== undefined) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // A bounded failure is returned below.
+      }
+    }
+    throw bundleError("agent_bundle_write_failed");
+  }
+}
+
+function writeJson(root, pathParts, value) {
+  const fullPath = join(root, ...pathParts);
+  ensureDirectory(dirname(fullPath));
+  writeNewFile(fullPath, value);
+}
+
+function bindingFor(authorization, claims, scenario) {
+  const consumption = authorization.tokenConsumption;
+  if (consumption?.consumed !== true ||
+      consumption?.uses !== 1 ||
+      canonicalUtc(consumption.consumedAt) === null ||
+      !SHA256.test(claims.agent_key_sha256) ||
+      !SHA256.test(authorization.primaryKeySha256) ||
+      !SHA256.test(authorization.scriptSha256)) {
+    throw bundleError("agent_bundle_binding_invalid");
+  }
+  return Object.freeze({
+    schema_id: "n4-agent-evidence-binding.v1",
+    booking_id: claims.booking_id,
+    run_id: claims.run_id,
+    source_sha: claims.source_sha,
+    manifest_sha256: claims.manifest_sha256,
+    booking_digest: claims.booking_digest,
+    preflight_digest: claims.preflight_digest,
+    cell: claims.cell,
+    party_shape: claims.party_shape,
+    scenario,
+    script_sha256: authorization.scriptSha256,
+    consumed_once: true,
+    uses: 1,
+    agent_key_sha256: claims.agent_key_sha256,
+    primary_key_sha256: authorization.primaryKeySha256,
+    consumed_at_utc: consumption.consumedAt,
+    receipt_sha256: authorizationReceiptSha256(authorization),
+  });
+}
+
+function validateSegment(segment) {
+  if (!exactKeys(segment, [
+    "authorization",
+    "started_utc",
+    "ended_utc",
+    "rows",
+  ]) ||
+      !segment.authorization ||
+      !Array.isArray(segment.rows) ||
+      segment.rows.length === 0) {
+    throw bundleError("agent_bundle_segment_invalid");
+  }
+  const authorization = segment.authorization;
+  const claims = authorization.claims;
+  const started = canonicalUtc(segment.started_utc);
+  const ended = canonicalUtc(segment.ended_utc);
+  const notBefore = canonicalUtc(authorization.script?.not_before_utc);
+  const notAfter = canonicalUtc(authorization.script?.not_after_utc);
+  if (started === null ||
+      ended === null ||
+      started > ended ||
+      notBefore === null ||
+      notAfter === null ||
+      started < notBefore ||
+      ended > notAfter ||
+      authorization.tokenConsumption?.consumed !== true ||
+      authorization.tokenConsumption?.uses !== 1 ||
+      typeof claims?.booking_id !== "string" ||
+      typeof claims?.run_id !== "string" ||
+      !SOURCE_SHA.test(claims.source_sha) ||
+      !SHA256.test(claims.manifest_sha256) ||
+      !SHA256.test(claims.booking_digest) ||
+      !SHA256.test(claims.preflight_digest) ||
+      typeof claims.cell !== "string" ||
+      !/^[A-Za-z0-9._-]+__[A-Za-z0-9._-]+$/.test(claims.cell) ||
+      !PARTY_SHAPE.test(claims.party_shape) ||
+      !Array.isArray(claims.scenarios) ||
+      !Array.isArray(authorization.script.steps) ||
+      authorization.script.target_hostname !== authorization.target?.hostname) {
+    throw bundleError("agent_bundle_binding_invalid");
+  }
+  return { authorization, claims, started, ended };
+}
+
+function validateRow(row, { authorization, claims }) {
+  if (!exactKeys(row, ["scenario", "party_shape", "result"]) ||
+      !SCENARIO.test(row.scenario) ||
+      row.party_shape !== claims.party_shape ||
+      !claims.scenarios.includes(row.scenario) ||
+      !exactKeys(row.result, [
+        "cell",
+        "scenario",
+        "party_shape",
+        "seed_identity",
+        "client",
+        "external_network_proof",
+        "assertions",
+      ]) ||
+      row.result.cell !== claims.cell ||
+      row.result.scenario !== row.scenario ||
+      row.result.party_shape !== row.party_shape ||
+      !exactKeys(row.result.seed_identity, ["fixture_id", "sha256"]) ||
+      row.result.seed_identity.fixture_id !== claims.seed_identity?.fixture_id ||
+      row.result.seed_identity.sha256 !== claims.seed_identity?.sha256 ||
+      canonicalize(row.result.client) !== canonicalize(claims.client) ||
+      !Array.isArray(row.result.assertions)) {
+    throw bundleError("agent_bundle_row_invalid");
+  }
+  const collect = authorization.script.steps.filter((step) =>
+    step.type === "collect" &&
+    step.params?.scenario_id === row.scenario);
+  if (collect.length !== 1 ||
+      !Array.isArray(collect[0].params.assertion_ids) ||
+      row.result.assertions.length !== collect[0].params.assertion_ids.length) {
+    throw bundleError("agent_bundle_assertions_invalid");
+  }
+  const ids = new Set();
+  for (let index = 0; index < row.result.assertions.length; index += 1) {
+    const assertion = row.result.assertions[index];
+    if (!exactKeys(assertion, ["id", "expected", "observed", "verdict"]) ||
+        assertion.id !== collect[0].params.assertion_ids[index] ||
+        typeof assertion.expected !== "string" ||
+        typeof assertion.observed !== "string" ||
+        !["ok", "fail", "blocked"].includes(assertion.verdict) ||
+        ids.has(assertion.id)) {
+      throw bundleError("agent_bundle_assertions_invalid");
+    }
+    ids.add(assertion.id);
+  }
+  safeJson(row.result);
+}
+
+function writeSums(root) {
+  const files = [];
+  const visit = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = join(directory, entry.name);
+      const stat = lstatSync(fullPath);
+      if (stat.isSymbolicLink()) {
+        throw bundleError("agent_bundle_path_unsafe");
+      }
+      if (stat.isDirectory()) {
+        visit(fullPath);
+      } else if (stat.isFile()) {
+        const relativePath = relative(root, fullPath).split("\\").join("/");
+        if (relativePath !== "SHA256SUMS" &&
+            !/^[A-Za-z0-9._/-]+$/.test(relativePath)) {
+          throw bundleError("agent_bundle_filename_invalid");
+        }
+        files.push([relativePath, fullPath]);
+      } else {
+        throw bundleError("agent_bundle_path_unsafe");
+      }
+    }
+  };
+  visit(root);
+  files.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  const content = `${files.map(([relativePath, path]) =>
+    `${digest(readFileSync(path))}  ${relativePath}`).join("\n")}\n`;
+  const bytes = Buffer.from(content, "ascii");
+  let descriptor;
+  try {
+    descriptor = openSync(join(root, "SHA256SUMS"), OPEN_CREATE, FILE_MODE);
+    writeFileSync(descriptor, bytes);
+    closeSync(descriptor);
+    descriptor = undefined;
+    assertMode(join(root, "SHA256SUMS"), "file");
+  } catch {
+    if (descriptor !== undefined) {
+      try {
+        closeSync(descriptor);
+      } catch {
+        // A bounded failure is returned below.
+      }
+    }
+    throw bundleError("agent_bundle_checksum_failed");
+  }
+  return bytes;
+}
+
+/**
+ * Node-only writer for the existing remote-client bundle layout. The primary
+ * still performs the authoritative N3 checksum and leak verification.
+ *
+ * @param {{segments:object[],outputDirectory:string}} input
+ * @returns {object}
+ */
+export function writeOperatorClientBundleNode({
+  segments,
+  outputDirectory,
+} = {}) {
+  if (!Array.isArray(segments) ||
+      segments.length !== 1 ||
+      typeof outputDirectory !== "string" ||
+      outputDirectory.length === 0 ||
+      !fsConstants.O_NOFOLLOW ||
+      !fsConstants.O_EXCL) {
+    throw bundleError("agent_bundle_input_invalid");
+  }
+  const normalized = segments.map(validateSegment);
+  const { authorization, claims, started, ended } = normalized[0];
+  const outputPath = resolve(outputDirectory);
+  if (basename(outputPath) === "" ||
+      basename(outputPath) === "." ||
+      basename(outputPath) === "..") {
+    throw bundleError("agent_bundle_path_invalid");
+  }
+  let rootCreated = false;
+  try {
+    mkdirSync(outputPath, { mode: DIRECTORY_MODE });
+    rootCreated = true;
+    assertMode(outputPath, "directory");
+    const rows = segments[0].rows;
+    const seen = new Set();
+    for (const row of rows) {
+      validateRow(row, normalized[0]);
+      const key = `${row.scenario}\0${row.party_shape}`;
+      if (seen.has(key)) throw bundleError("agent_bundle_row_duplicate");
+      seen.add(key);
+    }
+    const orderedRows = [...rows].sort((left, right) =>
+      left.scenario < right.scenario
+        ? -1
+        : left.scenario > right.scenario
+          ? 1
+          : left.party_shape < right.party_shape
+            ? -1
+            : left.party_shape > right.party_shape
+              ? 1
+              : 0);
+    writeNewFile(join(outputPath, "client.json"), {
+      run_id: claims.run_id,
+      source_sha: claims.source_sha,
+      manifest_sha256: claims.manifest_sha256,
+      booking_digest: claims.booking_digest,
+      preflight_digest: claims.preflight_digest,
+      cell: {
+        host: claims.cell.split("__")[0],
+        client: claims.cell.split("__")[1],
+      },
+      attempted: orderedRows.map((row) => ({
+        scenario: row.scenario,
+        party_shape: row.party_shape,
+      })),
+      client: claims.client,
+      started_utc: new Date(started).toISOString().replace(".000Z", "Z"),
+      ended_utc: new Date(ended).toISOString().replace(".000Z", "Z"),
+      operator_label: claims.operator_label,
+    });
+    for (const row of orderedRows) {
+      writeJson(outputPath, [
+        "results",
+        row.scenario,
+        row.party_shape,
+        "result.json",
+      ], row.result);
+      writeJson(outputPath, [
+        "artifacts",
+        row.scenario,
+        row.party_shape,
+        "agent-binding.json",
+      ], bindingFor(authorization, claims, row.scenario));
+    }
+    const sums = writeSums(outputPath);
+    return Object.freeze({
+      status: "READY_FOR_PRIMARY_REVIEW",
+      bundle_path: outputPath,
+      bundle_sha256: digest(sums),
+      row_count: orderedRows.length,
+    });
+  } catch (error) {
+    if (rootCreated) {
+      try {
+        rmSync(outputPath, { recursive: true, force: true });
+      } catch {
+        // The sanitized failure below is the only public result.
+      }
+    }
+    if (error?.code?.startsWith("agent_bundle_")) throw error;
+    throw bundleError("agent_bundle_write_failed");
+  }
+}
+
+export const NODE_BUNDLE_POLICY = Object.freeze({
+  rootDirectoryMode: DIRECTORY_MODE,
+  fileMode: FILE_MODE,
+  layout: Object.freeze([
+    "client.json",
+    "results/<scenario>/<party_shape>/result.json",
+    "artifacts/<scenario>/<party_shape>/agent-binding.json",
+    "SHA256SUMS",
+  ]),
+});

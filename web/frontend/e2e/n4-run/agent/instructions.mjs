@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 import { verifySignedScript } from "./verify-script.mjs";
+import { APPROVED_AGENT_FILE_DIGESTS } from "./agent-integrity.mjs";
 
 const INPUT_KEYS = Object.freeze([
   "scriptBytes",
@@ -15,6 +16,9 @@ const SECRET_VALUE = /(?:\b[A-Za-z0-9_-]{43}\b|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-
 const SAFE_CHANNEL = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
 const SECRET_CHANNEL = /(?:token|secret|password|credential|invitation|cookie|private[_ -]?key|api[_ -]?key)/i;
 const SAFE_REASON = /^[a-z][a-z0-9_]{0,63}$/;
+
+export const APPROVED_AGENT_INTEGRITY_SHA256 =
+  "36ce98f9e0aaf9bd3cebd2d106d947f0e296dcb1731b31f58c49a246300ee8e9";
 
 function exactKeys(value, keys) {
   return value !== null &&
@@ -45,6 +49,9 @@ function validateInput(input) {
 function renderInstructionSheet(verified, privateReturnChannel) {
   const { script, claims, primaryKeySha256 } = verified;
   const scenarios = [...script.scenarios].sort().join(", ");
+  const digests = Object.entries(APPROVED_AGENT_FILE_DIGESTS)
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .map(([path, digest]) => `- \`${path}\`: ${digest}`);
   return [
     "# N4 External Operator Instructions",
     "",
@@ -60,23 +67,30 @@ function renderInstructionSheet(verified, privateReturnChannel) {
     `- Script SHA-256: ${script.script_sha256}`,
     `- Script expires at (UTC): ${claims.not_after_utc}`,
     `- Primary public-key SHA-256 pin (DER SPKI): ${primaryKeySha256}`,
+    `- Approved launcher file SHA-256: ${APPROVED_AGENT_FILE_DIGESTS["agent/agent-main.mjs"]}`,
+    "",
+    "## Approved agent file digests",
+    "verify every supplied package file against the approved per-file digest list before running the launcher.",
+    ...digests,
+    `- \`agent/agent-integrity.mjs\`: ${APPROVED_AGENT_INTEGRITY_SHA256}`,
     "",
     "## Before running",
     "1. Confirm the booking, run, source SHA, manifest digest, cell, scenarios, party shape, and hostname above match the approved booking packet.",
     "2. Confirm the primary public-key SHA-256 pin matches the independently received trust pin. The agent verifies the signed claims, Ed25519 step-script signature, script digest, and all booking bindings before its first request.",
     "3. Confirm the signed script is within its UTC validity window. The agent checks expiry before every step and stops at the stated expiry.",
-    "4. Use the assigned operator device, OS, and browser lane only. Do not launch a browser on the host.",
+    "4. Use Node.js 22 or newer and the assigned operator device, OS, and browser lane only. Do not launch a browser on the host.",
     "5. Confirm the operator device is on a network outside the host LAN. Record client and host egress hashes, host LAN CIDRs, route evidence, and the operator's different-network attestation.",
     "6. Record DNS A/AAAA answers for the exact hostname, public-address status, TLS chain and validity, certificate SAN hostname match, and certificate fingerprint.",
     "7. Confirm no hosts-file override, OS proxy override, or browser proxy override is active. Record route evidence showing no loopback, RFC1918, or direct host-LAN target.",
     "",
     "## Run and return",
     "1. Use only the signed step script and claims file named for this booking. Do not edit or retarget either file.",
-    "2. Use only the primary-supplied approved agent launcher for this booking. This source module is not a standalone launcher; if no approved launcher was supplied, stop and contact the primary through the private channel.",
-    "3. The approved launcher accepts only `--script <SIGNED_SCRIPT_FILE> --claims <SIGNED_CLAIMS_FILE> --bundle-out <NEW_OUTPUT_DIRECTORY>`.",
+    "2. Confirm N4_AGENT_TRUSTED_PUBLIC_KEY_SHA256 is set to the independently approved pin. The launcher refuses if its trust pin is unset or invalid.",
+    "3. Run `node agent-main.mjs --script <SIGNED_SCRIPT_FILE> --claims <SIGNED_CLAIMS_FILE> --bundle-out <NEW_OUTPUT_DIRECTORY>` from the supplied package directory.",
     "4. Enter the separately delivered one-time agent token only at the hidden no-echo prompt. It is consumed before the first request; never place it in argv, environment, files, logs, or evidence.",
-    "5. The agent may contact only the exact booked public HTTPS hostname above. Do not use a redirect, alias, LAN address, callback, or host-control endpoint.",
-    "6. Return only the generated checksummed bundle through the approved private evidence channel. Do not return credentials, invitations, cookies, authorization headers, session IDs, or signing material.",
+    "5. Obtain the player invitation and player credential separately through the approved out-of-band handoff. Enter credentials only through the agent's credential boundary; never include them in this sheet, command line, logs, or returned evidence.",
+    "6. The agent may contact only the exact booked public HTTPS hostname above. Do not use a redirect, alias, LAN address, callback, or host-control endpoint.",
+    "7. Return only the generated checksummed bundle through the approved private evidence channel. Do not return credentials, invitations, cookies, authorization headers, or signing material.",
     `- Approved private return channel: ${privateReturnChannel}`,
     "",
     "## Stop conditions",
@@ -90,7 +104,7 @@ function renderInstructionSheet(verified, privateReturnChannel) {
 }
 
 /**
- * Generate a booking-bound operator sheet only from a verified signed script.
+ * Generate a booking-bound operator sheet only from verified signed material.
  *
  * @param {object} input
  * @returns {string}
@@ -107,8 +121,8 @@ export function generateOperatorInstructionSheet(input = {}) {
 /**
  * Reverify the signed booking material and require byte-for-byte sheet parity.
  *
- * @param {{sheet:string,scriptBytes:Uint8Array|string,claimsBytes:Uint8Array|string,targetUrl:string,trustedPublicKeySha256:string,nowUtc:string,privateReturnChannel:string}} input
- * @returns {Readonly<{valid:boolean,reason:string|null}>}
+ * @param {object} input
+ * @returns {Readonly<object>}
  */
 export function verifyOperatorInstructionSheet(input = {}) {
   try {

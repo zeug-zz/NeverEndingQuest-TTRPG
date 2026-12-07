@@ -2,13 +2,19 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { canonicalize } from "./agent/canonical-json.mjs";
 import {
+  APPROVED_AGENT_INTEGRITY_SHA256,
   generateOperatorInstructionSheet,
   verifyOperatorInstructionSheet,
 } from "./agent/instructions.mjs";
+import { APPROVED_AGENT_FILE_DIGESTS } from "./agent/agent-integrity.mjs";
 import {
   parseOperatorAgentArgv,
   runOperatorAgentCli,
@@ -21,6 +27,7 @@ import {
 const RETURN_CHANNEL = "approved evidence room 4";
 const PLAYER_CREDENTIAL = "player-credential-sentinel-not-for-sheet";
 const INVITATION_PATTERN = /https:\/\/invite\.invalid\/private-sentinel/;
+const N4_RUN_ROOT = dirname(fileURLToPath(import.meta.url));
 
 function instructionInput(fixture) {
   return {
@@ -198,10 +205,23 @@ test("the booking sheet binds signatures, the exact target, proof, return, expir
   assert.match(sheet, /Exact booked target hostname: quest-lane\.example\.net/);
   assert.match(sheet, new RegExp(fixture.script.script_sha256));
   assert.match(sheet, new RegExp(fixture.trustedPublicKeySha256));
+  assert.match(sheet, /Approved agent file digests/);
+  assert.match(sheet, /Approved launcher file SHA-256/);
+  assert.match(sheet, /verify every supplied package file against the approved per-file digest list/);
+  assert.match(sheet, /node agent-main\.mjs/);
+  for (const [path, digest] of Object.entries(APPROVED_AGENT_FILE_DIGESTS)) {
+    assert.match(sheet, new RegExp(`\\x60${path}\\x60: ${digest}`));
+  }
+  assert.match(
+    sheet,
+    new RegExp(`\\x60agent/agent-integrity\\.mjs\\x60: ${APPROVED_AGENT_INTEGRITY_SHA256}`),
+  );
+  assert.match(sheet, /Node\.js 22 or newer/);
   assert.match(sheet, /2030-04-05T10:00:00Z/);
   assert.match(sheet, /hidden no-echo prompt/);
-  assert.match(sheet, /not a standalone launcher/);
-  assert.match(sheet, /approved launcher accepts only/);
+  assert.match(sheet, /N4_AGENT_TRUSTED_PUBLIC_KEY_SHA256/);
+  assert.match(sheet, /launcher refuses if its trust pin is unset or invalid/);
+  assert.match(sheet, /Run `node agent-main\.mjs --script/);
   assert.doesNotMatch(sheet, /node agent-cli\.mjs/);
   assert.match(sheet, /DNS A\/AAAA/);
   assert.match(sheet, /certificate SAN hostname match/);
@@ -231,6 +251,13 @@ test("the booking sheet binds signatures, the exact target, proof, return, expir
   }), { valid: false, reason: "instruction_sheet_mismatch" });
   assert.deepEqual(verifyOperatorInstructionSheet({
     ...input,
+    sheet: sheet.replace(
+      APPROVED_AGENT_FILE_DIGESTS["agent/agent-main.mjs"],
+      "8".repeat(64),
+    ),
+  }), { valid: false, reason: "instruction_sheet_mismatch" });
+  assert.deepEqual(verifyOperatorInstructionSheet({
+    ...input,
     targetUrl: "https://other.example.net/",
     sheet,
   }), { valid: false, reason: "script_scope_mismatch" });
@@ -242,6 +269,10 @@ test("the instruction generator refuses unknown fields and unsafe private return
   assert.throws(() => generateOperatorInstructionSheet({
     ...input,
     token: fixture.token,
+  }), /instruction_input_invalid/);
+  assert.throws(() => generateOperatorInstructionSheet({
+    ...input,
+    launcherSha256: "not-a-digest",
   }), /instruction_input_invalid/);
   assert.throws(() => generateOperatorInstructionSheet({
     ...input,
@@ -270,6 +301,19 @@ test("the instruction generator refuses unknown fields and unsafe private return
     ...input,
     claimsBytes: new TextEncoder().encode(canonicalize(invalidClaims)),
   }), /agent_claims_signature_invalid/);
+});
+
+test("the instruction digest pins match the local approved launcher bundle", () => {
+  for (const [path, expected] of Object.entries(APPROVED_AGENT_FILE_DIGESTS)) {
+    const actual = createHash("sha256")
+      .update(readFileSync(resolve(N4_RUN_ROOT, path)))
+      .digest("hex");
+    assert.equal(actual, expected, path);
+  }
+  const integrityDigest = createHash("sha256")
+    .update(readFileSync(resolve(N4_RUN_ROOT, "agent/agent-integrity.mjs")))
+    .digest("hex");
+  assert.equal(integrityDigest, APPROVED_AGENT_INTEGRITY_SHA256);
 });
 
 test("argv parser accepts only the three file options and rejects secret-looking values", () => {

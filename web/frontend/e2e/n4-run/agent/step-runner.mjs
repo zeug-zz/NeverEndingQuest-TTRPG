@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { canonicalize } from "./canonical-json.mjs";
 import { isCanaryHandle, isCredentialHandle } from "../contracts.mjs";
-import { isPublicDnsHostname } from "../live/public-host.mjs";
+import { validateBookedHostname } from "./real/pinned-origin.mjs";
 import { isOperatorAgentAuthorization } from "./authorization.mjs";
 import {
   validateStepOutput,
@@ -54,6 +54,15 @@ function utcMilliseconds(value) {
 
 function digest(value) {
   return createHash("sha256").update(canonicalize(value), "utf8").digest("hex");
+}
+
+function isPublicDnsHostname(hostname) {
+  try {
+    validateBookedHostname(hostname);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function hasMethod(receiver, method) {

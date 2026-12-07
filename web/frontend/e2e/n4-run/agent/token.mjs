@@ -18,6 +18,7 @@ import {
 import { parseStepScript } from "./step-script-schema.mjs";
 
 const CLAIMS_SCHEMA_ID = "n4-operator-agent-claims.v1";
+export const ONE_TIME_TOKEN_LENGTH = 43;
 const SHA256 = /^[a-f0-9]{64}$/;
 const SIGNATURE = /^[A-Za-z0-9_-]{86}$/;
 const ISSUE_SCOPE_KEYS = Object.freeze([
@@ -269,7 +270,8 @@ export async function consumeOneTimeToken({ token, claims, sys } = {}) {
 
   let decoded = null;
   let canonicalToken = false;
-  if (token.length === 43 && /^[A-Za-z0-9_-]{43}$/.test(token)) {
+  if (token.length === ONE_TIME_TOKEN_LENGTH &&
+      /^[A-Za-z0-9_-]{43}$/.test(token)) {
     decoded = Buffer.from(token, "base64url");
     canonicalToken = decoded.length === 32 &&
       decoded.toString("base64url") === token;

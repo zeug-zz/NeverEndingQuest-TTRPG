@@ -17,7 +17,14 @@ from pathlib import Path
 
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_REAL_AGENT_NODE_TEST_PATHS = (
+    "web/frontend/e2e/n4-run/external-client-real-https.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-real-ws.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-real-prompt-ledger.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-real-main.node-test.mjs",
+)
 _NODE_TEST_PATHS = (
+    *_REAL_AGENT_NODE_TEST_PATHS,
     "web/frontend/e2e/n4-run/external-client-schema.node-test.mjs",
     "web/frontend/e2e/n4-run/external-client-agent.node-test.mjs",
     "web/frontend/e2e/n4-run/external-client-runner.node-test.mjs",
@@ -61,7 +68,7 @@ def _test_environment() -> dict[str, str]:
 
 
 class N4RunDriverTests(unittest.TestCase):
-    def test_instruction_node_test_is_registered_in_manifest(self) -> None:
+    def test_agent_node_tests_are_registered_in_manifest(self) -> None:
         node_test = "web/frontend/e2e/n4-run/external-client-instructions.node-test.mjs"
         self.assertIn(node_test, _NODE_TEST_PATHS)
 
@@ -72,8 +79,11 @@ class N4RunDriverTests(unittest.TestCase):
             if entry.get("path") == "scripts/test_n4_run_drivers.py"
         ]
         self.assertEqual(len(entries), 1)
-        self.assertIn(node_test, entries[0].get("node_test_paths", []))
-        self.assertTrue((_REPOSITORY_ROOT / node_test).is_file())
+        registered_paths = entries[0].get("node_test_paths", [])
+        for test_path in (*_REAL_AGENT_NODE_TEST_PATHS, node_test):
+            self.assertIn(test_path, _NODE_TEST_PATHS)
+            self.assertIn(test_path, registered_paths)
+            self.assertTrue((_REPOSITORY_ROOT / test_path).is_file())
 
     def test_node_driver_contract_tests_run_provider_free(self) -> None:
         node_path = shutil.which("node")

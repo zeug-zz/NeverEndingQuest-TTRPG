@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2024 MoonlightByte
 // SPDX-License-Identifier: Fair-Source-1.0
 
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+import { ONE_TIME_TOKEN_LENGTH } from "./token.mjs";
+
+const TOKEN_PATTERN = new RegExp(`^[A-Za-z0-9_-]{${ONE_TIME_TOKEN_LENGTH}}$`);
 
 /**
  * Read a 256-bit base64url token from an interactive TTY with terminal echo
@@ -80,7 +82,8 @@ export function readAgentTokenNoEcho({
           value = value.slice(0, -1);
           continue;
         }
-        if (!/^[A-Za-z0-9_-]$/.test(character) || value.length >= 43) {
+        if (!/^[A-Za-z0-9_-]$/.test(character) ||
+            value.length >= ONE_TIME_TOKEN_LENGTH) {
           value = "";
           finish(new TypeError("agent_prompt_token_invalid"));
           return;

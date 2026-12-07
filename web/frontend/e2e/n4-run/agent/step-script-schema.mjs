@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: Fair-Source-1.0
 
 import { canonicalize, parseJsonStrict } from "./canonical-json.mjs";
-import { isPublicDnsHostname } from "../live/public-host.mjs";
+import { validateBookedHostname } from "./real/pinned-origin.mjs";
+
+function isPublicDnsHostname(hostname) {
+  try {
+    validateBookedHostname(hostname);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const STEP_SCRIPT_SCHEMA_ID = "n4-operator-step-script.v1";
 

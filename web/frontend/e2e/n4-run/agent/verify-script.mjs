@@ -4,7 +4,7 @@
 import { createHash, createPublicKey, verify as verifySignature } from "node:crypto";
 import { canonicalize, parseJsonStrict } from "./canonical-json.mjs";
 import { parseStepScript } from "./step-script-schema.mjs";
-import { isPublicDnsHostname } from "../live/public-host.mjs";
+import { validateBookedHostname } from "./real/pinned-origin.mjs";
 
 const CLAIMS_SCHEMA_ID = "n4-operator-agent-claims.v1";
 const CLAIMS_KEYS = Object.freeze([
@@ -50,6 +50,15 @@ const CELL_LANE = Object.freeze({
   "macos-safari": Object.freeze({ os: "macos", browser: "safari" }),
   "macos-chrome": Object.freeze({ os: "macos", browser: "chrome" }),
 });
+
+function isPublicDnsHostname(hostname) {
+  try {
+    validateBookedHostname(hostname);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);

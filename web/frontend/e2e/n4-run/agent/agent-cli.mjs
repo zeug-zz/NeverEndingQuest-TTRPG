@@ -1,18 +1,14 @@
 // SPDX-FileCopyrightText: 2024 MoonlightByte
 // SPDX-License-Identifier: Fair-Source-1.0
 
-import { writeOperatorClientBundle } from "./bundle.mjs";
-import { readAgentTokenNoEcho } from "./no-echo-prompt.mjs";
 import { authorizeOperatorAgent } from "./authorization.mjs";
-import { verifySignedScript } from "./verify-script.mjs";
+import { readAgentTokenNoEcho } from "./no-echo-prompt.mjs";
 import { runOperatorStepScript } from "./step-runner.mjs";
+import { verifySignedScript } from "./verify-script.mjs";
 
-const VALUE_FLAGS = Object.freeze([
-  "--script",
-  "--claims",
-  "--bundle-out",
-]);
-const SECRET_ARG = /(?:(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|(?:^|\s)Bearer\s+[A-Za-z0-9._~-]+|\b(?:token|secret|password|passwd|credential|invitation|invite|cookie|authorization|private[_ -]?key|api[_ -]?key|session[_ -]?id)\b|https?:\/\/|(?:^|\W)(?:sk-[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{12,})(?:$|\W))/i;
+const FLAGS = new Set(["--script", "--claims", "--bundle-out"]);
+const SHA256 = /^[a-f0-9]{64}$/;
+const SAFE_REASON = /^[a-z][a-z0-9_]{0,63}$/;
 const CLIENT_METHODS = Object.freeze([
   "login",
   "snapshot",
@@ -26,39 +22,147 @@ const CLIENT_METHODS = Object.freeze([
   "scanCanary",
   "disconnect",
 ]);
-const SAFE_REASON = /^[a-z][a-z0-9_]{0,63}$/;
+const VERDICTS = new Set([
+  "READY_FOR_PRIMARY_REVIEW",
+  "FAIL",
+  "BLOCKED",
+]);
+const SECRET_ARGUMENT_PATTERNS = Object.freeze([
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /\b(?:sk-[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9]{12,})\b/,
+  /\b(?:token|secret|password|passwd|credential|invitation|invite|cookie|authorization|private[_ -]?key|api[_ -]?key|session[_ -]?id)\b/i,
+  /(?:^|\s)Bearer\s+[A-Za-z0-9._~-]+/i,
+  /(?:^|[?&])(?:token|secret|password|credential|invitation|invite|cookie|authorization)=/i,
+  /(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/,
+  /(?:^|[\\/])[A-Za-z0-9_-]{32,128}(?:$|[\\/])/,
+  /^[A-Za-z0-9_-]{43}$/,
+  /https?:\/\//i,
+]);
 
 function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+  return value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value);
 }
 
-function safeReason(error, fallback) {
-  const reason = error?.code ?? error?.message;
-  return typeof reason === "string" && SAFE_REASON.test(reason)
-    ? reason
-    : fallback;
+function secretLooking(value) {
+  return SECRET_ARGUMENT_PATTERNS.some((pattern) => pattern.test(value));
 }
 
-function blocked(reason) {
-  return Object.freeze({ status: "BLOCKED", reason });
+/**
+ * Parse only the three approved path flags. This function performs no I/O.
+ *
+ * @param {string[]} argv
+ * @returns {Readonly<object>}
+ */
+export function parseOperatorAgentCliArguments(argv) {
+  if (!Array.isArray(argv) ||
+      argv.some((value) => typeof value !== "string" || value.includes("\0"))) {
+    return Object.freeze({
+      valid: false,
+      reason: "agent_cli_arguments_invalid",
+    });
+  }
+  const values = Object.create(null);
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (!FLAGS.has(flag)) {
+      return Object.freeze({
+        valid: false,
+        reason: "agent_cli_flag_unknown",
+      });
+    }
+    if (Object.hasOwn(values, flag)) {
+      return Object.freeze({
+        valid: false,
+        reason: "agent_cli_flag_duplicate",
+      });
+    }
+    const value = argv[index + 1];
+    if (typeof value !== "string" ||
+        value.length === 0 ||
+        value.startsWith("-") ||
+        value.trim() !== value) {
+      return Object.freeze({
+        valid: false,
+        reason: "agent_cli_flag_value_missing",
+      });
+    }
+    if (secretLooking(value)) {
+      return Object.freeze({
+        valid: false,
+        reason: "agent_cli_secret_argv",
+      });
+    }
+    values[flag] = value;
+    index += 1;
+  }
+  if (Object.keys(values).length !== FLAGS.size) {
+    return Object.freeze({
+      valid: false,
+      reason: "agent_cli_arguments_incomplete",
+    });
+  }
+  return Object.freeze({
+    valid: true,
+    reason: null,
+    scriptPath: values["--script"],
+    claimsPath: values["--claims"],
+    bundleOut: values["--bundle-out"],
+  });
 }
 
-function validateBoundary(boundary) {
+/**
+ * Parse the approved command-line paths and normalize every refusal to the
+ * CLI's stable, non-sensitive error code.
+ *
+ * @param {string[]} argv
+ * @returns {Readonly<object>}
+ */
+export function parseOperatorAgentArgv(argv) {
+  const parsed = parseOperatorAgentCliArguments(argv);
+  if (!parsed.valid) {
+    throw new TypeError("agent_cli_arguments_invalid");
+  }
+  return Object.freeze({
+    script: parsed.scriptPath,
+    claims: parsed.claimsPath,
+    bundleOut: parsed.bundleOut,
+  });
+}
+
+function validBoundary(boundary) {
   return isRecord(boundary) &&
     typeof boundary.readFile === "function" &&
     typeof boundary.targetUrl === "string" &&
     typeof boundary.trustedPublicKeySha256 === "string" &&
+    SHA256.test(boundary.trustedPublicKeySha256) &&
     isRecord(boundary.promptIo) &&
     isRecord(boundary.sys) &&
     isRecord(boundary.sys.clock) &&
     typeof boundary.sys.clock.nowUtc === "function" &&
     isRecord(boundary.sys.fs) &&
     typeof boundary.sys.fs.consumeReplayLedger === "function" &&
+    typeof boundary.writeBundle === "function" &&
     isRecord(boundary.runner) &&
     isRecord(boundary.runner.client) &&
     isRecord(boundary.runner.lane) &&
     isRecord(boundary.runner.clock) &&
     typeof boundary.runner.readBundleRows === "function";
+}
+
+function blocked(reason) {
+  return Object.freeze({
+    status: "BLOCKED",
+    reason,
+  });
+}
+
+function safeFailureReason(error, fallback) {
+  const code = error?.code ?? error?.message;
+  return typeof code === "string" && SAFE_REASON.test(code)
+    ? code
+    : fallback;
 }
 
 function instrumentClient(client, nowUtc, timing) {
@@ -100,54 +204,12 @@ function instrumentClient(client, nowUtc, timing) {
 }
 
 /**
- * Parse only the three operator file/directory options. Secret material is
- * refused before paths are read or the token prompt is opened.
+ * Execute the operator agent using argv paths and injected I/O/runtime ports.
+ * No secret is read from argv or returned, and no default network port exists.
  *
  * @param {string[]} argv
- * @returns {Readonly<{script:string,claims:string,bundleOut:string}>}
- */
-export function parseOperatorAgentArgv(argv) {
-  if (!Array.isArray(argv) ||
-      argv.some((value) => typeof value !== "string" ||
-        value.length === 0 ||
-        value.includes("\0") ||
-        SECRET_ARG.test(value))) {
-    throw new TypeError("agent_cli_arguments_invalid");
-  }
-  const parsed = Object.create(null);
-  for (let index = 0; index < argv.length;) {
-    const flag = argv[index];
-    if (!VALUE_FLAGS.includes(flag) ||
-        Object.hasOwn(parsed, flag) ||
-        index + 1 >= argv.length) {
-      throw new TypeError("agent_cli_arguments_invalid");
-    }
-    const value = argv[index + 1];
-    if (value.startsWith("-") ||
-        SECRET_ARG.test(value) ||
-        value.trim() !== value) {
-      throw new TypeError("agent_cli_arguments_invalid");
-    }
-    parsed[flag] = value;
-    index += 2;
-  }
-  if (VALUE_FLAGS.some((flag) => !Object.hasOwn(parsed, flag))) {
-    throw new TypeError("agent_cli_arguments_invalid");
-  }
-  return Object.freeze({
-    script: parsed["--script"],
-    claims: parsed["--claims"],
-    bundleOut: parsed["--bundle-out"],
-  });
-}
-
-/**
- * Run the verified operator protocol through injected local and public-client
- * boundaries. No default network, browser, filesystem, or process adapter is
- * created by this function.
- *
- * @param {{argv:string[],boundary:object}} input
- * @returns {Promise<object>}
+ * @param {object} ports
+ * @returns {Promise<Readonly<object>>}
  */
 export async function runOperatorAgentCli({
   argv = process.argv.slice(2),
@@ -159,7 +221,7 @@ export async function runOperatorAgentCli({
   } catch {
     return blocked("agent_cli_arguments_invalid");
   }
-  if (!validateBoundary(boundary) ||
+  if (!validBoundary(boundary) ||
       typeof boundary.promptIo.input?.isTTY !== "boolean" ||
       typeof boundary.promptIo.output?.isTTY !== "boolean" ||
       typeof boundary.runner.credentials?.get !== "function" ||
@@ -172,8 +234,8 @@ export async function runOperatorAgentCli({
   let claimsBytes;
   try {
     [scriptBytes, claimsBytes] = await Promise.all([
-      boundary.readFile(paths.script),
-      boundary.readFile(paths.claims),
+      boundary.readFile(paths.script, "script"),
+      boundary.readFile(paths.claims, "claims"),
     ]);
   } catch {
     return blocked("agent_cli_input_unavailable");
@@ -190,27 +252,31 @@ export async function runOperatorAgentCli({
       nowUtc,
     });
   } catch (error) {
-    return blocked(safeReason(error, "agent_cli_verification_failed"));
+    return blocked(safeFailureReason(error, "agent_cli_verification_failed"));
   }
 
   let token = "";
   let authorization;
   try {
-    token = await readAgentTokenNoEcho({
-      input: boundary.promptIo.input,
-      output: boundary.promptIo.output,
-    });
+    token = typeof boundary.readToken === "function"
+      ? await boundary.readToken({
+        input: boundary.promptIo.input,
+        output: boundary.promptIo.output,
+      })
+      : await readAgentTokenNoEcho({
+        input: boundary.promptIo.input,
+        output: boundary.promptIo.output,
+      });
     authorization = await authorizeOperatorAgent({
       scriptBytes,
       claimsBytes,
       token,
       targetUrl: boundary.targetUrl,
       trustedPublicKeySha256: boundary.trustedPublicKeySha256,
-      nowUtc,
       sys: boundary.sys,
     });
   } catch (error) {
-    return blocked(safeReason(error, "agent_cli_authorization_failed"));
+    return blocked(safeFailureReason(error, "agent_cli_authorization_failed"));
   } finally {
     token = "";
   }
@@ -238,6 +304,7 @@ export async function runOperatorAgentCli({
     return blocked("agent_cli_runner_failed");
   }
   if (!isRecord(runResult) ||
+      !VERDICTS.has(runResult.status) ||
       runResult.status !== "READY_FOR_PRIMARY_REVIEW") {
     const reason = typeof runResult?.blocked_reason === "string" &&
       SAFE_REASON.test(runResult.blocked_reason)
@@ -254,8 +321,8 @@ export async function runOperatorAgentCli({
       runResult,
     });
     endedUtc = await boundary.sys.clock.nowUtc();
-  } catch {
-    return blocked("agent_cli_bundle_rows_unavailable");
+  } catch (error) {
+    return blocked(safeFailureReason(error, "agent_cli_bundle_rows_unavailable"));
   }
   const startedUtc = timing.startedUtc ?? authorization.script.not_before_utc;
   const segment = {
@@ -264,23 +331,19 @@ export async function runOperatorAgentCli({
     ended_utc: timing.endedUtc ?? endedUtc,
     rows,
   };
-  const writeBundle = boundary.writeBundle ?? writeOperatorClientBundle;
-  if (typeof writeBundle !== "function") {
-    return blocked("agent_cli_bundle_unavailable");
-  }
   let bundle;
   try {
-    bundle = await writeBundle({
+    bundle = await boundary.writeBundle({
       segments: [segment],
       outputDirectory: paths.bundleOut,
     });
   } catch (error) {
-    return blocked(safeReason(error, "agent_cli_bundle_failed"));
+    return blocked(safeFailureReason(error, "agent_cli_bundle_failed"));
   }
   if (!isRecord(bundle) ||
       bundle.status !== "READY_FOR_PRIMARY_REVIEW" ||
       typeof bundle.bundle_sha256 !== "string" ||
-      !/^[a-f0-9]{64}$/.test(bundle.bundle_sha256) ||
+      !SHA256.test(bundle.bundle_sha256) ||
       !Number.isSafeInteger(bundle.row_count) ||
       bundle.row_count < 1) {
     return blocked("agent_cli_bundle_invalid");
@@ -295,3 +358,13 @@ export async function runOperatorAgentCli({
     row_count: bundle.row_count,
   });
 }
+
+/**
+ * Main argv-only entry. A runtime must inject all filesystem, prompt, and
+ * operator-lane ports; importing or invoking this module creates no I/O.
+ *
+ * @param {string[]} argv
+ * @param {object} ports
+ * @returns {Promise<Readonly<object>>}
+ */
+export const main = runOperatorAgentCli;
