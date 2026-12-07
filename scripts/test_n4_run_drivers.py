@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -17,6 +18,11 @@ from pathlib import Path
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _NODE_TEST_PATHS = (
+    "web/frontend/e2e/n4-run/external-client-schema.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-agent.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-runner.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-handoff.node-test.mjs",
+    "web/frontend/e2e/n4-run/external-client-instructions.node-test.mjs",
     "web/frontend/e2e/n4-run/finalize.node-test.mjs",
     "web/frontend/e2e/n4-run/drivers.node-test.mjs",
     "web/frontend/e2e/n4-run/run-gate.node-test.mjs",
@@ -55,6 +61,20 @@ def _test_environment() -> dict[str, str]:
 
 
 class N4RunDriverTests(unittest.TestCase):
+    def test_instruction_node_test_is_registered_in_manifest(self) -> None:
+        node_test = "web/frontend/e2e/n4-run/external-client-instructions.node-test.mjs"
+        self.assertIn(node_test, _NODE_TEST_PATHS)
+
+        manifest_path = _REPOSITORY_ROOT / "scripts" / "test_manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entries = [
+            entry for entry in manifest["tests"]
+            if entry.get("path") == "scripts/test_n4_run_drivers.py"
+        ]
+        self.assertEqual(len(entries), 1)
+        self.assertIn(node_test, entries[0].get("node_test_paths", []))
+        self.assertTrue((_REPOSITORY_ROOT / node_test).is_file())
+
     def test_node_driver_contract_tests_run_provider_free(self) -> None:
         node_path = shutil.which("node")
         if node_path is None:
