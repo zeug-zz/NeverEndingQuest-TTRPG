@@ -2843,6 +2843,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_n4_ack_cut.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_n4_host_controls.py",
       "kind": "unittest",
       "tier": "core",

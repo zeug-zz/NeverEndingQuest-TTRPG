@@ -7398,11 +7398,16 @@ def create_player_runtime_gateway():
         busy_probe=player_runtime_is_busy,
         echo_input=echo_player_input,
         snapshot_reader=read_player_snapshot,
+        ack_cut_consumer=consume_armed_ack_cut,
     )
 
 
 # TABLETOP MODE: Register R2 only when the extension captured the exact process-start opt-in.
-from web.extensions.n4_host_controls import register_n4_host_controls
+# TABLETOP MODE: Inject only the host-owned one-shot consumer into the player gateway.
+from web.extensions.n4_host_controls import (
+    consume_armed_ack_cut,
+    register_n4_host_controls,
+)
 from web.extensions.n4_host_controls.types import HostControlServices
 
 
