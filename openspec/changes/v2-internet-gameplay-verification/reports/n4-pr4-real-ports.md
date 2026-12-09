@@ -1,13 +1,12 @@
-# N4 PR-4 Real HostPort R2 Bridge - Part A
+# N4 PR-4 Real Ports - Part A and Part B
 
 ## Scope
 
 Part A implements the five `HostPort` operations backed by the R2 host-control
 HTTP API: canary seeding, canonical snapshot, host action submission,
-acknowledgement cut, and owned-server restart. `PlayerPort`,
-`ExternalClientHandoffPort`, and provider dispatch remain unchanged and
-fail-closed where not already available. The real external-client agent is not
-wired through these ports by Part A; no live-run authorization is added.
+acknowledgement cut, and owned-server restart. Part B wires the injected
+external-client handoff and verified `PlayerPort` observations. Provider
+dispatch remains fail-closed, and no live-run authorization is added.
 
 No booking, live gameplay, provider call, tunnel, browser, or real server was
 started.
@@ -118,9 +117,18 @@ The adapter signs a canonical D19 script, issues the one-time token through the
 existing token module, sends it only to the injected out-of-band presenter,
 records only identifiers/digests, waits on the injected monotonic clock for a
 returned bundle, and runs the Python verifier through the injected argv-only
-`runBounded` boundary. PlayerPort results are read only from the injected
-verified-bundle projection. Hostname comparison is parsed and exact. No direct
-network client or process launcher was added.
+`runBounded` boundary. It accepts only the exact successful verdict-line output
+from the Python CLI, hashes `SHA256SUMS` before and after verification, and
+independently reads the checksum-listed typed-observation artifact. The
+artifact must be canonical ASCII JSON with exact cell/scenario/party identity,
+one ordered observation per signed step, matching step IDs/types, and valid
+D19 result shapes. The injected verified-bundle reader receives expected
+identity/step bindings and must return an identical observation projection;
+the adapter then uses the independently checked bytes as the authoritative
+observations. PlayerPort enforces lane and signed-step bindings, returns only
+the supported exact result mappings, and leaves unsupported result contracts
+fail-closed. Hostname comparison is parsed and exact. No direct network client
+or process launcher was added.
 
 `createNodeRealPortsSys` intentionally supplies no `externalClient` boundary,
 key source, presenter, or bundle reader, so the ordinary real runtime remains
@@ -128,10 +136,14 @@ fail-closed. The production key-source, token-presenter, returned-bundle/
 waiter, verifier-spawn, and verified-bundle-reader contracts are still an
 explicit booking-time open gap; no production implementation was guessed.
 Provider-free wiring tests inject fakes and cover absent/malformed boundaries,
-successful handoff and verified PlayerPort reads, booking identity projection,
-and token/private-key non-disclosure from returned outputs. The new Node suite
-is registered in the Python wrapper and test manifest. Windows client lanes
-remain blocked; no ACL workaround is introduced.
+successful handoff and supported PlayerPort reads, missing or malformed
+verifier output, manifest changes, tampered/wrong-identity observation
+artifacts, mismatched reader projections, unsupported PlayerPort mappings,
+booking identity projection, and token/private-key non-disclosure from returned
+outputs. Agent bundle tests cover typed-observation transfer, canonical
+checksummed writing, and verifier rejection of malformed CLI receipts. The
+Node suite is registered in the Python wrapper and test manifest. Windows
+client lanes remain blocked; no ACL workaround is introduced.
 
 ### Decisions and residual risks
 
@@ -141,9 +153,14 @@ remain blocked; no ACL workaround is introduced.
   never converted into a new `N4RunError` code.
 - Fake-only tests cover signing/token issuance, out-of-band delivery,
   argv/env allowlisting, timeout, bundle identity and verifier refusals,
-  one-PC/four-PC shapes, Windows refusal, verified-lane reads, and real-port
-  wiring. These tests do not establish a production booking-time boundary or
-  the actual returned bundle's signed step-result projection.
+  one-PC/four-PC shapes, Windows refusal, verified-lane reads, checksummed
+  typed observations, and real-port wiring. The tests establish the injected
+  projection contract only; they do not establish a production booking-time
+  boundary.
+- `identity`, `login`, `scanSnapshotCanaries`, `collectBroadcasts`, and
+  `disconnect` are the only non-failing PlayerPort mappings. Other methods
+  remain fail-closed until a typed D19 result exactly satisfies their broader
+  `PlayerPort` result contracts.
 - The registration and docs-sync discovery are now updated and tested.
 - The production external-client trust, token presentation, return, and bundle
   reading integrations remain open. This is provider-free plumbing only; task
@@ -151,21 +168,53 @@ remain blocked; no ACL workaround is introduced.
 
 ### Verification
 
-The focused external-client Node suite passed 15/15; the focused combined
-external-client/real-ports/sys suites passed 51/51. The full requested Node
-suite ran 403 tests: 401 passed and 2 failed, both known N3 handoff leak-scanner
-cases, with `N4_GATE_TEST_PYTHON` set to the repository venv. The dedicated
-`scripts.test_n4_run_drivers` wrapper ran 2 tests and failed only its nested
-Node-suite wrapper for those same two cases. The combined Python command ran
-18 tests and had 3 scanner-related failures: that wrapper failure plus two
-`scripts.test_n4_gate_client_bundle` subtests blocked by the local
+```text
+set -o pipefail
+N4_GATE_TEST_PYTHON="$(cd ../.. && pwd)/.venv/bin/python" \
+  node --test --test-reporter=tap \
+  web/frontend/e2e/n4-run/run-gate.node-test.mjs \
+  web/frontend/e2e/n4-run/drivers.node-test.mjs \
+  web/frontend/e2e/n4-run/finalize.node-test.mjs \
+  web/frontend/e2e/n4-run/drivers/*.node-test.mjs \
+  web/frontend/e2e/n4-run/live/*.node-test.mjs | tail -n 8
+# 334 passed, 0 failed.
+
+node --test --test-reporter=dot --test-name-pattern='argv-only verifier' \
+  web/frontend/e2e/n4-run/external-client-handoff.node-test.mjs
+node --test --test-reporter=dot \
+  web/frontend/e2e/n4-run/external-client-real-ports.node-test.mjs \
+  web/frontend/e2e/n4-run/external-client-real-main.node-test.mjs
+# Focused changed-boundary tests pass.
+
+TMPDIR=tmp PYTHONDONTWRITEBYTECODE=1 \
+  N4_GATE_TEST_PYTHON="$(cd ../.. && pwd)/.venv/bin/python" PYTHONPATH=. \
+  ../../.venv/bin/python -m unittest -q \
+  scripts.test_n4_run_drivers scripts.test_n4_gate_runner \
+  scripts.test_n4_gate_client_bundle
+# 18 tests; 3 scanner-related failures.
+
+TMPDIR=tmp PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. \
+  ../../.venv/bin/python -m unittest -q scripts.test_n4_gameplay_docs
+# 16 passed.
+
+OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 \
+  openspec validate v2-internet-gameplay-verification --strict
+# Change is valid.
+OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate --specs
+# 481 passed, 0 failed; existing unrelated spec warnings remain.
+python3 scripts/check_ascii_compliance.py --summary-only
+# 0 files scanned under tmp/; direct ASCII scan: 12 changed files passed.
+git diff --check
+# Passed.
+```
+
+The Python failures are the registered Node-suite wrapper and two
+`scripts.test_n4_gate_client_bundle` subtests, blocked by the known local N3
 `bundle_scan_empty`/`bundle_scan_failed` behavior. `scripts.test_n4_gate_runner`
-passes 1 test. `scripts.test_n4_gameplay_docs` passes 16 tests, including
-anchored `_NODE_TEST_PATHS` discovery. Strict OpenSpec validation, syntax
-checks, `git diff --check`, and forbidden-pattern greps pass. The repository
-ASCII scanner reports zero files under `tmp/`; direct ASCII checks cover all
-changed files. No live/network/tunnel/browser/provider/process/gameplay
-activity was performed.
+passes within that run. No scanner code was changed or bypassed. Focused
+changed-boundary tests, JavaScript syntax checks, and the external-client
+prohibited-pattern tests pass. No live/network/tunnel/browser/provider/process/
+gameplay activity was performed.
 
 ### What still blocks the live gate
 

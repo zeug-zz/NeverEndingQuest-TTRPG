@@ -1,12 +1,21 @@
 // SPDX-FileCopyrightText: 2024 MoonlightByte
 // SPDX-License-Identifier: Fair-Source-1.0
 
-import { sign as signBytes } from "node:crypto";
-import { dirname, isAbsolute, resolve } from "node:path";
+import {
+  createHash,
+  sign as signBytes,
+} from "node:crypto";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { N4RunError } from "../contracts.mjs";
-import { canonicalize } from "../agent/canonical-json.mjs";
+import {
+  isExternalNetworkProof,
+  N4RunError,
+} from "../contracts.mjs";
+import {
+  canonicalize,
+  parseJsonStrict,
+} from "../agent/canonical-json.mjs";
 import { generateOperatorInstructionSheet } from "../agent/instructions.mjs";
 import { issueOneTimeToken } from "../agent/token.mjs";
 import {
@@ -36,6 +45,8 @@ const POLL_SECONDS = 0.25;
 const MAX_BUNDLE_POLLS = 1200;
 const MAX_VERIFIER_OUTPUT_BYTES = 64 * 1024;
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
+const MAX_CHECKSUM_FILE_BYTES = 1024 * 1024;
+const MAX_OBSERVATION_FILE_BYTES = 1024 * 1024;
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const VERIFIER_PATH = resolve(REPO_ROOT, "scripts/n4_gate/client_bundle.py");
 const PLAYER_METHODS = Object.freeze([
@@ -85,14 +96,6 @@ const METHOD_STEP_TYPES = Object.freeze({
   disconnect: ["disconnect"],
   exportBundle: ["collect"],
 });
-const VERIFIER_REFUSALS = new Set([
-  "bundle_unbound",
-  "bundle_expired",
-  "bundle_replayed",
-  "bundle_scan_empty",
-  "bundle_scan_failed",
-]);
-
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -341,42 +344,167 @@ function buildSignedScript(request, booking, plan, keyPair, nowUtc) {
 
 function parseVerifierResult(result) {
   const output = result?.output?.text;
-  if (result?.exitCode !== 0 || result?.signal !== null ||
-      result?.output?.truncated === true ||
+  if (!exactKeys(result, ["exitCode", "signal", "output"]) ||
+      !exactKeys(result.output, ["text", "bytes", "truncated"]) ||
+      result.exitCode !== 0 ||
+      result.signal !== null ||
       typeof output !== "string" ||
-      output.length > MAX_VERIFIER_OUTPUT_BYTES) {
-    if (typeof output === "string") {
-      try {
-        const refusal = JSON.parse(output);
-        const code = refusal?.code ?? refusal?.reason;
-        if (typeof code === "string" && VERIFIER_REFUSALS.has(code)) {
-          failClosed();
-        }
-      } catch {
-        // Unknown verifier output is handled by the same closed refusal below.
-      }
-    }
+      !Number.isSafeInteger(result.output.bytes) ||
+      result.output.bytes !== Buffer.byteLength(output, "ascii") ||
+      result.output.truncated !== false ||
+      output.length > MAX_VERIFIER_OUTPUT_BYTES ||
+      !/^[\x00-\x7f]*$/.test(output)) {
     failClosed();
   }
-  let parsed;
+  const normalized = output.replace(/\r\n/g, "\n");
+  if (normalized !== "READY_FOR_PRIMARY_REVIEW\n") failClosed();
+  return Object.freeze({
+    status: "READY_FOR_PRIMARY_REVIEW",
+  });
+}
+
+function validBundleRelativePath(value) {
+  return typeof value === "string" &&
+    /^[A-Za-z0-9._/-]+$/.test(value) &&
+    !value.startsWith("/") &&
+    !value.includes("//") &&
+    value.split("/").every((part) => part !== "." && part !== "..");
+}
+
+async function readBundleFile(sys, bundlePath, relativePath, maxBytes) {
+  if (!validBundleRelativePath(relativePath)) failClosed();
+  const path = join(bundlePath, ...relativePath.split("/"));
+  let before;
   try {
-    parsed = JSON.parse(output);
+    before = await injected(() => sys.fs.lstat(path));
+    if (before?.isFile !== true ||
+        before.isSymbolicLink !== false ||
+        !Number.isSafeInteger(before.size) ||
+        before.size < 1 ||
+        before.size > maxBytes ||
+        await injected(() => sys.fs.realpath(path)) !== path) {
+      failClosed();
+    }
   } catch {
     failClosed();
   }
-  if (!isRecord(parsed) ||
-      parsed.status !== "READY_FOR_PRIMARY_REVIEW" ||
-      !Array.isArray(parsed.reasons) ||
-      parsed.reasons.length !== 0 ||
-      typeof parsed.bundle_sha256 !== "string" ||
-      !SHA256_PATTERN.test(parsed.bundle_sha256)) {
-    const code = parsed?.code ?? parsed?.reason;
-    if (typeof code === "string" && VERIFIER_REFUSALS.has(code)) failClosed();
+  const bytes = await injected(() => sys.fs.readFileBounded(path, maxBytes));
+  let after;
+  try {
+    after = await injected(() => sys.fs.lstat(path));
+    if (!(bytes instanceof Uint8Array) ||
+        bytes.byteLength !== before.size ||
+        after?.isFile !== true ||
+        after.isSymbolicLink !== false ||
+        after.size !== before.size ||
+        await injected(() => sys.fs.realpath(path)) !== path) {
+      failClosed();
+    }
+  } catch {
+    failClosed();
+  }
+  return Buffer.from(bytes);
+}
+
+async function readChecksumManifest(sys, bundlePath) {
+  const bytes = await readBundleFile(
+    sys,
+    bundlePath,
+    "SHA256SUMS",
+    MAX_CHECKSUM_FILE_BYTES,
+  );
+  let text;
+  try {
+    text = new TextDecoder("ascii", { fatal: true }).decode(bytes);
+  } catch {
+    failClosed();
+  }
+  if (!/^[\x00-\x7f]+$/.test(text) || !text.endsWith("\n")) failClosed();
+  const entries = new Map();
+  for (const line of text.slice(0, -1).split("\n")) {
+    const match = line.match(/^([a-f0-9]{64})  ([A-Za-z0-9._/-]+)$/);
+    if (match === null ||
+        !validBundleRelativePath(match[2]) ||
+        entries.has(match[2])) {
+      failClosed();
+    }
+    entries.set(match[2], match[1]);
+  }
+  return Object.freeze({
+    bundleSha256: createHash("sha256").update(bytes).digest("hex"),
+    entries,
+  });
+}
+
+function parseCanonicalArtifact(bytes) {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (!/^[\x00-\x7f]*$/.test(text)) failClosed();
+    return parseJsonStrict(text, { requireCanonical: true });
+  } catch {
+    failClosed();
+  }
+}
+
+async function readTypedObservations({
+  sys,
+  bundlePath,
+  checksumManifest,
+  request,
+  script,
+}) {
+  const relativePath =
+    `artifacts/${request.scenario}/${request.partyShape}/step-observations.json`;
+  const expectedSha256 = checksumManifest.entries.get(relativePath);
+  if (typeof expectedSha256 !== "string" ||
+      !SHA256_PATTERN.test(expectedSha256)) {
+    failClosed();
+  }
+  const bytes = await readBundleFile(
+    sys,
+    bundlePath,
+    relativePath,
+    MAX_OBSERVATION_FILE_BYTES,
+  );
+  const observationsSha256 = createHash("sha256").update(bytes).digest("hex");
+  if (observationsSha256 !== expectedSha256) failClosed();
+  const artifact = parseCanonicalArtifact(bytes);
+  if (!exactKeys(artifact, [
+    "schema_id",
+    "cell",
+    "scenario",
+    "party_shape",
+    "observations",
+  ]) ||
+      artifact.schema_id !== "neq.n4.step-observations.v1" ||
+      artifact.cell !== request.cell ||
+      artifact.scenario !== request.scenario ||
+      artifact.party_shape !== request.partyShape ||
+      !Array.isArray(artifact.observations) ||
+      artifact.observations.length !== script.steps.length ||
+      script.steps.some((step, index) => {
+        const observation = artifact.observations[index];
+        return !exactKeys(observation, ["step_id", "type", "result"]) ||
+          observation.step_id !== step.step_id ||
+          observation.type !== step.type ||
+          !validateStepOutput(step.type, observation.result) ||
+          (step.type === "await_condition" &&
+           observation.result.condition !== step.params.condition) ||
+          (step.type === "collect" &&
+           observation.result.scenario_id !== request.scenario);
+      })) {
     failClosed();
   }
   return Object.freeze({
-    status: "READY_FOR_PRIMARY_REVIEW",
-    bundle_sha256: parsed.bundle_sha256,
+    relativePath,
+    sha256: observationsSha256,
+    observations: Object.freeze(artifact.observations.map((observation) =>
+      Object.freeze({
+        step_id: observation.step_id,
+        type: observation.type,
+        result: Object.freeze({ ...observation.result }),
+      })
+    )),
   });
 }
 
@@ -394,8 +522,7 @@ function validateReturnedBundle(bundle, request, booking, script) {
   ];
   if (!exactKeys(bundle, [
     "identity",
-    "stepResults",
-    "playerResults",
+    "observations",
     "client",
     "externalNetworkProof",
   ]) ||
@@ -409,25 +536,41 @@ function validateReturnedBundle(bundle, request, booking, script) {
       bundle.identity.cell !== request.cell ||
       bundle.identity.scenario !== request.scenario ||
       bundle.identity.partyShape !== request.partyShape ||
-      !isRecord(bundle.stepResults) ||
-      !isRecord(bundle.playerResults) ||
-      !exactKeys(bundle.client, [
-        "os",
-        "os_version",
-        "browser",
-        "browser_version",
-      ]) ||
-      !isRecord(bundle.externalNetworkProof) ||
-      script.steps.some((step) =>
-        Object.hasOwn(bundle.stepResults, step.step_id) &&
-        !validateStepOutput(step.type, bundle.stepResults[step.step_id])
-      ) ||
-      Object.keys(bundle.stepResults).some((stepId) =>
-        !script.steps.some((step) => step.step_id === stepId)
-      )) {
+       !Array.isArray(bundle.observations) ||
+       bundle.observations.length !== script.steps.length ||
+       !exactKeys(bundle.client, [
+         "os",
+         "os_version",
+         "browser",
+         "browser_version",
+       ]) ||
+       Object.keys(booking.client).some((key) =>
+         bundle.client[key] !== booking.client[key]
+       ) ||
+       !isExternalNetworkProof(bundle.externalNetworkProof) ||
+       bundle.externalNetworkProof.client_target_hostname !==
+         booking.targetHostname ||
+       script.steps.some((step, index) => {
+         const observation = bundle.observations[index];
+         return !exactKeys(observation, ["step_id", "type", "result"]) ||
+           observation.step_id !== step.step_id ||
+           observation.type !== step.type ||
+           !validateStepOutput(step.type, observation.result);
+       })) {
     failClosed();
   }
-  return Object.freeze(bundle);
+  return Object.freeze({
+    identity: Object.freeze({ ...bundle.identity }),
+    observations: Object.freeze(bundle.observations.map((observation) =>
+      Object.freeze({
+        step_id: observation.step_id,
+        type: observation.type,
+        result: Object.freeze({ ...observation.result }),
+      })
+    )),
+    client: Object.freeze({ ...bundle.client }),
+    externalNetworkProof: Object.freeze({ ...bundle.externalNetworkProof }),
+  });
 }
 
 function expectedVerifierPath() {
@@ -463,15 +606,22 @@ function playerPortForLane(state, booking, request, laneId) {
     }
     return state.bundle;
   };
-  const readResult = (method, context) => {
+  const readObservation = (method, context) => {
     const bundle = assertLane(method, context);
     const stepId = state.plan.playerPortSteps[method];
     const step = state.script.steps.find((item) => item.step_id === stepId);
     if (typeof stepId !== "string" ||
         !step ||
         !METHOD_STEP_TYPES[method]?.includes(step.type) ||
-        !Object.hasOwn(bundle.stepResults, stepId) ||
-        !Object.hasOwn(bundle.playerResults, method)) {
+        !Array.isArray(bundle.observations)) {
+      failClosed();
+    }
+    const observation = bundle.observations.find((item) =>
+      item.step_id === stepId
+    );
+    if (!observation ||
+        observation.type !== step.type ||
+        !validateStepOutput(observation.type, observation.result)) {
       failClosed();
     }
     if (method === "selectPc" &&
@@ -481,17 +631,51 @@ function playerPortForLane(state, booking, request, laneId) {
          step.params.request_id !== context.requestId)) failClosed();
     if ((method === "scanSnapshotCanaries" ||
          method === "collectBroadcasts") &&
-        step.params.canary_handle_ref !== context.canaryHandle?.handle) {
+         step.params.canary_handle_ref !== context.canaryHandle?.handle) {
       failClosed();
     }
-    if (method === "exportBundle" &&
-        (!Array.isArray(context.rows) ||
-         context.rows.length !== 1 ||
-         context.rows[0]?.scenario !== request.scenario ||
-         context.rows[0]?.party_shape !== request.partyShape)) {
+    if (method === "collectBroadcasts" &&
+        step.params.scope !== "broadcast") {
       failClosed();
     }
-    return bundle.playerResults[method];
+    if (method === "scanSnapshotCanaries" &&
+        step.params.scope !== "snapshot") {
+      failClosed();
+    }
+    return observation.result;
+  };
+  const readResult = (method, context) => {
+    const result = readObservation(method, context);
+    if (method === "login" &&
+        exactKeys(result, ["accepted", "status"]) &&
+        typeof result.accepted === "boolean" &&
+        Number.isSafeInteger(result.status) &&
+        result.status >= 100 &&
+        result.status <= 599) {
+      return result;
+    }
+    if (method === "collectBroadcasts" &&
+        exactKeys(result, ["sha256", "count", "canary_found"]) &&
+        SHA256_PATTERN.test(result.sha256) &&
+        Number.isSafeInteger(result.count) &&
+        result.count >= 0 &&
+        typeof result.canary_found === "boolean") {
+      return result;
+    }
+    if (method === "scanSnapshotCanaries" &&
+        exactKeys(result, ["sha256", "count", "canary_found"]) &&
+        SHA256_PATTERN.test(result.sha256) &&
+        Number.isSafeInteger(result.count) &&
+        result.count >= 0 &&
+        typeof result.canary_found === "boolean") {
+      return result.canary_found;
+    }
+    if (method === "disconnect" &&
+        exactKeys(result, ["disconnected"]) &&
+        typeof result.disconnected === "boolean") {
+      return result;
+    }
+    failClosed();
   };
 
   return Object.freeze({
@@ -524,17 +708,8 @@ function playerPortForLane(state, booking, request, laneId) {
       readResult("probeUnsafeRendering", context),
     disconnect: async (context) => readResult("disconnect", context),
     exportBundle: async (context) => {
-      const bundle = assertLane("exportBundle", context);
-      if (!isRecord(bundle.externalNetworkProof) ||
-          !Object.hasOwn(bundle.playerResults, "exportBundle")) {
-        failClosed();
-      }
-      const exported = bundle.playerResults.exportBundle;
-      if (!isRecord(exported) || exported.exported !== true) failClosed();
-      return Object.freeze({
-        ...exported,
-        external_network_proof: bundle.externalNetworkProof,
-      });
+      assertLane("exportBundle", context);
+      failClosed();
     },
   });
 }
@@ -698,17 +873,23 @@ export function createRealExternalClientPorts({ sys, booking: rawBooking } = {})
       if (typeof bundlePath !== "string" || bundlePath.length === 0) {
         failClosed();
       }
+      if (!isAbsolute(bundlePath) ||
+          resolve(bundlePath) !== bundlePath ||
+          /[\0\r\n]/.test(bundlePath)) {
+        failClosed();
+      }
       let rootInfo;
       try {
         rootInfo = await injected(() => sys.fs.lstat(bundlePath));
         if (rootInfo.isDirectory !== true ||
-            rootInfo.isSymbolicLink === true ||
+            rootInfo.isSymbolicLink !== false ||
             await injected(() => sys.fs.realpath(bundlePath)) !== bundlePath) {
           failClosed();
         }
       } catch {
         failClosed();
       }
+      const checksumBefore = await readChecksumManifest(sys, bundlePath);
       const python = sys.verifierInterpreter;
       const result = await injected(() =>
         sys.process.runBounded(
@@ -742,19 +923,79 @@ export function createRealExternalClientPorts({ sys, booking: rawBooking } = {})
         )
       );
       const verified = parseVerifierResult(result);
+      const checksumAfter = await readChecksumManifest(sys, bundlePath);
+      if (checksumAfter.bundleSha256 !== checksumBefore.bundleSha256) {
+        failClosed();
+      }
+      const verifiedObservations = await readTypedObservations({
+        sys,
+        bundlePath,
+        checksumManifest: checksumAfter,
+        request,
+        script: signed.script,
+      });
+      const expectedIdentity = Object.freeze({
+        bookingId: booking.bookingId,
+        runId: booking.runId,
+        sourceSha: booking.sourceSha,
+        manifestSha256: booking.manifestSha256,
+        bookingDigest: booking.bookingDigest,
+        preflightDigest: booking.preflightDigest,
+        cell: request.cell,
+        scenario: request.scenario,
+        partyShape: request.partyShape,
+      });
+      const expectedSteps = Object.freeze(signed.script.steps.map((step) =>
+        Object.freeze({
+          step_id: step.step_id,
+          type: step.type,
+          ...(step.type === "await_condition"
+            ? { condition: step.params.condition }
+            : {}),
+          ...(step.type === "collect"
+            ? { scenario_id: step.params.scenario_id }
+            : {}),
+        })
+      ));
+      // The projection reader is advisory for observations: the typed result
+      // comes from the checksummed bytes verified above and must match exactly.
       const returned = await injected(() => sys.verifiedBundle.read({
         bundlePath,
         scenario: request.scenario,
         partyShape: request.partyShape,
         maxFileBytes: MAX_BUNDLE_FILE_BYTES,
-        verifierReceipt: verified,
+        observationRelativePath: verifiedObservations.relativePath,
+        expectedIdentity,
+        expectedSteps,
+        verifierReceipt: Object.freeze({
+          ...verified,
+          bundle_sha256: checksumAfter.bundleSha256,
+          observation_sha256: verifiedObservations.sha256,
+        }),
       }));
-      const bundle = validateReturnedBundle(
-        returned,
-        request,
-        booking,
-        signed.script,
-      );
+      let projectionMatches = false;
+      try {
+        projectionMatches = isRecord(returned) &&
+          Array.isArray(returned.observations) &&
+          canonicalize(returned.observations) ===
+            canonicalize(verifiedObservations.observations);
+      } catch {
+        failClosed();
+      }
+      if (!projectionMatches) {
+        failClosed();
+      }
+      let bundle;
+      try {
+        bundle = validateReturnedBundle(
+          { ...returned, observations: verifiedObservations.observations },
+          request,
+          booking,
+          signed.script,
+        );
+      } catch {
+        failClosed();
+      }
       const lane = {
         request,
         plan,
@@ -775,7 +1016,7 @@ export function createRealExternalClientPorts({ sys, booking: rawBooking } = {})
         scriptSha256: signed.script.script_sha256,
         tokenId,
         tokenSha256,
-        bundlePathSha256: verified.bundle_sha256 ?? null,
+        bundlePathSha256: checksumAfter.bundleSha256,
         status: "verified",
       })));
       return Object.freeze({
