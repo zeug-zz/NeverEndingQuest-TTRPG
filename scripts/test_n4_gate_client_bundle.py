@@ -260,6 +260,38 @@ class N4GateClientBundleTests(unittest.TestCase):
         _write_json(path, document)
         _write_sums(root)
 
+    def _write_step_observations(
+        self,
+        root: Path,
+        row: tuple[str, str],
+        *,
+        raw: bytes | None = None,
+    ) -> Path:
+        path = root / "artifacts" / row[0] / row[1] / "step-observations.json"
+        if raw is None:
+            document = {
+                "schema_id": "neq.n4.step-observations.v1",
+                "cell": _DEFAULT_CELL,
+                "scenario": row[0],
+                "party_shape": row[1],
+                "observations": [
+                    {
+                        "step_id": "step-login",
+                        "type": "login",
+                        "result": {"accepted": True, "status": 200},
+                    }
+                ],
+            }
+            raw = json.dumps(
+                document,
+                ensure_ascii=True,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("ascii")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        return path
+
     def _rewrite_result(
         self,
         root: Path,
@@ -638,6 +670,77 @@ class N4GateClientBundleTests(unittest.TestCase):
             total_oversize = self._verify(root, manifest_path, digest)
         self.assertEqual("FAIL", total_oversize.verdict)
         self.assertIn("client_artifacts_too_large", total_oversize.reasons)
+
+    def test_typed_step_observation_artifact_is_accepted_when_checksums_match(self) -> None:
+        root, manifest_path, _fixture, digest, rows = self._build_bundle()
+        self._write_step_observations(root, rows[0])
+        _write_sums(root)
+
+        result = self._verify(root, manifest_path, digest)
+
+        self.assertEqual("READY_FOR_PRIMARY_REVIEW", result.verdict)
+        self.assertEqual((), result.reasons)
+
+    def test_step_observation_artifact_tamper_and_removal_break_checksums(self) -> None:
+        root, manifest_path, _fixture, digest, rows = self._build_bundle()
+        artifact = self._write_step_observations(root, rows[0])
+        _write_sums(root)
+        artifact.write_bytes(artifact.read_bytes().replace(b"200", b"201"))
+
+        tampered = self._verify(root, manifest_path, digest)
+        self.assertEqual("FAIL", tampered.verdict)
+        self.assertIn("client_sums_invalid", tampered.reasons)
+
+        root, manifest_path, _fixture, digest, rows = self._build_bundle()
+        artifact = self._write_step_observations(root, rows[0])
+        _write_sums(root)
+        artifact.unlink()
+
+        missing = self._verify(root, manifest_path, digest)
+        self.assertEqual("FAIL", missing.verdict)
+        self.assertIn("client_sums_invalid", missing.reasons)
+
+    def test_step_observation_artifact_must_belong_to_an_expected_row(self) -> None:
+        root, manifest_path, _fixture, digest, rows = self._build_bundle()
+        expected_rows = set(rows)
+        unexpected_row = next(
+            (scenario, shape)
+            for scenario in (f"S{index}" for index in range(1, 9))
+            for shape in ("1pc", "4pc")
+            if (scenario, shape) not in expected_rows
+        )
+        self._write_step_observations(root, unexpected_row)
+        _write_sums(root)
+
+        result = self._verify(root, manifest_path, digest)
+
+        self.assertEqual("FAIL", result.verdict)
+        self.assertIn("client_artifact_path_invalid", result.reasons)
+
+    def test_step_observation_artifact_rejects_non_ascii_and_oversize_bytes(self) -> None:
+        root, manifest_path, _fixture, digest, rows = self._build_bundle()
+        artifact = self._write_step_observations(
+            root,
+            rows[0],
+            raw=b'{"schema_id":"neq.n4.step-observations.v1","value":"\xff"}',
+        )
+        _write_sums(root)
+
+        non_ascii = self._verify(root, manifest_path, digest)
+        self.assertEqual("FAIL", non_ascii.verdict)
+        self.assertIn("bundle_non_ascii", non_ascii.reasons)
+
+        root, manifest_path, _fixture, digest, rows = self._build_bundle()
+        artifact = self._write_step_observations(
+            root,
+            rows[0],
+            raw=b"x" * (client_bundle._MAX_ARTIFACT_BYTES + 1),
+        )
+        _write_sums(root)
+
+        oversize = self._verify(root, manifest_path, digest)
+        self.assertEqual("FAIL", oversize.verdict)
+        self.assertIn("client_artifact_too_large", oversize.reasons)
 
     def test_secret_scan_and_sensitive_value_detection_do_not_echo_contents(self) -> None:
         for destination in ("artifact", "client"):

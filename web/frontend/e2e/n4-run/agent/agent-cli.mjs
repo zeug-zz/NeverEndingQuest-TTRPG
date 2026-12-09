@@ -45,6 +45,60 @@ function isRecord(value) {
     !Array.isArray(value);
 }
 
+function exactKeys(value, keys) {
+  if (!isRecord(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  const ownKeys = Reflect.ownKeys(value);
+  return (prototype === Object.prototype || prototype === null) &&
+    ownKeys.length === keys.length &&
+    ownKeys.every((key) => typeof key === "string") &&
+    [...ownKeys].sort().join("\0") === [...keys].sort().join("\0") &&
+    keys.every((key) => {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      return descriptor !== undefined &&
+        Object.hasOwn(descriptor, "value") &&
+        descriptor.enumerable === true;
+  });
+}
+
+function observationsByScenario(script, observations) {
+  if (!Array.isArray(script?.scenarios) ||
+      script.scenarios.length === 0 ||
+      new Set(script.scenarios).size !== script.scenarios.length ||
+      !Array.isArray(script.steps) ||
+      !Array.isArray(observations) ||
+      observations.length !== script.steps.length) {
+    return null;
+  }
+  const declaredScenarios = new Set(script.scenarios);
+  const groups = new Map();
+  let current = [];
+  for (let index = 0; index < script.steps.length; index += 1) {
+    const step = script.steps[index];
+    const observation = observations[index];
+    if (!exactKeys(observation, ["step_id", "type", "result"]) ||
+        observation.step_id !== step.step_id ||
+        observation.type !== step.type) {
+      return null;
+    }
+    current.push(observation);
+    if (step.type === "collect") {
+      const scenario = step.params?.scenario_id;
+      if (!declaredScenarios.has(scenario) || groups.has(scenario)) {
+        return null;
+      }
+      groups.set(scenario, Object.freeze([...current]));
+      current = [];
+    }
+  }
+  if (current.length !== 0 ||
+      groups.size !== script.scenarios.length ||
+      script.scenarios.some((scenario) => !groups.has(scenario))) {
+    return null;
+  }
+  return groups;
+}
+
 function secretLooking(value) {
   return SECRET_ARGUMENT_PATTERNS.some((pattern) => pattern.test(value));
 }
@@ -321,6 +375,33 @@ export async function runOperatorAgentCli({
       runResult,
     });
     endedUtc = await boundary.sys.clock.nowUtc();
+    const groupedObservations = observationsByScenario(
+      authorization.script,
+      runResult.observations,
+    );
+    const expectedScenarios = authorization.script.scenarios;
+    const observedScenarios = new Set();
+    if (groupedObservations === null ||
+        !Array.isArray(rows) ||
+        rows.length !== expectedScenarios.length) {
+      throw new TypeError("agent_cli_observations_invalid");
+    }
+    for (const row of rows) {
+      if (!exactKeys(row, ["scenario", "party_shape", "result"]) ||
+          !expectedScenarios.includes(row.scenario) ||
+          observedScenarios.has(row.scenario) ||
+          row.party_shape !== authorization.claims.party_shape) {
+        throw new TypeError("agent_cli_observations_invalid");
+      }
+      observedScenarios.add(row.scenario);
+    }
+    if (expectedScenarios.some((scenario) => !observedScenarios.has(scenario))) {
+      throw new TypeError("agent_cli_observations_invalid");
+    }
+    rows = rows.map((row) => Object.freeze({
+      ...row,
+      observations: groupedObservations.get(row.scenario),
+    }));
   } catch (error) {
     return blocked(safeFailureReason(error, "agent_cli_bundle_rows_unavailable"));
   }

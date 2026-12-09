@@ -59,13 +59,30 @@ function makePromptIo() {
   };
 }
 
-function bundleRow(fixture) {
+function scriptStepsByScenario(script) {
+  const byScenario = new Map();
+  let current = [];
+  for (const step of script.steps) {
+    current.push(step);
+    if (step.type === "collect") {
+      byScenario.set(step.params.scenario_id, current);
+      current = [];
+    }
+  }
+  assert.equal(current.length, 0);
+  return byScenario;
+}
+
+function bundleRow(fixture, scenario = "S1") {
+  const steps = scriptStepsByScenario(fixture.script).get(scenario);
+  assert.ok(steps);
+  const collect = steps.find((step) => step.type === "collect");
   return {
-    scenario: "S1",
+    scenario,
     party_shape: "1pc",
     result: {
       cell: fixture.script.cell,
-      scenario: "S1",
+      scenario,
       party_shape: "1pc",
       seed_identity: fixture.claimsEnvelope.claims.seed_identity,
       client: fixture.claimsEnvelope.claims.client,
@@ -73,13 +90,35 @@ function bundleRow(fixture) {
         client_egress_sha256: "1".repeat(64),
         host_egress_sha256: "2".repeat(64),
       },
-      assertions: [{
-        id: "s1-login",
-        expected: "external player login accepted",
-        observed: "HTTP 200",
+      assertions: collect.params.assertion_ids.map((id) => ({
+        id,
+        expected: "declared assertion",
+        observed: "synthetic observation",
         verdict: "ok",
-      }],
+      })),
     },
+    observations: steps.map((step) => {
+      const results = {
+        login: { accepted: true, status: 200 },
+        snapshot: {
+          snapshot_sha256: "3".repeat(64),
+          event_cursor: 1,
+          revision: 1,
+          processing_state: "idle",
+          roster_count: 1,
+        },
+        collect: {
+          scenario_id: step.params.scenario_id,
+          rows_sha256: "5".repeat(64),
+          observation_count: fixture.script.steps.indexOf(step),
+        },
+      };
+      return {
+        step_id: step.step_id,
+        type: step.type,
+        result: results[step.type],
+      };
+    }),
   };
 }
 
@@ -100,7 +139,9 @@ function fakeDependencies(fixture, calls, overrides = {}) {
       };
     },
   };
-  const rows = [bundleRow(fixture)];
+  const rows = fixture.script.scenarios.map((scenario) =>
+    bundleRow(fixture, scenario)
+  );
   const nowMs = Date.parse(SCRIPT_START);
   return {
     agentFileReader: async (path) => {
@@ -186,10 +227,11 @@ function fakeDependencies(fixture, calls, overrides = {}) {
         Object.hasOwn(authorization.claims, "token_sha256"),
         false,
       );
-      return rows;
+      return rows.map(({ observations: _observations, ...row }) => row);
     },
     writeBundle: async ({ segments, outputDirectory }) => {
       calls.bundle += 1;
+      calls.bundleInput = { segments, outputDirectory };
       assert.equal(outputDirectory, "private-output");
       assert.equal(segments.length, 1);
       assert.equal(
@@ -358,6 +400,8 @@ test("agent main wires signed authorization, replay, player, collection, and bun
   assert.deepEqual(calls.collect, ["S1"]);
   assert.equal(calls.rows, 1);
   assert.equal(calls.bundle, 1);
+  assert.deepEqual(calls.bundleInput?.segments?.[0]?.rows?.[0]?.observations,
+    bundleRow(fixture).observations);
   assert.equal(calls.realFilesystem, 0);
   assert.equal(calls.dns, 0);
   assert.equal(calls.network, 0);
@@ -371,7 +415,50 @@ test("agent main wires signed authorization, replay, player, collection, and bun
 });
 
 test("Windows returned bundle verifies a new root before bytes and its full tree after writes", async () => {
-  const fixture = await makeSignedFixture({ nowUtc: SCRIPT_START });
+  const fixture = await makeSignedFixture({
+    nowUtc: SCRIPT_START,
+    scriptOverrides: {
+      scenarios: ["S1", "S2"],
+      steps: [
+        {
+          step_id: "login-valid",
+          type: "login",
+          params: { credential_ref: "valid" },
+        },
+        {
+          step_id: "snapshot-start",
+          type: "snapshot",
+          params: {},
+        },
+        {
+          step_id: "collect-s1",
+          type: "collect",
+          params: {
+            scenario_id: "S1",
+            assertion_ids: ["s1-login"],
+          },
+        },
+        {
+          step_id: "login-valid-s2",
+          type: "login",
+          params: { credential_ref: "valid" },
+        },
+        {
+          step_id: "snapshot-s2",
+          type: "snapshot",
+          params: {},
+        },
+        {
+          step_id: "collect-s2",
+          type: "collect",
+          params: {
+            scenario_id: "S2",
+            assertion_ids: ["s2-login"],
+          },
+        },
+      ],
+    },
+  });
   const calls = {
     agentFiles: [],
     readFile: [],
@@ -442,6 +529,40 @@ test("Windows returned bundle verifies a new root before bytes and its full tree
     pathModule: winPath,
   });
   assert.equal(result.status, "READY_FOR_PRIMARY_REVIEW");
+  assert.equal(result.row_count, 2);
+  const observationPath =
+    "C:\\Data\\bundle\\artifacts\\S1\\1pc\\step-observations.json";
+  const observationBytes = virtual.fsModule.readFileSync(observationPath);
+  const checksumLines = virtual.fsModule.readFileSync(
+    "C:\\Data\\bundle\\SHA256SUMS",
+  ).toString("ascii").trimEnd().split("\n");
+  assert.equal(
+    checksumLines.includes(
+      `${createHash("sha256").update(observationBytes).digest("hex")}  artifacts/S1/1pc/step-observations.json`,
+    ),
+    true,
+  );
+  assert.equal(observationBytes.includes(PLAYER_SECRET), false);
+  assert.equal(
+    JSON.parse(observationBytes.toString("ascii")).schema_id,
+    "neq.n4.step-observations.v1",
+  );
+  const secondObservationPath =
+    "C:\\Data\\bundle\\artifacts\\S2\\1pc\\step-observations.json";
+  const secondObservationBytes =
+    virtual.fsModule.readFileSync(secondObservationPath);
+  assert.equal(
+    checksumLines.includes(
+      `${createHash("sha256").update(secondObservationBytes).digest("hex")}  artifacts/S2/1pc/step-observations.json`,
+    ),
+    true,
+  );
+  assert.deepEqual(
+    JSON.parse(secondObservationBytes.toString("ascii")).observations.map(
+      (observation) => observation.step_id,
+    ),
+    ["login-valid-s2", "snapshot-s2", "collect-s2"],
+  );
   const firstWrite = events.findIndex(([kind]) => kind === "write");
   const rootVerify = events.findIndex(([kind]) => kind === "verify-directory");
   const treeVerify = events.findIndex(([kind]) => kind === "verify-tree");

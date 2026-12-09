@@ -141,12 +141,33 @@ const DEFAULTS = Object.freeze({
         ? 200
         : 401,
     }),
-    snapshot: () => ({ instanceId: "fake-instance-1" }),
+    snapshot: () => defaultHostSnapshot("fake-instance-1"),
     selectPc: () => ({ selected: true, revision: 2 }),
-    submit: () => ({ accepted: true }),
-    reconnect: () => ({ connected: true }),
-    attemptStaleSession: () => ({ refused: true }),
-    attemptStaleAsset: () => ({ refused: true }),
+    submit: () => ({
+      accepted: true,
+      applied: true,
+      duplicate: false,
+      busy: false,
+      revision_after: 1,
+      mutation_count_after: 1,
+    }),
+    reconnect: () => ({
+      connected: true,
+      eventCursor: 0,
+      snapshot: defaultHostSnapshot("fake-instance-1"),
+    }),
+    attemptStaleSession: () => ({
+      accepted: false,
+      refused: true,
+      reauth_required: false,
+      forces_reload: false,
+    }),
+    attemptStaleAsset: () => ({
+      accepted: false,
+      refused: true,
+      reauth_required: false,
+      forces_reload: false,
+    }),
     probeHostOnlySurface: () => "denied",
     scanSnapshotCanaries: () => false,
     collectBroadcasts: () => ({
@@ -156,9 +177,9 @@ const DEFAULTS = Object.freeze({
     }),
     probeUnsafeRendering: () => "rejected",
     disconnect: () => ({ disconnected: true }),
-    exportBundle: () => ({
+    exportBundle: ({ rows }) => ({
       exported: true,
-      rowCount: 0,
+      rowCount: rows.length,
       external_network_proof: defaultExternalProof(),
     }),
   }),

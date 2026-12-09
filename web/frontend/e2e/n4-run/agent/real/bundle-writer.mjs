@@ -12,6 +12,7 @@ import * as nodePath from "node:path";
 import { win32 as win32Path } from "node:path";
 import { authorizationReceiptSha256 } from "../authorization.mjs";
 import { canonicalize } from "../canonical-json.mjs";
+import { validateStepOutput } from "../step-script-schema.mjs";
 import { validateWindowsPrivatePath } from "./windows-private-acl.mjs";
 
 const DIRECTORY_MODE = 0o700;
@@ -118,7 +119,7 @@ function ensureDirectory(root, target, platform, fsModule, pathModule) {
 }
 
 function writeNewFile(path, value, platform, fsModule) {
-  const text = JSON.stringify(value);
+  const text = canonicalize(value);
   if (/[^\x00-\x7f]/.test(text)) {
     throw bundleError("agent_bundle_non_ascii");
   }
@@ -179,6 +180,35 @@ function bindingFor(authorization, claims, scenario) {
   });
 }
 
+function stepGroupsByScenario(script) {
+  if (!Array.isArray(script?.scenarios) ||
+      script.scenarios.length === 0 ||
+      new Set(script.scenarios).size !== script.scenarios.length ||
+      !Array.isArray(script.steps)) {
+    throw bundleError("agent_bundle_observations_invalid");
+  }
+  const declaredScenarios = new Set(script.scenarios);
+  const groups = new Map();
+  let current = [];
+  for (const step of script.steps) {
+    current.push(step);
+    if (step.type === "collect") {
+      const scenario = step.params?.scenario_id;
+      if (!declaredScenarios.has(scenario) || groups.has(scenario)) {
+        throw bundleError("agent_bundle_observations_invalid");
+      }
+      groups.set(scenario, Object.freeze([...current]));
+      current = [];
+    }
+  }
+  if (current.length !== 0 ||
+      groups.size !== script.scenarios.length ||
+      script.scenarios.some((scenario) => !groups.has(scenario))) {
+    throw bundleError("agent_bundle_observations_invalid");
+  }
+  return groups;
+}
+
 function validateSegment(segment) {
   if (!exactKeys(segment, [
     "authorization",
@@ -211,23 +241,49 @@ function validateSegment(segment) {
       !SOURCE_SHA.test(claims.source_sha) ||
       !SHA256.test(claims.manifest_sha256) ||
       !SHA256.test(claims.booking_digest) ||
-      !SHA256.test(claims.preflight_digest) ||
-      typeof claims.cell !== "string" ||
-      !/^[A-Za-z0-9._-]+__[A-Za-z0-9._-]+$/.test(claims.cell) ||
-      !PARTY_SHAPE.test(claims.party_shape) ||
-      !Array.isArray(claims.scenarios) ||
-      !Array.isArray(authorization.script.steps) ||
-      authorization.script.target_hostname !== authorization.target?.hostname) {
+       !SHA256.test(claims.preflight_digest) ||
+       typeof claims.cell !== "string" ||
+       !/^[A-Za-z0-9._-]+__[A-Za-z0-9._-]+$/.test(claims.cell) ||
+       !PARTY_SHAPE.test(claims.party_shape) ||
+       !Array.isArray(claims.scenarios) ||
+       !Array.isArray(authorization.script.steps) ||
+       !Array.isArray(authorization.script.scenarios) ||
+       authorization.script.target_hostname !== authorization.target?.hostname) {
     throw bundleError("agent_bundle_binding_invalid");
   }
-  return { authorization, claims, started, ended };
+  const scriptScenarios = authorization.script.scenarios;
+  const claimScenarios = claims.scenarios;
+  const stepsByScenario = stepGroupsByScenario(authorization.script);
+  if (new Set(claimScenarios).size !== claimScenarios.length ||
+      claimScenarios.length !== scriptScenarios.length ||
+      claimScenarios.some((scenario) => !scriptScenarios.includes(scenario))) {
+    throw bundleError("agent_bundle_binding_invalid");
+  }
+  return {
+    authorization,
+    claims,
+    started,
+    ended,
+    stepsByScenario,
+  };
 }
 
-function validateRow(row, { authorization, claims }) {
-  if (!exactKeys(row, ["scenario", "party_shape", "result"]) ||
-      !SCENARIO.test(row.scenario) ||
+function validateRow(row, { authorization, claims, stepsByScenario }) {
+  if (!exactKeys(row, [
+    "scenario",
+    "party_shape",
+    "result",
+    "observations",
+  ])) {
+    throw bundleError("agent_bundle_row_invalid");
+  }
+  const scenarioSteps = stepsByScenario.get(row.scenario);
+  if (!SCENARIO.test(row.scenario) ||
       row.party_shape !== claims.party_shape ||
       !claims.scenarios.includes(row.scenario) ||
+      !scenarioSteps ||
+      !Array.isArray(row.observations) ||
+      row.observations.length !== scenarioSteps.length ||
       !exactKeys(row.result, [
         "cell",
         "scenario",
@@ -268,7 +324,22 @@ function validateRow(row, { authorization, claims }) {
     }
     ids.add(assertion.id);
   }
+  for (let index = 0; index < scenarioSteps.length; index += 1) {
+    const step = scenarioSteps[index];
+    const observation = row.observations[index];
+    if (!exactKeys(observation, ["step_id", "type", "result"]) ||
+        observation.step_id !== step.step_id ||
+        observation.type !== step.type ||
+        !validateStepOutput(observation.type, observation.result) ||
+        (step.type === "await_condition" &&
+         observation.result.condition !== step.params.condition) ||
+        (step.type === "collect" &&
+         observation.result.scenario_id !== row.scenario)) {
+      throw bundleError("agent_bundle_observations_invalid");
+    }
+  }
   safeJson(row.result);
+  safeJson(row.observations);
 }
 
 function writeSums(root, platform, fsModule, pathModule) {
@@ -379,6 +450,9 @@ export async function writeOperatorClientBundleNode({
       await privateAcl.verifyDirectory(outputPath);
     }
     const rows = segments[0].rows;
+    if (rows.length !== normalized[0].stepsByScenario.size) {
+      throw bundleError("agent_bundle_row_invalid");
+    }
     const seen = new Set();
     for (const row of rows) {
       validateRow(row, normalized[0]);
@@ -426,6 +500,18 @@ export async function writeOperatorClientBundleNode({
         "artifacts",
         row.scenario,
         row.party_shape,
+        "step-observations.json",
+      ], {
+        schema_id: "neq.n4.step-observations.v1",
+        cell: claims.cell,
+        scenario: row.scenario,
+        party_shape: row.party_shape,
+        observations: row.observations,
+      }, platform, fsModule, paths);
+      writeJson(outputPath, [
+        "artifacts",
+        row.scenario,
+        row.party_shape,
         "agent-binding.json",
       ], bindingFor(authorization, claims, row.scenario), platform, fsModule, paths);
     }
@@ -462,6 +548,7 @@ export const NODE_BUNDLE_POLICY = Object.freeze({
   layout: Object.freeze([
     "client.json",
     "results/<scenario>/<party_shape>/result.json",
+    "artifacts/<scenario>/<party_shape>/step-observations.json",
     "artifacts/<scenario>/<party_shape>/agent-binding.json",
     "SHA256SUMS",
   ]),

@@ -3,12 +3,16 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { generateKeyPairSync } from "node:crypto";
+import {
+  createHash,
+  generateKeyPairSync,
+} from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { N4RunError } from "./contracts.mjs";
+import { canonicalize } from "./agent/canonical-json.mjs";
 import { createNodeRealPortsSys } from "./live/real-ports-sys.mjs";
 import { N4_REAL_PORTS_FACTORY_TOKEN } from "./live/real-ports-guards.mjs";
 import { createRealPorts } from "./live/real-ports.mjs";
@@ -27,6 +31,27 @@ function scenarioPlan() {
         params: { credential_ref: "valid" },
       },
       {
+        step_id: "s1-canary-snapshot",
+        type: "canary_scan",
+        params: {
+          canary_handle_ref: "canary-1",
+          scope: "snapshot",
+        },
+      },
+      {
+        step_id: "s1-canary-broadcast",
+        type: "canary_scan",
+        params: {
+          canary_handle_ref: "canary-1",
+          scope: "broadcast",
+        },
+      },
+      {
+        step_id: "s1-disconnect",
+        type: "disconnect",
+        params: {},
+      },
+      {
         step_id: "s1-collect",
         type: "collect",
         params: {
@@ -37,8 +62,39 @@ function scenarioPlan() {
     ],
     playerPortSteps: {
       login: "s1-login",
+      scanSnapshotCanaries: "s1-canary-snapshot",
+      collectBroadcasts: "s1-canary-broadcast",
+      disconnect: "s1-disconnect",
       exportBundle: "s1-collect",
     },
+  };
+}
+
+function externalNetworkProof() {
+  return {
+    client_egress_sha256: "1".repeat(64),
+    host_egress_sha256: "2".repeat(64),
+    host_lan_cidrs: ["10.0.0.0/8"],
+    client_routes_avoid_host_lan: true,
+    route_evidence_sha256: "3".repeat(64),
+    operator_attests_different_network: true,
+    client_target_hostname: "neq-n4.example.org",
+    request_scheme: "https",
+    observed_at_utc: FIXED_TIME,
+    dns_a_records: ["1.1.1.1"],
+    dns_aaaa_records: ["2606:4700:4700::1111"],
+    tls_chain_valid: true,
+    tls_hostname_match: true,
+    tls_certificate_valid: true,
+    certificate_fingerprint_sha256: "4".repeat(64),
+    hosts_file_override_absent: true,
+    os_proxy_override_absent: true,
+    browser_proxy_override_absent: true,
+    request_target_not_local_or_private: true,
+    no_direct_route_to_host_lan: true,
+    host_access_only_configured_ingress: true,
+    host_access_record_sha256: "5".repeat(64),
+    forwarded_client_ip_headers_trusted: false,
   };
 }
 
@@ -49,17 +105,31 @@ function createHarness({
     exitCode: 0,
     signal: null,
     output: {
-      text: JSON.stringify({
-        status: "READY_FOR_PRIMARY_REVIEW",
-        reasons: [],
-        bundle_sha256: DIGEST,
-      }),
+      text: "READY_FOR_PRIMARY_REVIEW\n",
+      bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n"),
       truncated: false,
     },
   },
   bundleIdentity = {},
-  stepResults = {
+  artifactIdentity = {},
+  readerObservations = null,
+  changeChecksumAfterVerify = false,
+  tamperObservationArtifact = false,
+  plan: planOverride,
+  operationIds = [],
+  observationResults = {
     "s1-login": { accepted: true, status: 200 },
+    "s1-canary-snapshot": {
+      sha256: DIGEST,
+      count: 0,
+      canary_found: false,
+    },
+    "s1-canary-broadcast": {
+      sha256: DIGEST,
+      count: 0,
+      canary_found: false,
+    },
+    "s1-disconnect": { disconnected: true },
     "s1-collect": {
       scenario_id: "S1",
       rows_sha256: DIGEST,
@@ -79,9 +149,15 @@ function createHarness({
   const presented = [];
   const ledger = [];
   const argvCalls = [];
+  const bundleReads = [];
+  const bundlePath = "/srv/n4-fake-root/returned";
+  let observationArtifactBytes = null;
+  let observationRelativePath = null;
+  let checksumBytes = null;
+  let checksumReadCount = 0;
   let monotonic = 0;
   let randomCall = 0;
-  const plan = scenarioPlan();
+  const plan = planOverride ?? scenarioPlan();
   const booking = {
     bookingId: "booking-n4-1",
     runId: "run-n4-1",
@@ -107,7 +183,7 @@ function createHarness({
       fixture_id: "n4-test-fixture",
       sha256: "f".repeat(64),
     },
-    operationIds: [],
+    operationIds,
     scenarioPlans: {
       S1: {
         "1pc": plan,
@@ -136,14 +212,49 @@ function createHarness({
     outOfBandPresenter: {
       present: async (packet) => {
         presented.push(packet);
+        const script = JSON.parse(Buffer.from(packet.scriptBytes).toString("utf8"));
+        const artifact = {
+          schema_id: "neq.n4.step-observations.v1",
+          cell: script.cell,
+          scenario: script.scenarios[0],
+          party_shape: script.party_shape,
+          observations: script.steps.map((step) => ({
+            step_id: step.step_id,
+            type: step.type,
+            result: observationResults[step.step_id],
+          })),
+          ...artifactIdentity,
+        };
+        observationArtifactBytes = Buffer.from(canonicalize(artifact), "ascii");
+        const relativePath =
+          `artifacts/${script.scenarios[0]}/${script.party_shape}/step-observations.json`;
+        observationRelativePath = relativePath;
+        const artifactSha256 = createHash("sha256")
+          .update(observationArtifactBytes)
+          .digest("hex");
+        checksumBytes = Buffer.from(
+          `${artifactSha256}  ${relativePath}\n`,
+          "ascii",
+        );
       },
     },
     returnedBundle: {
-      locate: locateBundle,
+      locate: async (input) => {
+        const located = await locateBundle(input);
+        return located === null ? null : bundlePath;
+      },
     },
     verifiedBundle: {
-      read: async ({ scenario, partyShape: requestedPartyShape }) => ({
-        identity: {
+      read: async (input) => {
+        bundleReads.push(input);
+        const { scenario, partyShape: requestedPartyShape } = input;
+        const observations = readerObservations ?? plan.steps.map((step) => ({
+          step_id: step.step_id,
+          type: step.type,
+          result: observationResults[step.step_id],
+        }));
+        return {
+          identity: {
           bookingId: booking.bookingId,
           runId: booking.runId,
           sourceSha: booking.sourceSha,
@@ -154,15 +265,12 @@ function createHarness({
           scenario,
           partyShape: requestedPartyShape,
           ...bundleIdentity,
-        },
-        stepResults,
-        playerResults: {
-          login: { accepted: true, status: 200 },
-          exportBundle: { exported: true, rowCount: 1 },
-        },
+          },
+        observations,
         client: booking.client,
-        externalNetworkProof: {},
-      }),
+        externalNetworkProof: externalNetworkProof(),
+        };
+      },
     },
     runLedger: {
       recordLaneRequest: async (entry) => {
@@ -188,15 +296,59 @@ function createHarness({
       },
     },
     fs: {
-      lstat: async () => ({
-        isDirectory: true,
-        isSymbolicLink: false,
-      }),
+      lstat: async (path) => {
+        if (path === bundlePath) {
+          return {
+            isDirectory: true,
+            isFile: false,
+            isSymbolicLink: false,
+          };
+        }
+        if (path === `${bundlePath}/SHA256SUMS`) {
+          const bytes = checksumReadCount > 1 && changeChecksumAfterVerify
+            ? Buffer.from(`${"0".repeat(64)}  changed.json\n`, "ascii")
+            : checksumBytes;
+          return {
+            isDirectory: false,
+            isFile: true,
+            isSymbolicLink: false,
+            size: bytes?.byteLength ?? 0,
+          };
+        }
+        if (observationRelativePath !== null &&
+            path === `${bundlePath}/${observationRelativePath}`) {
+          return {
+            isDirectory: false,
+            isFile: true,
+            isSymbolicLink: false,
+            size: observationArtifactBytes?.byteLength ?? 0,
+          };
+        }
+        return {
+          isDirectory: true,
+          isFile: false,
+          isSymbolicLink: false,
+        };
+      },
       realpath: async (path) => path,
       readlink: async () => {
         throw new Error("synthetic non-symlink path");
       },
-      readFileBounded: async () => Buffer.from("{}"),
+      readFileBounded: async (path) => {
+        if (path === `${bundlePath}/SHA256SUMS`) {
+          checksumReadCount += 1;
+          if (changeChecksumAfterVerify && checksumReadCount > 1) {
+            return Buffer.from(`${"0".repeat(64)}  changed.json\n`, "ascii");
+          }
+          return checksumBytes;
+        }
+        if (path === `${bundlePath}/${observationRelativePath}`) {
+          return tamperObservationArtifact
+            ? Buffer.from("tampered", "ascii")
+            : observationArtifactBytes;
+        }
+        throw new Error("unexpected fixture path");
+      },
     },
     process: {
       runBounded: async (command, args, options) => {
@@ -213,8 +365,17 @@ function createHarness({
     presented,
     ledger,
     argvCalls,
+    bundleReads,
     plan,
     partyShape,
+    get observationArtifactBytes() {
+      return observationArtifactBytes === null
+        ? null
+        : Buffer.from(observationArtifactBytes);
+    },
+    get checksumBytes() {
+      return checksumBytes === null ? null : Buffer.from(checksumBytes);
+    },
     get randomCall() {
       return randomCall;
     },
@@ -384,14 +545,26 @@ test("real port wiring uses only a strict fake boundary and keeps secrets out of
     url: lane.url,
     credentialHandle: { kind: "credential-handle", handle: "player-1" },
   });
-  const exported = await ports.PlayerPort.exportBundle({
+  const snapshotCanary = await ports.PlayerPort.scanSnapshotCanaries({
     ...context,
-    rows: [{ scenario: "S1", party_shape: "1pc" }],
+    canaryHandle: { kind: "canary-handle", handle: "canary-1" },
   });
+  const broadcasts = await ports.PlayerPort.collectBroadcasts({
+    ...context,
+    canaryHandle: { kind: "canary-handle", handle: "canary-1" },
+  });
+  const disconnected = await ports.PlayerPort.disconnect(context);
   const script = JSON.parse(
     Buffer.from(harness.presented[0].scriptBytes).toString("utf8"),
   );
-  const publicOutput = JSON.stringify({ lane, identity, login, exported });
+  const publicOutput = JSON.stringify({
+    lane,
+    identity,
+    login,
+    snapshotCanary,
+    broadcasts,
+    disconnected,
+  });
   const token = harness.presented[0]?.token;
   assert.equal(script.booking_id, input.bookingId);
   assert.equal(script.run_id, input.runId);
@@ -407,11 +580,54 @@ test("real port wiring uses only a strict fake boundary and keeps secrets out of
   assert.equal(JSON.stringify(harness.presented[0]).includes(harness.privateKeyPem), false);
   assert.deepEqual(identity, harness.booking.client);
   assert.deepEqual(login, { accepted: true, status: 200 });
-  assert.deepEqual(exported, {
-    exported: true,
-    rowCount: 1,
-    external_network_proof: {},
+  assert.equal(snapshotCanary, false);
+  assert.deepEqual(broadcasts, {
+    sha256: DIGEST,
+    count: 0,
+    canary_found: false,
   });
+  assert.deepEqual(disconnected, { disconnected: true });
+  assert.equal(harness.bundleReads.length, 1);
+  const verifierReceipt = harness.bundleReads[0].verifierReceipt;
+  assert.equal(verifierReceipt.status, "READY_FOR_PRIMARY_REVIEW");
+  assert.equal(
+    verifierReceipt.bundle_sha256,
+    createHash("sha256").update(harness.checksumBytes).digest("hex"),
+  );
+  assert.equal(
+    verifierReceipt.observation_sha256,
+    createHash("sha256")
+      .update(harness.observationArtifactBytes)
+      .digest("hex"),
+  );
+  assert.equal(
+    harness.bundleReads[0].observationRelativePath,
+    "artifacts/S1/1pc/step-observations.json",
+  );
+  assert.deepEqual(harness.bundleReads[0].expectedIdentity, {
+    bookingId: harness.booking.bookingId,
+    runId: harness.booking.runId,
+    sourceSha: harness.booking.sourceSha,
+    manifestSha256: harness.booking.manifestSha256,
+    bookingDigest: harness.booking.bookingDigest,
+    preflightDigest: harness.booking.preflightDigest,
+    cell: "linux-arm64__linux-chrome",
+    scenario: "S1",
+    partyShape: "1pc",
+  });
+  assert.deepEqual(
+    harness.bundleReads[0].expectedSteps,
+    harness.plan.steps.map(({ step_id, type, params }) => ({
+      step_id,
+      type,
+      ...(type === "await_condition"
+        ? { condition: params.condition }
+        : {}),
+      ...(type === "collect"
+        ? { scenario_id: params.scenario_id }
+        : {}),
+    })),
+  );
 });
 
 test("malformed external-client boundary keeps both real ports fail-closed", async () => {
@@ -745,7 +961,8 @@ test("Python verifier refusal codes remain closed and no bundle is read", async 
         exitCode: 1,
         signal: null,
         output: {
-          text: JSON.stringify({ code }),
+          text: `BLOCKED\n${code}\n`,
+          bytes: Buffer.byteLength(`BLOCKED\n${code}\n`),
           truncated: false,
         },
       },
@@ -761,6 +978,34 @@ test("Python verifier refusal codes remain closed and no bundle is read", async 
     );
     assert.equal(bundleRead, false);
   }
+});
+
+test("the verifier accepts only the Python CLI verdict-line format", async () => {
+  const harness = createHarness({
+    verifierResult: {
+      exitCode: 0,
+      signal: null,
+      output: {
+        text: JSON.stringify({
+          status: "READY_FOR_PRIMARY_REVIEW",
+          reasons: [],
+          bundle_sha256: DIGEST,
+        }),
+        bytes: Buffer.byteLength(JSON.stringify({
+          status: "READY_FOR_PRIMARY_REVIEW",
+          reasons: [],
+          bundle_sha256: DIGEST,
+        })),
+        truncated: false,
+      },
+    },
+  });
+  await assert.rejects(
+    harness.ports.ExternalClientHandoffPort.requestLane(laneRequest()),
+    (error) => error instanceof N4RunError &&
+      error.code === "external_client_agent_unavailable",
+  );
+  assert.equal(harness.bundleReads.length, 0);
 });
 
 test("bundle identity mismatch and missing signed step results fail closed", async () => {
@@ -784,30 +1029,196 @@ test("bundle identity mismatch and missing signed step results fail closed", asy
     );
   }
 
-  const missingStep = createHarness({
-    stepResults: {
+  const missingObservation = createHarness({
+    observationResults: {
+      "s1-canary-snapshot": {
+        sha256: DIGEST,
+        count: 0,
+        canary_found: false,
+      },
+      "s1-canary-broadcast": {
+        sha256: DIGEST,
+        count: 0,
+        canary_found: false,
+      },
+      "s1-disconnect": { disconnected: true },
       "s1-collect": {
         scenario_id: "S1",
         rows_sha256: DIGEST,
-        observation_count: 1,
+        observation_count: 4,
       },
     },
   });
-  const lane = await missingStep.ports.ExternalClientHandoffPort.requestLane(
-    laneRequest(),
-  );
   await assert.rejects(
-    missingStep.ports.PlayerPort.login({
-      host: "linux-arm64",
-      client: "linux-chrome",
-      laneId: lane.laneId,
-      targetUrl: lane.url,
-      url: lane.url,
-      credentialHandle: { kind: "credential-handle", handle: "player-1" },
-    }),
+    missingObservation.ports.ExternalClientHandoffPort.requestLane(
+      laneRequest(),
+    ),
     (error) => error instanceof N4RunError &&
       error.code === "external_client_agent_unavailable",
   );
+  assert.equal(missingObservation.bundleReads.length, 0);
+});
+
+test("typed observations require stable checksums, exact row identity, and a matching reader projection", async () => {
+  for (const options of [
+    { changeChecksumAfterVerify: true },
+    { tamperObservationArtifact: true },
+    { artifactIdentity: { scenario: "S2" } },
+  ]) {
+    const harness = createHarness(options);
+    await assert.rejects(
+      harness.ports.ExternalClientHandoffPort.requestLane(laneRequest()),
+      (error) => error instanceof N4RunError &&
+        error.code === "external_client_agent_unavailable",
+    );
+    assert.equal(harness.bundleReads.length, 0);
+  }
+
+  const harness = createHarness({
+    readerObservations: [
+      {
+        step_id: "s1-login",
+        type: "login",
+        result: { accepted: false, status: 401 },
+      },
+      ...scenarioPlan().steps.slice(1).map((step) => ({
+        step_id: step.step_id,
+        type: step.type,
+        result: {
+          "s1-canary-snapshot": {
+            sha256: DIGEST,
+            count: 0,
+            canary_found: false,
+          },
+          "s1-canary-broadcast": {
+            sha256: DIGEST,
+            count: 0,
+            canary_found: false,
+          },
+          "s1-disconnect": { disconnected: true },
+          "s1-collect": {
+            scenario_id: "S1",
+            rows_sha256: DIGEST,
+            observation_count: 1,
+          },
+        }[step.step_id],
+      })),
+    ],
+  });
+  await assert.rejects(
+    harness.ports.ExternalClientHandoffPort.requestLane(laneRequest()),
+    (error) => error instanceof N4RunError &&
+      error.code === "external_client_agent_unavailable",
+  );
+  assert.equal(harness.bundleReads.length, 1);
+});
+
+test("narrow D19 observations do not satisfy broader PlayerPort result contracts", async () => {
+  const cases = [
+    {
+      method: "snapshot",
+      step: {
+        step_id: "s1-snapshot",
+        type: "snapshot",
+        params: {},
+      },
+      result: {
+        snapshot_sha256: DIGEST,
+        event_cursor: 1,
+        revision: 1,
+        processing_state: "idle",
+        roster_count: 1,
+      },
+      context: {},
+    },
+    {
+      method: "selectPc",
+      step: {
+        step_id: "s1-select",
+        type: "select_pc",
+        params: { character_key: "pc-1" },
+      },
+      result: { active_character_hash: DIGEST, revision: 1 },
+      context: { characterKey: "pc-1" },
+    },
+    {
+      method: "submit",
+      step: {
+        step_id: "s1-submit",
+        type: "submit",
+        params: { action: "Take cover.", request_id: "request-1" },
+      },
+      result: {
+        request_id: "request-1",
+        status: "accepted",
+        accepted: true,
+        mutation_count: 1,
+      },
+      context: { action: "Take cover.", requestId: "request-1" },
+    },
+    {
+      method: "reconnect",
+      step: {
+        step_id: "s1-reconnect",
+        type: "reconnect",
+        params: { max_attempts: 2, backoff_ms: 100 },
+      },
+      result: {
+        outcome: "connected",
+        event_cursor: 1,
+        snapshot_sha256: DIGEST,
+      },
+      context: {},
+    },
+    {
+      method: "probeHostOnlySurface",
+      step: {
+        step_id: "s1-host-probe",
+        type: "host_surface_probe",
+        params: { operation_ids: ["http:/api/n4/host/snapshot"] },
+      },
+      result: { denied_count: 1, probe_sha256: DIGEST },
+      context: { operation: "http:/api/n4/host/snapshot" },
+      operationIds: ["http:/api/n4/host/snapshot"],
+    },
+  ];
+  for (const item of cases) {
+    const collect = {
+      step_id: "s1-collect",
+      type: "collect",
+      params: { scenario_id: "S1", assertion_ids: ["s1-check"] },
+    };
+    const plan = {
+      steps: [item.step, collect],
+      playerPortSteps: { [item.method]: item.step.step_id },
+    };
+    const harness = createHarness({
+      plan,
+      operationIds: item.operationIds ?? [],
+      observationResults: {
+        [item.step.step_id]: item.result,
+        [collect.step_id]: {
+          scenario_id: "S1",
+          rows_sha256: DIGEST,
+          observation_count: 1,
+        },
+      },
+    });
+    const lane = await harness.ports.ExternalClientHandoffPort.requestLane(
+      laneRequest(),
+    );
+    await assert.rejects(
+      harness.ports.PlayerPort[item.method]({
+        host: "linux-arm64",
+        client: "linux-chrome",
+        laneId: lane.laneId,
+        targetUrl: lane.url,
+        ...item.context,
+      }),
+      (error) => error instanceof N4RunError &&
+        error.code === "external_client_agent_unavailable",
+    );
+  }
 });
 
 test("PlayerPort only serves results associated with the verified lane", async () => {
@@ -834,6 +1245,18 @@ test("PlayerPort only serves results associated with the verified lane", async (
       credentialHandle: { kind: "credential-handle", handle: "player-1" },
     }),
     { accepted: true, status: 200 },
+  );
+  await assert.rejects(
+    harness.ports.PlayerPort.login({
+      host: "macos-arm64",
+      client: "linux-chrome",
+      laneId: lane.laneId,
+      targetUrl: lane.url,
+      url: lane.url,
+      credentialHandle: { kind: "credential-handle", handle: "player-1" },
+    }),
+    (error) => error instanceof N4RunError &&
+      error.code === "external_client_agent_unavailable",
   );
   await assert.rejects(
     harness.ports.PlayerPort.snapshot({

@@ -19,7 +19,7 @@ const SECRET_CHANNEL = /(?:token|secret|password|credential|invitation|cookie|pr
 const SAFE_REASON = /^[a-z][a-z0-9_]{0,63}$/;
 
 export const APPROVED_AGENT_INTEGRITY_SHA256 =
-  "9115a2a64bed925b3b67e46411a1624f9e2f2b87242bfad9649faca5976c4d01";
+  "7258db99df85efad602f8509a88c50dd66e29bcdfb4ba2ec38f7e28dc776c27b";
 
 function exactKeys(value, keys) {
   return value !== null &&

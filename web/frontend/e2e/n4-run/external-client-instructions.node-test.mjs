@@ -108,6 +108,33 @@ function makeCliBoundary(fixture, events) {
       };
     },
   };
+  const typedObservations = [
+    {
+      step_id: "login-valid",
+      type: "login",
+      result: { accepted: true, status: 200 },
+    },
+    {
+      step_id: "snapshot-start",
+      type: "snapshot",
+      result: {
+        snapshot_sha256: "1".repeat(64),
+        event_cursor: 1,
+        revision: 1,
+        processing_state: "idle",
+        roster_count: 1,
+      },
+    },
+    {
+      step_id: "collect-s1",
+      type: "collect",
+      result: {
+        scenario_id: "S1",
+        rows_sha256: "2".repeat(64),
+        observation_count: 2,
+      },
+    },
+  ];
   const bundleRows = [{
     scenario: "S1",
     party_shape: "1pc",
@@ -128,7 +155,6 @@ function makeCliBoundary(fixture, events) {
         verdict: "ok",
       }],
     },
-    artifacts: [],
   }];
   return {
     readFile: async (path) => {
@@ -169,6 +195,7 @@ function makeCliBoundary(fixture, events) {
         events.push("bundle-rows");
         assert.equal(authorization.scriptSha256, fixture.script.script_sha256);
         assert.equal(runResult.status, "READY_FOR_PRIMARY_REVIEW");
+        assert.deepEqual(runResult.observations, typedObservations);
         return bundleRows;
       },
     },
@@ -177,7 +204,10 @@ function makeCliBoundary(fixture, events) {
       assert.equal(input.outputDirectory, "bundle-output");
       assert.equal(input.segments.length, 1);
       assert.equal(input.segments[0].authorization.tokenConsumption.uses, 1);
-      assert.deepEqual(input.segments[0].rows, bundleRows);
+      assert.deepEqual(input.segments[0].rows, [{
+        ...bundleRows[0],
+        observations: typedObservations,
+      }]);
       assert.equal(JSON.stringify(input).includes(fixture.token), false);
       return {
         status: "READY_FOR_PRIMARY_REVIEW",

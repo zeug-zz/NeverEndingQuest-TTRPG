@@ -24,6 +24,7 @@ import { sealClientBundle } from "./agent/client-bundle-cli.mjs";
 import {
   verifyOperatorClientBundle,
   verifyOperatorClientBundleBindingRecords,
+  verifyOperatorClientBundleWithArgv,
 } from "./agent/verify-bundle.mjs";
 import {
   makeFakeSystem,
@@ -174,17 +175,30 @@ async function authorizationFor({
   keyPair,
   partyShape,
   randomByte,
+  includeAwaitCondition = false,
 }) {
   const scenarios = scenariosForShape(manifest, partyShape);
   const byId = scenarioById(manifest);
-  const steps = scenarios.map((scenario, index) => ({
-    step_id: `collect-${partyShape}-${scenario}-${index}`,
-    type: "collect",
-    params: {
-      scenario_id: scenario,
-      assertion_ids: byId.get(scenario).assertion_ids,
+  const steps = scenarios.flatMap((scenario, index) => [
+    ...(includeAwaitCondition
+      ? [{
+        step_id: `await-${partyShape}-${scenario}-${index}`,
+        type: "await_condition",
+        params: {
+          condition: "public_ready",
+          timeout_ms: 1000,
+        },
+      }]
+      : []),
+    {
+      step_id: `collect-${partyShape}-${scenario}-${index}`,
+      type: "collect",
+      params: {
+        scenario_id: scenario,
+        assertion_ids: byId.get(scenario).assertion_ids,
+      },
     },
-  }));
+  ]);
   const fixture = await makeSignedFixture({
     keyPair,
     nowUtc: SCRIPT_START,
@@ -222,7 +236,7 @@ async function authorizationFor({
   return { authorization, scenarios };
 }
 
-async function buildBundle(label) {
+async function buildBundle(label, { includeAwaitCondition = false } = {}) {
   const directory = newCase(label);
   const { manifest, manifestPath, manifestDigest } = createManifest(directory);
   const keyPair = makeKeyPair();
@@ -234,6 +248,7 @@ async function buildBundle(label) {
       keyPair,
       partyShape,
       randomByte: 0x30 + index * 2,
+      includeAwaitCondition,
     });
     segments.push({
       authorization,
@@ -295,6 +310,330 @@ function reseal(bundleDirectory) {
     exitCode: 0,
   });
 }
+
+function scriptStepsByScenario(script) {
+  const stepsByScenario = new Map();
+  let scenarioSteps = [];
+  for (const step of script.steps) {
+    scenarioSteps.push(step);
+    if (step.type === "collect") {
+      stepsByScenario.set(step.params.scenario_id, scenarioSteps);
+      scenarioSteps = [];
+    }
+  }
+  return stepsByScenario;
+}
+
+function addChecksummedStepObservation(fixture, scenario, partyShape) {
+  const artifacts = [];
+  for (const segment of fixture.segments) {
+    const stepsByScenario = scriptStepsByScenario(
+      segment.authorization.script,
+    );
+    for (const row of segment.rows) {
+      const stepsForScenario = stepsByScenario.get(row.scenario);
+      assert.ok(stepsForScenario);
+      const relativePath =
+        `artifacts/${row.scenario}/${row.party_shape}/step-observations.json`;
+      const absolutePath =
+        join(fixture.bundleDirectory, ...relativePath.split("/"));
+      const artifact = {
+        schema_id: "neq.n4.step-observations.v1",
+        cell: CELL,
+        scenario: row.scenario,
+        party_shape: row.party_shape,
+        observations: stepsForScenario.map((step) => ({
+          step_id: step.step_id,
+          type: step.type,
+          result: step.type === "collect"
+            ? {
+              scenario_id: step.params.scenario_id,
+              rows_sha256: "7".repeat(64),
+              observation_count: stepsForScenario.length,
+            }
+            : {
+              condition: step.params.condition,
+              observed: true,
+              elapsed_ms: 1,
+              evidence_sha256: "8".repeat(64),
+            },
+        })),
+      };
+      const bytes = Buffer.from(canonicalize(artifact), "ascii");
+      mkdirSync(dirname(absolutePath), { recursive: true });
+      writeFileSync(absolutePath, bytes, { mode: 0o600 });
+      artifacts.push({ artifact, absolutePath, bytes, relativePath });
+    }
+  }
+  const sumsPath = join(fixture.bundleDirectory, "SHA256SUMS");
+  const entries = readFileSync(sumsPath, "ascii")
+    .trimEnd()
+    .split("\n")
+    .map((line) => {
+      const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+      assert.ok(match);
+      return [match[2], match[1]];
+    });
+  for (const item of artifacts) {
+    entries.push([
+      item.relativePath,
+      createHash("sha256").update(item.bytes).digest("hex"),
+    ]);
+  }
+  entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  writeFileSync(
+    sumsPath,
+    `${entries.map(([path, hash]) => `${hash}  ${path}`).join("\n")}\n`,
+    { mode: 0o600 },
+  );
+  fixture.verificationInput.expectedSteps = fixture.segments.flatMap(
+    (candidate) => candidate.rows.map((row) => {
+      const scenarioSteps = scriptStepsByScenario(
+        candidate.authorization.script,
+      ).get(row.scenario);
+      assert.ok(scenarioSteps);
+      return scenarioSteps
+        .map((stepItem) => ({
+          scenario: row.scenario,
+          party_shape: row.party_shape,
+          step_id: stepItem.step_id,
+          type: stepItem.type,
+          ...(stepItem.type === "await_condition"
+            ? { condition: stepItem.params.condition }
+            : {}),
+          ...(stepItem.type === "collect"
+            ? { scenario_id: stepItem.params.scenario_id }
+            : {}),
+        }));
+    }),
+  ).flat();
+  const selected = artifacts.find((item) =>
+    item.artifact.scenario === scenario &&
+    item.artifact.party_shape === partyShape
+  );
+  assert.ok(selected);
+  return selected;
+}
+
+function resealStepObservation(fixture, artifact, mutate) {
+  const parsedArtifact = JSON.parse(
+    readFileSync(artifact.absolutePath, "ascii"),
+  );
+  mutate(parsedArtifact);
+  writeCanonical(artifact.absolutePath, parsedArtifact);
+  const alteredBytes = readFileSync(artifact.absolutePath);
+  const sumsPath = join(fixture.bundleDirectory, "SHA256SUMS");
+  const entries = readFileSync(sumsPath, "ascii")
+    .trimEnd()
+    .split("\n")
+    .map((line) => {
+      const match = /^([a-f0-9]{64})  (.+)$/.exec(line);
+      assert.ok(match);
+      return [match[2], match[1]];
+    });
+  const target = entries.find(([path]) => path === artifact.relativePath);
+  assert.ok(target);
+  target[1] = createHash("sha256").update(alteredBytes).digest("hex");
+  entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  writeFileSync(
+    sumsPath,
+    `${entries.map(([path, hash]) => `${hash}  ${path}`).join("\n")}\n`,
+    { mode: 0o600 },
+  );
+}
+
+test("argv-only verifier returns only checksummed typed observations", async () => {
+  const fixture = await buildBundle("argv-typed-observations");
+  const artifact = addChecksummedStepObservation(fixture, "S1", "1pc");
+  const argvCalls = [];
+  const runArgv = async (argumentsList) => {
+    argvCalls.push([...argumentsList]);
+    return {
+      exitCode: 0,
+      signal: null,
+      output: {
+        text: "READY_FOR_PRIMARY_REVIEW\n",
+        bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n", "ascii"),
+        truncated: false,
+      },
+    };
+  };
+
+  const verified = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    { runArgv },
+  );
+  assert.equal(verified.status, "READY_FOR_PRIMARY_REVIEW");
+  const row = verified.rows.find((candidate) =>
+    candidate.scenario === "S1" && candidate.party_shape === "1pc"
+  );
+  assert.deepEqual(row.observations, [{
+    step_id: "collect-1pc-S1-0",
+    type: "collect",
+    result: {
+      scenario_id: "S1",
+      rows_sha256: "7".repeat(64),
+      observation_count: 1,
+    },
+  }]);
+  const anotherRow = verified.rows.find((candidate) =>
+    candidate.scenario !== "S1" && candidate.party_shape === "1pc"
+  );
+  assert.ok(anotherRow);
+  assert.equal(Array.isArray(anotherRow.observations), true);
+  assert.equal(argvCalls.length, 1);
+  assert.equal(argvCalls[0][0], "verify");
+  assert.equal(argvCalls[0].includes(fixture.markerFile), true);
+  assert.equal(
+    argvCalls.some((argument) => argument.includes(MARKER)),
+    false,
+  );
+
+  for (const verifierResult of [
+    {
+      exitCode: 0,
+      signal: null,
+      output: {
+        text: "READY_FOR_PRIMARY_REVIEW\n\n",
+        bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n\n", "ascii"),
+        truncated: false,
+      },
+    },
+    {
+      exitCode: 0,
+      signal: null,
+      output: {
+        text: "READY_FOR_PRIMARY_REVIEW\n",
+        truncated: false,
+      },
+    },
+    {
+      exitCode: 0,
+      signal: null,
+      output: {
+        text: "READY_FOR_PRIMARY_REVIEW\n",
+        bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n", "ascii"),
+        truncated: false,
+        extra: "ignored-output",
+      },
+    },
+  ]) {
+    const refused = await verifyOperatorClientBundleWithArgv(
+      fixture.verificationInput,
+      { runArgv: async () => verifierResult },
+    );
+    assert.equal(refused.status, "BLOCKED");
+  }
+  const hostileVerifierResult = new Proxy({}, {
+    getPrototypeOf() {
+      throw new Error("untrusted_verifier_result");
+    },
+  });
+  const hostileVerifierRefused = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    { runArgv: async () => hostileVerifierResult },
+  );
+  assert.equal(hostileVerifierRefused.status, "BLOCKED");
+
+  writeFileSync(artifact.absolutePath, Buffer.from("tampered", "ascii"));
+  const tampered = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    { runArgv },
+  );
+  assert.equal(tampered.status, "BLOCKED");
+  assert.deepEqual(tampered.reasons, ["bundle_binding_checksum_invalid"]);
+});
+
+test("argv-only verifier refuses a missing signed-step observation artifact", async () => {
+  const fixture = await buildBundle("argv-missing-typed-observations");
+  const artifact = addChecksummedStepObservation(fixture, "S1", "1pc");
+  unlinkSync(artifact.absolutePath);
+
+  const verified = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    {
+      runArgv: async () => ({
+        exitCode: 0,
+        signal: null,
+        output: {
+          text: "READY_FOR_PRIMARY_REVIEW\n",
+          bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n", "ascii"),
+          truncated: false,
+        },
+      }),
+    },
+  );
+
+  assert.equal(verified.status, "BLOCKED");
+  assert.deepEqual(verified.reasons, ["bundle_binding_checksum_invalid"]);
+  assert.equal(Object.hasOwn(verified, "rows"), false);
+});
+
+test("argv-only verifier binds await-condition observations to signed conditions", async () => {
+  const fixture = await buildBundle(
+    "argv-await-condition-observations",
+    { includeAwaitCondition: true },
+  );
+  const artifact = addChecksummedStepObservation(fixture, "S1", "1pc");
+  const runArgv = async () => ({
+    exitCode: 0,
+    signal: null,
+    output: {
+      text: "READY_FOR_PRIMARY_REVIEW\n",
+      bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n", "ascii"),
+      truncated: false,
+    },
+  });
+  const accepted = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    { runArgv },
+  );
+  assert.equal(accepted.status, "READY_FOR_PRIMARY_REVIEW");
+
+  resealStepObservation(fixture, artifact, (parsedArtifact) => {
+    const awaitObservation = parsedArtifact.observations.find(
+      (observation) => observation.type === "await_condition",
+    );
+    assert.ok(awaitObservation);
+    awaitObservation.result.condition = "request_receipt";
+  });
+
+  const rejected = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    { runArgv },
+  );
+  assert.equal(rejected.status, "BLOCKED");
+  assert.equal(Object.hasOwn(rejected, "rows"), false);
+});
+
+test("argv-only verifier binds collect observations to signed scenarios", async () => {
+  const fixture = await buildBundle("argv-collect-scenario-observations");
+  const artifact = addChecksummedStepObservation(fixture, "S1", "1pc");
+  const runArgv = async () => ({
+    exitCode: 0,
+    signal: null,
+    output: {
+      text: "READY_FOR_PRIMARY_REVIEW\n",
+      bytes: Buffer.byteLength("READY_FOR_PRIMARY_REVIEW\n", "ascii"),
+      truncated: false,
+    },
+  });
+  resealStepObservation(fixture, artifact, (parsedArtifact) => {
+    const collectObservation = parsedArtifact.observations.find(
+      (observation) => observation.type === "collect",
+    );
+    assert.ok(collectObservation);
+    collectObservation.result.scenario_id = "S2";
+  });
+
+  const rejected = await verifyOperatorClientBundleWithArgv(
+    fixture.verificationInput,
+    { runArgv },
+  );
+
+  assert.equal(rejected.status, "BLOCKED");
+  assert.equal(Object.hasOwn(rejected, "rows"), false);
+});
 
 test("the agent exports the existing client-bundle layout with primary-verifiable bindings", async () => {
   const fixture = await buildBundle("valid");

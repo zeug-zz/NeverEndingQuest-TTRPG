@@ -4,12 +4,12 @@
 import { createHash } from "node:crypto";
 
 export const APPROVED_AGENT_FILE_DIGESTS = Object.freeze({
-  "agent/agent-cli.mjs": "b5a354f30af05842a4e8c9166378c02e59e68cb70fbccb25499475b5ce652eb0",
+  "agent/agent-cli.mjs": "d2de67a0a95aaac4475efb28e1fbd2e112a1f35db1bcd5a660b2e1887ab358a9",
   "agent/agent-main.mjs": "77815f0e579f31cf7e860b4b39d62a30bf772d06d596ce513076658f3efd4b9d",
   "agent/authorization.mjs": "fa6e5a477336bfb0cb63f0f5cf0d35575e7cdcf5771e01d6bfb4e89292e86302",
   "agent/canonical-json.mjs": "e4c41e9af3fc9554f54b8ec74e2582ec5af3be4009e6a697746a3d179b49dcb5",
   "agent/no-echo-prompt.mjs": "fea4ac78ecd0fea85e74ac6544fdc2f1bc67e1dafc956feb297e0994b3e69b11",
-  "agent/real/bundle-writer.mjs": "e262fd5a7a98b360a41829c64fb3be630f8e45e155be871fb205db6360c4fd42",
+  "agent/real/bundle-writer.mjs": "9c5f24f23eeb052cbf33ed33368284a3af91c7007165e9235ef639003db20dff",
   "agent/real/https-client.mjs": "d3c83484b5d4aa8a5f3e884c5e3f4dac456582fc17715da4bc4149e7cbf4b75e",
   "agent/real/ledger-fs.mjs": "2c4ae0a5ebb09be03bf3838334153c5ebd450c436d25ba907ec91fc1999b322f",
   "agent/real/pinned-origin.mjs": "0fcd4f689e5e52d656121b83fcb98ce1bf8951fd16973460ee4169b8c1167ec2",
