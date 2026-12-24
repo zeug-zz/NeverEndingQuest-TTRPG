@@ -51,6 +51,16 @@ LINE_HEIGHT = 14
 CHARS_PER_LINE = 92
 CREDIT_VERBS = {"introduction": "introduced", "decision": "decided"}
 CHAPTER_MARKER = re.compile(r"^[ \t]*\[\[CHAPTER (\d+)\]\][ \t]*$", re.MULTILINE)
+# Also catches malformed and inline markers, so none reach the players' page.
+STRAY_MARKER = re.compile(
+    r"\[{1,2}[ \t]*CHAPTER\b[^\[\]\n]{0,20}\]{1,2}|\[\[[ \t]*CHAPTER\b[ \t]*\d*",
+    re.IGNORECASE,
+)
+# TABLETOP MODE: A page players keep shows a few credits; the Diary keeps them all.
+MAX_CREDIT_LINES = 8
+CLOSING_HEADING = "What the players added"
+# Bump when credit rendering changes, so cached PDFs are not served stale.
+CREDIT_RENDERING_VERSION = 2
 # TABLETOP MODE: Chapter markers let Python put each credit under its chapter.
 CHAPTER_INSTRUCTIONS = """
 
@@ -216,7 +226,10 @@ def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
 
 def _compute_confirmed_fingerprint(entries: List[Dict[str, Any]]) -> str:
     """Compute deterministic fingerprint for confirmed diary entries."""
-    payload = json.dumps(entries, sort_keys=True, ensure_ascii=True)
+    source: Any = entries
+    if _has_contributions(entries):
+        source = {"credit_rendering": CREDIT_RENDERING_VERSION, "entries": entries}
+    payload = json.dumps(source, sort_keys=True, ensure_ascii=True)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -259,29 +272,79 @@ def _has_contributions(entries: List[Dict[str, Any]]) -> bool:
     return any(entry.get("contributions") for entry in entries)
 
 
+def _pick_credits(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """Choose the credits to show: characters in turn, introductions first."""
+    queues: Dict[str, List[int]] = {}
+    for index, item in enumerate(items):
+        queues.setdefault(item["character"], []).append(index)
+    turns = []
+    for queue in queues.values():
+        queue.sort(key=lambda index: items[index]["kind"] != "introduction")
+        turns.extend(
+            (turn, items[index]["kind"] != "introduction", index)
+            for turn, index in enumerate(queue)
+        )
+    chosen = sorted(index for _, _, index in sorted(turns)[:MAX_CREDIT_LINES])
+    return [items[index] for index in chosen]
+
+
+def _credit_line(item: Dict[str, str]) -> str:
+    # Collapsing whitespace keeps player words from forging further lines.
+    line = f"{item['character']} {CREDIT_VERBS[item['kind']]}: {item['words']}"
+    return _ascii_fold(" ".join(line.split()))
+
+
 def _credit_chapter(prose: str, entry: Dict[str, Any]) -> str:
     """Append Python-written credit lines, by character name, under one chapter."""
     lines = [prose] if prose else []
-    for item in entry.get("contributions", []):
-        # Collapsing whitespace keeps player words from forging further lines.
-        line = f"{item['character']} {CREDIT_VERBS[item['kind']]}: {item['words']}"
-        lines.append(_ascii_fold(" ".join(line.split())))
+    lines.extend(map(_credit_line, _pick_credits(entry.get("contributions", []))))
     return "\n".join(lines)
 
 
-def _credit_generated_story(
-    story_text: str, entries: List[Dict[str, Any]]
-) -> Optional[str]:
-    """Credit marked chapters; None when they do not match the diary entries."""
+def _closing_credits(entries: List[Dict[str, Any]]) -> str:
+    """Credit every chapter's contributions together, grouped by character."""
+    by_character: Dict[str, List[Dict[str, str]]] = {}
+    for entry in entries:
+        for item in entry.get("contributions", []):
+            by_character.setdefault(item["character"], []).append(item)
+    groups = [
+        "\n".join(map(_credit_line, _pick_credits(items)))
+        for items in by_character.values()
+    ]
+    return "\n\n".join([CLOSING_HEADING, *groups])
+
+
+def _strip_markers(text: str) -> str:
+    """Remove chapter markers, and any line that held nothing else."""
+    lines = []
+    for line in text.split("\n"):
+        cleaned, found = STRAY_MARKER.subn("", line)
+        if not found:
+            lines.append(line)
+        elif cleaned.strip(" \t*#_:-"):
+            lines.append(" ".join(cleaned.split()))
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+
+
+def _credit_generated_story(story_text: str, entries: List[Dict[str, Any]]) -> str:
+    """Credit generated prose; empty when the model wrote no prose."""
     parts = CHAPTER_MARKER.split(story_text)
-    preamble, numbers = parts[0].strip(), parts[1::2]
-    chapters = [chapter.strip() for chapter in parts[2::2]]
+    numbers = parts[1::2]
+    chapters = [_strip_markers(chapter) for chapter in parts[2::2]]
     expected = [str(number) for number in range(1, len(entries) + 1)]
-    if numbers != expected or not all(chapters):
-        return None
-    if preamble:
-        chapters[0] = f"{preamble}\n\n{chapters[0]}"
-    return "\n\n".join(map(_credit_chapter, chapters, entries))
+    if numbers == expected and all(chapters):
+        preamble = _strip_markers(parts[0])
+        if preamble:
+            chapters[0] = f"{preamble}\n\n{chapters[0]}"
+        return "\n\n".join(map(_credit_chapter, chapters, entries))
+    prose = _strip_markers(story_text)
+    if not prose:
+        return ""
+    warning(
+        "STORY_SO_FAR: Chapter markers did not match; credits placed at the end",
+        category="memory_db",
+    )
+    return f"{prose}\n\n{_closing_credits(entries)}"
 
 
 def _render_story_prompt(entries: List[Dict[str, Any]], context: Dict[str, Any]) -> str:

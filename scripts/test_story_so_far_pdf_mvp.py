@@ -12,6 +12,7 @@ Covers Step 4 requirements:
 - safe error route behavior.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,8 @@ from core.memory.story_so_far_compiler import (
 
 LLM_CALL = "core.memory.story_so_far_compiler.llm.call"
 PARTY = ["Kira", "Acheron", "Lidda", "Borin"]
+CLOSING = "What the players added"
+CREDIT_LINE = re.compile(r"^\w+ (introduced|decided): ")
 
 
 def _offer(character: str, words: str, kind: str = "introduction") -> dict:
@@ -211,13 +214,89 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                 self.assertEqual(result["generation_mode"], "fallback")
                 self._assert_chapter_credits(result["story_text"], party, "Dawn broke.", "Night fell.")
 
-    def test_unplaceable_generated_prose_falls_back_to_credited_chapters(self) -> None:
+    def test_marker_miss_keeps_prose_and_credits_once_at_the_end(self) -> None:
+        texts = (
+            "One tale. Its end.",
+            "[[CHAPTER 1]]\nOne tale.\nIts end.",
+            "[[CHAPTER 2]]\nOne tale.\n[[CHAPTER 1]]\nIts end.",
+            "[[CHAPTER 1]]\nOne tale.\n[[CHAPTER 1]]\nIts end.",
+            "**[[CHAPTER 7]]**\nOne tale.\n## [[chapter two]]\nIts end.",
+            "[[CHAPTER]]\nOne tale. [[CHAPTER 2]] Its end.\n[CHAPTER 3]\n[[CHAPTER 4]\n[[CHAPTER 5",
+        )
+        for party in (PARTY[:1], PARTY):
+            self._reset_rows()
+            self._two_chapters(party)
+            for text in texts:
+                with self.subTest(party=len(party), text=text):
+                    result, _ = self._build(text)
+                    self.assertEqual(result["generation_mode"], "llm")
+                    story = result["story_text"]
+                    self.assertEqual(story.count(CLOSING), 1)
+                    prose, closing = story.split(CLOSING)
+                    self.assertEqual(" ".join(prose.split()), "One tale. Its end.")
+                    expected = [f"{name} introduced: {name} names the {name} bridge" for name in party]
+                    expected.insert(1, f"{party[0]} decided: we spare the ferryman")
+                    self.assertEqual([line for line in closing.split("\n") if line], expected)
+
+    def test_markers_without_prose_use_the_plain_fallback(self) -> None:
         self._two_chapters(PARTY)
-        for text in ("One unbroken tale.", "[[CHAPTER 1]]\nOnly one.", "[[CHAPTER 2]]\nB\n[[CHAPTER 1]]\nA"):
-            with self.subTest(text=text):
-                result, _ = self._build(text)
-                self.assertEqual(result["generation_mode"], "fallback")
-                self._assert_chapter_credits(result["story_text"], PARTY, "Dawn broke.", "Night fell.")
+        result, _ = self._build("[[CHAPTER 1]]\n\n[[CHAPTER 2]]")
+        self.assertEqual(result["generation_mode"], "fallback")
+        self.assertNotIn(CLOSING, result["story_text"])
+        self._assert_chapter_credits(result["story_text"], PARTY, "Dawn broke.", "Night fell.")
+
+    def test_stray_inline_marker_is_stripped_from_matched_chapters(self) -> None:
+        self._two_chapters(PARTY)
+        story = self._build("[[CHAPTER 1]]\nOne [[CHAPTER 9]] tale.\n[[CHAPTER 2]]\nTwo.")[0]["story_text"]
+        self.assertNotIn("[[", story)
+        self._assert_chapter_credits(story, PARTY, "One tale.", "Two.")
+
+    def test_one_busy_character_does_not_hide_the_others(self) -> None:
+        for party in (PARTY[:1], PARTY):
+            with self.subTest(party=len(party)):
+                self._reset_rows()
+                busy = [_offer(party[0], f"choice {n:02d}", "decision") for n in range(30)]
+                others = [_offer(name, f"{name} builds a mill") for name in party[1:]]
+                own = [_offer(party[0], "a late tower")]
+                self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=busy + others + own)
+                self._insert_diary_row(
+                    "confirmed", "Night fell.", 2, save_id="s2",
+                    contributions=[_offer("Vex", "a lone gate")],
+                )
+                intros = [f"{item['character']} introduced: {item['words']}" for item in others + own]
+                for llm_text, mode in (("[[CHAPTER 1]]\nOne.\n[[CHAPTER 2]]\nTwo.", "llm"), ("", "fallback")):
+                    result, prompt = self._build(llm_text)
+                    self.assertEqual(result["generation_mode"], mode)
+                    lines = result["story_text"].split("\n")
+                    credits = [line for line in lines if CREDIT_LINE.match(line)]
+                    self.assertEqual(len(credits), 9)
+                    for intro in intros + ["Vex introduced: a lone gate"]:
+                        self.assertIn(intro, credits)
+                    for n in range(30):
+                        self.assertIn(f'"words": "choice {n:02d}"', prompt)
+
+                closing = self._build("One unbroken tale.")[0]["story_text"].split(CLOSING)[1]
+                mine = [line for line in closing.split("\n") if line.startswith(f"{party[0]} ")]
+                self.assertEqual(len(mine), 8)
+                self.assertIn(f"{party[0]} introduced: a late tower", mine)
+                self.assertIn(f"{party[0]} decided: choice 06", mine)
+                self.assertNotIn(f"{party[0]} decided: choice 07", mine)
+                for name in party[1:]:
+                    self.assertIn(f"{name} introduced: {name} builds a mill", closing)
+                self.assertIn("Vex introduced: a lone gate", closing)
+
+    def test_rendering_version_is_fingerprinted_only_with_contributions(self) -> None:
+        self._two_chapters(PARTY)
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            entries = _load_confirmed_entries(conn)
+        finally:
+            conn.close()
+        unversioned = hashlib.sha256(
+            json.dumps(entries, sort_keys=True, ensure_ascii=True).encode("utf-8")
+        ).hexdigest()
+        self.assertNotEqual(self._build("")[0]["fingerprint"], unversioned)
 
     def test_only_a_contribution_change_changes_the_fingerprint(self) -> None:
         self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
