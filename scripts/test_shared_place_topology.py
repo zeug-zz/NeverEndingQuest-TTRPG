@@ -243,6 +243,33 @@ class TestSharedPlaceTopology(unittest.TestCase):
         self.assertFalse(result["valid"])
         self.assertIsNone(result["destination"])
 
+    def test_wrong_area_name_with_unique_room_id_resolves_to_that_room(self) -> None:
+        start = {
+            "locationId": "A01", "name": "Entry",
+            "areaConnectivity": [{"name": "Cellar"}], "areaConnectivityId": ["B02"],
+        }
+        areas = {
+            "A001": {"areaName": "Hall", "locations": [start, {"locationId": "A02", "name": "Gallery"}]},
+            "B001": {"areaName": "Landing", "locations": [{"locationId": "B02", "name": "Bridge"}]},
+            "C001": {"areaName": "Cellar", "locations": [{"locationId": "C01", "name": "Wine Store"}]},
+        }
+        for area_id, area in areas.items():
+            self._write_json(f"modules/Fixture/areas/{area_id}.json", area)
+        origin = RoomRef("Fixture", "A001", "A01")
+        destination = RoomRef("Fixture", "B001", "B02")
+
+        graph = LocationGraph()
+        graph.add_module("Fixture", areas, reverse_external=False)
+        self.assertEqual(graph.resolve(origin, "B02"), destination)
+        self.assertEqual(graph.find_travel_path(origin, "B02")[1], [origin, destination])
+
+        exits = query_authored_exits("Fixture", "A001", start, areas)
+        self.assertEqual([row["destination_id"] for row in exits], ["Fixture:B001:B02"])
+        self.assertEqual(exits[0]["travel_id"], "B02")
+        note = format_dm_note_place({"name": "Entry", "area_name": "Hall", "exits": exits, "landmarks": []})
+        self.assertIn("Exits: Bridge [B02].", note)
+        self.assertNotIn("Cellar", note)
+
     def test_encounter_path_uses_resolved_area_even_when_origin_and_target_share_id(self) -> None:
         hall = {"areaName": "Hall", "locations": [{
             "locationId": "A01", "name": "Entry", "areaConnectivity": ["Landing"], "areaConnectivityId": ["A01"],
