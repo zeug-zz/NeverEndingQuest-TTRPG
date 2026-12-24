@@ -18,6 +18,7 @@ from typing import Any, Dict, List
 
 # TABLETOP MODE: Canonical evidence is not sheet context for clients or models.
 LIFE_TRANSITIONS_FIELD = "_life_transitions"
+LIFE_TRANSITIONS_RETAIN_RECENT = 8
 
 
 def public_character_sheet(sheet: Dict[str, Any]) -> Dict[str, Any]:

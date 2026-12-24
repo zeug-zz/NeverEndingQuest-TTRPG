@@ -229,6 +229,7 @@ from web.routes.tabletop_party_routes import register_tabletop_party_routes
 from web.routes.toolkit_homebrew_routes import register_toolkit_homebrew_routes
 from web.routes.world_narrative_routes import register_world_narrative_routes
 from core.memory.character_memory_identity import link_legacy_character_entities
+from core.memory.life_transition_delivery import deliver_life_transitions
 from core.memory.memory_db import (
     DEFAULT_MEMORY_DB_PATH,
     DEFAULT_WORLD_NARRATIVE_SEED_DB_PATH,
@@ -397,6 +398,7 @@ try:
         info(f"MEMORY_DB: Ready at {DEFAULT_MEMORY_DB_PATH}", category="web_interface")
         # TABLETOP MODE: Legacy linking is optional; the surrounding startup guard fails open.
         link_legacy_character_entities(DEFAULT_MEMORY_DB_PATH)
+        deliver_life_transitions(DEFAULT_MEMORY_DB_PATH)
         if bootstrap_result.get("status") == "success":
             info(
                 f"MEMORY_DB: Runtime DB bootstrapped from seed {DEFAULT_WORLD_NARRATIVE_SEED_DB_PATH}",

@@ -692,7 +692,17 @@ class TestLifeTransitionSource(unittest.TestCase):
 
         encounter = {"encounterId": "arena", "combat_round": 1, "combat_phase": "PC_PHASE", "creatures": []}
         self.assertTrue(safe_write_json("arena.json", encounter))
+        self.assertTrue(safe_write_json("modules/campaign.json", {"campaign_instance_id": "scope"}))
+        self.assertTrue(memory_db.init_memory_db())
+
+        def life_event_keys():
+            with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn:
+                return conn.execute(
+                    "SELECT source_key FROM committed_events WHERE source_kind = 'life_transition'"
+                ).fetchall()
+
         def save_manifest(manifest):
+            self.assertEqual(life_event_keys(), [])
             return safe_write_json("history.json", [{
                 "role": "user", "turn_id": manifest["turn_id"],
                 COMBAT_TURN_COMMIT_MANIFEST_KEY: manifest,
@@ -714,6 +724,8 @@ class TestLifeTransitionSource(unittest.TestCase):
         committed_sheet = safe_read_json(self.path)
         self.assertEqual(len(committed_sheet["_life_transitions"]), 1)
         self.assertFalse(read_turn_receipts(safe_read_json("arena.json")))
+        event_keys = [(committed_sheet["_life_transitions"][0]["transition_id"],)]
+        self.assertEqual(life_event_keys(), event_keys)
         writes = []
 
         def track_write(path, data):
@@ -734,6 +746,153 @@ class TestLifeTransitionSource(unittest.TestCase):
         self.assertEqual(writes, ["arena.json"])
         self.assertEqual(safe_read_json(self.path), committed_sheet)
         self.assertEqual(read_turn_receipts(safe_read_json("arena.json"))[0]["applied_id"], recovered.applied_id)
+        self.assertEqual(life_event_keys(), event_keys)
+
+
+class TestLifeTransitionDelivery(unittest.TestCase):
+    path = "characters/hero0.json"
+
+    def setup_campaign(self, count=1):
+        self.assertTrue(safe_write_json("modules/campaign.json", {"campaign_instance_id": "scope"}))
+        for index in range(count):
+            self.assertTrue(safe_write_json(
+                f"characters/hero{index}.json",
+                {"name": f"Hero{index}", "character_id": f"pc-{index}", "status": "alive"},
+            ))
+        self.assertIsNotNone(pc_manager.replace_party_tracker_data({
+            "partyMembers": [f"Hero{index}" for index in reversed(range(count))],
+        }))
+
+    def write_status(self, status, context="gameplay"):
+        self.assertTrue(safe_write_json(
+            self.path, {**safe_read_json(self.path), "status": status},
+            _life_transition_context=context,
+        ))
+
+    def recover(self):
+        from core.memory.life_transition_delivery import deliver_life_transitions
+
+        deliver_life_transitions()
+
+    def events(self):
+        with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn:
+            return conn.execute(
+                "SELECT source_order, event_type, summary, attribution, link_role, opaque_id "
+                "FROM committed_events JOIN memory_events USING(event_id) "
+                "JOIN memory_links USING(event_id) JOIN entities USING(entity_id) "
+                "WHERE source_kind = 'life_transition' ORDER BY source_order"
+            ).fetchall()
+
+    def test_write_delivers_death_then_resurrection_without_inferred_witnesses(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                self.setup_campaign(count)
+                self.assertTrue(memory_db.init_memory_db())
+                self.write_status("dead")
+                self.assertEqual(self.events(), [(1, "died", "Hero0 died.", "unresolved", "subject", "pc-0")])
+                self.write_status("alive", "resurrection")
+                self.assertEqual(self.events()[1:], [
+                    (2, "resurrected", "Hero0 was returned to life.", "unresolved", "subject", "pc-0"),
+                ])
+                self.assertEqual(safe_read_json(self.path)["status"], "alive")
+
+    def test_crash_after_sheet_commit_recovers_without_gameplay_replay(self):
+        with isolated_campaign():
+            self.setup_campaign()
+            self.assertTrue(memory_db.init_memory_db())
+            with patch("core.memory.life_transition_delivery.deliver_life_transitions",
+                       side_effect=SystemExit):
+                with self.assertRaises(SystemExit):
+                    self.write_status("dead")
+            committed = Path(self.path).read_bytes()
+            self.assertEqual(self.events(), [])
+            self.recover()
+            self.recover()
+            self.assertEqual(len(self.events()), 1)
+            self.assertEqual(Path(self.path).read_bytes(), committed)
+
+            renamed = {**safe_read_json(self.path), "name": "Renamed"}
+            self.assertTrue(safe_write_json(self.path, renamed))
+            self.recover()
+            self.assertEqual(self.events()[0][2], "Hero0 died.")
+            with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM committed_event_conflicts").fetchone(), (0,))
+
+    def test_hook_exception_and_unavailable_db_leave_committed_source_for_recovery(self):
+        with isolated_campaign():
+            self.setup_campaign()
+            self.write_status("dead")
+            self.assertFalse(Path(memory_db.DEFAULT_MEMORY_DB_PATH).exists())
+            self.assertTrue(memory_db.init_memory_db())
+            with patch("core.memory.life_transition_delivery.deliver_life_transitions",
+                       side_effect=RuntimeError("injected hook failure")):
+                self.write_status("alive", "resurrection")
+            self.assertEqual(len(safe_read_json(self.path)["_life_transitions"]), 2)
+            self.assertEqual(self.events(), [])
+            self.recover()
+            self.assertEqual([row[1] for row in self.events()], ["died", "resurrected"])
+
+    def test_locked_db_does_not_wait_on_gameplay_write(self):
+        with isolated_campaign():
+            self.setup_campaign()
+            self.assertTrue(memory_db.init_memory_db())
+            with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as lock:
+                lock.execute("BEGIN IMMEDIATE")
+                with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                    self.write_status("dead")
+                self.assertEqual(connect.call_count, 1)
+                self.assertEqual(connect.call_args.kwargs["timeout"], 0)
+                self.assertEqual(self.events(), [])
+            self.recover()
+            self.assertEqual(len(self.events()), 1)
+
+    def test_prune_retains_conflict_and_missing_identity_until_repair(self):
+        with isolated_campaign():
+            self.setup_campaign(4)
+            path = Path(self.path)
+            sheet = safe_read_json(path)
+            del sheet["character_id"]
+            path.write_text(json.dumps(sheet))
+            self.assertTrue(memory_db.init_memory_db())
+            for _ in range(6):
+                self.write_status("dead")
+                self.write_status("alive", "resurrection")
+            self.recover()
+            self.assertEqual(self.events(), [])
+            sheet = safe_read_json(path)
+            original = sheet["_life_transitions"]
+            self.assertEqual(len(original), 12)
+            character_id = pc_manager.get_or_create_character_id(self.path)
+            self.assertTrue(character_id)
+            from core.memory.committed_events import record_committed_event
+
+            earliest = original[0]
+            self.assertEqual(record_committed_event(
+                memory_db.DEFAULT_MEMORY_DB_PATH, source_kind="life_transition",
+                source_key=earliest["transition_id"], campaign_scope="scope",
+                source_ts=earliest["timestamp"], source_order=earliest["seq"],
+                event_kind="died", verification_class="canonical_commit",
+                payload={**earliest, "before": {"status": "alive", "failures": 1}},
+                summary="Hero0 died.", subjects=(character_id,),
+            ).status, "recorded")
+            lock_path = Path(f"{self.path}.lock")
+            lock_path.touch()
+            with patch("utils.file_operations.time.sleep", side_effect=AssertionError("prune waited")):
+                self.recover()
+            self.assertEqual(safe_read_json(path)["_life_transitions"], original)
+            lock_path.unlink()
+            self.recover()
+            self.assertEqual(len(self.events()), 12)
+            self.assertEqual(safe_read_json(path)["_life_transitions"], original[:1] + original[-8:])
+            with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT source_key, detail_json FROM committed_event_conflicts "
+                    "JOIN committed_events USING(source_key) JOIN memory_events USING(event_id)"
+                ).fetchall(), [(
+                    earliest["transition_id"],
+                    json.dumps({**earliest, "before": {"status": "alive", "failures": 1}},
+                               sort_keys=True, separators=(",", ":")),
+                )])
 
 
 class TestCommittedEvent(unittest.TestCase):

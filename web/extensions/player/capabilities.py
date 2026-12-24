@@ -261,7 +261,7 @@ _HOST_ONLY_EMISSIONS = (
 # Compression payloads do not enter that bridge. Keep this exact source-site
 # classification; do not classify dynamic emissions by name or pattern.
 _DYNAMIC_EVENT_CALLSITES = {
-    "dynamic:emit:web/web_interface.py:emit_compression_event:664": HOST_ONLY,
+    "dynamic:emit:web/web_interface.py:emit_compression_event:666": HOST_ONLY,
     "dynamic:emit:web/extensions/live_chat_monitor.py:setup_live_chat_monitor._tabletop_mode_emit_wrapper:91": HOST_ONLY,
     "dynamic:emit:web/extensions/streaming_events.py:_emit:164": PLAYER_PROJECTION_OR_TYPED_COMMAND,
 }

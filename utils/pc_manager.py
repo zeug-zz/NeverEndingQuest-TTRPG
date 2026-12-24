@@ -346,7 +346,9 @@ def prepare_canonical_character_write(
     delivered_transitions: Optional[frozenset[str]] = None,
 ) -> Dict[str, Any]:
     """Protect canonical-only fields and record accepted life transitions."""
-    from utils.character_state_hygiene import LIFE_TRANSITIONS_FIELD, is_mechanically_dead
+    from utils.character_state_hygiene import (
+        LIFE_TRANSITIONS_FIELD, LIFE_TRANSITIONS_RETAIN_RECENT, is_mechanically_dead,
+    )
 
     if not isinstance(submitted, dict):
         raise SafeWriteRejected("Canonical character sheets must be JSON objects")
@@ -371,8 +373,9 @@ def prepare_canonical_character_write(
         updated = current.copy()
         if history:
             updated[LIFE_TRANSITIONS_FIELD] = [
-                entry for entry in history[:-8] if entry["transition_id"] not in delivered_transitions
-            ] + history[-8:]
+                entry for entry in history[:-LIFE_TRANSITIONS_RETAIN_RECENT]
+                if entry["transition_id"] not in delivered_transitions
+            ] + history[-LIFE_TRANSITIONS_RETAIN_RECENT:]
         return updated
     preserve_character_id(current, updated)
     if LIFE_TRANSITIONS_FIELD in current:
@@ -395,6 +398,7 @@ def prepare_canonical_character_write(
         "seq": history[-1]["seq"] + 1 if history else 1,
         "transition": transition,
         "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "character_name": updated.get("name"),
         "before": _life_facts(current),
         "after": _life_facts(updated),
     }]
@@ -414,7 +418,7 @@ def prune_delivered_life_transitions(path: str, delivered_ids: frozenset[str]) -
         isinstance(value, str) and value for value in delivered_ids
     ):
         return False
-    return safe_write_json(path, {}, _delivered_life_transitions=delivered_ids)
+    return safe_write_json(path, {}, create_backup=False, _delivered_life_transitions=delivered_ids)
 
 
 def get_or_create_character_id(path: str) -> Optional[str]:

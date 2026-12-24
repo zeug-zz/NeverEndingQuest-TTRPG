@@ -40,7 +40,7 @@ class CharacterOwners:
         self.display_names_by_id: Dict[str, str] = {}
         self.scope = get_campaign_instance_id()
         for path in sorted(Path("characters").glob("*.json")):
-            if ".backup" in path.name or ".bak" in path.name or path.is_symlink():
+            if ".backup" in path.name or ".bak" in path.name or path.is_symlink() or not path.is_file():
                 continue
             data = safe_read_json(path)
             if not isinstance(data, dict):

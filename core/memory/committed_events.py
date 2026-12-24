@@ -236,7 +236,10 @@ def record_committed_event(
 
     try:
         db_uri = Path(db_path).absolute().as_uri() + "?mode=rw"
-        with closing(sqlite3.connect(db_uri, uri=True)) as conn, conn:
+        # Life delivery runs after a gameplay write. Leave busy SQLite for recovery
+        # rather than making the caller wait on another database transaction.
+        timeout = 0.0 if source_kind == "life_transition" else 5.0
+        with closing(sqlite3.connect(db_uri, uri=True, timeout=timeout)) as conn, conn:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("BEGIN IMMEDIATE")
             fields["recorded_at"] = _utc_timestamp(datetime.now(timezone.utc).isoformat())
