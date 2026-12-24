@@ -10,8 +10,8 @@ avoid poisoning, so weaver text must be labelled as possibility, not history.
 
 `main.py` calls `world_weaver.on_turn_end(party_tracker_data, history)` once,
 in the between-turn cleanup BEFORE location-transition compression, so the raw
-visit is still there. The function compares module + location id with the last
-one it saw. No change, or first observation: no call (so startup and resume add
+visit is still there. The function compares module + area + location id with the
+last one it saw (room ids repeat across areas). No change, or first observation: no call (so startup and resume add
 none). Change: copy the last 20 user/assistant messages (cap 6000 chars), the
 departure world time and earlier threads, start one daemon thread and return.
 A job already running means this departure is skipped. No queue, no retry, no
@@ -21,7 +21,7 @@ timer: time away never advances the world by itself.
 
 One JSON file, `modules/world_weaver.json`, written with `safe_write_json`:
 campaign instance id, jobs used, last seen location, and records keyed by
-module + location id (max 20, oldest dropped). Gitignored. Not `campaign.json`:
+module + area + location id (max 20, oldest dropped). Gitignored. Not `campaign.json`:
 that is canonical state with a caching manager, and a background writer there
 could overwrite it. Not `memory.db`: threads are not evidence, and stream B
 owns that migration chain.
