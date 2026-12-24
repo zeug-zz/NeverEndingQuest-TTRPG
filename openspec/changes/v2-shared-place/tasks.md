@@ -13,6 +13,8 @@
 - [x] 2.1 Add the conservative place check inside the existing validation path. Verify clear authored landmark relocation and exit contradictions are flagged through existing correction handling; verify ambiguous colour and an unmapped place mentioned by a player or narrator pass the place check. Assert that narration creates no route and travel without a legal route cannot commit; exercise 1-PC and 4-PC and verify existing call and retry limits.
 - [x] 2.2 Trim duplicate place facts from the existing validator context using the packet view. Compare before/after emitted validator blocks to verify overlapping facts appear once, distinct evidence and deterministic handoff remain available, and the provider call shape and outage behavior are preserved. Rerun focused validator and prompt golden checks.
 
+- [x] 2.3 People check, same shape as the place rule: replace the invented-people rejections in both validator prompts and the DM-note NPC rules with invention-first wording, and let the Narrator welcome player-offered places and people. Keep Python party/NPC guards unchanged. Verify for 1-PC and 4-PC that the request carries the rule, a player-introduced person passes Python, and known-NPC contradictions stay named.
+
 ## Workflow follow-up
 
 - For each PR changing `main.py`, after all functional changes and focused checks, run exactly one FR-11 profile re-measurement and use the measured declaration update as that PR's last commit. Verify with `scripts/test_live_gate_preflight_profiles.py`; never skip or hand-edit the test. This is a PR closeout requirement, not permission to commit during planning or apply.

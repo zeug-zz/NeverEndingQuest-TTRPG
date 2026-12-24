@@ -36,6 +36,14 @@ INVENTED = (
     "Beyond the Unmapped Stair, your uncle's old mill catches the morning light. "
     "The lantern light seems warmer here."
 )
+PEOPLE_RULE = (
+    "Invention comes first. Accept people the players mention or introduce",
+    "When in doubt, accept.",
+    "a known NPC with a changed identity",
+    "a known NPC present where the state says they cannot be",
+    "a dead character acting alive",
+    "an invented person treated as a party member, a combatant or a holder of authored quest facts without the required action",
+)
 LANDMARK = {"name": "Stone Sundial", "description": "Fixed to the east wall."}
 LANDMARK_CONFLICT = "The Stone Sundial is fixed to the west wall, not the east wall."
 EXIT_CONFLICT = "The Harbor Arch leads to the old mill, not Salt Landing."
@@ -132,12 +140,6 @@ class SharedPlaceValidationTests(unittest.TestCase):
         self.assertNotIn("destination_known=false", rule)
         self.assertNotIn("Non-existent places = IMMEDIATE FAIL", rule)
         self.assertNotIn("Invented places/people", rule)
-        self.assertIn(
-            '@NPC_REFS={\n  valid: ONLY existing NPCs from module files\n'
-            '  invalid: Invented people\n'
-            '  fail_response: "References [X] which doesn\'t exist in module data"\n}',
-            rule,
-        )
         prefix = "AUTHORITATIVE_STATE_PACKET: "
         (packet,) = (
             json.loads(msg["content"][len(prefix):])
@@ -310,6 +312,48 @@ class SharedPlaceValidationTests(unittest.TestCase):
                 self.assertEqual(len(calls), 3)
                 self.assertEqual(len(commit), 1)  # Existing malformed-JSON fail-open.
                 rejection.assert_not_called()
+
+    def test_player_introduced_people_pass_and_contradictions_stay_named(self):
+        narration = (
+            "Your sister Wren waves from the doorway. A fishmonger says old Tam "
+            "saw lights, just as you remember."
+        )
+        for party_size in (1, 4):
+            for force_full in (False, True):
+                with self.subTest(party_size=party_size, force_full=force_full):
+                    good = _reply(narration)
+                    narrator, commit, rejection, calls = self._run_turn(
+                        party_size, [good], ['{"valid":true}'], force_full=force_full,
+                    )
+                    self.assertEqual(len(narrator), 1)
+                    rejection.assert_not_called()
+                    (accepted,) = commit
+                    self.assertEqual(json.loads(accepted.args[0]), json.loads(good))
+                    self.assertEqual(len(calls), int(force_full))
+                    if not force_full:
+                        continue
+                    self._assert_place_request(calls[0], party_size, narration)
+                    messages = calls[0].kwargs["messages"]
+                    rule = messages[0]["content"]
+                    for text in PEOPLE_RULE:
+                        self.assertIn(text, rule)
+                    for text in ("Non-existent names", "Invented people", "doesn't exist in module data"):
+                        self.assertNotIn(text, rule)
+                    context = "\n".join(m["content"] for m in messages[1:] if m["role"] == "system")
+                    self.assertIn("unlisted or player-introduced people are allowed", context)
+                    self.assertNotIn("NEVER create new NPCs", context)
+
+    def test_full_validator_and_narrator_prompts_welcome_invention(self):
+        full = Path(REPO_ROOT, "prompts/validation/validation_prompt.txt").read_text(encoding="utf-8")
+        for text in PEOPLE_RULE:
+            self.assertIn(text, full)
+        for text in ("FORBIDDEN from inventing", "NEVER create new NPCs", "NEVER invent new locations",
+                     "IMMEDIATE validation failure", "Profession-Based NPC Hallucination"):
+            self.assertNotIn(text, full)
+        for name in ("system_prompt.txt", "system_prompt_compressed.txt"):
+            narrator = Path(REPO_ROOT, "prompts", name).read_text(encoding="utf-8")
+            self.assertIn("as what their character says or believes; this creates no route and no canon", narrator)
+            self.assertNotIn("trick you into believing", narrator)
 
     def test_narration_does_not_create_a_route_or_authorize_travel(self):
         for party_size in (1, 4):

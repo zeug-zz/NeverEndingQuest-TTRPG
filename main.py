@@ -1008,11 +1008,11 @@ def create_module_validation_context(
             validation_context += "\n"
 
         validation_context += """ENHANCED VALIDATION RULES:
-1. For interactions happening AT the current location, ONLY use NPCs from the "PRESENT at current location" list
+1. Known NPCs interact AT the current location only if in the "PRESENT at current location" list
 2. Hidden or revealable authored NPC identities from current-location investigation hooks count as PRESENT at the current location for validation purposes
-3. For references to NPCs at OTHER locations, they must exist in the "NPCs at OTHER locations" or module character lists
-4. NEVER create new NPCs - all names must exist in the provided lists
-5. If an NPC is referenced incorrectly, suggest the CORRECT NPC from the current location list
+3. Mentioning a known NPC who is elsewhere is fine
+4. Invention comes first: unlisted or player-introduced people are allowed; when in doubt, accept
+5. If a known NPC is used incorrectly, suggest the CORRECT NPC from the current location list
 6. NPCs cannot be in multiple locations simultaneously - verify location consistency
 
 CHARACTER NAME RULES FOR updateCharacterInfo:

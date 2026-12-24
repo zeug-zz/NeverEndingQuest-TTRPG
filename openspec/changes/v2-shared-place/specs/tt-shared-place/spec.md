@@ -68,3 +68,18 @@ Travel SHALL resolve a room ID against the origin's authored exits first, then t
 - **WHEN** the note describes an exit
 - **THEN** it SHALL use the bare ID if it resolves to that room, the area ID if it disambiguates a cross-area exit, or the room name alone otherwise
 - **AND** building the packet SHALL NOT read other modules' area files
+
+### Requirement: Invention-first people validation
+The people check SHALL accept people that players mention or introduce, unnamed or newly named minor people, rumours and memories, and SHALL accept when in doubt. It SHALL flag only clear contradictions. Python party, roster and action guards SHALL be unchanged.
+
+#### Scenario: A player introduces a person
+- **WHEN** narration in a 1-PC or 4-PC party includes a player-introduced relative or an unnamed townsperson without a state action
+- **THEN** no check SHALL reject it for being absent from module data
+
+#### Scenario: A known person is contradicted
+- **WHEN** narration changes a known NPC's identity, places a known NPC where the state says they cannot be, has a dead character act alive, or treats an invented person as a party member, a combatant or a holder of authored quest facts without the required action
+- **THEN** the validator rule SHALL name this as a contradiction for the existing correction flow
+
+#### Scenario: A player offers an unmapped place or person
+- **WHEN** a player asserts a place or person the data does not contain
+- **THEN** the Narrator SHALL treat it as what the character says or believes, without creating a route or canon
