@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 import utils.ai_client_factory as factory
 from utils.llm_router import GameLLMTerminalError, llm, reset_usage_stats
 from utils.llm_runtime import make_legacy_receipt_observer
+from utils.location_path_finder import RoomRef
 
 
 def _owner():
@@ -76,8 +77,8 @@ def _assert_location_manager_commit_precedes_prompt_return(test):
     function = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == "handle_location_transition")
     writes = [call for call in ast.walk(function) if isinstance(call, ast.Call)
-              and _call_name(call) == "safe_json_dump" and len(call.args) > 1
-              and ast.literal_eval(call.args[1]) == "party_tracker.json"]
+              and _call_name(call) == "safe_write_json" and len(call.args) > 1
+              and ast.literal_eval(call.args[0]) == "party_tracker.json"]
     returns = [node for node in ast.walk(function) if isinstance(node, ast.Return)]
     test.assertTrue(writes, "location manager must persist canonical party location")
     test.assertTrue(returns, "location manager must return the transition prompt")
@@ -131,7 +132,7 @@ class TransitionRouterMigrationTests(unittest.TestCase):
     def tearDown(self):
         reset_usage_stats()
 
-    def _run_transition(self, scripts, *, cross_module=True):
+    def _run_transition(self, scripts):
         events, trackers, traces = [], [], []
         history = _History(events, [
             {"role": "user", "content": "prior conversation"},
@@ -166,7 +167,7 @@ class TransitionRouterMigrationTests(unittest.TestCase):
 
             def detect_module_transition(self, old_id, new_id):
                 events.append(("campaign-detect", old_id, new_id))
-                return cross_module, "old", "new"
+                return True, "old", "foreign"
 
         follower_module = SimpleNamespace(sync_traveling_followers_to_location=self._sync_followers(events, followers))
 
@@ -206,7 +207,8 @@ class TransitionRouterMigrationTests(unittest.TestCase):
             "new_location_name_or_id": "B02",
             "current_area_name": "Old Area",
             "current_area_id": "OLD001",
-            "auto_area_connectivity_id": None,
+            "origin": RoomRef("old", "OLD001", "A01"),
+            "destination": RoomRef("old", "ROAD001", "B02"),
             "safe_json_load": fake_safe_load,
             "safe_json_dump": fake_safe_dump,
             "sanitize_text": lambda text: text,
@@ -323,6 +325,8 @@ class TransitionRouterMigrationTests(unittest.TestCase):
         self.assertNotIn("timeout", request)
         self.assertEqual([entry["role"] for entry in history], ["user", "user", "assistant"])
         self.assertEqual(canonical["worldConditions"]["currentLocationId"], "B02")
+        self.assertEqual(canonical["module"], "old")
+        self.assertIn(("location-commit", (RoomRef("old", "OLD001", "A01"), RoomRef("old", "ROAD001", "B02"))), events)
         self.assertEqual(followers["guide"], "B02")
         self.assertEqual(len(trackers), 1)
         self.assertEqual(len(traces), 1)
@@ -334,8 +338,7 @@ class TransitionRouterMigrationTests(unittest.TestCase):
                            "campaign-detect", "party-write", "info")],
                           ["location-commit", "party-load", "follower-sync", "info", "history-append",
                            "history-save", "info", "sdk-call", "trace", "tracker", "info",
-                          "history-append", "history-save", "campaign-manager", "campaign-detect",
-                           "info", "party-write", "info"])
+                           "history-append", "history-save", "info"])
 
     def test_terminal_outcomes_make_one_attempt_and_leave_preboundary_history_untouched(self):
         terminal_cases = (
@@ -400,7 +403,7 @@ class TransitionRouterMigrationTests(unittest.TestCase):
         }], [
             "location-commit", "party-load", "follower-sync", "info", "history-append", "history-save",
             "info", "sdk-call", "trace", "error", "history-append", "history-save",
-            "campaign-manager", "campaign-detect", "info", "party-write", "info",
+            "info",
         ])
 
     def test_process_tripwires_remain_untouched(self):

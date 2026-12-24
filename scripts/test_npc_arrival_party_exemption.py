@@ -314,6 +314,51 @@ def test_kira_onboarding_not_blocked_when_party_member_reference_present():
     print("PASS: Kira onboarding not blocked when party member reference present")
 
 
+def test_player_kinship_phrase_does_not_match_known_npc_by_title_word():
+    """
+    Scenario: player-introduced kin ("your sister Wren") arrives; module NPC is "Sister Mara".
+    Expected: Valid (True) - the shared title "sister" alone is not a mention of Mara.
+    """
+    response_json = {
+        "narration": "Your sister Wren arrives from the doorway.",
+        "actions": [],
+    }
+
+    is_valid, reason = validate_npc_arrival_state_sync(
+        response_json,
+        {"partyMembers": ["Acheron"], "partyNPCs": []},
+        {"npcs": []},
+        {"Sister Mara"},
+    )
+
+    assert is_valid, f"'your sister Wren' must not count as a mention of 'Sister Mara', got: {reason}"
+    print("PASS: Player kinship phrase does not match known NPC by title word")
+
+
+def test_full_and_short_npc_names_still_require_arrival_action():
+    """
+    Scenario: narration names the module NPC "Sister Mara" in full, or as "Mara", arriving
+    with no state action.
+    Expected: Invalid (False) - full and short name mentions are still detected.
+    """
+    for narration in (
+        "Sister Mara arrives from the doorway.",
+        "Mara arrives from the doorway.",
+    ):
+        response_json = {"narration": narration, "actions": []}
+
+        is_valid, reason = validate_npc_arrival_state_sync(
+            response_json,
+            {"partyMembers": ["Acheron"], "partyNPCs": []},
+            {"npcs": []},
+            {"Sister Mara"},
+        )
+
+        assert not is_valid, f"'{narration}' should still mention 'Sister Mara'"
+        assert "'Sister Mara'" in reason, f"Reason should name 'Sister Mara', got: {reason}"
+    print("PASS: Full and short NPC names still require arrival action")
+
+
 def run_all_tests():
     """Run all regression tests."""
     tests = [
@@ -326,6 +371,8 @@ def run_all_tests():
         test_party_member_full_name_exempt_when_short_in_party,
         test_party_member_reference_does_not_require_arrival_action_after_failed_attempt,
         test_kira_onboarding_not_blocked_when_party_member_reference_present,
+        test_player_kinship_phrase_does_not_match_known_npc_by_title_word,
+        test_full_and_short_npc_names_still_require_arrival_action,
     ]
 
     passed = 0

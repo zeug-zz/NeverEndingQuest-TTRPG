@@ -68,6 +68,7 @@ import os
 import re
 import sys
 from collections import deque, defaultdict
+from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Dict, List, Tuple, Optional, TypedDict
 from utils.module_path_manager import ModulePathManager
@@ -125,13 +126,199 @@ def _authored_entries(record: Dict, key: str) -> List:
     return entries if isinstance(entries, list) else []
 
 
+# TABLETOP MODE: Room identity is qualified in memory, never in saved actions.
+@dataclass(frozen=True)
+class RoomRef:
+    module: str
+    area_id: str
+    location_id: str
+
+    @classmethod
+    def from_tracker(cls, tracker: Dict) -> "RoomRef":
+        world = tracker.get("worldConditions")
+        world = world if isinstance(world, dict) else {}
+        return cls(
+            _authored_text(tracker.get("module")).replace(" ", "_"),
+            _authored_text(world.get("currentAreaId")),
+            _authored_text(world.get("currentLocationId")),
+        )
+
+
+@dataclass(frozen=True)
+class RoomLink:
+    entry: object
+    target_id: str
+    label: str
+    local: bool
+    door: bool
+    destination: Optional[RoomRef]
+
+
+def _only(rooms: list[RoomRef]) -> Optional[RoomRef]:
+    return rooms[0] if len(rooms) == 1 else None
+
+
+def resolve_room(
+    rooms_by_id: Dict[str, list[RoomRef]],
+    location_id: str,
+    current_module: str,
+    current_area_id: str,
+    *,
+    origin_links: list[RoomLink],
+    area_entries: Dict[str, Optional[RoomRef]],
+    area_names: Dict[str, str],
+    rooms: Dict[RoomRef, Dict],
+) -> Optional[RoomRef]:
+    """Resolve a travel request without I/O or load-order tie breaking."""
+    selection = _authored_text(location_id)
+    if not selection:
+        return None
+    links = [link for link in origin_links if not link.door]
+    exits = [link for link in links if link.target_id == selection]
+    if exits:
+        destinations = {link.destination for link in exits}
+        return next(iter(destinations)) if len(destinations) == 1 else None
+
+    matches = [ref for ref in rooms_by_id.get(selection, []) if ref.module == current_module]
+    if matches:
+        nearby = [ref for ref in matches if ref.area_id == current_area_id]
+        return _only(nearby or matches)
+
+    if selection in area_entries:
+        linked = {
+            link.destination for link in links if not link.local
+            and ((link.destination and link.destination.area_id == selection)
+                 or (not link.destination and link.label == area_names[selection]))
+        }
+        if linked:
+            return next(iter(linked)) if len(linked) == 1 else None
+        return area_entries[selection]
+
+    # Exact authored exit names let a correction choose the local side of an
+    # ID collision, without introducing another ID syntax.
+    named = {
+        link.destination for link in links if link.destination
+        and _authored_text(rooms[link.destination].get("name")) == selection
+    }
+    return next(iter(named)) if len(named) == 1 else None
+
+
+class RoomIndex:
+    """Index authored rooms and interpret exits in one module."""
+
+    def __init__(self, module: str, areas: Dict[str, Dict]):
+        self.module = module
+        self.areas = areas
+        self.rooms: Dict[RoomRef, Dict] = {}
+        self.by_id: Dict[str, list[RoomRef]] = defaultdict(list)
+        self.by_name: Dict[str, list[RoomRef]] = defaultdict(list)
+        self.area_names: Dict[str, str] = {}
+        self.entries: Dict[str, Optional[RoomRef]] = {}
+        for area_id, area in areas.items():
+            self.area_names[area_id] = _authored_text(area.get("areaName")) or _authored_text(area.get("name"))
+            self._index_area(area_id, _authored_entries(area, "locations"))
+
+    def _index_area(self, area_id: str, records: List) -> None:
+        entry = None
+        first = None
+        for room in records:
+            if not isinstance(room, dict) or not _authored_text(room.get("locationId")):
+                continue
+            ref = RoomRef(self.module, area_id, _authored_text(room["locationId"]))
+            self.rooms[ref] = room
+            self.by_id[ref.location_id].append(ref)
+            self.by_name[_authored_text(room.get("name"))].append(ref)
+            first = first or ref
+            if entry is None and (room.get("areaConnectivity") or room.get("areaConnectivityId")):
+                entry = ref
+        self.entries[area_id] = entry or first
+
+    def _link(
+        self, area_id: str, entry: object, target_id: str = "", *, local: bool = False, door: bool = False,
+    ) -> RoomLink:
+        fields = entry if isinstance(entry, dict) else {}
+        label = _legacy_connection_name(entry, self.areas)
+        target = target_id or _authored_text(fields.get("locationId"))
+        if local and not door and label in self.by_id:
+            target = target or label
+        matches = self.by_id.get(target, [])
+        if not target and not door and label:
+            matches = self.by_name.get(label, [])
+        if local:
+            matches = [ref for ref in matches if ref.area_id == area_id]
+        elif target and len(matches) > 1:
+            matches = [ref for ref in matches if label and self.area_names[ref.area_id] == label]
+        # Keep unresolved authored IDs from falling through to a longer walk.
+        return RoomLink(entry, target or (matches[0].location_id if len(matches) == 1 else ""), label,
+                        local, door, _only(matches))
+
+    def links(self, area_id: str, location: Dict) -> list[RoomLink]:
+        local_links = [
+            self._link(area_id, entry, local=True)
+            for entry in _authored_entries(location, "connectivity") + _authored_entries(location, "connectedLocations")
+            if isinstance(entry, dict) or _authored_text(entry)
+        ]
+        external_links = [
+            self._link(area_id, entry, _authored_text(target_id))
+            for entry, target_id in zip_longest(
+                _authored_entries(location, "areaConnectivity"),
+                _authored_entries(location, "areaConnectivityId"),
+            )
+            if isinstance(entry, dict) or _authored_text(entry) or _authored_text(target_id)
+        ]
+        doors = [
+            self._link(area_id, entry, local=True, door=True)
+            for entry in _authored_entries(location, "doors")
+            if isinstance(entry, dict) or _authored_text(entry)
+        ]
+        return local_links + external_links + doors
+
+    def resolve(self, area_id: str, location_id: str, origin_links: list[RoomLink]) -> Optional[RoomRef]:
+        return resolve_room(
+            self.by_id, location_id, self.module, area_id, origin_links=origin_links,
+            area_entries=self.entries, area_names=self.area_names, rooms=self.rooms,
+        )
+
+    def travel_id(self, area_id: str, target: RoomRef, links: list[RoomLink]) -> Optional[str]:
+        if self.resolve(area_id, target.location_id, links) == target:
+            return target.location_id
+        if target.area_id != area_id and self.resolve(area_id, target.area_id, links) == target:
+            return target.area_id
+        return None
+
+    def travel_choice(self, area_id: str, target: RoomRef, links: list[RoomLink]) -> Optional[str]:
+        alias = self.travel_id(area_id, target, links)
+        if alias is not None:
+            return alias
+        name = _authored_text(self.rooms[target].get("name"))
+        return name if self.resolve(area_id, name, links) == target else None
+
+    def correction(self, origin: RoomRef, selection: str, links: list[RoomLink]) -> str:
+        relevant_exits = {
+            link.destination for link in links
+            if link.destination and not link.door and link.target_id == selection
+        }
+        ambiguous = len(relevant_exits) > 1
+        choices = []
+        for ref in dict.fromkeys(link.destination for link in links if not link.door):
+            if ref is None or (ambiguous and ref not in relevant_exits):
+                continue
+            choices.append(self._describe_choice(origin, ref, links))
+        heading = "Ambiguous exit" if ambiguous else "Cannot resolve destination"
+        return f"{heading} '{selection}'. Available exits: {'; '.join(choices) or 'none'}. The party stays here."
+
+    def _describe_choice(self, origin: RoomRef, target: RoomRef, links: list[RoomLink]) -> str:
+        name = _authored_text(self.rooms[target].get("name")) or target.location_id
+        area = self.area_names[target.area_id] or target.area_id
+        alias = self.travel_choice(origin.area_id, target, links)
+        return f"{name} ({area}, {target.area_id})" + (f" - use '{alias}'" if alias else "")
+
+
 def query_authored_exits(
     module_name: str,
     area_id: str,
     location: Dict,
     module_areas: Dict[str, Dict],
-    *,
-    travel_conflicts: frozenset[str] = frozenset(),
 ) -> List[AuthoredExit]:
     """Read exit facts in the source module, never consulting global bare aliases.
 
@@ -140,55 +327,26 @@ def query_authored_exits(
     """
     if not module_name or not area_id:
         return []
-    by_id: Dict[str, List[Tuple[str, str, str, bool]]] = defaultdict(list)
-    by_name: Dict[str, List[Tuple[str, str, str, bool]]] = defaultdict(list)
-    area_names = {
-        key: _authored_text(area.get("areaName")) or _authored_text(area.get("name"))
-        for key, area in module_areas.items()
-    }
-    for candidate_area, area in module_areas.items():
-        for candidate in _authored_entries(area, "locations"):
-            if not isinstance(candidate, dict):
-                continue
-            candidate_id = _authored_text(candidate.get("locationId"))
-            name = _authored_text(candidate.get("name"))
-            if candidate_id and name:
-                destination = (candidate_area, candidate_id, name, is_authored_concealed(candidate))
-                by_id[candidate_id].append(destination)
-                by_name[name].append(destination)
+    index = RoomIndex(module_name, module_areas)
+    links = index.links(area_id, location)
 
-    def resolve(target_id: str, target_name: str, *, local: bool) -> Optional[Tuple[str, str, str, bool]]:
-        matches = by_id.get(target_id, []) if target_id else by_name.get(target_name, [])
-        if local:
-            matches = [match for match in matches if match[0] == area_id]
-        elif target_id and target_name and len(matches) > 1:
-            matches = [match for match in matches if area_names[match[0]] == target_name]
-        return matches[0] if len(matches) == 1 else None
-
-    def travel_alias(destination_area: str, destination_id: str) -> Tuple[Optional[str], Optional[str]]:
-        # These aliases are for legacy transitionLocation, not packet identity.
-        if len(by_id[destination_id]) == 1 and destination_id not in travel_conflicts:
-            return destination_id, None
-        if destination_area != area_id and destination_area not in by_id and destination_area not in travel_conflicts:
-            return destination_area, area_names[destination_area] or None
-        return None, None
-
-    def fact(entry: object, target_id: str = "", *, local: bool = False, door: bool = False) -> AuthoredExit:
+    def fact(link: RoomLink) -> AuthoredExit:
+        entry, destination = link.entry, link.destination
         fields = entry if isinstance(entry, dict) else {}
-        label = _legacy_connection_name(entry, module_areas)
         authored_name = _authored_text(fields.get("name")) or _authored_text(fields.get("areaName"))
         authored_name = authored_name or _authored_text(entry)
-        target_id = target_id or _authored_text(fields.get("locationId"))
-        if local and not door and authored_name in by_id:
-            target_id = target_id or authored_name
-        target_name = "" if door else (authored_name if local else label)
-        destination = resolve(target_id, target_name, local=local)
         way = _authored_text(fields.get("way")) or _authored_text(fields.get("door"))
         # Unresolved local IDs are not useful prose, but preserve authored names.
-        if not way and (door or (destination is None and (not local or fields))):
-            way = label
-        destination_area, destination_id, destination_name, hidden = destination or ("", "", "", False)
-        travel_id, travel_area_name = travel_alias(destination_area, destination_id) if destination else (None, None)
+        if not way and (link.door or (destination is None and (not link.local or fields))):
+            way = link.label
+        room = index.rooms[destination] if destination else {}
+        destination_name = _authored_text(room.get("name"))
+        travel_id = index.travel_id(area_id, destination, links) if destination else None
+        travel_area_name = (
+            index.area_names[destination.area_id]
+            if destination and travel_id is not None and travel_id != destination.location_id else None
+        )
+        hidden = is_authored_concealed(room)
         concealed = hidden or is_authored_concealed(fields) or any(
             _CONCEALED_NAME.search(name)
             for name in (authored_name, destination_name, _authored_text(fields.get("way")),
@@ -196,35 +354,18 @@ def query_authored_exits(
         )
         return {
             "destination_known": destination is not None,
-            "destination_id": f"{module_name}:{destination_area}:{destination_id}" if destination else None,
+            "destination_id": f"{module_name}:{destination.area_id}:{destination.location_id}" if destination else None,
             "destination_name": destination_name or None,
-            "relation": ("same_area" if destination_area == area_id else "other_area") if destination else None,
+            "relation": ("same_area" if destination.area_id == area_id else "other_area") if destination else None,
             "way": way or None,
             "way_description": _authored_text(fields.get("description")) or None,
             "concealed": concealed,
-            "is_door": door,
+            "is_door": link.door,
             "travel_id": travel_id,
-            "travel_area_name": travel_area_name,
+            "travel_area_name": travel_area_name or None,
         }
 
-    exits = [
-        fact(entry, local=True)
-        for entry in _authored_entries(location, "connectivity") + _authored_entries(location, "connectedLocations")
-        if isinstance(entry, dict) or _authored_text(entry)
-    ]
-    exits.extend(
-        fact(entry, _authored_text(target_id))
-        for entry, target_id in zip_longest(
-            _authored_entries(location, "areaConnectivity"),
-            _authored_entries(location, "areaConnectivityId"),
-        )
-        if isinstance(entry, dict) or _authored_text(entry) or _authored_text(target_id)
-    )
-    exits.extend(
-        fact(entry, local=True, door=True)
-        for entry in _authored_entries(location, "doors")
-        if isinstance(entry, dict) or _authored_text(entry)
-    )
+    exits = [fact(link) for link in links]
 
     # An undescribed duplicate of a concealed door should not announce that route.
     concealed_doors = {
@@ -252,217 +393,116 @@ class LocationGraph:
     """Graph representation of all locations and their connections"""
     
     def __init__(self):
-        self.nodes = {}  # location_id -> {area_id, location_name, data}
-        self.edges = defaultdict(list)  # location_id -> [connected_location_ids]
-        self.area_data = {}  # area_id -> area_data
-        self.id_to_name = {}  # location_id -> location_name
-        self.name_to_id = {}  # location_name -> location_id
+        self.nodes: Dict[RoomRef, Dict] = {}
+        self.edges: Dict[RoomRef, list[RoomRef]] = defaultdict(list)
+        self.indexes: Dict[str, RoomIndex] = {}
+        self.authored_links: Dict[RoomRef, list[RoomLink]] = {}
+        self.current_module = ""
 
     def reload(self):
         """Clears and reloads all module data for the graph."""
         print("DEBUG: [LocationGraph.reload] Reloading all graph data...")
-        self.nodes = {}
-        self.edges = defaultdict(list)
-        self.area_data = {}
-        self.id_to_name = {}
-        self.name_to_id = {}
         self.load_module_data()
         print(f"DEBUG: [LocationGraph.reload] Reload complete. Total nodes: {len(self.nodes)}")
 
     def load_module_data(self):
         """Load all area data and build the graph"""
         print("DEBUG: [LocationGraph.load_module_data] Starting to load module data...")
-        # Load world registry to get all available modules
-        world_registry_path = "modules/world_registry.json"
-        world_registry = safe_read_json(world_registry_path)
-        
-        if not world_registry or 'modules' not in world_registry:
-            write_debug("  [ERROR] Could not load world registry")
-            # Fallback to current module only
-            # Get current module from party tracker for consistent path resolution
-            try:
-                party_tracker = safe_read_json("party_tracker.json")
-                current_module = party_tracker.get("module", "").replace(" ", "_") if party_tracker else None
-                path_manager = ModulePathManager(current_module)
-            except:
-                path_manager = ModulePathManager()  # Fallback to reading from file
-            area_ids = path_manager.get_area_ids()
-            if not area_ids:
-                write_debug("  [WARNING] No area files found in module")
-                return
-            write_debug(f"Loading module areas... (discovered: {', '.join(area_ids)})")
-            for area_id in area_ids:
-                area_file = path_manager.get_area_path(area_id)
-                if os.path.exists(area_file):
-                    area_data = safe_read_json(area_file)
-                    if area_data:
-                        self.area_data[area_id] = area_data
-                        self._process_area_locations(area_id, area_data)
-                        write_debug(f"  [OK] Loaded {area_id}: {area_data.get('areaName', 'Unknown')}")
-        else:
-            # Load areas from ALL modules in the world registry
-            all_areas_by_module = {}
-            
-            # Get current module for priority loading
-            try:
-                party_tracker = safe_read_json("party_tracker.json")
-                current_module = party_tracker.get("module", "").replace(" ", "_") if party_tracker else None
-                current_path_manager = ModulePathManager(current_module)
-                if not current_module:
-                    current_module = current_path_manager.module_name
-            except:
-                current_path_manager = ModulePathManager()  # Fallback to reading from file
-                current_module = current_path_manager.module_name
-            
-            # Process all modules in world registry
-            for module_name in world_registry['modules']:
-                module_path_manager = ModulePathManager(module_name)
-                module_area_ids = module_path_manager.get_area_ids()
-                
-                if module_area_ids:
-                    all_areas_by_module[module_name] = module_area_ids
-            
-            # Create discovery string with module attribution
-            discovery_parts = []
-            for module_name, area_ids in sorted(all_areas_by_module.items()):
-                discovery_parts.append(f"{module_name}({','.join(sorted(area_ids))})")
-            
-            write_debug(f"Loading all module areas... (discovered: {'; '.join(discovery_parts)})")
-            
-            # Load current module areas first (for priority)
-            if current_module in all_areas_by_module:
-                for area_id in all_areas_by_module[current_module]:
-                    module_path_manager = ModulePathManager(current_module)
-                    area_file = module_path_manager.get_area_path(area_id)
-                    if os.path.exists(area_file):
-                        area_data = safe_read_json(area_file)
-                        if area_data:
-                            self.area_data[area_id] = area_data
-                            self._process_area_locations(area_id, area_data)
-                            write_debug(f"  [OK] Loaded {area_id}: {area_data.get('areaName', 'Unknown')} [{current_module}]")
-                        else:
-                            write_debug(f"  [ERROR] Failed to load {area_file}")
-                    else:
-                        write_debug(f"  [ERROR] File not found: {area_file}")
-            
-            # Load other module areas
-            for module_name, area_ids in sorted(all_areas_by_module.items()):
-                if module_name != current_module:
-                    for area_id in area_ids:
-                        module_path_manager = ModulePathManager(module_name)
-                        area_file = module_path_manager.get_area_path(area_id)
-                        if os.path.exists(area_file):
-                            area_data = safe_read_json(area_file)
-                            if area_data:
-                                self.area_data[area_id] = area_data
-                                self._process_area_locations(area_id, area_data)
-                                write_debug(f"  [OK] Loaded {area_id}: {area_data.get('areaName', 'Unknown')} [{module_name}]")
-                            else:
-                                write_debug(f"  [ERROR] Failed to load {area_file}")
-                        else:
-                            write_debug(f"  [ERROR] File not found: {area_file}")
-        
-        # Process external connections after all locations are loaded
-        self._process_external_connections()
+        self.nodes.clear()
+        self.edges.clear()
+        self.indexes.clear()
+        self.authored_links.clear()
+        tracker = safe_read_json("party_tracker.json")
+        party = tracker if isinstance(tracker, dict) else {}
+        self.current_module = ModulePathManager(RoomRef.from_tracker(party).module or None).module_name
+        registry = safe_read_json("modules/world_registry.json")
+        registered = registry.get("modules") if isinstance(registry, dict) else None
+        modules = sorted(name for name in registered if isinstance(name, str) and name) if isinstance(registered, (dict, list)) else []
+        for module_name in dict.fromkeys([self.current_module, *modules]):
+            paths = ModulePathManager(module_name)
+            areas = {}
+            for area_id in paths.get_area_ids():
+                area = safe_read_json(paths.get_area_path(area_id))
+                if isinstance(area, dict):
+                    areas[area_id] = area
+            self.add_module(paths.module_name, areas)
         
         write_debug(f"Graph built: {len(self.nodes)} locations, {sum(len(v) for v in self.edges.values())} connections")
         print(f"DEBUG: [LocationGraph.load_module_data] Load complete. Total nodes: {len(self.nodes)}, Total edges: {sum(len(v) for v in self.edges.values())}")
     
-    def _process_area_locations(self, area_id: str, area_data: Dict) -> None:
-        """Process all locations in an area and add them to the graph"""
-        locations = area_data.get('locations', [])
-        
-        for location in locations:
-            location_id = location.get('locationId')
-            location_name = location.get('name')
-            
-            if not location_name or not location_id:
-                continue
-                
-            # Add node to graph using location_id as key
-            self.nodes[location_id] = {
-                'area_id': area_id,
-                'location_name': location_name,
-                'data': location,
-            }
-            
-            # Build ID <-> name mappings
-            self.id_to_name[location_id] = location_name
-            self.name_to_id[location_name] = location_id
-            
-            # Add internal connections (within same area)
-            internal_connections = location.get('connectivity', [])
-            for connected_id in internal_connections:
-                # connected_id should be a location ID like "B02"
-                self.edges[location_id].append(connected_id)
-    
-    def _process_external_connections(self) -> None:
-        """Process external connections between areas after all locations are loaded"""
-        for location_id, node_info in self.nodes.items():
-            location_data = node_info['data']
-            area_connectivity = location_data.get('areaConnectivity', [])
-            area_connectivity_ids = location_data.get('areaConnectivityId', [])
-            
-            # TABLETOP MODE: Keep the legacy graph's names in memory only,
-            # keeping entries aligned with areaConnectivityId.
-            if isinstance(area_connectivity, list) and any(
-                isinstance(entry, dict) for entry in area_connectivity
-            ):
-                area_connectivity = [
-                    _legacy_connection_name(entry, self.area_data)
-                    for entry in area_connectivity
-                ]
-                location_data['areaConnectivity'] = area_connectivity
+    def add_module(self, module: str, areas: Dict[str, Dict], *, reverse_external: bool = True) -> None:
+        """Index one module without connecting it to foreign room aliases."""
+        index = RoomIndex(module, areas)
+        self.indexes[module] = index
+        self.nodes.update(index.rooms)
+        for ref, room in index.rooms.items():
+            links = index.links(ref.area_id, room)
+            self.authored_links[ref] = links
+            for link in links:
+                self._add_edge(ref, link, reverse_external)
 
-            for connected_location_name in area_connectivity:
-                if connected_location_name in self.name_to_id:
-                    connected_location_id = self.name_to_id[connected_location_name]
-                    # Add bidirectional connection using IDs
-                    if connected_location_id not in self.edges[location_id]:
-                        self.edges[location_id].append(connected_location_id)
-                    if location_id not in self.edges[connected_location_id]:
-                        self.edges[connected_location_id].append(location_id)
-            
-            # Process areaConnectivityId (now containing direct location IDs)
-            for connected_location_id in area_connectivity_ids:
-                if connected_location_id in self.nodes:
-                    # Add bidirectional connection using IDs
-                    if connected_location_id not in self.edges[location_id]:
-                        self.edges[location_id].append(connected_location_id)
-                    if location_id not in self.edges[connected_location_id]:
-                        self.edges[connected_location_id].append(location_id)
-    
-    def _find_location_by_id(self, area_id: str, location_id: str) -> Optional[Dict]:
-        """Find a location by its ID within a specific area"""
-        area_data = self.area_data.get(area_id)
-        if not area_data:
-            return None
-            
-        for location in area_data.get('locations', []):
-            if location.get('locationId') == location_id:
-                return location
+    def _add_edge(self, origin: RoomRef, link: RoomLink, reverse_external: bool) -> None:
+        target = link.destination
+        if target is None or link.door:
+            return
+        if target not in self.edges[origin]:
+            self.edges[origin].append(target)
+        if reverse_external and not link.local and origin not in self.edges[target]:
+            self.edges[target].append(origin)
+
+    def resolve(self, origin: RoomRef, selection: str) -> Optional[RoomRef]:
+        index = self.indexes.get(origin.module)
+        if index and origin in self.nodes:
+            return index.resolve(origin.area_id, selection, self.authored_links[origin])
         return None
+
+    def correction(self, origin: RoomRef, selection: str) -> str:
+        index = self.indexes.get(origin.module)
+        if index and origin in self.nodes:
+            return index.correction(origin, selection, self.authored_links[origin])
+        return f"Starting location ID '{origin.location_id}' not found in area '{origin.area_id}'"
+
+    def knows_selection(self, origin: RoomRef, selection: str) -> bool:
+        """Distinguish an unresolved local request from a foreign-only ID."""
+        selection = _authored_text(selection)
+        index = self.indexes.get(origin.module)
+        return bool(selection and index and (
+            selection in index.by_id or selection in index.entries
+            or any(link.target_id == selection for link in self.authored_links.get(origin, []))
+        ))
+
+    def travel_choice(self, origin: RoomRef, target: RoomRef) -> Optional[str]:
+        index = self.indexes.get(origin.module)
+        if index and target in index.rooms:
+            return index.travel_choice(origin.area_id, target, self.authored_links.get(origin, []))
+        return None
+
+    def find_travel_path(self, origin: RoomRef, selection: str) -> Tuple[bool, list[RoomRef], str]:
+        destination = self.resolve(origin, selection)
+        if destination is None:
+            return False, [], self.correction(origin, selection)
+        return self.find_path(origin, destination)
     
-    def find_path(self, from_location_id: str, to_location_id: str) -> Tuple[bool, List[str], str]:
+    def find_path(self, from_location_id: RoomRef, to_location_id: RoomRef) -> Tuple[bool, list[RoomRef], str]:
         """
         Find the shortest path between two locations using BFS
         
         Args:
-            from_location_id: Starting location ID (e.g., "A01")
-            to_location_id: Destination location ID (e.g., "C08")
+            from_location_id: Starting room
+            to_location_id: Destination room
         
         Returns:
-            (success, path_of_location_ids, message)
+            (success, path_of_room_refs, message)
         """
         # Validate input locations
         print(f"DEBUG: [LocationGraph.find_path] Checking path from '{from_location_id}' to '{to_location_id}'")
         print(f"DEBUG: [LocationGraph.find_path] Total nodes in graph: {len(self.nodes)}")
         if from_location_id not in self.nodes:
             print(f"DEBUG: [LocationGraph.find_path] ERROR - '{from_location_id}' not in nodes. First 10 nodes: {list(self.nodes.keys())[:10]}")
-            return False, [], f"Starting location ID '{from_location_id}' not found"
+            return False, [], f"Starting location ID '{from_location_id.location_id}' not found"
         
         if to_location_id not in self.nodes:
-            return False, [], f"Destination location ID '{to_location_id}' not found"
+            return False, [], f"Destination location ID '{to_location_id.location_id}' not found"
         
         if from_location_id == to_location_id:
             return True, [from_location_id], "Already at destination"
@@ -485,125 +525,25 @@ class LocationGraph:
                     visited.add(neighbor_id)
                     queue.append((neighbor_id, path + [neighbor_id]))
         
-        return False, [], f"No path exists between '{from_location_id}' and '{to_location_id}'"
-    
-    def get_location_info(self, location_id: str) -> Optional[Dict]:
-        """Get detailed information about a location by ID"""
-        return self.nodes.get(location_id)
-    
-    def get_path_areas(self, path: List[str]) -> List[str]:
+        return False, [], f"No path exists between '{from_location_id.location_id}' and '{to_location_id.location_id}'"
+
+    def get_area_data(self, ref: RoomRef) -> Dict:
+        index = self.indexes.get(ref.module)
+        return index.areas.get(ref.area_id, {}) if index else {}
+
+    def get_path_areas(self, path: list[RoomRef]) -> List[str]:
         """Get the areas that a path passes through"""
-        areas = []
-        for location_id in path:
-            location_info = self.get_location_info(location_id)
-            if location_info:
-                area_id = location_info['area_id']
-                area_name = self.area_data[area_id].get('areaName', area_id)
-                if area_name not in areas:
-                    areas.append(area_name)
-        return areas
-    
-    def get_location_name(self, location_id: str) -> str:
-        """Get location name from location ID"""
-        return self.id_to_name.get(location_id, f"Unknown location ({location_id})")
-    
-    def get_location_id(self, location_name: str) -> Optional[str]:
-        """Get location ID from location name"""
-        return self.name_to_id.get(location_name)
-    
-    def get_area_id_from_location_id(self, location_id: str) -> Optional[str]:
-        """
-        Get the area ID from a location ID using the loaded module data.
-        
-        Args:
-            location_id (str): Location ID like "A01", "B05", "C03", etc.
-        
-        Returns:
-            str: Area ID like "HH001", "G001", "SK001", etc.
-            None: If location ID not found in any area
-        """
-        location_info = self.get_location_info(location_id)
-        if location_info:
-            return location_info['area_id']
-        return None
-    
-    def is_cross_area_transition(self, from_location_id: str, to_location_id: str) -> Optional[bool]:
-        """
-        Determine if a transition between two location IDs crosses area boundaries.
-        
-        Args:
-            from_location_id (str): Starting location ID
-            to_location_id (str): Destination location ID
-        
-        Returns:
-            bool: True if transition crosses areas, False if within same area
-            None: If either location ID is invalid
-        """
-        from_area = self.get_area_id_from_location_id(from_location_id)
-        to_area = self.get_area_id_from_location_id(to_location_id)
-        
-        if from_area is None or to_area is None:
-            return None
-        
-        return from_area != to_area
-    
-    def validate_location_id_format(self, location_id: str) -> bool:
-        """
-        Validate that a location ID exists in the loaded module data.
-        
-        Args:
-            location_id (str): Location ID to validate
-        
-        Returns:
-            bool: True if location exists in module, False otherwise
-        """
-        return location_id in self.nodes
-    
-    def get_area_name_from_location_id(self, location_id: str) -> str:
-        """
-        Get the area name from a location ID (for debugging/logging).
-        
-        Args:
-            location_id (str): Location ID like "A01", "B05", etc.
-        
-        Returns:
-            str: Area name or "Unknown Area" if not found
-        """
-        area_id = self.get_area_id_from_location_id(location_id)
-        if area_id and area_id in self.area_data:
-            return self.area_data[area_id].get('areaName', 'Unknown Area')
-        return 'Unknown Area'
-    
-    def get_entry_location_for_area(self, area_id: str) -> Optional[str]:
-        """
-        Find the entry location ID for a given area ID by looking for locations 
-        with areaConnectivity or using the first location in the area.
-        
-        Args:
-            area_id (str): Area ID like "TW001", "RO001", etc.
-        
-        Returns:
-            str: Entry location ID like "TW01", "RO01", etc. or None if area not found
-        """
-        if area_id not in self.area_data:
-            return None
-        
-        area_data = self.area_data[area_id]
-        locations = area_data.get('locations', [])
-        
-        if not locations:
-            return None
-        
-        # First, look for locations with areaConnectivity (external connections)
-        for location in locations:
-            if location.get('areaConnectivity') or location.get('areaConnectivityId'):
-                return location.get('locationId')
-        
-        # Fallback: return the first location in the area
-        return locations[0].get('locationId')
+        return list(dict.fromkeys(self.get_area_data(ref).get("areaName", ref.area_id) for ref in path))
+
+    def get_location_name(self, ref: RoomRef) -> str:
+        return self.nodes.get(ref, {}).get("name", f"Unknown location ({ref.location_id})")
+
+    def cli_room(self, selection: str) -> Optional[RoomRef]:
+        index = self.indexes.get(self.current_module)
+        return _only(index.by_id.get(selection) or index.by_name.get(selection, [])) if index else None
 
 
-def format_path_result(success: bool, path: List[str], message: str, graph: LocationGraph) -> str:
+def format_path_result(success: bool, path: list[RoomRef], message: str, graph: LocationGraph) -> str:
     """Format the path finding result for display"""
     result = []
     result.append("=" * 60)
@@ -621,16 +561,15 @@ def format_path_result(success: bool, path: List[str], message: str, graph: Loca
         result.append("")
         
         result.append("Step-by-step path:")
-        for i, location_id in enumerate(path):
-            location_info = graph.get_location_info(location_id)
-            location_name = graph.get_location_name(location_id)
-            area_name = graph.area_data[location_info['area_id']].get('areaName', 'Unknown')
+        for i, ref in enumerate(path):
+            location_name = graph.get_location_name(ref)
+            area_name = graph.get_area_data(ref).get('areaName', 'Unknown')
             
             step_marker = "START" if i == 0 else f"Step {i}"
             if i == len(path) - 1:
                 step_marker = "DEST"
                 
-            result.append(f"  {step_marker:>5}: {location_name} [{area_name}:{location_id}]")
+            result.append(f"  {step_marker:>5}: {location_name} [{area_name}:{ref.location_id}]")
     else:
         result.append(f"[FAILURE]: {message}")
     
@@ -645,10 +584,9 @@ def show_available_locations(graph: LocationGraph):
     print("=" * 60)
     
     by_area = defaultdict(list)
-    for location_id, info in graph.nodes.items():
-        area_name = graph.area_data[info['area_id']].get('areaName', info['area_id'])
-        location_name = info['location_name']
-        by_area[area_name].append((location_id, location_name))
+    for ref in graph.nodes:
+        area_name = graph.get_area_data(ref).get('areaName', ref.area_id)
+        by_area[area_name].append((ref.location_id, graph.get_location_name(ref)))
     
     for area_name in sorted(by_area.keys()):
         print(f"\n{area_name}:")
@@ -690,16 +628,17 @@ def run_tests(graph: LocationGraph):
     failed = 0
     
     for i, (from_id, to_id, should_succeed) in enumerate(test_cases, 1):
-        from_name = graph.get_location_name(from_id)
-        to_name = graph.get_location_name(to_id)
-        print(f"\nTest {i}: {from_id} ({from_name}) -> {to_id} ({to_name})")
-        success, path, message = graph.find_path(from_id, to_id)
+        origin = graph.cli_room(from_id)
+        print(f"\nTest {i}: {from_id} -> {to_id}")
+        success, path, message = (
+            graph.find_travel_path(origin, to_id) if origin else (False, [], "Unknown or ambiguous origin")
+        )
         
         if success == should_succeed:
             print(f"  [PASS]: Expected {should_succeed}, got {success}")
             if success and len(path) > 1:
                 areas = graph.get_path_areas(path)
-                print(f"    Path: {' -> '.join(path[:3])}{'...' if len(path) > 3 else ''} ({len(path)} steps)")
+                print(f"    Path: {' -> '.join(ref.location_id for ref in path[:3])}{'...' if len(path) > 3 else ''} ({len(path)} steps)")
                 print(f"    Areas: {' -> '.join(areas)}")
             passed += 1
         else:
@@ -723,23 +662,16 @@ def main():
         from_input = sys.argv[1]
         to_input = sys.argv[2]
         
-        # Try to convert input to location IDs (handle both names and IDs)
-        from_id = from_input if from_input in graph.nodes else graph.get_location_id(from_input)
-        to_id = to_input if to_input in graph.nodes else graph.get_location_id(to_input)
-        
-        if from_id is None:
+        origin = graph.cli_room(from_input)
+        if origin is None:
             print(f"Error: Could not find location '{from_input}' (tried as both ID and name)")
             return 1
-        
-        if to_id is None:
-            print(f"Error: Could not find location '{to_input}' (tried as both ID and name)")
-            return 1
-        
-        from_name = graph.get_location_name(from_id)
-        to_name = graph.get_location_name(to_id)
-        
-        print(f"\nFinding path from '{from_id}' ({from_name}) to '{to_id}' ({to_name})...")
-        success, path, message = graph.find_path(from_id, to_id)
+
+        destination = graph.cli_room(to_input)
+        if destination and to_input not in graph.indexes[origin.module].by_id:
+            success, path, message = graph.find_path(origin, destination)
+        else:
+            success, path, message = graph.find_travel_path(origin, to_input)
         
         result = format_path_result(success, path, message, graph)
         print(result)

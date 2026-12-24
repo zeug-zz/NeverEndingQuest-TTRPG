@@ -54,10 +54,11 @@ import subprocess
 import os
 import sys
 import unicodedata
-import re
 import traceback
 from datetime import datetime
+from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
+from utils.location_path_finder import RoomRef
 import core.ai.cumulative_summary as cumulative_summary
 import utils.reconcile_location_state as reconcile_location_state
 from utils.encoding_utils import (
@@ -72,12 +73,12 @@ from utils.enhanced_logger import debug, info, warning, error, game_event, set_s
 # Set script name for logging
 set_script_name(__name__)
 
-def get_storage_at_location(location_id):
+def get_storage_at_location(location_id, area_id=None):
     """Get all player storage containers at a specific location"""
     try:
         from core.managers.storage_manager import get_storage_manager
         manager = get_storage_manager()
-        return manager.get_storage_at_location(location_id)
+        return manager.get_storage_at_location(location_id, area_id)
     except Exception as e:
         debug(f"FILE_OP: Could not load storage at location {location_id}", category="storage_operations")
         return []
@@ -179,13 +180,11 @@ def get_location_data(location_id, area_id):
         error(f"FILE_OP: Invalid JSON in {area_file}", category="file_operations")
     return None
 
-def update_world_conditions(current_conditions, new_location, current_area, current_area_id):
+def update_world_conditions(current_conditions: dict, location_info: dict, current_area: str, current_area_id: str) -> dict:
     """Update world conditions based on location change"""
     from datetime import datetime, timedelta
     current_time = datetime.strptime(current_conditions["time"], "%H:%M:%S")
     new_time = current_time.strftime("%H:%M:%S")  # Don't automatically add time - let DM handle it
-
-    location_info = get_location_info(new_location, current_area, current_area_id)
 
     if location_info:
         return {
@@ -197,7 +196,7 @@ def update_world_conditions(current_conditions, new_location, current_area, curr
             "season": current_conditions["season"],
             "dayNightCycle": "Day" if 6 <= int(new_time[:2]) < 18 else "Night",
             "moonPhase": current_conditions["moonPhase"],
-            "currentLocation": new_location,
+            "currentLocation": sanitize_text(location_info["name"]),
             "currentLocationId": location_info["locationId"],
             "currentArea": current_area,
             "currentAreaId": current_area_id,
@@ -209,71 +208,35 @@ def update_world_conditions(current_conditions, new_location, current_area, curr
     else:
         return current_conditions
 
-def handle_location_transition(current_location, new_location, current_area, current_area_id, area_connectivity_id=None):
-    """Handle transition between locations, prioritizing ID matching"""
+def handle_location_transition(origin: RoomRef, destination: RoomRef) -> str | None:
+    """Commit the room selected by travel authority, never re-resolve a bare ID."""
+    # TABLETOP MODE: Validate the tracker origin and load the exact resolved room.
+    # The atomic writer needs the unmodified read baseline, including room name punctuation.
+    party_tracker = safe_read_json("party_tracker.json")
+    if not party_tracker or RoomRef.from_tracker(party_tracker) != origin or destination.module != origin.module:
+        error("VALIDATION: Transition origin or destination module no longer matches the party tracker", category="location_transitions")
+        return None
+    path_manager = ModulePathManager(origin.module)
+    current_area_id = origin.area_id
+    new_area_id_for_conditions = destination.area_id
+    new_location = destination.location_id
+    current_location = party_tracker["worldConditions"]["currentLocation"]
+    current_area = party_tracker["worldConditions"]["currentArea"]
     info(f"STATE_CHANGE: Location transition from '{current_location}' to '{new_location}'", category="location_transitions")
     debug(f"STATE_CHANGE: Current area: '{current_area}', Current area ID: '{current_area_id}'", category="location_transitions")
 
-    party_tracker = load_json_file("party_tracker.json")
-    if party_tracker:
-        # Get current module from party tracker for consistent path resolution
-        current_module = party_tracker.get("module", "").replace(" ", "_")
-        path_manager = ModulePathManager(current_module)
-        current_area_file = path_manager.get_area_path(current_area_id)
-        current_area_data = load_json_file(current_area_file)
-        current_location_id_from_tracker = str(party_tracker.get("worldConditions", {}).get("currentLocationId", "") or "").strip()
-        current_location_normalized = str(current_location or "").strip()
-        current_location_room_prefix_stripped = re.sub(r"^Room\s+\d+\s*:\s*", "", current_location_normalized, flags=re.IGNORECASE).strip()
-
-        if current_area_data and "locations" in current_area_data:
-            # Find current location info 
-            current_location_info = None
-            for loc in current_area_data["locations"]:
-                source_room_title = str(loc.get("source_room_title", "") or "").strip()
-                location_name = str(loc.get("name", "") or "").strip()
-                location_id = str(loc.get("locationId", "") or "").strip()
-                if (
-                    location_name == current_location
-                    or location_id == current_location
-                    or (current_location_id_from_tracker and location_id == current_location_id_from_tracker)
-                    or (source_room_title and source_room_title == current_location_normalized)
-                    or (current_location_room_prefix_stripped and location_name == current_location_room_prefix_stripped)
-                ):
-                    current_location_info = loc
-                    break
-                    
-            if current_location_info:
-                debug(f"VALIDATION: Current location identified: {current_location_info['name']} (ID: {current_location_info['locationId']})", category="location_transitions")
-            else:
-                error(f"VALIDATION: Current location '{current_location}' not found in area data", category="location_transitions")
-                return None
-        else:
-            error(f"FILE_OP: Failed to load current area data from {current_area_file}", category="file_operations")
-            return None
-
-        # The new_location parameter is now always a specific location ID.
-        # We just need to find which area it belongs to.
-        new_location_info = None
-        new_area_data = None
-        new_area_id_for_conditions = None
-
-        # Search all loaded areas to find the new location
-        from utils.location_path_finder import LocationGraph
-        graph = LocationGraph() # Use the graph to access all loaded data
-        graph.load_module_data()
-
-        new_location_info = graph.get_location_info(new_location)
-
-        if new_location_info:
-            new_area_id_for_conditions = new_location_info['area_id']
-            new_area_data = graph.area_data.get(new_area_id_for_conditions)
-            debug(f"VALIDATION: Found new location '{new_location_info['location_name']}' in area {new_area_id_for_conditions}", category="location_transitions")
-            debug(f"SUCCESS: New location validated: {new_location_info['location_name']} (ID: {new_location})", category="location_transitions")
-        else:
-            error(f"FAILURE: Could not find new location '{new_location}' by any method", category="location_transitions")
-            return None
-    else:
-        error("FILE_OP: Failed to load party_tracker.json", category="file_operations")
+    current_area_data = load_json_file(path_manager.get_area_path(current_area_id)) or {}
+    new_area_data = current_area_data if destination.area_id == current_area_id else (
+        load_json_file(path_manager.get_area_path(destination.area_id)) or {}
+    )
+    current_location_info = next(
+        (room for room in current_area_data.get("locations", []) if room.get("locationId") == origin.location_id), None,
+    )
+    new_location_info = next(
+        (room for room in new_area_data.get("locations", []) if room.get("locationId") == destination.location_id), None,
+    )
+    if not current_location_info or not new_location_info or not new_location_info.get("name"):
+        error(f"VALIDATION: Origin or resolved destination '{new_location}' not found in its area", category="location_transitions")
         return None
 
     if current_location_info:
@@ -348,42 +311,34 @@ def handle_location_transition(current_location, new_location, current_area, cur
             area_id_for_conditions = new_area_id_for_conditions if new_area_id_for_conditions else current_area_id
             
             party_tracker["worldConditions"] = update_world_conditions(
-                party_tracker["worldConditions"],
-                new_location_info.get("location_name", new_location_info.get("name", "Unknown Location")),
-                area_for_conditions.get("areaName", current_area if not area_connectivity_id else "Unknown Area"),
-                area_id_for_conditions
+                party_tracker["worldConditions"], new_location_info,
+                area_for_conditions.get("areaName", current_area if destination.area_id == current_area_id else "Unknown Area"),
+                area_id_for_conditions,
             )
-            
-            # Explicitly set these values to ensure they're correct
-            # Sanitize the location name before saving
-            party_tracker["worldConditions"]["currentLocation"] = sanitize_text(new_location_info.get("location_name", new_location_info.get("name", "Unknown Location")))
-            party_tracker["worldConditions"]["currentLocationId"] = new_location
-
-            if new_area_id_for_conditions != current_area_id and new_area_data:
-                # We're transitioning to a new area
-                party_tracker["worldConditions"]["currentArea"] = new_area_data.get("areaName", "Unknown Area")
-                party_tracker["worldConditions"]["currentAreaId"] = new_area_id_for_conditions
 
             try:
-                safe_json_dump(party_tracker, "party_tracker.json")
+                if not safe_write_json("party_tracker.json", party_tracker):
+                    error("FAILURE: Party tracker rejected the location transition", category="file_operations")
+                    return None
                 info("SUCCESS: Updated party_tracker.json with new location", category="file_operations")
                 
                 # Log successful location transition as a game event
                 game_event("location_transition", {
                     "from": current_location,
-                    "to": new_location_info.get("location_name", new_location_info.get("name", "Unknown Location")),
+                    "to": new_location_info["name"],
                     "from_id": current_location_info.get("locationId", current_location) if current_location_info else current_location,
                     "to_id": new_location,
                     "area_change": new_area_id_for_conditions != current_area_id
                 })
             except Exception as e:
                 error(f"FAILURE: Failed to update party_tracker.json", exception=e, category="file_operations")
+                return None
 
         # Get storage information for the new location
-        storage_containers = get_storage_at_location(new_location)
+        storage_containers = get_storage_at_location(new_location, destination.area_id)
         storage_description = format_storage_description(storage_containers)
         
-        base_prompt = f"Describe the immediate surroundings and any notable features or encounters in {new_location_info.get('location_name', new_location_info.get('name', 'this location'))}, based on its recent history and current state."
+        base_prompt = f"Describe the immediate surroundings and any notable features or encounters in {new_location_info['name']}, based on its recent history and current state."
         
         return base_prompt + storage_description
     else:
