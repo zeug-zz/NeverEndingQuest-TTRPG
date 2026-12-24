@@ -117,6 +117,14 @@ from core.ai.conversation_utils import (
     update_character_data,
     build_active_pc_user_message,
 )
+# TABLETOP MODE: Outbound composition and shared history ordering.
+from core.ai import prompt_assembly
+from core.ai.prompt_assembly import (
+    _resolve_party_entity_ids,
+    dedupe_main_system_prompt_messages,
+    ensure_main_system_prompt,
+    order_conversation_messages,
+)
 from updates.update_character_info import (
     update_character_info,
     normalize_character_name,
@@ -178,10 +186,6 @@ from utils.module_path_manager import ModulePathManager
 from utils.authoritative_state_packet import build_authoritative_state_packet
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
-from utils.location_context_hygiene import (
-    derived_context_matches_scene,
-    is_derived_location_context_message,
-)
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
     extract_atomic_tracked_transfer_pairs,
@@ -4743,165 +4747,6 @@ def save_conversation_history(history):
         )
 
 
-def _is_historical_location_context_message(message):
-    """Return True for derived assistant location-memory blocks."""
-    return is_derived_location_context_message(message)
-
-
-def _is_full_module_world_atlas_message(message):
-    """Return True for full module atlas system packets."""
-    if not isinstance(message, dict):
-        return False
-    if message.get("role") != "system":
-        return False
-
-    content = str(message.get("content", ""))
-    return "=== COMPLETE MODULE WORLD ATLAS ===" in content
-
-
-def _compact_plot_status_for_narrator(plot_content):
-    """Compact completed plot prose while preserving active/upcoming pressure."""
-    if (
-        not isinstance(plot_content, str)
-        or "=== ADVENTURE PLOT STATUS ===" not in plot_content
-    ):
-        return plot_content
-
-    lines = plot_content.splitlines()
-    adventure_line = ""
-    main_goal_line = ""
-
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("ADVENTURE:") and not adventure_line:
-            adventure_line = stripped
-        elif stripped.startswith("MAIN GOAL:") and not main_goal_line:
-            main_goal_line = stripped
-
-    active_lines = []
-    upcoming_lines = []
-    completed_count = 0
-    current_bucket = None
-
-    for line in lines:
-        stripped = line.strip()
-
-        if stripped.startswith("[COMPLETED]:"):
-            completed_count += 1
-            current_bucket = None
-            continue
-        if stripped.startswith("[ACTIVE]:"):
-            current_bucket = active_lines
-            if len(current_bucket) < 40:
-                current_bucket.append(line)
-            continue
-        if stripped.startswith("[UPCOMING]:"):
-            current_bucket = upcoming_lines
-            if len(current_bucket) < 40:
-                current_bucket.append(line)
-            continue
-        if stripped.startswith("[") and "]:" in stripped:
-            current_bucket = None
-            continue
-
-        if current_bucket is not None and len(current_bucket) < 40:
-            current_bucket.append(line)
-
-    compact_lines = ["=== ADVENTURE PLOT STATUS (NARRATOR COMPACT) ===", ""]
-    if adventure_line:
-        compact_lines.append(adventure_line)
-    if main_goal_line:
-        compact_lines.append(main_goal_line)
-
-    compact_lines.append("")
-    compact_lines.append("STORY PRESSURE:")
-    compact_lines.append(
-        f"[COMPLETED]: {completed_count} prior plot beat(s) recorded. Details omitted for live narration."
-    )
-
-    if active_lines:
-        compact_lines.extend(active_lines)
-    else:
-        compact_lines.append("[ACTIVE]: No active plot beats listed.")
-
-    if upcoming_lines:
-        compact_lines.extend(upcoming_lines)
-    else:
-        compact_lines.append("[UPCOMING]: No upcoming plot beats listed.")
-
-    return "\n".join(compact_lines)
-
-
-def _sanitize_narrator_payload(
-    messages_to_send, current_module_name="", current_location_id=""
-):
-    """Sanitize outbound narrator payload without mutating canonical history."""
-    sanitized_messages = []
-
-    for message in messages_to_send:
-        if not isinstance(message, dict):
-            continue
-
-        if _is_historical_location_context_message(message):
-            if not derived_context_matches_scene(
-                message, current_module_name, current_location_id
-            ):
-                continue
-            # TABLETOP MODE: even matching derived location summaries remain excluded
-            # from live narrator payload to prevent summary poisoning; current scene
-            # packet plus recent raw turns are the preferred truth source.
-            continue
-        if _is_full_module_world_atlas_message(message):
-            continue
-
-        sanitized_message = dict(message)
-        if "active_pc" in sanitized_message:
-            del sanitized_message["active_pc"]
-
-        content = sanitized_message.get("content", "")
-        if (
-            sanitized_message.get("role") == "system"
-            and isinstance(content, str)
-            and "=== ADVENTURE PLOT STATUS ===" in content
-        ):
-            sanitized_message["content"] = _compact_plot_status_for_narrator(content)
-
-        sanitized_messages.append(sanitized_message)
-
-    return sanitized_messages
-
-def _resolve_party_entity_ids(party_tracker_data):
-    """Resolve party members and NPCs to normalized entity IDs for memory queries."""
-    try:
-        from updates.update_character_info import normalize_character_name
-
-        entity_ids = set()
-
-        # Extract PCs from partyMembers
-        for member in party_tracker_data.get("partyMembers", []):
-            if isinstance(member, str):
-                normalized = normalize_character_name(member)
-                if normalized:
-                    entity_ids.add(normalized)
-
-        # Extract NPCs from partyNPCs (handles both string and dict forms)
-        for npc in party_tracker_data.get("partyNPCs", []):
-            if isinstance(npc, str):
-                normalized = normalize_character_name(npc)
-                if normalized:
-                    entity_ids.add(normalized)
-            elif isinstance(npc, dict):
-                name = npc.get("name", "")
-                if name:
-                    normalized = normalize_character_name(name)
-                    if normalized:
-                        entity_ids.add(normalized)
-
-        return list(entity_ids)
-    except Exception:
-        return []
-
-
 def get_ai_response(
     conversation_history, validation_retry_count=0, transient_correction=None
 ):
@@ -5074,69 +4919,10 @@ def get_ai_response(
         print(f"WARNING: Compression failed: {e}")
         messages_to_send = conversation_history
 
-    # TABLETOP MODE: Narrator payload hygiene pass.
-    # This pass is outbound-only and does not mutate canonical conversation history.
-    current_module_name = str(
-        (party_tracker_data or {}).get("module", "") or ""
-    ).replace(" ", "_")
-    current_location_id = str(
-        (
-            ((party_tracker_data or {}).get("worldConditions", {}) or {}).get(
-                "currentLocationId", ""
-            )
-            or ""
-        )
+    # TABLETOP MODE: Compose after compression, before exporting or sending.
+    messages_to_send, prompt_boundaries = prompt_assembly.compose_narrator_prompt(
+        messages_to_send, party_tracker_data, validation_retry_count, transient_correction
     )
-    messages_to_send = _sanitize_narrator_payload(
-        messages_to_send, current_module_name, current_location_id
-    )
-
-    # TABLETOP MODE: Prompt singularity guard.
-    # Ensure exactly one canonical main system prompt in outbound payload,
-    # removing legacy prompt variants and duplicate canonical copies.
-    try:
-        with open(
-            "prompts/system_prompt_compressed.txt", "r", encoding="utf-8"
-        ) as prompt_file:
-            canonical_prompt_text = prompt_file.read()
-        messages_to_send = dedupe_main_system_prompt_messages(
-            messages_to_send, canonical_prompt_text
-        )
-    except Exception as e:
-        warning(
-            f"PROMPT_GUARD: Failed to apply main prompt singularity dedupe; continuing fail-open: {e}",
-            category="conversation_management",
-        )
-
-    # TABLETOP MODE: Campaign milestone injection (after singularity guard)
-    if validation_retry_count == 0:
-        try:
-            party_entity_ids = _resolve_party_entity_ids(party_tracker_data)
-            if party_entity_ids:
-                from core.memory.memory_retrieval import build_campaign_milestones
-
-                milestones_block = build_campaign_milestones(party_entity_ids)
-                if milestones_block:
-                    for i, msg in enumerate(messages_to_send):
-                        if msg.get("role") == "system" and "@DUNGEON_MASTER" in msg.get("content", ""):
-                            messages_to_send[i]["content"] += "\n\n" + milestones_block
-                            break
-        except Exception as e:
-            warning(
-                f"MILESTONE_INJECT: Failed to build milestones: {e}",
-                category="narrator_memory",
-            )
-
-    # TABLETOP MODE: Step 3.2 - Inject transient correction note without polluting conversation history
-    # This correction is passed to the AI for this request only, not persisted
-    if transient_correction:
-        messages_to_send = messages_to_send + [
-            {"role": "user", "content": transient_correction}
-        ]
-        debug(
-            f"RETRY: Injected transient correction note (not persisted)",
-            category="ai_validation",
-        )
 
     # Export main conversation messages for debugging
     with open("main_conversation_messages_to_api.json", "w", encoding="utf-8") as f:
@@ -5194,7 +4980,12 @@ def get_ai_response(
             log_narrator_prompt_usage,
         )
 
-        prompt_byte_snapshot = log_narrator_prompt_bytes(messages_to_send)
+        prompt_byte_snapshot = log_narrator_prompt_bytes(
+            messages_to_send,
+            named_blocks=lambda sizes: prompt_assembly.narrator_named_block_bytes(
+                messages_to_send, prompt_boundaries, sizes
+            ),
+        )
     except Exception:
         # TABLETOP MODE: Optional diagnostics must never block the provider call.
         pass
@@ -5306,105 +5097,6 @@ def get_ai_response(
     #     print(f"Warning: Could not log training data: {e}")
 
     return content
-
-
-def ensure_main_system_prompt(conversation_history, main_system_prompt_text):
-    """
-    Ensure the main system prompt is first in the conversation history.
-    This removes any existing instances of the main prompt and adds it at the beginning.
-    """
-    return dedupe_main_system_prompt_messages(
-        conversation_history, main_system_prompt_text
-    )
-
-
-def dedupe_main_system_prompt_messages(conversation_history, main_system_prompt_text):
-    """Deduplicate legacy/canonical main prompts and keep one canonical copy first."""
-    legacy_prompt_identifiers = [
-        "These are Ashiralis's Sowhains' game rules",
-        "## Section 1: Core Foundation",
-        "You are a world-class 5th edition Dungeon Master",
-    ]
-
-    canonical_prompt_start = ""
-    if isinstance(main_system_prompt_text, str) and main_system_prompt_text.strip():
-        canonical_prompt_start = main_system_prompt_text[:50]
-
-    fallback_canonical_start = "You are the Dungeon Master for the world's most popular roleplaying game, 5th Edition."
-
-    deduped_history = []
-    preserved_main_prompt = None
-
-    for msg in conversation_history:
-        if not isinstance(msg, dict):
-            continue
-
-        if msg.get("role") != "system":
-            deduped_history.append(msg)
-            continue
-
-        content = msg.get("content", "")
-        if not isinstance(content, str):
-            deduped_history.append(msg)
-            continue
-
-        is_canonical_prompt = False
-        if canonical_prompt_start and content.startswith(canonical_prompt_start):
-            is_canonical_prompt = True
-        elif content.startswith(fallback_canonical_start[:50]):
-            is_canonical_prompt = True
-
-        is_legacy_prompt = any(
-            content.startswith(prefix) for prefix in legacy_prompt_identifiers
-        )
-
-        if is_canonical_prompt:
-            if preserved_main_prompt is None:
-                preserved_main_prompt = content
-            continue
-
-        if is_legacy_prompt:
-            debug(
-                f"Removing legacy main system prompt starting with: {content[:50]}...",
-                category="conversation_management",
-            )
-            continue
-
-        deduped_history.append(msg)
-
-    if isinstance(main_system_prompt_text, str) and main_system_prompt_text.strip():
-        canonical_prompt = main_system_prompt_text
-    elif preserved_main_prompt is not None:
-        canonical_prompt = preserved_main_prompt
-    else:
-        return deduped_history
-
-    return [{"role": "system", "content": canonical_prompt}] + deduped_history
-
-
-def order_conversation_messages(conversation_history, main_system_prompt_text):
-    """Order conversation messages with main system prompt first, followed by other system prompts"""
-    main_prompt = None
-    other_system_prompts = []
-    non_system_messages = []
-
-    for msg in conversation_history:
-        if msg["role"] == "system":
-            if msg["content"].startswith(main_system_prompt_text[:50]):
-                main_prompt = msg
-            else:
-                other_system_prompts.append(msg)
-        else:
-            non_system_messages.append(msg)
-
-    # Reconstruct with proper order
-    ordered_history = []
-    if main_prompt:
-        ordered_history.append(main_prompt)
-    ordered_history.extend(other_system_prompts)
-    ordered_history.extend(non_system_messages)
-
-    return ordered_history
 
 
 def check_all_modules_plot_completion():

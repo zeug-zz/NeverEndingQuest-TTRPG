@@ -86,6 +86,8 @@ from utils.plot_formatting import format_plot_for_ai
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import get_supernatural_state_summary
 from core.ai.atlas_builder import build_atlas_for_module, format_atlas_for_conversation
+# TABLETOP MODE: Keep rebuild call points; share prompt ordering and injection.
+from core.ai.prompt_assembly import inject_campaign_summaries, take_primary_system_prompt
 
 # Set script name for logging
 set_script_name("conversation_utils")
@@ -106,70 +108,6 @@ def build_active_pc_user_message(
         message["active_pc"] = active_pc
     return message
 
-
-# ============================================================================
-# CAMPAIGN SUMMARY INJECTION
-# ============================================================================
-
-def inject_campaign_summaries(new_history, current_module=None):
-    """Inject campaign summaries as system messages into conversation history
-    
-    Args:
-        new_history: The conversation history list to append summaries to
-        current_module: The current module name to exclude from summaries
-    """
-    try:
-        summaries_dir = "modules/campaign_summaries"
-        if os.path.exists(summaries_dir):
-            summary_files = [f for f in os.listdir(summaries_dir) if '_summary_' in f and f.endswith('.json')]
-            
-            # Load all summaries with their completion dates for proper chronological sorting
-            summaries_with_dates = []
-            for summary_file in summary_files:
-                try:
-                    summary_path = os.path.join(summaries_dir, summary_file)
-                    summary_data = safe_json_load(summary_path)
-                    if summary_data and "completionDate" in summary_data:
-                        summaries_with_dates.append((summary_data["completionDate"], summary_file, summary_data))
-                except Exception as e:
-                    debug(f"WARNING: Could not load completion date from {summary_file}", exception=e, category="campaign_context")
-            
-            # Sort by completion date (chronological order)
-            summaries_with_dates.sort(key=lambda x: x[0])
-            
-            if summaries_with_dates:
-                for completion_date, summary_file, summary_data in summaries_with_dates:
-                    try:
-                        if summary_data and "summary" in summary_data:
-                            module_name = summary_data.get("moduleName", "Unknown Module")
-                            sequence = summary_data.get("sequenceNumber", 1)
-                            
-                            # Skip the current module's summaries
-                            # Normalize module names for comparison (handle underscore vs space differences)
-                            normalized_module_name = module_name.replace('_', ' ')
-                            normalized_current = current_module.replace('_', ' ') if current_module else None
-                            
-                            if normalized_current and normalized_module_name == normalized_current:
-                                debug(f"INFO: Skipping summary for current module {module_name}", category="campaign_context")
-                                continue
-                            
-                            # Create the full content for this single chronicle
-                            chronicle_content = (
-                                f"=== CAMPAIGN CONTEXT ===\n\n"
-                                f"--- {module_name} (Chronicle {sequence:03d}) ---\n"
-                                f"{summary_data['summary']}"
-                            )
-                            
-                            # Append it as a new, separate system message
-                            new_history.append({"role": "system", "content": chronicle_content})
-                            
-                            debug(f"SUCCESS: Injected chronicle for {module_name} (completed {completion_date}) as a separate system message", category="campaign_context")
-                    except Exception as e:
-                        debug(f"FAILURE: Could not inject summary {summary_file}", exception=e, category="campaign_context")
-            else:
-                debug(f"INFO: No campaign summary files found in {summaries_dir}", category="campaign_context")
-    except Exception as e:
-        debug(f"FAILURE: Error injecting campaign summaries", exception=e, category="campaign_context")
 
 # ============================================================================
 # MODULE TRANSITION DETECTION AND HANDLING
@@ -595,18 +533,9 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
     with open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "prompts", "system_prompt_compressed.txt"), "r", encoding="utf-8") as file:
         main_system_prompt_text = file.read().strip()
     
-    # Use the first part of the actual system prompt as identifier
-    main_prompt_start = main_system_prompt_text[:50]  # First 50 characters as identifier
-    
-    # Find and remove the primary system prompt (the one that starts with our identifier)
-    primary_system_prompt = None
-    for msg in conversation_history:
-        if msg["role"] == "system" and msg["content"].startswith(main_prompt_start):
-            primary_system_prompt = msg
-            break
-    
-    if primary_system_prompt:
-        conversation_history.remove(primary_system_prompt)
+    primary_system_prompt = take_primary_system_prompt(
+        conversation_history, main_system_prompt_text
+    )
 
     # ============================================================================
     # MODULE TRANSITION DETECTION (BEFORE SYSTEM MESSAGE REMOVAL)

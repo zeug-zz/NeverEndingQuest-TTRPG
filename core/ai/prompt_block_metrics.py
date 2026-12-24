@@ -4,13 +4,13 @@
 
 """Fail-open, debug-only measurements for model-bound narrator messages.
 
-The Narrator P0 hotspot identifies the prompt-assembly seam but does not name
-sub-message blocks. Until that taxonomy is defined, each final message content
-is measured as one block, labeled only by its position and validated role.
+Keep the original per-message measurements and allow callers to partition
+those same bytes into named blocks without adding metadata to messages.
 Counts cover UTF-8 content bytes, not JSON envelope or transport overhead.
 """
 
 import json
+from collections.abc import Callable
 from typing import Any, Dict, Optional
 
 
@@ -43,7 +43,11 @@ def _emit_metrics(payload: Dict[str, Any]) -> None:
         pass
 
 
-def log_narrator_prompt_bytes(messages: Any) -> Optional[Dict[str, Any]]:
+def log_narrator_prompt_bytes(
+    messages: Any,
+    *,
+    named_blocks: Optional[Callable[[list[int]], list[tuple[str, int]]]] = None,
+) -> Optional[Dict[str, Any]]:
     """Log and return UTF-8 content-byte counts for final message blocks."""
     if not _metrics_enabled():
         return None
@@ -77,6 +81,18 @@ def log_narrator_prompt_bytes(messages: Any) -> Optional[Dict[str, Any]]:
             "blocks": blocks,
             "total_content_utf8_bytes": total_content_utf8_bytes,
         }
+        if named_blocks is not None:
+            try:
+                counts = named_blocks([block["content_utf8_bytes"] for block in blocks])
+                if sum(count for _, count in counts) == total_content_utf8_bytes:
+                    snapshot["named_blocks"] = [
+                        {"name": name, "content_utf8_bytes": count}
+                        for name, count in counts
+                    ]
+            except Exception:
+                # TABLETOP MODE: Preserve baseline byte and receipt metrics if
+                # the optional named partition cannot be measured.
+                pass
         _emit_metrics(
             {
                 "event": "narrator_prompt_bytes",

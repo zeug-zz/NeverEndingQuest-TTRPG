@@ -452,20 +452,20 @@ class TestTravelIntentDetectionContracts(unittest.TestCase):
 class TestPromptSingularityContracts(unittest.TestCase):
     """Contracts for single canonical narrator system prompt in outbound payload."""
 
-    def test_dedupe_helper_exists_in_main(self):
-        """main.py should define a dedicated prompt singularity helper."""
-        main_py_path = os.path.join(
+    def test_dedupe_helper_exists_in_prompt_assembly(self):
+        """The composer should define a dedicated prompt singularity helper."""
+        assembly_py_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            'main.py'
+            "core", "ai", "prompt_assembly.py",
         )
 
-        with open(main_py_path, 'r') as f:
+        with open(assembly_py_path, 'r') as f:
             content = f.read()
 
         self.assertIn(
             "def dedupe_main_system_prompt_messages(",
             content,
-            "Expected dedupe_main_system_prompt_messages helper in main.py"
+            "Expected dedupe_main_system_prompt_messages helper in prompt_assembly.py"
         )
 
     def test_dedupe_helper_collapses_legacy_and_canonical(self):
@@ -473,7 +473,7 @@ class TestPromptSingularityContracts(unittest.TestCase):
         import sys
         import os
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        from main import dedupe_main_system_prompt_messages
+        from core.ai.prompt_assembly import dedupe_main_system_prompt_messages
 
         canonical_prompt = "You are the Dungeon Master for the world's most popular roleplaying game, 5th Edition."
         messages = [
@@ -703,30 +703,38 @@ class TestDeathSupernaturalStateContracts(unittest.TestCase):
 class TestNarratorSceneContextHygieneContracts(unittest.TestCase):
     """Source-contract checks for narrator scene payload hygiene and rejected-turn logging."""
 
-    def _load_main_source(self):
-        main_py_path = os.path.join(
+    def _load_source(self, *relative_path):
+        path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "main.py"
+            *relative_path,
         )
-        with open(main_py_path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             return f.read()
 
+    def _load_main_source(self):
+        return self._load_source("main.py")
+
+    def _load_assembly_source(self):
+        return self._load_source("core", "ai", "prompt_assembly.py")
+
     def test_narrator_payload_hygiene_helpers_exist(self):
-        source = self._load_main_source()
-        self.assertIn("def _sanitize_narrator_payload(messages_to_send, current_module_name=\"\", current_location_id=\"\"):", source)
-        self.assertIn("def _compact_plot_status_for_narrator(plot_content):", source)
-        self.assertIn("def _is_historical_location_context_message(message):", source)
-        self.assertIn("def _is_full_module_world_atlas_message(message):", source)
+        source = self._load_assembly_source()
+        self.assertRegex(source, r'def _sanitize_narrator_payload\(\s*messages_to_send: Messages, current_module_name: str = "", current_location_id: str = "",\s*\) -> Messages:')
+        self.assertIn("def _compact_plot_status_for_narrator(plot_content: str) -> str:", source)
+        self.assertIn("def _is_historical_location_context_message(message: Message) -> bool:", source)
+        self.assertIn("def _is_full_module_world_atlas_message(message: Message) -> bool:", source)
 
     def test_narrator_payload_filters_location_history_and_atlas(self):
-        source = self._load_main_source()
+        source = self._load_assembly_source()
         self.assertIn("is_derived_location_context_message", source)
         self.assertIn("derived_context_matches_scene", source)
         self.assertIn("=== COMPLETE MODULE WORLD ATLAS ===", source)
-        self.assertIn("messages_to_send = _sanitize_narrator_payload(messages_to_send, current_module_name, current_location_id)", source)
+        self.assertRegex(source, r"return _sanitize_narrator_payload\(\s*messages_to_send, current_module_name, current_location_id\s*\), None")
+        self.assertIn('("hygiene", partial(_apply_hygiene, party_tracker_data=party_tracker_data))', source)
+        self.assertIn("messages_to_send, prompt_boundaries = prompt_assembly.compose_narrator_prompt(", self._load_main_source())
 
     def test_plot_compaction_preserves_active_upcoming_and_omits_completed_prose(self):
-        source = self._load_main_source()
+        source = self._load_assembly_source()
         self.assertIn("[COMPLETED]:", source)
         self.assertIn("[ACTIVE]:", source)
         self.assertIn("[UPCOMING]:", source)

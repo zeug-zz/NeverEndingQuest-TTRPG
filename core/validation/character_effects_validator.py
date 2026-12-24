@@ -505,7 +505,7 @@ Provide the corrected arrays following the response format."""
             
             # Save if corrections were made
             if self.corrections_made:
-                success = safe_write_json(file_path, corrected_data)
+                success = safe_write_json(file_path, corrected_data, _life_transition_context="repair")
                 if success:
                     self.logger.info(f"Character effects validated and corrected: {file_path}")
                     return corrected_data, True

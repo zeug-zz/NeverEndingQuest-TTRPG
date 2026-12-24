@@ -15,10 +15,12 @@ long-term memory foundation.
 import os
 import shutil
 import sqlite3
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from utils.enhanced_logger import debug, error, info, warning
+from utils.character_identity import normalize_character_name
 
 
 DEFAULT_MEMORY_DB_PATH = "data/memory.db"
@@ -519,10 +521,52 @@ CREATE INDEX IF NOT EXISTS idx_session_diary_checkpoint_location
 """
 
 
+# TABLETOP MODE: Add typed identity without changing any local row keys.
+MIGRATION_007_TYPED_ENTITY_IDENTITY = """
+BEGIN IMMEDIATE;
+ALTER TABLE entities ADD COLUMN owner_scope TEXT;
+ALTER TABLE entities ADD COLUMN opaque_id TEXT
+    CHECK (opaque_id IS NULL OR owner_scope IS NOT NULL);
+CREATE UNIQUE INDEX idx_entities_typed_identity
+    ON entities(entity_kind, owner_scope, opaque_id) WHERE opaque_id IS NOT NULL;
+"""
+
+
+# TABLETOP MODE: The existing event/link tables remain the retrieval projection.
+MIGRATION_008_COMMITTED_EVENTS = """
+BEGIN IMMEDIATE;
+CREATE TABLE committed_events (
+    event_id TEXT PRIMARY KEY NOT NULL REFERENCES memory_events(event_id),
+    envelope_version INTEGER NOT NULL DEFAULT 1,
+    content_version INTEGER NOT NULL CHECK (content_version > 0),
+    campaign_scope TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_key TEXT NOT NULL UNIQUE,
+    payload_hash TEXT NOT NULL,
+    verification_class TEXT NOT NULL,
+    source_ts TEXT NOT NULL,
+    source_order INTEGER NOT NULL CHECK (source_order >= 0),
+    recorded_at TEXT NOT NULL,
+    session_id TEXT,
+    world_time TEXT,
+    attribution TEXT NOT NULL CHECK (attribution IN ('individual', 'group', 'unresolved')),
+    supersedes_event_id TEXT REFERENCES committed_events(event_id),
+    caused_by_event_id TEXT REFERENCES committed_events(event_id),
+    CHECK (event_id <> source_key)
+);
+CREATE INDEX idx_committed_events_scope_order
+    ON committed_events(campaign_scope, source_ts, source_order);
+CREATE TABLE committed_event_conflicts (
+    source_key TEXT NOT NULL REFERENCES committed_events(source_key),
+    incoming_payload_hash TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (source_key, incoming_payload_hash)
+);
+"""
+
+
 def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, Any]:
     """Run all pending memory DB migrations and return summary."""
-    _ensure_parent_dir(db_path)
-
     migrations = [
         ("001_initial_schema", MIGRATION_001_INITIAL_SCHEMA),
         ("002_readiness_tables", MIGRATION_002_READINESS_TABLES),
@@ -530,11 +574,14 @@ def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, An
         ("004_session_diary_tables", MIGRATION_004_SESSION_DIARY_TABLES),
         ("005_session_diary_checkpoint_identity", MIGRATION_005_SESSION_DIARY_CHECKPOINT_IDENTITY),
         ("006_session_diary_worldline_stamps", MIGRATION_006_SESSION_DIARY_WORLDLINE_STAMPS),
+        ("007_typed_entity_identity", MIGRATION_007_TYPED_ENTITY_IDENTITY),
+        ("008_committed_events", MIGRATION_008_COMMITTED_EVENTS),
     ]
 
     applied_count = 0
     conn: Optional[sqlite3.Connection] = None
     try:
+        _ensure_parent_dir(db_path)
         conn = _connect(db_path)
         _create_schema_migrations_table(conn)
 
@@ -581,6 +628,55 @@ def init_memory_db(db_path: str = DEFAULT_MEMORY_DB_PATH) -> bool:
         category="memory_db",
     )
     return False
+
+
+def resolve_entity_id(
+    conn: sqlite3.Connection,
+    *,
+    entity_kind: str,
+    owner_scope: str,
+    opaque_id: str,
+    display_name: Optional[str] = None,
+) -> Optional[str]:
+    """Resolve an owner-proven identity inside the caller's memory transaction.
+
+    Supplying a display name permits creation for a character. An occupied key
+    (including an unlinked legacy row) is never evidence of ownership. DB errors
+    propagate to the caller so it can roll back and keep JSON gameplay available.
+    """
+    if not all(isinstance(value, str) and value.strip()
+               for value in (entity_kind, owner_scope, opaque_id)):
+        return None
+
+    identity = (entity_kind, owner_scope, opaque_id)
+    lookup_sql = """
+        SELECT entity_id FROM entities
+        WHERE entity_kind = ? AND owner_scope = ? AND opaque_id = ?
+    """
+    row = conn.execute(lookup_sql, identity).fetchone()
+    if row is not None:
+        return row[0]
+    if entity_kind != "character" or not isinstance(display_name, str) or not display_name.strip():
+        return None
+
+    now = _utc_now_iso()
+    for key in dict.fromkeys((normalize_character_name(display_name), opaque_id, str(uuid.uuid4()))):
+        if not key:
+            continue
+        result = conn.execute(
+            """
+            INSERT INTO entities
+                (entity_id, display_name, entity_kind, owner_scope, opaque_id, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+            """,
+            (key, display_name, *identity, now, now),
+        )
+        if result.rowcount == 1:
+            return key
+        row = conn.execute(lookup_sql, identity).fetchone()
+        if row is not None:
+            return row[0]
+    raise sqlite3.IntegrityError("Could not allocate a unique local character entity key")
 
 
 def create_memory_event(db_path: str, event: Dict[str, Any]) -> str:

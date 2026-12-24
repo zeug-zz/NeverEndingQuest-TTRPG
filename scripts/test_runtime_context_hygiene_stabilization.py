@@ -64,10 +64,12 @@ class TestSourceContracts(unittest.TestCase):
             return f.read()
 
     def test_main_sanitizer_filters_derived_location_context(self):
-        source = self._read("main.py")
+        source = self._read("core/ai/prompt_assembly.py")
         self.assertIn("is_derived_location_context_message", source)
         self.assertIn("derived_context_matches_scene", source)
         self.assertIn("even matching derived location summaries remain excluded", source)
+        main_source = self._read("main.py")
+        self.assertIn("prompt_assembly.compose_narrator_prompt(", main_source)
 
     def test_reconciler_skips_derived_location_context_blocks(self):
         source = self._read("utils/reconcile_location_state.py")

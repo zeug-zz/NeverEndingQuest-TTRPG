@@ -459,6 +459,22 @@
       "type": "string",
       "pattern": "^sha256:[0-9a-f]{64}$"
     },
+    "_life_transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["transition_id", "seq", "transition", "timestamp", "before", "after"],
+        "properties": {
+          "transition_id": {"type": "string"},
+          "seq": {"type": "integer", "minimum": 1},
+          "transition": {"enum": ["died", "resurrected"]},
+          "timestamp": {"type": "string"},
+          "before": {"type": "object"},
+          "after": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
     "_tabletop_role_history": {
       "type": "array",
       "items": {
