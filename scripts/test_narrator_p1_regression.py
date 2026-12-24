@@ -190,9 +190,14 @@ class TestNarratorIdentity(unittest.TestCase):
                 self.assertEqual(conn.execute(
                     "SELECT entity_id, is_retired, owner_scope, opaque_id FROM entities"
                 ).fetchall(), [("legacy", 1, None, None)])
-                for table in ("entity_roles", "memory_links"):
-                    self.assertEqual(conn.execute(f"SELECT entity_id FROM {table}").fetchall(),
-                                     [("legacy",)])
+                self.assertEqual(
+                    conn.execute("SELECT entity_id FROM entity_roles").fetchall(),
+                    [("legacy",)],
+                )
+                self.assertEqual(
+                    conn.execute("SELECT entity_id FROM memory_links").fetchall(),
+                    [("legacy",)],
+                )
             for source, package, target in (
                 ("copy.db", "modern", "modern-import.db"),
                 ("legacy.db", "old", "old-import.db"),

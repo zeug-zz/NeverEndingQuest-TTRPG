@@ -18,6 +18,7 @@ import sys
 import tempfile
 import sqlite3
 import json
+import unittest
 from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -34,6 +35,9 @@ from utils.character_identity import normalize_character_name
 from utils.file_operations import safe_write_json
 
 
+_check = unittest.TestCase()
+
+
 @contextmanager
 def _character_sandbox(*names):
     root = os.getcwd()
@@ -43,10 +47,12 @@ def _character_sandbox(*names):
             os.chdir(sandbox)
             os.mkdir("characters")
             os.mkdir("modules")
-            assert safe_write_json("modules/campaign.json", {"campaign_instance_id": "retirement-test"})
+            _check.assertTrue(safe_write_json(
+                "modules/campaign.json", {"campaign_instance_id": "retirement-test"},
+            ))
             for name in names:
                 path = f"characters/{normalize_character_name(name)}.json"
-                assert safe_write_json(path, {"name": name})
+                _check.assertTrue(safe_write_json(path, {"name": name}))
             yield sandbox
         finally:
             os.chdir(root)
@@ -82,7 +88,7 @@ def test_retirement_and_return_persistence():
                 """, (witness_name, witness_name.replace("_", " ").title(), now_ts, now_ts))
             conn.commit()
             conn.close()
-            assert link_legacy_character_entities(db_path)["linked"] == 3
+            _check.assertEqual(link_legacy_character_entities(db_path)["linked"], 3)
             
             party_tracker = {
                 "partyMembers": ["Witness1", "Witness2"],
@@ -100,7 +106,9 @@ def test_retirement_and_return_persistence():
             assert retirement_result["status"] == "success", f"Retirement failed: {retirement_result}"
             assert retirement_result["event_id"] is not None, "Retirement missing event_id"
             assert retirement_result["entity_id"] == "testcharacter", f"Wrong entity_id: {retirement_result['entity_id']}"
-            assert retirement_result["links_created"] == 4, "Missing actor or witness links"
+            _check.assertEqual(
+                retirement_result["links_created"], 4, "Missing actor or witness links",
+            )
             print(f"  [OK] Retirement persisted: {retirement_result['event_id']}")
             
             # Verify in DB
@@ -199,7 +207,7 @@ def test_no_purge_existing_links():
             
             conn.commit()
             conn.close()
-            assert link_legacy_character_entities(db_path)["linked"] == 2
+            _check.assertEqual(link_legacy_character_entities(db_path)["linked"], 2)
             
             print(f"  [OK] Seeded pre-existing event: evt_preexisting")
             
@@ -217,7 +225,7 @@ def test_no_purge_existing_links():
             )
             
             assert retirement_result["status"] == "success"
-            assert retirement_result["entity_id"] == "testhero"
+            _check.assertEqual(retirement_result["entity_id"], "testhero")
             print(f"  [OK] Retirement completed: {retirement_result['event_id']}")
             
             # Verify pre-existing event still exists
@@ -306,7 +314,7 @@ def test_build_return_memory_pack_contains_transition_context():
                 """, (witness_name, witness_name.replace("_", " ").title(), now_ts, now_ts))
             conn.commit()
             conn.close()
-            assert link_legacy_character_entities(db_path)["linked"] == 2
+            _check.assertEqual(link_legacy_character_entities(db_path)["linked"], 2)
             
             party_tracker = {
                 "partyMembers": ["CurrentAlly"],
@@ -355,7 +363,7 @@ def test_build_return_memory_pack_contains_transition_context():
                     found_retirement = True
                     break
             
-            assert found_retirement, "Return pack omitted the persisted retirement"
+            _check.assertTrue(found_retirement, "Return pack omitted the persisted retirement")
             print("  [OK] Continuity snippets include role-transition context")
             
             # Verify bounded behavior (should not exceed reasonable limits)
