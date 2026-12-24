@@ -6,31 +6,33 @@
 
 """Transition commit identity comes from the tracker, not room display names."""
 
-import ast
-import os
+import importlib
+import sys
+import types
 import unittest
-from datetime import datetime
-from types import SimpleNamespace
-from unittest.mock import Mock, mock_open
+from unittest.mock import Mock, mock_open, patch
 
+from scripts.core_chat_test_safety import arm_process_tripwires
 from utils.location_path_finder import RoomRef
 
+_TRIPWIRES = arm_process_tripwires()
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOCATION_MANAGER_PATH = os.path.join(PROJECT_ROOT, "core", "managers", "location_manager.py")
+
+def _import_location_manager():
+    """Import the real owner; its narration and reconciliation deps are stubbed."""
+    stubs = {
+        name: types.ModuleType(name)
+        for name in ("core.ai.cumulative_summary", "utils.reconcile_location_state")
+    }
+    with patch.dict(sys.modules, stubs):
+        importlib.import_module("core.ai")
+        return importlib.import_module("core.managers.location_manager")
+
+
+location_manager = _import_location_manager()
 
 
 class TestLocationManagerTransitionIdentity(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        with open(LOCATION_MANAGER_PATH, "r", encoding="utf-8") as handle:
-            tree = ast.parse(handle.read(), filename=LOCATION_MANAGER_PATH)
-        selected = {"handle_location_transition", "update_world_conditions"}
-        cls.owner = compile(ast.Module(
-            body=[node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in selected],
-            type_ignores=[],
-        ), LOCATION_MANAGER_PATH, "exec")
-
     def _fixture(self, departure_name):
         tracker = {"module": "Fixture", "worldConditions": {
             "year": 1492, "month": 1, "day": 1, "time": "06:55:00", "season": "winter",
@@ -44,23 +46,29 @@ class TestLocationManagerTransitionIdentity(unittest.TestCase):
             "A001": {"areaName": "Hall", "locations": [{"name": departure_name, "locationId": "A02"}, origin]},
             "B001": {"areaName": "Balcony", "locations": [destination]},
         }
-        env = dict(
-            RoomRef=RoomRef, ModulePathManager=lambda _module: SimpleNamespace(get_area_path=lambda area: area),
-            os=os, sys=SimpleNamespace(executable="python"), __file__=LOCATION_MANAGER_PATH, datetime=datetime,
+        fakes = dict(
+            ModulePathManager=lambda _module: types.SimpleNamespace(get_area_path=lambda area: area),
             load_json_file=files.get, safe_read_json=files.get, safe_json_dump=Mock(), safe_write_json=Mock(),
             sanitize_text=lambda text: text,
-            subprocess=SimpleNamespace(run=Mock()), reconcile_location_state=SimpleNamespace(run=Mock()),
-            open=mock_open(), get_storage_at_location=lambda _location: [], format_storage_description=lambda _: "",
+            subprocess=types.SimpleNamespace(run=Mock()),
+            reconcile_location_state=types.SimpleNamespace(run=Mock()),
+            get_storage_at_location=lambda _location: [], format_storage_description=lambda _: "",
             **{name: Mock() for name in ("debug", "info", "error", "game_event")},
         )
-        exec(self.owner, env)
-        return env, tracker, origin
+        for patcher in (
+            patch.multiple(location_manager, **fakes),
+            # create=True shadows the builtin for this module only (debug log file).
+            patch.object(location_manager, "open", mock_open(), create=True),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return fakes, tracker, origin
 
     def test_transition_uses_tracker_room_even_when_another_room_matches_display_name(self):
         for name in ("Room 1: Gallery", "Room 1: Obsolete Name", "Spoofed Name"):
             with self.subTest(name=name):
                 env, tracker, authored_origin = self._fixture(name)
-                prompt = env["handle_location_transition"](RoomRef("Fixture", "A001", "A01"), RoomRef("Fixture", "B001", "A01"))
+                prompt = location_manager.handle_location_transition(RoomRef("Fixture", "A001", "A01"), RoomRef("Fixture", "B001", "A01"))
                 self.assertIn("Landing", prompt)
                 self.assertEqual(env["safe_json_dump"].call_args_list[0].args, (authored_origin, "current_location.json"))
                 self.assertEqual(tracker["worldConditions"]["currentAreaId"], "B001")
@@ -68,7 +76,7 @@ class TestLocationManagerTransitionIdentity(unittest.TestCase):
 
     def test_stale_origin_or_foreign_room_does_not_write(self):
         env, _, _ = self._fixture("Room 1: Gallery")
-        move = env["handle_location_transition"]
+        move = location_manager.handle_location_transition
         origin = RoomRef("Fixture", "A001", "A01")
         destination = RoomRef("Fixture", "B001", "A01")
         self.assertIsNone(move(RoomRef("Fixture", "B001", "A01"), destination))
@@ -80,7 +88,7 @@ class TestLocationManagerTransitionIdentity(unittest.TestCase):
         env, _, _ = self._fixture("Room 1: Gallery")
         env["safe_write_json"].return_value = False
         self.assertIsNone(
-            env["handle_location_transition"](RoomRef("Fixture", "A001", "A01"), RoomRef("Fixture", "B001", "A01"))
+            location_manager.handle_location_transition(RoomRef("Fixture", "A001", "A01"), RoomRef("Fixture", "B001", "A01"))
         )
         env["game_event"].assert_not_called()
 

@@ -4,29 +4,17 @@ Regression tests for transition-time fail-open fallback.
 Tests deterministic auto-time injection when transitionLocation lacks updateTime.
 """
 
-import sys
-import os
-import ast
+import copy
+import json
 import unittest
-from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-# Add parent directory to path
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from utils.location_path_finder import LocationGraph, RoomRef
+# Importing main through the prompt-assembly owner arms provider-free tripwires.
+from scripts.test_prompt_assembly_goldens import main
 
 
 class TestTransitionTimeFailOpen(unittest.TestCase):
     """Test suite for transition-time auto-fallback logic."""
-
-    @classmethod
-    def setUpClass(cls):
-        source = Path(__file__).resolve().parents[1] / "main.py"
-        tree = ast.parse(source.read_text(encoding="utf-8"))
-        branch = next(node for node in ast.walk(tree) if isinstance(node, ast.If)
-                      and ast.unparse(node.test) == "has_transition and (not has_update_time)")
-        cls.fallback = compile(ast.Module(body=[branch], type_ignores=[]), str(source), "exec")
 
     def setUp(self):
         """Set up common test fixtures."""
@@ -39,7 +27,8 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
             }
         }
 
-        self.location_graph = LocationGraph()
+        # main's own class: its import isolation drops modules from sys.modules.
+        self.location_graph = main.LocationGraph()
         self.location_graph.add_module("Fixture", {
             "BOO001": {"areaName": "Hall", "locations": [
                 {"locationId": "V04", "name": "Origin", "connectivity": ["V05"],
@@ -55,19 +44,32 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
 
     def _simulate_fallback_logic(self, actions, party_tracker_data, location_graph):
         """
-        Execute the isolated time fallback block from main.py.
-        Returns: (modified_actions, injected_update_time, fallback_minutes, log_message)
+        Run main.process_ai_response and record what it dispatches.
+        Returns: (dispatched_actions, injected_update_time, fallback_minutes, log_message)
         """
-        logs = []
-        env = {
-            "has_transition": any(action.get("action") == "transitionLocation" for action in actions),
-            "has_update_time": any(action.get("action") == "updateTime" for action in actions),
-            "other_actions": list(actions), "party_tracker_data": party_tracker_data,
-            "location_graph": location_graph, "RoomRef": RoomRef,
-            "debug": lambda *args, **kwargs: None, "info": lambda message, **_: logs.append(message),
-        }
-        exec(self.fallback, env)
-        return env["other_actions"], env.get("synthetic_update_time"), env.get("fallback_minutes"), next(iter(logs), None)
+        dispatched, logs = [], []
+
+        def process_action(action, *_args):
+            dispatched.append(copy.deepcopy(action))
+
+        response = json.dumps({"narration": "", "actions": actions})
+        with patch.multiple(
+            main,
+            location_graph=location_graph,
+            is_creation_mode_active=lambda: False,
+            load_json_file=lambda _path: copy.deepcopy(party_tracker_data),
+            save_conversation_history=Mock(),
+            debug=Mock(), info=lambda message, **_: logs.append(message),
+        ), patch.object(main, "print", Mock(), create=True), patch.object(main.action_handler, "process_action", process_action, create=True):
+            result = main.process_ai_response(response, party_tracker_data, {}, [])
+
+        # The turn must complete; the decode/error paths return something else.
+        self.assertEqual(result["role"], "assistant")
+        injected = next((a for a in dispatched
+                         if a["action"] == "updateTime" and a not in actions), None)
+        minutes = injected["parameters"]["timeEstimate"] if injected else None
+        log = next((message for message in logs if "Auto-applied updateTime=" in message), None)
+        return dispatched, injected, minutes, log
 
     def test_injects_update_time_when_transition_missing_time_same_area(self):
         """Test: Same-area transition without updateTime gets 10-minute fallback."""
