@@ -11,7 +11,7 @@ import os
 import unittest
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, mock_open
+from unittest.mock import Mock, mock_open, patch
 
 from utils.location_path_finder import RoomRef
 
@@ -50,11 +50,22 @@ class TestLocationManagerTransitionIdentity(unittest.TestCase):
             load_json_file=files.get, safe_read_json=files.get, safe_json_dump=Mock(), safe_write_json=Mock(),
             sanitize_text=lambda text: text,
             subprocess=SimpleNamespace(run=Mock()), reconcile_location_state=SimpleNamespace(run=Mock()),
-            open=mock_open(), get_storage_at_location=lambda _location: [], format_storage_description=lambda _: "",
+            open=mock_open(), get_storage_at_location=lambda *_: [], format_storage_description=lambda _: "",
             **{name: Mock() for name in ("debug", "info", "error", "game_event")},
         )
         exec(self.owner, env)
         return env, tracker, origin
+
+    def test_storage_is_listed_only_in_its_own_area_when_room_ids_repeat(self):
+        from core.managers import storage_manager
+
+        records = [{"id": area, "locationId": "A01", "areaId": area} for area in ("A001", "B001")]
+        records += [{"id": "legacy", "locationId": "A01"}]
+        manager = storage_manager.StorageManager.__new__(storage_manager.StorageManager)
+        manager.storage_file = "player_storage.json"
+        with patch.object(storage_manager, "safe_read_json", return_value={"playerStorage": records}):
+            found = manager.get_storage_at_location("A01", "B001")
+        self.assertEqual([record["id"] for record in found], ["B001", "legacy"])
 
     def test_transition_uses_tracker_room_even_when_another_room_matches_display_name(self):
         for name in ("Room 1: Gallery", "Room 1: Obsolete Name", "Spoofed Name"):

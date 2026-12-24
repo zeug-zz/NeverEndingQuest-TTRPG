@@ -73,12 +73,12 @@ from utils.enhanced_logger import debug, info, warning, error, game_event, set_s
 # Set script name for logging
 set_script_name(__name__)
 
-def get_storage_at_location(location_id):
+def get_storage_at_location(location_id, area_id=None):
     """Get all player storage containers at a specific location"""
     try:
         from core.managers.storage_manager import get_storage_manager
         manager = get_storage_manager()
-        return manager.get_storage_at_location(location_id)
+        return manager.get_storage_at_location(location_id, area_id)
     except Exception as e:
         debug(f"FILE_OP: Could not load storage at location {location_id}", category="storage_operations")
         return []
@@ -335,7 +335,7 @@ def handle_location_transition(origin: RoomRef, destination: RoomRef) -> str | N
                 return None
 
         # Get storage information for the new location
-        storage_containers = get_storage_at_location(new_location)
+        storage_containers = get_storage_at_location(new_location, destination.area_id)
         storage_description = format_storage_description(storage_containers)
         
         base_prompt = f"Describe the immediate surroundings and any notable features or encounters in {new_location_info['name']}, based on its recent history and current state."

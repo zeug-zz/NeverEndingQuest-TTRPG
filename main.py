@@ -184,6 +184,7 @@ from core.managers.status_manager import (
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.module_path_manager import ModulePathManager
 from utils.authoritative_state_packet import build_authoritative_state_packet
+from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
@@ -2634,7 +2635,11 @@ def validate_ai_response(
     # TABLETOP MODE: Step 3.1 - Add deterministic result metadata to validation context
     # This ensures LLM validator knows deterministic pass/fail and does not re-litigate
     deterministic_metadata_msg = json.dumps(deterministic_handoff)
-    state_packet_msg = json.dumps(authoritative_state_packet, ensure_ascii=True)
+    # TABLETOP MODE: Send place facts once, through the packet view.
+    validator_packet, location_details, module_data_context = trim_validator_place_context(
+        authoritative_state_packet, location_details, module_data_context
+    )
+    state_packet_msg = json.dumps(validator_packet, ensure_ascii=True)
 
     validation_conversation = [
         {"role": "system", "content": validation_prompt_text},
@@ -2655,7 +2660,7 @@ def validate_ai_response(
             "role": "system",
             "content": npc_validation_context,
         },  # Always include, even if empty
-        {"role": "system", "content": location_details},
+        {"role": "system", "content": location_details} if location_details else None,
         {"role": "system", "content": user_input_context},
         {"role": "system", "content": module_data_context},
         {"role": "system", "content": character_truth_pack_context}

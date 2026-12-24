@@ -50,7 +50,7 @@ class _TurnFinished(BaseException):
 
 
 @contextmanager
-def _scene(party_size: int):
+def _scene(party_size: int, *, resolved=False):
     original_cwd = Path.cwd()
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
@@ -63,6 +63,8 @@ def _scene(party_size: int):
             gallery["landmarks"] = [LANDMARK]
             gallery["description"] = "A quiet gallery."
             gallery["areaConnectivity"][0]["way"] = "Harbor Arch"
+            if resolved:  # Every adjacent ID then has an authored exit.
+                gallery["areaConnectivityId"] = ["LOC04"]
             _write_json(area_path, area)
             yield names, gallery
         finally:
@@ -70,7 +72,7 @@ def _scene(party_size: int):
 
 
 class SharedPlaceValidationTests(unittest.TestCase):
-    def _run_turn(self, party_size, replies, verdicts, *, force_full=False, exhausted=False):
+    def _run_turn(self, party_size, replies, verdicts, *, force_full=False, exhausted=False, resolved=False):
         # Exercise the already-existing full-validation branch for pure prose;
         # the positive low-risk test below uses unpatched routing.
         routing = (
@@ -80,7 +82,7 @@ class SharedPlaceValidationTests(unittest.TestCase):
             )
             if force_full else nullcontext()
         )
-        with _scene(party_size), mock.patch.dict(sys.modules, {"config": _make_config_stub()}):
+        with _scene(party_size, resolved=resolved), mock.patch.dict(sys.modules, {"config": _make_config_stub()}):
             from core.managers.campaign_manager import CampaignManager
             from core.memories import initialize_memories
 
@@ -144,7 +146,7 @@ class SharedPlaceValidationTests(unittest.TestCase):
         self.assertEqual(len(packet["party"]["party_members"]), party_size)
         place = packet["place"]
         self.assertEqual(place["name"], "Quiet Gallery")
-        self.assertIn(LANDMARK, place["landmarks"])
+        self.assertIn({**LANDMARK, "concealed": False}, place["landmarks"])
         self.assertTrue(any(exit_fact["destination_name"] == "Blue Room" for exit_fact in place["exits"]))
         (arch,) = (exit_fact for exit_fact in place["exits"] if exit_fact["way"] == "Harbor Arch")
         self.assertTrue(arch["destination_known"])
@@ -154,6 +156,99 @@ class SharedPlaceValidationTests(unittest.TestCase):
         self.assertIsNone(stair["destination_name"])
         self.assertEqual(json.loads(messages[-1]["content"])["narration"], narration)
         self.assertTrue(any(PLAYER in message["content"] for message in messages))
+
+    def _validator_messages(self, party_size, *, trimmed, resolved):
+        untrimmed = (
+            nullcontext() if trimmed else mock.patch.object(
+                main, "trim_validator_place_context", new=lambda *blocks: blocks
+            )
+        )
+        with untrimmed:
+            calls = self._run_turn(
+                party_size, [_reply(INVENTED)], ['{"valid":true}'], force_full=True,
+                resolved=resolved,
+            )[3]
+        (call,) = calls
+        return call.kwargs["messages"]
+
+    def test_overlapping_place_facts_are_sent_once(self):
+        for party_size, resolved in ((1, True), (4, True), (1, False), (4, False)):
+            with self.subTest(party_size=party_size, resolved=resolved):
+                before = self._validator_messages(party_size, trimmed=False, resolved=resolved)
+                after = self._validator_messages(party_size, trimmed=True, resolved=resolved)
+                # Context blocks only: recent turns are history and are not trimmed.
+                before_text, after_text = (
+                    "\n".join(m["content"] for m in messages[1:] if m["role"] == "system")
+                    for messages in (before, after)
+                )
+
+                for fact, copies_before in (
+                    ("A quiet gallery.", 2),
+                    ("Current Area: AREA01", 1),
+                    ("Current Location: LOC01", 2),
+                ):
+                    self.assertEqual(before_text.count(fact), copies_before, fact)
+                for gone in ("Current Area: AREA01", "Current Location: LOC01",
+                             "Location Details:"):
+                    self.assertNotIn(gone, after_text)
+                packets = [
+                    json.loads(msg["content"].split(": ", 1)[1])
+                    for messages in (before, after) for msg in messages
+                    if msg["content"].startswith("AUTHORITATIVE_STATE_PACKET: ")
+                ]
+                self.assertIn("LOC02", packets[0]["location"]["adjacent_location_ids"])
+                if resolved:
+                    self.assertEqual(
+                        set(packets[1]["location"]), {"description", "dm_instructions"}
+                    )
+                else:  # MISSING_EXIT is stated by no exit, so the lists stay.
+                    self.assertEqual(packets[1]["location"], packets[0]["location"])
+                self.assertEqual(packets[1]["place"], packets[0]["place"])
+                self.assertEqual(packets[1]["topology"], packets[0]["topology"])
+                for once in ("A quiet gallery.", "Stone Sundial", "Harbor Arch",
+                             "Unmapped Stair", '"place": {'):
+                    self.assertEqual(after_text.count(once), 1, once)
+
+                for kept in (
+                    "Current Module: Prompt Assembly Golden",
+                    "Current area (AREA01) location IDs: LOC01",
+                    "ALL ACCESSIBLE LOCATIONS",
+                    "MULTI-AREA TRAVEL NOTE",
+                    "VALID CHARACTERS",
+                    "LOCATION-AWARE NPC VALIDATION",
+                    "at current location (LOC01)",
+                    '"module_locations"',
+                    '"known_location_ids"',
+                    "DETERMINISTIC_VALIDATION_RESULT",
+                ):
+                    self.assertIn(kept, after_text)
+
+                self.assertEqual(len(after), len(before) - 1)
+                self.assertEqual(
+                    [msg["role"] for msg in after],
+                    [msg["role"] for msg in before
+                     if not msg["content"].startswith("Location Details:")],
+                )
+
+    def test_unrepeated_place_text_is_kept(self):
+        packet = {
+            "world": {"current_area_id": "A", "current_location_id": "A1"},
+            "location": {"description": "Hall.", "dm_instructions": "",
+                         "adjacent_location_ids": ["A2"], "adjacent_location_names": []},
+            "place": {"id": None, "exits": []},
+        }
+        context = "Current Area: A\nCurrent Location: A1\n"
+        for details in ("Location Details: Not available.",
+                        "Location Details: Hall.\n\nPath Validation: blocked"):
+            self.assertEqual(
+                main.trim_validator_place_context(packet, details, context),
+                (packet, details, context),
+            )
+        packet["place"]["id"] = "M:A:A1"
+        kept = main.trim_validator_place_context(packet, "Location Details: Hall.", context)
+        self.assertIsNone(kept[1])
+        # An adjacent room that no exit states stays in the packet.
+        self.assertEqual(kept[0]["location"]["adjacent_location_ids"], ["A2"])
 
     def test_place_rejections_reach_existing_narrator_correction(self):
         for party_size in (1, 4):
@@ -244,12 +339,13 @@ class SharedPlaceValidationTests(unittest.TestCase):
                         graph.load_module_data()
                         with mock.patch.object(main, "location_graph", graph):
                             destination = "my uncle's old mill"
-                            before = graph.find_path("LOC01", destination)
+                            origin = location_path_finder.RoomRef.from_tracker(tracker)
+                            before = graph.find_travel_path(origin, destination)
                             self.assertFalse(before[0])
                             history = []
                             main.process_ai_response(_reply(INVENTED), tracker, gallery, history)
                             self.assertTrue(any(INVENTED in msg["content"] for msg in history))
-                            self.assertEqual(graph.find_path("LOC01", destination), before)
+                            self.assertEqual(graph.find_travel_path(origin, destination), before)
                             result = action_handler.process_action(
                                 {"action": "transitionLocation", "parameters": {"newLocation": destination}},
                                 tracker, gallery, history,
