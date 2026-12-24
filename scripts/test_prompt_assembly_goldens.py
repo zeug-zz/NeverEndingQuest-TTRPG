@@ -108,22 +108,7 @@ def _import_main_owner():
     return main
 
 
-def _temporary_fixture_directory():
-    scratch_root = REPO_ROOT / "tmp"
-    scratch_root.mkdir(exist_ok=True)
-    return tempfile.TemporaryDirectory(dir=scratch_root)
-
-
-# Owner imports initialize relative log directories even with inert log sinks.
-original_cwd = Path.cwd()
-with _temporary_fixture_directory() as import_dir:
-    os.chdir(import_dir)
-    try:
-        import utils.enhanced_logger  # Keep one shared logger across the stubbed import.
-
-        main = _import_main_owner()
-    finally:
-        os.chdir(original_cwd)
+main = _import_main_owner()
 
 import model_config
 import utils.ai_client_factory as ai_client_factory
@@ -487,7 +472,7 @@ def _write_live_note_fixture(party_size: int) -> list[str]:
     })
     for name in tracker["partyMembers"]:
         _write_json(
-            Path(paths.get_character_path(name)),
+            Path("characters") / (normalize_character_name(name) + ".json"),
             dict(_character_fixture(name), hitPoints=10, maxHitPoints=12),
         )
     return tracker["partyMembers"]
@@ -525,7 +510,7 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
                     mock.patch.object(main, "location_graph", None),
                     mock.patch.object(main, "needs_conversation_history_update", False),
                     mock.patch.object(main, "should_inject_creation_prompt", False),
-                    mock.patch.object(sys.stdin, "isatty", return_value=True),
+                    mock.patch.object(sys, "stdin", types.SimpleNamespace(isatty=lambda: True)),
                     mock.patch("builtins.input", side_effect=[_LIVE_PLAYER_LINE]) as player_input,
                     mock.patch("builtins.print"),
                     test.assertRaises(_LiveNoteCaptured),
