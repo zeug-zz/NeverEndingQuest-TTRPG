@@ -46,14 +46,18 @@ injury, loss of property, quest outcome or rules effect; no change to layout,
 exits or routes and no settling of open facts (ADR-0034); change only what a
 visitor could notice; every change has a discoverable reason.
 
-`allow_fallback` (default True, existing callers unchanged) re-raises instead
-of calling `handle_provider_error` or a fallback provider. Without it, one
-background timeout can tell players the AI provider switched.
+`allow_fallback` (default True, existing callers unchanged) makes one provider
+attempt, no empty-response retry, and re-raises instead of calling
+`handle_provider_error` or a fallback provider. Without it, one background
+timeout can tell players the AI provider switched. A plain skip in the weaver
+is not enough: the router classifies the error, and arms the notice, before the
+caller sees it, and no existing option avoids that.
 
 ### Narrator delivery
 
-A new compose step appends a system-side block only when the current location
-has a record: departure time, current time, the threads, and "possibilities,
+A new compose step inserts a system message before the latest player turn
+(so the cached prompt prefix is unchanged) only when the current location has
+a record: departure time, current time, the threads, and "possibilities,
 not facts; Narrator-only; show signs, reveal reasons only when the characters
 discover them; if player statements or game state disagree, they win; if
 barely any time passed, show nothing; take no game action because of this".
@@ -65,9 +69,9 @@ debug exports of the request do contain it.
 ### Limits and off switch
 
 `ENABLE_WORLD_WEAVER` in `model_config.py` (off: no file read, call or block)
-and `WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN = 100`. A job is counted before its
-call. One job is normally one transport; the router's empty-response recovery
-on Auto can make it three.
+and `WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN = 500`. A job is counted before its
+call. One job is one provider attempt. The cap counter is part of the state
+file, so restoring a save restores its count.
 
 Per turn: no added wait or call while the party stays put; about 300 extra
 Narrator input tokens at a woven location; one background call of roughly 2k
@@ -83,6 +87,8 @@ run failed even though the game swallows the error.
 
 ## Risks
 
+- The 1200-char block limit holds three short threads; with long fields later
+  threads are left out whole (the first is always shown).
 - A thread narrated as hard fact, then dropped: later contradiction. Mitigation:
   keep the record while the party is there and feed it to the next weave.
 - Python cannot check prose for mechanical claims. Structure, the block wording
@@ -95,4 +101,4 @@ run failed even though the game swallows the error.
 ## Rollback
 
 Set the switch off, or revert and delete the file. No migration. Owner items
-are task 1.1.
+are recorded in task 1.1.

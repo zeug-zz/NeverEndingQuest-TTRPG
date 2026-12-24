@@ -6040,6 +6040,8 @@ def _characterization_stub_responses(fixture_id: str) -> dict[str, str]:
             ensure_ascii=True,
             separators=(",", ":"),
         ),
+        # core.managers.world_weaver: an empty list is valid and stores nothing.
+        "world_weaver": '{"threads":[]}',
         "dm_main": (
             '{"narration":"The party pauses and takes in the scene.",'
             '"actions":[]}'

@@ -5730,6 +5730,15 @@
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
+    },
+    {
+      "path": "scripts/test_world_weaver.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
     }
   ]
 }

@@ -154,6 +154,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 
 # Import new manager modules
 from core.managers import location_manager
+from core.managers import world_weaver  # TABLETOP MODE
 from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai import action_handler
 from core.ai.cumulative_summary import (
@@ -6680,6 +6681,8 @@ def main_game_loop():
         # Your essential cleanup script remains here, running every cycle.
         # Loop until all unprocessed location transitions are handled
         transitions_were_processed = False
+        # TABLETOP MODE: weave the place just left, before its visit is compressed.
+        world_weaver.on_turn_end(party_tracker_data, conversation_history)
         while True:
             original_length = len(conversation_history)
             conversation_history = check_and_process_location_transitions(

@@ -2,27 +2,31 @@
 
 Evidence goes in PR descriptions. The orchestrator owns the live verdict.
 
-## 1. PR1 - gate, then threads reach the Narrator (seam)
+## 1. PR1 - gate, then threads reach the Narrator
 
-- [ ] 1.1 Owner/Overseer confirms: start slice 6 now; this cache is not the
+- [x] 1.1 Owner/Overseer confirms: start slice 6 now; this cache is not the
       Narrator P5 agenda contract; default on; job cap; stream B coordination
       for `main.py` and save/restore. Verify: ruling recorded in PR1.
-- [ ] 1.2 Red then green: `core/managers/world_weaver.py` store and block, the
+      Ruling `neq-a-pr280-people-weaver-20261225`: approved with changes. Start
+      now; a disposable thread file, not the P5 agenda contract; on by default;
+      job cap 500; two PRs (PR1 is tasks 1.2-2.2, PR2 is section 3); skip the
+      router option if a plain skip does the job with less code.
+- [x] 1.2 Red then green: `core/managers/world_weaver.py` store and block, the
       compose step and its block-metrics name, switch, `.gitignore`. Tests:
       no record or switch off is byte-identical; wrong campaign id, wrong
       module or location, bad file show nothing; 1-PC and four-PC. Verify:
       `scripts/test_world_weaver.py` (registered core), prompt assembly golden
       tests pass unchanged.
-- [ ] 1.3 Save includes the file; restore and reset delete it first and bump
+- [x] 1.3 Save includes the file; restore and reset delete it first and bump
       the generation. Tests: restore without the file leaves none; stale job
       cannot publish. Verify: `scripts/test_world_weaver.py`.
 
-## 2. PR2 - places change while away (players notice)
+## 2. PR1 - places change while away (players notice)
 
-- [ ] 2.1 Red then green: router `allow_fallback`. Tests: False makes one
+- [x] 2.1 Red then green: router `allow_fallback`. Tests: False makes one
       provider, no notification; default unchanged. Verify:
       `scripts/test_llm_router.py`.
-- [ ] 2.2 Red then green: departure detection, worker, task policy, validation,
+- [x] 2.2 Red then green: departure detection, worker, task policy, validation,
       job cap, one `main.py` call, preflight stub response. Tests: returns
       without waiting on a blocked fake call; first observation and same place
       make no call; timeout, quota, bad JSON and cap change nothing visible;
@@ -30,14 +34,14 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
       `scripts/test_task_policy_sampling.py`,
       `scripts/test_core_chat_request_contracts.py`, preflight stub tests.
 
-## 3. PR3 - threads develop across returns (players notice)
+## 3. PR2 - threads develop across returns (players notice)
 
 - [ ] 3.1 Red then green: earlier threads feed the next weave; player-invented
       details are carried, not revised. Tests with a fake provider: prior
       threads and player lines are in the request; invalid reply keeps the old
       record. Verify: `scripts/test_world_weaver.py`.
 - [ ] 3.2 Run the core tier, ASCII check and
-      `openspec validate v2-world-weaver --strict`. Verify: results in PR3.
+      `openspec validate v2-world-weaver --strict`. Verify: results in PR2.
 - [ ] 3.3 Orchestrator live session, 1-PC and four-PC (isolated capture, after
       preflight re-characterisation): invent a detail, leave, return. Human
       judges: change noticed, reason discoverable, nothing overwritten, no

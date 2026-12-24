@@ -90,6 +90,9 @@ ENABLE_TTS_ESTIMATED_TIMING = False                    # Estimated timing sync f
 
 # --- Session Diary Generation ---
 ENABLE_SESSION_DIARY_LLM = True                       # Use LLM prompt path for diary checkpoints; fallback remains deterministic
+# TABLETOP MODE: places the party leaves can change (core/managers/world_weaver.py).
+ENABLE_WORLD_WEAVER = True
+WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN = 500
 ENABLE_PLAYERS_DIARY_APPEND_LLM = True                # Use LLM append/rebuild path for players diary markdown artifact
 
 # --- Accurate Ingest Settings ---
@@ -213,6 +216,7 @@ AUTO_ROUTER_TASK_COST_TIERS = {
     "character_validator": "medium",
     "safety_review": "medium",
     "toolkit_adaptation_semantic_auditor": "medium",
+    "world_weaver": "low",
 }
 
 # --- OpenRouter Settings ---
@@ -342,6 +346,10 @@ TASK_TEMPERATURES = {
 # top_p remains omitted except for compression, whose existing task callers
 # defined the neutral value explicitly.
 TASK_POLICY_SAMPLING = {
+    "world_weaver": {
+        "reasoning": {"family": "reasoning"},
+        "non_reasoning": {"family": "non_reasoning", "temperature": 0.8},
+    },
     "action_prediction": {
         "reasoning": {"family": "reasoning"},
         "non_reasoning": {"family": "non_reasoning", "temperature": 0.7},

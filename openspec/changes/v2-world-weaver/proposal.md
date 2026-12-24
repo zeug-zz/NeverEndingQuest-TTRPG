@@ -17,7 +17,8 @@ imagination: the world answers what players did and invented.
   thread develops, pays off or is dropped instead of being reinvented.
 - Derived only: no canon apply (ADR-0035 is Proposed; ADR-0027 stays), no
   mechanics, HP, items, quests or deaths. Python stays authoritative.
-- One off switch, a per-campaign call cap; any failure or timeout does nothing.
+- On by default; one off switch; a per-campaign cap of 500 calls; any failure or
+  timeout does nothing.
 - One router option so a background failure makes no fallback call and raises
   no provider-switch notice to players.
 
