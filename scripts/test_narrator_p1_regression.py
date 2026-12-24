@@ -1330,31 +1330,169 @@ class TestStoryMoments(unittest.TestCase):
                     self.assertEqual(later.deliveries[0].status, "conflict")
                     self.assertEqual(self._rows("SELECT source_key FROM committed_events"), events)
 
+    def test_location_change_and_encounter_host_turns_deliver_npc_oaths(self):
+        from core.memory import story_moments
+
+        for count in (1, 4):
+            for action_name in ("transitionLocation", "createEncounter"):
+                with self.subTest(count=count, action=action_name), isolated_campaign():
+                    tracker = self._campaign(count)
+                    narration = "Elder Mira says, 'I'll hold the gate until you return.'"
+                    moment = self._moment(words="I'll hold the gate until you return.")
+                    payload = {
+                        "narration": narration,
+                        "story_moments": [moment],
+                        "actions": [{
+                            "action": action_name,
+                            "parameters": {"newLocation": "North Gate"},
+                        }],
+                    }
+                    host = self._host()
+                    original_delivery = story_moments.deliver_story_moments
+
+                    def deliver(*args):
+                        return original_delivery(*args, db_path="memory.db")
+
+                    with patch.object(
+                        story_moments, "deliver_story_moments", side_effect=deliver
+                    ) as delivery:
+                        with redirect_stdout(io.StringIO()):
+                            host["process_ai_response"](
+                                json.dumps(payload), tracker, {}, [],
+                                ordinary_player_input="[Thane]: We leave now.",
+                            )
+
+                    delivery.assert_called_once()
+                    parsed_response = delivery.call_args.args[0]
+                    self.assertEqual(parsed_response["narration"], narration)
+                    self.assertEqual(
+                        self._rows("SELECT summary FROM memory_events"),
+                        [("Elder Mira spoke an oath.",)],
+                    )
+
+    def test_combat_followup_does_not_deliver_original_response_oath(self):
+        from core.memory import story_moments
+
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                host = self._host()
+                host["action_handler"].process_action.return_value = {
+                    "status": "needs_post_combat_narration",
+                }
+                host["get_ai_response"] = Mock(return_value=json.dumps({
+                    "narration": "The clash is over.",
+                    "actions": [],
+                }))
+                host["trace_combat_exit_complete"] = Mock()
+                payload = {
+                    "narration": "Elder Mira says, 'I'll hold the gate.'",
+                    "story_moments": [self._moment()],
+                    "actions": [{
+                        "action": "createEncounter",
+                        "parameters": {},
+                    }],
+                }
+
+                with patch.object(story_moments, "deliver_story_moments") as delivery:
+                    with redirect_stdout(io.StringIO()):
+                        host["process_ai_response"](
+                            json.dumps(payload), tracker, {}, [],
+                            ordinary_player_input="[Thane]: Fight them.",
+                        )
+
+                delivery.assert_not_called()
+
+    def test_pending_module_archive_turn_delivers_npc_oath(self):
+        from core.memory import story_moments
+
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                pending_archive = {
+                    "from_module": "Old Module",
+                    "to_module": "New Module",
+                    "party_tracker_data": tracker,
+                }
+                host = self._host()
+
+                def process_action(action, *_):
+                    if action.get("action") == "transitionLocation":
+                        return {"response_data": {"pending_archive": pending_archive}}
+                    return True
+
+                host["action_handler"].process_action.side_effect = process_action
+                narration = "Elder Mira says, 'I'll hold the gate until you return.'"
+                payload = {
+                    "narration": narration,
+                    "story_moments": [
+                        self._moment(words="I'll hold the gate until you return.")
+                    ],
+                    "actions": [{
+                        "action": "transitionLocation",
+                        "parameters": {"newLocation": "North Gate"},
+                    }],
+                }
+                original_delivery = story_moments.deliver_story_moments
+
+                def deliver(*args):
+                    return original_delivery(*args, db_path="memory.db")
+
+                with patch(
+                    "core.managers.campaign_manager.CampaignManager"
+                ) as campaign_manager_class:
+                    campaign_manager_class.return_value._archive_conversation_history.return_value = False
+                    with patch.object(
+                        story_moments, "deliver_story_moments", side_effect=deliver
+                    ) as delivery:
+                        with redirect_stdout(io.StringIO()):
+                            host["process_ai_response"](
+                                json.dumps(payload), tracker, {}, [],
+                                ordinary_player_input="[Thane]: We leave now.",
+                            )
+
+                delivery.assert_called_once()
+                self.assertEqual(
+                    delivery.call_args.args[0]["narration"], narration
+                )
+                self.assertEqual(
+                    self._rows("SELECT summary FROM memory_events"),
+                    [("Elder Mira spoke an oath.",)],
+                )
+
     def test_nonordinary_host_responses_do_not_deliver(self):
         from core.memory import story_moments
 
-        with isolated_campaign():
-            tracker = self._campaign()
+        for count in (1, 4):
             for kind in (
-                "startup_or_followup", "transitionLocation", "createNewModule", "createEncounter",
-                "levelUp", "creation", "error", "invalid_json",
+                "startup_or_followup", "createNewModule", "levelUp",
+                "creation", "error", "invalid_json",
             ):
-                with self.subTest(kind=kind):
+                with self.subTest(count=count, kind=kind), isolated_campaign():
+                    tracker = self._campaign(count)
                     host = self._host()
-                    payload = {"narration": "I'll hold the gate.", "story_moments": [self._moment()],
-                               "actions": []}
+                    payload = {
+                        "narration": "I'll hold the gate.",
+                        "story_moments": [self._moment()],
+                        "actions": [],
+                    }
                     kwargs = {"ordinary_player_input": "[Thane]: Go on."}
                     if kind == "startup_or_followup":
                         kwargs.clear()
                     elif kind == "creation":
                         host["is_creation_mode_active"].return_value = True
-                        host["handle_character_creation_response"] = Mock(return_value="not_candidate")
+                        host["handle_character_creation_response"] = Mock(
+                            return_value="not_candidate"
+                        )
                     else:
                         payload["actions"] = [{
-                            "action": kind if kind != "error" else "updateTime", "parameters": {},
+                            "action": kind if kind != "error" else "updateTime",
+                            "parameters": {},
                         }]
                     if kind == "error":
-                        host["action_handler"].process_action.return_value = {"status": "error"}
+                        host["action_handler"].process_action.return_value = {
+                            "status": "error",
+                        }
                     response = "not JSON" if kind == "invalid_json" else json.dumps(payload)
                     with patch.object(story_moments, "deliver_story_moments") as delivery:
                         with redirect_stdout(io.StringIO()):
