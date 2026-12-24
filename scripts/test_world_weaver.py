@@ -342,7 +342,7 @@ class WeaveTests(_TempCampaign):
                               request)
                 for absent in ("STALE", "hidden", "I name the cat"):
                     self.assertNotIn(absent, request)
-            record = self._state()["records"]["Test_Module:A01"]
+            record = self._state()["records"]["Test_Module:R01:A01"]
             self.assertEqual(record["threads"], [second])
             self.assertIn("Biscuit wears a ribbon",
                           world_weaver.outbound_block(_party("A01", members)))
