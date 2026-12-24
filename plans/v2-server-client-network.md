@@ -3,8 +3,10 @@
 Status: approved owning plan; phase verdicts are recorded only in the program
 ledger (`plans/v2-narrative-overview.md` s10.3), not restated here.
 
-Priority: next network-play build after the current LLM-router/combat refactor
-is completed, verified, and committed.
+Current programme priority/order: Network remains first for live-window
+bookings (OD-12); current N3 v6 + packaging 6.1 -> N4 sequence is in the
+program index s6/s7/s10.3. N0-N2 are PASS; this plan's release gate remains
+open until the required N3 and N4 evidence passes.
 
 Planning date: 2026-10-26.
 

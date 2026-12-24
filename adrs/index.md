@@ -46,6 +46,7 @@ Status legend:
 - 0032 Single Tabletop Runtime (Minimum Party Is One PC) (Accepted)
 - 0033 Firelight Rules Engine Under Python Host Authority (Accepted)
 - 0034 Spatial Authority and Projections (Accepted 2026-11-09)
+- 0035 Story Canon Without Blanket Approval (Proposed)
 
 ## Supersession Map
 

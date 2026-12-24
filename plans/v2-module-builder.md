@@ -5,6 +5,11 @@ Date: 2026-10-30
 Scope: Faithful source ingestion, reviewed adaptation, seed-enriched playable
 blueprints, human-DM presentation, campaign binding and TITAN integration.
 Program index: [V2 narrative overview](v2-narrative-overview.md), Track E.
+Current sequence/status: program index s6/s7/s10.3; MB0-MB2 are in W4 and
+need no TITAN runtime, while MB2's real seed consumer uses accepted Pilot
+P1/P2 APIs. MB3 waits for Narrator P1/P2a and Pilot P3; MB4/MB5 keep their
+TITAN and joint-portability gates. Pilot P6 remains a separate production-seed
+release dependency; this pointer authorizes no implementation.
 Planning predecessor: [Archived review draft](archive/v2-module-builder-draft.md),
 retained as design history. This plan is the current builder planning baseline.
 
