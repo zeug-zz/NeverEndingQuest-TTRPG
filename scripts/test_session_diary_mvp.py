@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from typing import Optional
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -65,13 +66,20 @@ def record_turn(tracker: dict, speaker: str, kind: str, words: str) -> None:
     story_moments.save_accepted_story_moment_turn(lambda _: True, [entry], entry, response, turn)
 
 
-def credits(db_path: str, where: str = "status = 'confirmed'") -> list:
-    """Return (kind, character, words) lists for diary rows in timeline order."""
+def credits(
+    db_path: str, status: Optional[str] = "confirmed", checkpoint_type: Optional[str] = None
+) -> list:
+    """Return (kind, character, words) lists for diary rows in timeline order.
+
+    A ``None`` filter is left open; values are bound parameters, never query text.
+    """
     conn = sqlite3.connect(db_path)
     try:
         rows = conn.execute(
-            f"SELECT contributions_json FROM session_diary_entries WHERE {where} "
-            "ORDER BY world_sort_key, diary_id"
+            "SELECT contributions_json FROM session_diary_entries "
+            "WHERE (? IS NULL OR status = ?) AND (? IS NULL OR checkpoint_type = ?) "
+            "ORDER BY world_sort_key, diary_id",
+            (status, status, checkpoint_type, checkpoint_type),
         ).fetchall()
     finally:
         conn.close()
