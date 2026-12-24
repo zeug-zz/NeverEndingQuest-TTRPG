@@ -9,6 +9,7 @@
 import ast
 import os
 import unittest
+from unittest.mock import patch
 
 from utils.authoritative_state_packet import build_authoritative_state_packet
 from utils.dm_note_place import format_dm_note_place
@@ -69,7 +70,8 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
             if name in loaded:
                 self.assertTrue(name in assigned or name in module_names, name)
 
-    def test_real_packet_builder_on_isolated_location_does_not_raise(self):
+    @patch("utils.authoritative_state_packet._travel_conflicts", return_value=frozenset())
+    def test_real_packet_builder_on_isolated_location_does_not_raise(self, _travel_conflicts):
         location = {"locationId": "L01", "name": "Lonely Hill", "connectivity": []}
         area = {"areaId": "FX01", "locations": [location]}
         for members in PARTIES:
@@ -79,7 +81,8 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
                 self.assertIn("Place: Lonely Hill in Fixture Area.", note)
                 self.assertIn("Exits: None listed.", note)
 
-    def test_concealed_entries_are_retained_separately_in_both_notes(self):
+    @patch("utils.authoritative_state_packet._travel_conflicts", return_value=frozenset())
+    def test_concealed_entries_are_retained_separately_in_both_notes(self, _travel_conflicts):
         location = {
             "locationId": "L01", "name": "Lonely Hill",
             "connectivity": ["L02", "L03", "L04", "L05"],

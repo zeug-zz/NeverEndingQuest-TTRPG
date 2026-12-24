@@ -3578,7 +3578,8 @@ def _process_resurrect_character(parameters: dict, party_tracker_data: dict) -> 
         update_text = ". ".join(update_parts)
 
         # Apply the resurrection via update_character_info
-        success = update_character_info(character, update_text)
+        # TABLETOP MODE: This is the accepted resurrection path, not a generic update.
+        success = update_character_info(character, update_text, _accepted_resurrection=True)
 
         if success:
             # Persist schema-valid supernatural state for downstream context.

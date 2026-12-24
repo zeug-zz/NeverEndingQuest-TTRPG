@@ -160,7 +160,7 @@ from config import (
 )
 from updates.update_character_info import update_character_info, normalize_character_name
 from utils.pc_manager import commit_active_character
-from utils.character_state_hygiene import normalize_life_state_fields, get_supernatural_state_summary
+from utils.character_state_hygiene import normalize_life_state_fields, get_supernatural_state_summary, public_character_sheet
 import updates.update_encounter as update_encounter
 import updates.update_party_tracker as update_party_tracker
 # Import the preroll generator
@@ -2420,7 +2420,8 @@ def filter_dynamic_fields(data):
     """Remove dynamic combat fields from character/monster data for system prompts"""
     dynamic_fields = ['hitPoints', 'maxHitPoints', 'status', 'condition', 'condition_affected',
                      'temporaryEffects', 'currentHitPoints']
-    return {k: v for k, v in data.items() if k not in dynamic_fields}
+    # TABLETOP MODE: Keep canonical life-transition evidence out of combat prompts.
+    return {k: v for k, v in public_character_sheet(data).items() if k not in dynamic_fields}
 
 def format_character_for_combat(char_data, char_type="player", role=None):
     """

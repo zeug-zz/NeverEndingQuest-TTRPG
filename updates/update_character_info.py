@@ -118,7 +118,7 @@ import re
 # Import model configuration from config.py
 from config import PLAYER_INFO_UPDATE_MODEL, NPC_INFO_UPDATE_MODEL
 from utils.module_path_manager import ModulePathManager
-from utils.pc_manager import update_party_tracker
+from utils.pc_manager import preserve_character_id, update_party_tracker
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.encoding_utils import safe_json_load
 from utils.character_identity import normalize_character_name as _normalize_character_name
@@ -135,7 +135,9 @@ from utils.character_ops_routing import (
     normalize_character_ops_payload,
     classify_character_update_payload,
 )
-from utils.character_state_hygiene import normalize_life_state_fields
+from utils.character_state_hygiene import (
+    LIFE_TRANSITIONS_FIELD, normalize_life_state_fields, public_character_sheet,
+)
 from utils.xp_progression_utils import normalize_xp_progression
 from core.managers.world_observer import get_world_observer
 
@@ -485,7 +487,7 @@ def format_schema_for_prompt(schema, character_role):
     else:
         schema_info = "NPC Schema - Valid fields and values:\n\n"
     
-    properties = schema.get('properties', {})
+    properties = public_character_sheet(schema.get('properties', {}))
     
     # Group fields by type for better readability
     simple_fields = []
@@ -1103,11 +1105,18 @@ def restore_character_from_backup(character_name, backup_type="latest", characte
         return False
     
     try:
+        # TABLETOP MODE: Read the source before the pre-restore backup replaces "latest".
+        restored = safe_read_json(backup_path)
+        if not isinstance(restored, dict):
+            return False
+
         # Create a backup of current state before restoration
         restoration_backup = create_character_backup(character_path, "pre_restoration")
         
-        # Copy backup to main file
-        shutil.copy2(backup_path, character_path)
+        # TABLETOP MODE: Single-sheet repair must keep live source evidence.
+        restored.pop(LIFE_TRANSITIONS_FIELD, None)
+        if not safe_write_json(character_path, restored, _life_transition_context="repair"):
+            return False
         info(f"SUCCESS: Successfully restored {character_name} from backup", category="character_updates")
         
         if restoration_backup:
@@ -2112,6 +2121,11 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
     return (True, updated_data, "", [])
 
 
+def _character_update_sheet_context(character_data: Dict[str, Any]) -> str:
+    # TABLETOP MODE: The provider receives gameplay state, not canonical source records.
+    return f"Current character data:\n{json.dumps(public_character_sheet(character_data), indent=2)}"
+
+
 def update_character_info(
     character_name,
     changes,
@@ -2120,6 +2134,7 @@ def update_character_info(
     *,
     _stage_only=False,
     _stage_data=None,
+    _accepted_resurrection=False,
 ):
     """
     Unified function to update character information for both players and NPCs
@@ -2308,10 +2323,15 @@ def update_character_info(
                     )
                     return False
 
+                # TABLETOP MODE: Preserve identity in staged and direct updates.
+                preserve_character_id(character_data, updated_data)
                 if _stage_only:
                     return updated_data
 
-                save_result = safe_write_json(character_path, updated_data)
+                save_result = safe_write_json(
+                    character_path, updated_data,
+                    **({"_life_transition_context": "resurrection"} if _accepted_resurrection else {}),
+                )
                 if not save_result:
                     error(f"FAILURE: Could not persist deterministic ops update for {character_name}", category="file_operations")
                     return False
@@ -2637,7 +2657,7 @@ Character Role: {character_role}
     
     messages = [
         {"role": "system", "content": system_message},
-        {"role": "user", "content": f"Current character data:\n{json.dumps(character_data, indent=2)}"},
+        {"role": "user", "content": _character_update_sheet_context(character_data)},
         {"role": "user", "content": f"Changes to make: {changes}"}
     ]
     
@@ -2740,6 +2760,10 @@ Character Role: {character_role}
             
             clean_response = json_match.group()
             updates = json.loads(clean_response)
+            if LIFE_TRANSITIONS_FIELD in updates:
+                # TABLETOP MODE: Ignore provider-supplied evidence without retrying valid changes.
+                updates.pop(LIFE_TRANSITIONS_FIELD)
+                warning("Ignoring provider-supplied _life_transitions", category="character_updates")
             
             # Update debug data with parsed updates
             debug_data["parsed_updates"] = updates
@@ -2939,6 +2963,8 @@ Please provide the CORRECT currency values:
             # Final repair pass before saving to ensure schema compliance
             updated_data = repair_character_data(updated_data)
 
+            # TABLETOP MODE: Provider output and schema cleanup do not own identity.
+            preserve_character_id(character_data, updated_data)
             if _stage_only:
                 return updated_data
             
@@ -2966,7 +2992,11 @@ Please provide the CORRECT currency values:
                 except Exception as e:
                     print(f"DEBUG: [SAVE] Could not read lock file: {e}")
             
-            save_result = safe_write_json(character_path, updated_data)
+            # TABLETOP MODE: Only the accepted resurrection caller can record this edge.
+            save_result = safe_write_json(
+                character_path, updated_data,
+                **({"_life_transition_context": "resurrection"} if _accepted_resurrection else {}),
+            )
             print(f"DEBUG: [SAVE] safe_write_json returned: {save_result}")
             
             if save_result:
@@ -3076,7 +3106,9 @@ Please provide the CORRECT currency values:
                         # Save the validated data back with better error handling
                         if validated_data != char_data:
                             # Ensure write completes successfully
-                            write_success = safe_write_json(character_path, validated_data)
+                            write_success = safe_write_json(
+                                character_path, validated_data, _life_transition_context="repair",
+                            )
                             if write_success:
                                 debug("VALIDATION: Character auto-validated with corrections (using cache where possible)...", category="character_validation")
                                 validation_success = True

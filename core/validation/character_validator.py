@@ -74,6 +74,7 @@ except:
     USAGE_TRACKING_AVAILABLE = False
     def track_response(r): pass
 from utils.file_operations import safe_read_json, safe_write_json
+from utils.character_state_hygiene import public_character_sheet
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.llm_router import llm
 from utils.llm_runtime import make_legacy_receipt_observer
@@ -1232,7 +1233,7 @@ Be thorough but concise. Focus on accuracy and rule compliance."""
         return f"""Please validate and correct the Armor Class calculation for this character:
 
 ```json
-{json.dumps(character_data, indent=2)}
+{json.dumps(public_character_sheet(character_data), indent=2)}
 ```
 
 Analyze their equipment, abilities, and class features to determine the correct AC according to 5th edition rules. 
@@ -1580,7 +1581,7 @@ IMPORTANT: Return ONLY the items that need their item_type corrected. Do not inc
                     else:
                         print(f"[DEBUG VALIDATOR XP] Validator preserving XP: {corrected_xp}")
                 
-                success = safe_write_json(file_path, corrected_data)
+                success = safe_write_json(file_path, corrected_data, _life_transition_context="repair")
                 if success:
                     self.logger.info(f"Character file validated and corrected: {file_path}")
                     return corrected_data, True
@@ -2435,7 +2436,7 @@ def validate_character_file(file_path: str) -> bool:
         
         # Save if corrections were made using atomic file operations
         if validator.corrections_made:
-            success = safe_write_json(file_path, corrected_data)
+            success = safe_write_json(file_path, corrected_data, _life_transition_context="repair")
             if success:
                 info(f"SUCCESS: AI Corrections made: {validator.corrections_made}", category="character_validation")
                 return True

@@ -20,6 +20,7 @@ from utils.enhanced_logger import error, info, warning
 from utils.file_operations import safe_read_json
 
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
+from core.memory.character_memory_identity import CharacterOwners, party_character_names
 
 
 def _utc_now_iso() -> str:
@@ -436,62 +437,25 @@ def ingest_journal_file(
     }
 
 
-def _normalize_name(value: str) -> str:
-    """Normalize a character/entity name for IDs and matching."""
-    try:
-        from updates.update_character_info import normalize_character_name
-
-        return normalize_character_name(value)
-    except Exception:
-        lowered = str(value).strip().lower()
-        return re.sub(r"[^a-z0-9_]+", "_", lowered).strip("_")
-
-
-def _extract_party_entities() -> Dict[str, Dict[str, str]]:
-    """Load known party entities from party tracker."""
+def _extract_party_entities(conn: sqlite3.Connection, owners: CharacterOwners) -> Dict[str, Dict[str, str]]:
+    """Resolve roster labels to scoped sheet identities for this backfill."""
     tracker = safe_read_json("party_tracker.json") or {}
     entity_map: Dict[str, Dict[str, str]] = {}
-
-    for member_name in tracker.get("partyMembers", []) or []:
-        normalized = _normalize_name(str(member_name))
-        if normalized:
-            entity_map[normalized] = {
-                "entity_id": normalized,
-                "display_name": str(member_name),
-                "role": "player",
-            }
-
-    npc_entries = tracker.get("partyNPCs", []) or []
-    for npc_entry in npc_entries:
-        npc_name = ""
-        if isinstance(npc_entry, dict):
-            npc_name = str(npc_entry.get("name", "")).strip()
-        else:
-            npc_name = str(npc_entry).strip()
-
-        normalized = _normalize_name(npc_name)
-        if normalized:
-            entity_map[normalized] = {
-                "entity_id": normalized,
-                "display_name": npc_name,
-                "role": "npc_companion",
-            }
-
+    if not isinstance(tracker, dict):
+        return entity_map
+    for name, role in party_character_names(tracker):
+        entity_id = owners.resolve(conn, name, create=True)
+        if entity_id:
+            entity_map.setdefault(entity_id, {"display_name": name, "role": role})
     return entity_map
 
 
 def _upsert_entity(conn: sqlite3.Connection, entity_id: str, display_name: str, role: str) -> None:
-    """Create/update one entity and its active role."""
+    """Update the label and active role of a resolved entity."""
     now_ts = _utc_now_iso()
     conn.execute(
-        """
-        INSERT INTO entities (entity_id, display_name, entity_kind, is_retired, created_at, updated_at, metadata_json)
-        VALUES (?, ?, 'character', 0, ?, ?, ?)
-        ON CONFLICT(entity_id) DO UPDATE SET
-            display_name = excluded.display_name,
-            updated_at = excluded.updated_at
-        """,
-        (entity_id, display_name, now_ts, now_ts, json.dumps({"backfill": True})),
+        "UPDATE entities SET display_name=?, updated_at=? WHERE entity_id=?",
+        (display_name, now_ts, entity_id),
     )
 
     conn.execute(
@@ -555,8 +519,8 @@ def _create_event_for_entry(
     checksum: str,
     linked_entities: List[str],
     active_entity_ids: List[str],
-) -> str:
-    """Create one memory event from one ingested source entry."""
+) -> Optional[str]:
+    """Create a new event; replay cannot re-attribute an existing event."""
     event_fingerprint = f"{source_type}:{source_ref}:{checksum}"
     event_id = "evt_" + hashlib.sha256(event_fingerprint.encode("utf-8")).hexdigest()[:24]
 
@@ -581,7 +545,7 @@ def _create_event_for_entry(
 
     priority_active_pc = 1 if any(entity_id in active_entity_ids for entity_id in linked_entities) else 0
 
-    conn.execute(
+    result = conn.execute(
         """
         INSERT INTO memory_events (
             event_id, entry_id, event_ts, event_type, summary, detail_json,
@@ -589,13 +553,7 @@ def _create_event_for_entry(
             reinforcement_count, last_reinforced_ts, priority_active_pc,
             pinned, created_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, 0, ?)
-        ON CONFLICT(event_id) DO UPDATE SET
-            summary = excluded.summary,
-            importance = excluded.importance,
-            persistence_class = excluded.persistence_class,
-            decay_profile = excluded.decay_profile,
-            modality_tags_json = excluded.modality_tags_json,
-            priority_active_pc = excluded.priority_active_pc
+        ON CONFLICT(event_id) DO NOTHING
         """,
         (
             event_id,
@@ -613,7 +571,7 @@ def _create_event_for_entry(
         ),
     )
 
-    return event_id
+    return event_id if result.rowcount == 1 else None
 
 
 def _link_event_entities(
@@ -723,10 +681,6 @@ def backfill_memory_db_from_histories(
     else:
         selected_sources = {"journal", "conversation", "combat"}
 
-    entity_map = _extract_party_entities()
-    active_entity_ids = [entity_id for entity_id, details in entity_map.items() if details.get("role") == "player"]
-    fallback_entity_id = active_entity_ids[0] if active_entity_ids else None
-
     conn: Optional[sqlite3.Connection] = None
     created_events = 0
     created_links = 0
@@ -744,10 +698,15 @@ def backfill_memory_db_from_histories(
     try:
         conn = _connect(db_path)
         
-        # Upsert all entities in initial transaction
+        # TABLETOP MODE: Link uniquely established legacy owners before allocating new rows.
         with conn:
-            for details in entity_map.values():
-                _upsert_entity(conn, details["entity_id"], details["display_name"], details["role"])
+            owners = CharacterOwners()
+            identity_linking = owners.link_legacy_rows(conn)
+            entity_map = _extract_party_entities(conn, owners)
+            for entity_id, details in entity_map.items():
+                _upsert_entity(conn, entity_id, details["display_name"], details["role"])
+        active_entity_ids = [entity_id for entity_id, details in entity_map.items() if details["role"] == "player"]
+        fallback_entity_id = active_entity_ids[0] if active_entity_ids else None
 
         # Source 1: journal
         if "journal" in selected_sources:
@@ -787,8 +746,9 @@ def backfill_memory_db_from_histories(
                                     linked_entities=linked_entities,
                                     active_entity_ids=active_entity_ids,
                                 )
-                                created_events += 1
-                                created_links += _link_event_entities(conn, event_id, linked_entities, fallback_entity_id)
+                                if event_id:
+                                    created_events += 1
+                                    created_links += _link_event_entities(conn, event_id, linked_entities, fallback_entity_id)
                             except Exception as entry_error:
                                 source_errors["journal"] += 1
                                 error(f"MEMORY_INGEST: Journal backfill failure at index {i + index}: {entry_error}", category="memory_ingest")
@@ -846,8 +806,9 @@ def backfill_memory_db_from_histories(
                                     linked_entities=linked_entities,
                                     active_entity_ids=active_entity_ids,
                                 )
-                                created_events += 1
-                                created_links += _link_event_entities(conn, event_id, linked_entities, fallback_entity_id)
+                                if event_id:
+                                    created_events += 1
+                                    created_links += _link_event_entities(conn, event_id, linked_entities, fallback_entity_id)
                             except Exception as entry_error:
                                 source_errors[source_type] += 1
                                 error(
@@ -867,6 +828,7 @@ def backfill_memory_db_from_histories(
             "sources_ingested": source_totals,
             "source_errors": source_errors,
             "entity_count": len(entity_map),
+            "identity_linking": identity_linking,
             "events_created": created_events,
             "links_created": created_links,
         }
