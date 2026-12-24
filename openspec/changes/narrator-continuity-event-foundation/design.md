@@ -211,9 +211,10 @@ claimed as delivered.
   individual-versus-group relationship edges; do not add a second relationship
   store or general NPC-memory rewrite.
 
-Required critical anchors and exchanges MUST NOT be silently dropped. Preserve
-the input and visibly fail if mandatory next-request content cannot fit; do not
-silently truncate or omit mandatory continuity to satisfy a size limit.
+Required critical anchors and exchanges MUST NOT be silently dropped. When the
+continuity block overflows, the oldest entries are dropped with a notice that the
+list is incomplete, and the turn continues; a turn never stops for overflow
+(accepted by ruling neq-b-pr283-review-20261225). No drop may be silent.
 
 The local anchor/projection path must work with SQLite unavailable by preserving
 the established JSON-based gameplay behavior. It may not claim that an event was
@@ -243,8 +244,9 @@ that evidence, leave the consumer task unchecked and the P1 gate incomplete.
 - No production path emits a correction or supersession link.
 - Conflicts are stored and logged; queue age and a facilitator replay/repair
   tool do not exist.
-- The continuity block (12 events, 4096 characters) drops the oldest overflow,
-  says the list is incomplete and lets the turn continue; its lines carry no
+- Overflow of the continuity block (12 events, 4096 characters) is accepted by
+  ruling neq-b-pr283-review-20261225: the oldest entries are dropped, the list is
+  marked incomplete, and the turn continues. Still open: its lines carry no
   source reference.
 
 ## P1 scope against C01-C19
