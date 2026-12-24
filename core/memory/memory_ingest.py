@@ -700,9 +700,31 @@ def _report_backfill_row_error(
     result["error_items"].append({"source_ref": source_ref, "message": str(exc)})
 
 
+def _already_imported(conn: sqlite3.Connection, entry: Dict[str, Any]) -> bool:
+    """Detect a row an earlier import stored under a different entry_ts (checksum)."""
+    row = conn.execute(
+        """
+        SELECT 1
+        FROM journal_entries
+        WHERE source_type = :source_type
+          AND source_ref = :source_ref
+          AND content = :content
+        LIMIT 1
+        """,
+        {
+            "source_type": entry["source_type"],
+            "source_ref": entry["source_ref"],
+            "content": entry["content"].strip(),
+        },
+    ).fetchone()
+    return row is not None
+
+
 def _store_historical_entry(
     conn: sqlite3.Connection, entry: Dict[str, Any], linked_ids: List[str], active_ids: List[str],
 ) -> tuple[int, int]:
+    if _already_imported(conn, entry):
+        return 0, 0
     ingested = ingest_journal_entry(entry, conn=conn, recorded_at=_utc_now_iso())
     if ingested["status"] != "success" or not ingested.get("entry_id"):
         raise sqlite3.DatabaseError(ingested.get("message", "Missing ingested entry"))

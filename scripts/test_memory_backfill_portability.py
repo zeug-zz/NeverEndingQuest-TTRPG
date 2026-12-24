@@ -23,7 +23,8 @@ from unittest.mock import patch
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.memory.memory_ingest import backfill_memory_db_from_histories
+from core.memory.memory_db import init_memory_db
+from core.memory.memory_ingest import backfill_memory_db_from_histories, ingest_journal_entry
 from core.memory.memory_portability import (
     export_memory_db_package,
     import_memory_db_package,
@@ -276,6 +277,34 @@ class TestMemoryBackfillPortability(unittest.TestCase):
             result = session_diary._refresh_diary_source_history(self.db_path)
         self.assertTrue(result["complete"])
         self.assertEqual(self._query("SELECT count(*) FROM journal_entries"), [(5,)])
+
+    def test_backfill_skips_rows_already_imported_under_another_timestamp(self):
+        # Older imports stored a "now" entry_ts; undated backfill rows now carry "",
+        # so their checksums differ. Same source_type/source_ref/content must not be
+        # inserted again, while the same source_ref with different content is imported.
+        init_memory_db(self.db_path)
+        Path(self.journal_path).write_text(json.dumps([
+            {"content": "A guard fell."}, {"content": "Second watch."},
+        ]))
+        for index, content in ((0, "A guard fell."), (1, "Stale text from an older import.")):
+            stored = ingest_journal_entry(
+                {
+                    "entry_ts": "2026-01-01T00:00:00Z", "content": content,
+                    "source_type": "journal", "source_ref": f"{self.journal_path}:{index}",
+                },
+                db_path=self.db_path,
+            )
+            self.assertEqual(stored["status"], "success")
+
+        result = self._backfill(sources=["journal"])
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["error_items"], [])
+        self.assertEqual(result["events_created"], 1)
+        self.assertEqual(
+            sorted(self._query("SELECT content FROM journal_entries")),
+            [("A guard fell.",), ("Second watch.",), ("Stale text from an older import.",)],
+        )
+        self.assertEqual(self._query("SELECT count(*) FROM memory_events"), [(1,)])
 
     def test_source_time_and_legacy_attribution_for_one_and_four_pcs(self):
         Path("characters").mkdir()
