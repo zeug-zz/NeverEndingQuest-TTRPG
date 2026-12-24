@@ -11,6 +11,7 @@ from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
+from pathlib import Path
 from typing import Callable, NamedTuple
 
 from core.memory.character_memory_identity import CharacterOwners, party_character_names
@@ -20,7 +21,7 @@ from core.memory.committed_events import (
 )
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from utils.campaign_identity import get_campaign_instance_id
-from utils.encoding_utils import sanitize_text
+from utils.encoding_utils import safe_json_load, sanitize_text
 from utils.enhanced_logger import warning
 
 
@@ -38,6 +39,7 @@ class UtteranceSource(NamedTuple):
     source_ts: str
     source_order: int
     session_id: str | None = None
+    journal_position: int | None = None
 
 
 class StoryMomentTurn(NamedTuple):
@@ -46,6 +48,7 @@ class StoryMomentTurn(NamedTuple):
     player_input: str
     tracker: dict
     scope: str
+    journal_position: int | None = None
 
 
 class StoryMomentResult(NamedTuple):
@@ -59,6 +62,17 @@ def _nonblank(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _next_journal_position() -> int | None:
+    """1-based journal.json entry that will cover this turn; None if unreadable."""
+    if not Path("journal.json").exists():
+        return 1
+    journal = safe_json_load("journal.json")
+    entries = journal.get("entries") if isinstance(journal, dict) else None
+    if not isinstance(entries, list):
+        return None
+    return sum(isinstance(entry, dict) for entry in entries) + 1
+
+
 def capture_story_moment_turn(
     response: dict, player_input: str | None, tracker: dict,
 ) -> StoryMomentTurn | None:
@@ -70,7 +84,7 @@ def capture_story_moment_turn(
             return None
         scope = get_campaign_instance_id()
         if scope:
-            return StoryMomentTurn(player_input, deepcopy(tracker), scope)
+            return StoryMomentTurn(player_input, deepcopy(tracker), scope, _next_journal_position())
     except Exception as exc:
         warning(f"STORY_MOMENTS: Turn evidence unavailable ({type(exc).__name__})", category="memory_db")
     return None
@@ -90,6 +104,7 @@ def save_accepted_story_moment_turn(
         source_key = sha256(json.dumps([turn.scope, persisted_content]).encode("utf-8")).hexdigest()
         source = UtteranceSource(
             source_key, turn.scope, datetime.now(timezone.utc).isoformat(), len(history) - 1,
+            journal_position=turn.journal_position,
         )
         deliver_story_moments(response, turn.player_input, turn.tracker, source)
     except Exception as exc:
@@ -174,6 +189,7 @@ def _deliver_moment(
         },
         subjects=subjects, actors=(speaker_id,), witnesses=witnesses,
         attribution="individual" if witnesses and not unresolved_hearers else "unresolved",
+        journal_position=source.journal_position if kind in PLAYER_CONTRIBUTION_KINDS else None,
     )
 
 

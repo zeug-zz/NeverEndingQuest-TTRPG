@@ -18,7 +18,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import core.memory.session_diary as session_diary
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import ingest_journal_entry
-from core.memory.session_diary import _sanitize_rebuild_summary, rebuild_diary_from_journal
+from core.memory.session_diary import (
+    _sanitize_rebuild_summary,
+    confirm_diary_for_exit,
+    confirm_diary_for_save,
+    rebuild_diary_from_journal,
+)
+from scripts.test_session_diary_mvp import PARTY, WORLD, credits, record_turn, seed_party
 
 
 def _utc_now_iso() -> str:
@@ -282,6 +288,60 @@ class TestSessionDiaryRebuild(unittest.TestCase):
             self.assertEqual(str(rows[1]["world_time"]), "01:00:00")
         finally:
             conn.close()
+
+    def test_rebuild_keeps_each_contribution_with_its_chapter(self) -> None:
+        for count in (1, 4):
+            with self.subTest(party=count):
+                self._assert_rebuild_keeps_contributions(count)
+
+    def _assert_rebuild_keeps_contributions(self, count: int) -> None:
+        sandbox = tempfile.TemporaryDirectory(dir=self.temp_dir)
+        os.chdir(sandbox.name)
+        db_path = "data/memory.db"
+        self.assertTrue(init_memory_db(db_path))
+        tracker = seed_party(count)
+        chapters = [
+            ("The Mill", "Thane", "introduction", "My aunt runs the mill."),
+            ("The North Road", PARTY[count - 1], "decision", "We take the north road."),
+        ]
+        entries: list = []
+
+        def write_journal() -> None:
+            with open("journal.json", "w", encoding="utf-8") as handle:
+                json.dump({"entries": entries}, handle)
+
+        write_journal()
+        for day, (location, speaker, kind, words) in enumerate(chapters, start=1):
+            record_turn(tracker, speaker, kind, words)
+            entries.append({
+                "date": f"1492 Ches {day}", "time": "10:00:00", "location": location,
+                "summary": f"The party spent the day at {location} and pressed onward.",
+            })
+            write_journal()
+        expected = [[(kind, speaker, words)] for _, speaker, kind, words in chapters]
+        # Said after the newest journal entry: no chapter covers this turn yet.
+        record_turn(tracker, "Thane", "decision", "I keep the key.")
+        pending = [("decision", "Thane", "I keep the key.")]
+
+        self.assertEqual(confirm_diary_for_save(db_path, "save_1", WORLD)["action"], "created")
+        self.assertEqual(credits(db_path), [expected[0] + expected[1] + pending])
+
+        for _ in range(2):
+            self.assertEqual(rebuild_diary_from_journal(db_path, dry_run=False)["replaced"], 2)
+            self.assertEqual(credits(db_path), expected)
+
+        record_turn(tracker, "Thane", "introduction", "The key is brass.")
+        progressed = ingest_journal_entry(
+            {"entry_ts": _utc_now_iso(), "title": "Later", "content": "The party pressed on.",
+             "source_type": "journal", "source_ref": "later", "created_at": _utc_now_iso()},
+            db_path=db_path,
+        )
+        self.assertEqual(progressed.get("status"), "success")
+        self.assertEqual(confirm_diary_for_exit(db_path, WORLD)["action"], "created")
+        self.assertEqual(
+            credits(db_path, status=None, checkpoint_type="exit"),
+            [pending + [("introduction", "Thane", "The key is brass.")]],
+        )
 
 
 if __name__ == "__main__":
