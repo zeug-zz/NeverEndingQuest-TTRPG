@@ -33,7 +33,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -50,8 +50,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -76,8 +76,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-01-E01",
-          "evidence_sha256": "4d0d1b38ec16b470fdbc01b9f7a6dab9e16b46ef5ac130b19e06480d8e19a1df"
+          "run_id": "fr23-20261224T155428Z-interior_tavern-1-startup",
+          "evidence_sha256": "9c7a03ac3f4aeedcfdebd51262103652ece1f8c206b2d0883b6269d8438e1b53"
         }
       },
       "resume": {
@@ -90,7 +90,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -107,8 +107,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -133,8 +133,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-10-E01",
-          "evidence_sha256": "2c5e9c7a17ec31681d6384b75cdc85f2de205be558dce457a1bf50a6e063817b"
+          "run_id": "fr23-20261224T155428Z-interior_tavern-1-resume",
+          "evidence_sha256": "e455b98dd77013a37354331e0794749ea3b456042097a5042b2cd669be82eed8"
         }
       }
     },
@@ -161,7 +161,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -178,8 +178,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -204,8 +204,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-02-E07",
-          "evidence_sha256": "369dcb3818278c636e5fce01854e5d39356f095bfe3a7c34bf964679db3bd996"
+          "run_id": "fr23-20261224T155428Z-interior_tavern-4-startup",
+          "evidence_sha256": "c65e1b60a94af7b1f47d96e6eda96888d19feb62f9cce33c4d44a005e94a968a"
         }
       },
       "resume": {
@@ -218,7 +218,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -235,8 +235,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -261,8 +261,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-12-E07",
-          "evidence_sha256": "813ff40078e7d2c23749801eab2436612c6c5efa74f1e04c92a06f3d0f22ece5"
+          "run_id": "fr23-20261224T155428Z-interior_tavern-4-resume",
+          "evidence_sha256": "a62289998447b08b6051ea5ceac24f82ef3c1d5a6dd97cd9b5774162799be8b3"
         }
       }
     },
@@ -286,7 +286,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -303,8 +303,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -329,8 +329,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-03-E04",
-          "evidence_sha256": "2d19fe8de4c2d49e12d34826a44ec43fe07cd0531cb7d86bfddc0f0637b7b34a"
+          "run_id": "fr23-20261224T155428Z-landscape_village-1-startup",
+          "evidence_sha256": "fcc1fc0480f4303ba58b6dcccc416484809812ee9c349284ca3d2feff92cba92"
         }
       },
       "resume": {
@@ -343,7 +343,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -360,8 +360,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -386,8 +386,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-14-E04",
-          "evidence_sha256": "eb0e9b46a49507fdaffca38fadb511a97bdb6a4d9f7fbc92393940332ec1ff5e"
+          "run_id": "fr23-20261224T155428Z-landscape_village-1-resume",
+          "evidence_sha256": "43156bcc858f9f81e43171ef9f2ef93c40f8e36226dba4f94783ed680883050e"
         }
       }
     },
@@ -414,7 +414,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -431,8 +431,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -457,8 +457,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-04-E13",
-          "evidence_sha256": "9a7ac77f9a2e73fec770578940cff808be87a3397499dcaa4ca21bb577fcfb91"
+          "run_id": "fr23-20261224T155428Z-landscape_village-4-startup",
+          "evidence_sha256": "bfd700b5fe99a32a9c98ef24a68d0a76f74305878d93cefe71404755ecfa240e"
         }
       },
       "resume": {
@@ -471,7 +471,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -488,8 +488,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -514,8 +514,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-16-E13",
-          "evidence_sha256": "8cee8acc10d97478cba00811ebaa7a236747eb782a71f99733b3624132efc717"
+          "run_id": "fr23-20261224T155428Z-landscape_village-4-resume",
+          "evidence_sha256": "300d5c332f23732139a12b9e07e884efe5617ae5270bbdd83788b64fd28a253b"
         }
       }
     },
@@ -539,7 +539,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -556,8 +556,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -582,8 +582,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-05-E04",
-          "evidence_sha256": "1febda80ca8a085ddc4c928972bcff4a8684c35498106dba161d75c3fdc28a76"
+          "run_id": "fr23-20261224T155428Z-transition_tower_approach-1-startup",
+          "evidence_sha256": "792cc70c568016e8c792847b01d137b0f54e50ab2877214853a23df8b032b00c"
         }
       },
       "resume": {
@@ -596,7 +596,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -613,8 +613,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -639,8 +639,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-18-E04",
-          "evidence_sha256": "677ad37d9acaf326afd8b8eb590fdf91a8cecffb5a00edef600bee4b55bf5f79"
+          "run_id": "fr23-20261224T155428Z-transition_tower_approach-1-resume",
+          "evidence_sha256": "2e37fc1d6dfbbb9b062bceedf6187a23e55cd8351c2dea6b31730df65a0dac8b"
         }
       }
     },
@@ -667,7 +667,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -684,8 +684,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -710,8 +710,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-06-E13",
-          "evidence_sha256": "eb7481b4a4585917a9a3a024ca49e9645e4c93993ed58a3c5dd853830d28a7fc"
+          "run_id": "fr23-20261224T155428Z-transition_tower_approach-4-startup",
+          "evidence_sha256": "d28c4ea2ec0f3d7886c5f69e7f2263645dd79e6a794f9177249cac9645315f2b"
         }
       },
       "resume": {
@@ -724,7 +724,7 @@
           {
             "source_file": "core/ai/action_handler.py",
             "source_line": 1174,
-            "source_file_sha256": "8f5281b4a98a5e9d27519cefb6204dce19010f6410f3c3ee08aa340d5c24b969",
+            "source_file_sha256": "ed8ba376190a81be524bd66184b441a1e29c6f2536a2cc89eb7e245135780180",
             "count": 1
           },
           {
@@ -741,8 +741,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5234,
-            "source_file_sha256": "be3b53004f0732776a7aa449856130b035f97ee9cbe7966b41bc664e816d210e",
+            "source_line": 5025,
+            "source_file_sha256": "3dff005e34cc012b232e4d19e26077177f4d4acdfb5fc469fc125fbcfd380566",
             "count": 2
           },
           {
@@ -767,8 +767,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-20-E13",
-          "evidence_sha256": "535c5b3103b31b619fda9fa0f019ca579913ddbaeb039afd7cf50845af35c698"
+          "run_id": "fr23-20261224T155428Z-transition_tower_approach-4-resume",
+          "evidence_sha256": "d89d98bfe08cf0060c015f3de7cef61192381bc1589140ef54e14c24959176f7"
         }
       }
     },
@@ -792,14 +792,14 @@
         "call_sites": [
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1451,
-            "source_file_sha256": "806eff0eb3a0af7fed798e9517f4ec8903df38d58ec7ae0a64524bb7c7be480e",
+            "source_line": 1463,
+            "source_file_sha256": "d00011cce3ce35e8c58815389fb64b9cc4ae3bb02dcc934ac968218892a13962",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1595,
-            "source_file_sha256": "806eff0eb3a0af7fed798e9517f4ec8903df38d58ec7ae0a64524bb7c7be480e",
+            "source_line": 1607,
+            "source_file_sha256": "d00011cce3ce35e8c58815389fb64b9cc4ae3bb02dcc934ac968218892a13962",
             "count": 1
           }
         ],
@@ -818,8 +818,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-07-C01",
-          "evidence_sha256": "dd5d442e904363d5eef08ece53bc7920dc7fd91a4664c3a622a14b6ca804d3cc"
+          "run_id": "fr23-20261224T155428Z-combat_stage_tavern_zones-1-startup",
+          "evidence_sha256": "93cb0955201fff3a349c05d4361c9c4acb5806cbc8a4325c40c6ea50b1edc869"
         }
       },
       "resume": {
@@ -848,14 +848,14 @@
         "call_sites": [
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1451,
-            "source_file_sha256": "806eff0eb3a0af7fed798e9517f4ec8903df38d58ec7ae0a64524bb7c7be480e",
+            "source_line": 1463,
+            "source_file_sha256": "d00011cce3ce35e8c58815389fb64b9cc4ae3bb02dcc934ac968218892a13962",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1595,
-            "source_file_sha256": "806eff0eb3a0af7fed798e9517f4ec8903df38d58ec7ae0a64524bb7c7be480e",
+            "source_line": 1607,
+            "source_file_sha256": "d00011cce3ce35e8c58815389fb64b9cc4ae3bb02dcc934ac968218892a13962",
             "count": 1
           }
         ],
@@ -874,8 +874,8 @@
           }
         ],
         "provenance": {
-          "run_id": "pf-fr11r-20261130T073300Z-ec3041c3-08-C05",
-          "evidence_sha256": "962b1fc00d6e830c09b0a89ba15cbb38829c6336d5022d78bbec15993221ae35"
+          "run_id": "fr23-20261224T155428Z-combat_stage_tavern_zones-4-startup",
+          "evidence_sha256": "54387b55cd69da2a46476df059a0b7c9b894934f6cd59bbe9249ee3ad54d07a3"
         }
       },
       "resume": {
