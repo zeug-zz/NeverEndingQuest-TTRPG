@@ -14,9 +14,12 @@ import json
 import os
 import shutil
 import sqlite3
+import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from core.memory.memory_db import run_memory_migrations
 from utils.enhanced_logger import error, info
 from utils.file_operations import safe_read_json
 
@@ -64,6 +67,11 @@ def _build_campaign_metadata() -> Dict[str, Any]:
     }
 
 
+def _stop_backup_if_locked(status: int, _remaining: int, _total: int) -> None:
+    if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        raise sqlite3.OperationalError("Memory database is busy during backup")
+
+
 def export_memory_db_package(
     source_db_path: str,
     output_dir: str,
@@ -87,21 +95,18 @@ def export_memory_db_package(
     os.makedirs(output_dir, exist_ok=True)
     db_filename = "memory.db"
     package_db_path = os.path.join(output_dir, db_filename)
-    shutil.copy2(source_db_path, package_db_path)
-
-    conn: Optional[sqlite3.Connection] = None
+    # TABLETOP MODE: Copy a committed SQLite snapshot, including identity in the WAL.
     try:
-        conn = sqlite3.connect(package_db_path)
-        row_counts = {
-            "entities": _count_rows(conn, "entities"),
-            "journal_entries": _count_rows(conn, "journal_entries"),
-            "memory_events": _count_rows(conn, "memory_events"),
-            "memory_links": _count_rows(conn, "memory_links"),
-        }
-        applied_migrations = _get_applied_migrations(conn)
-    finally:
-        if conn is not None:
-            conn.close()
+        with closing(sqlite3.connect(source_db_path)) as source, closing(sqlite3.connect(package_db_path)) as conn:
+            source.backup(conn, progress=_stop_backup_if_locked)
+            row_counts = {
+                table: _count_rows(conn, table)
+                for table in ("entities", "journal_entries", "memory_events", "memory_links")
+            }
+            applied_migrations = _get_applied_migrations(conn)
+    except sqlite3.Error as export_error:
+        error(f"MEMORY_PORTABILITY: Export failed: {export_error}", category="memory_db")
+        return {"status": "error", "message": str(export_error)}
 
     db_hash = _sha256_file(package_db_path)
     manifest = {
@@ -225,8 +230,22 @@ def import_memory_db_package(
         }
 
     try:
-        os.makedirs(os.path.dirname(target_db_path) or ".", exist_ok=True)
-        shutil.copy2(package_db_path, target_db_path)
+        parent = os.path.dirname(target_db_path) or "."
+        os.makedirs(parent, exist_ok=True)
+        # TABLETOP MODE: Upgrade the staged copy, never mutate the saved package.
+        with tempfile.TemporaryDirectory(dir=parent, prefix=".memory_import_") as staging:
+            staged_db = os.path.join(staging, "memory.db")
+            shutil.copy2(package_db_path, staged_db)
+            migration = run_memory_migrations(staged_db)
+            if migration["status"] != "success":
+                return migration
+            # Use SQLite's write transaction on the live target rather than
+            # replacing its file while existing connections still own its WAL.
+            with (
+                closing(sqlite3.connect(staged_db)) as source,
+                closing(sqlite3.connect(target_db_path)) as target,
+            ):
+                source.backup(target, progress=_stop_backup_if_locked)
         info(
             f"MEMORY_PORTABILITY: Imported package DB to {target_db_path}",
             category="memory_db",

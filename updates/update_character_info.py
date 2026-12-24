@@ -118,7 +118,7 @@ import re
 # Import model configuration from config.py
 from config import PLAYER_INFO_UPDATE_MODEL, NPC_INFO_UPDATE_MODEL
 from utils.module_path_manager import ModulePathManager
-from utils.pc_manager import update_party_tracker
+from utils.pc_manager import preserve_character_id, update_party_tracker
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.encoding_utils import safe_json_load
 from utils.character_identity import normalize_character_name as _normalize_character_name
@@ -1103,11 +1103,16 @@ def restore_character_from_backup(character_name, backup_type="latest", characte
         return False
     
     try:
+        # TABLETOP MODE: Read the source before the pre-restore backup replaces "latest".
+        restored = safe_read_json(backup_path)
+        if not isinstance(restored, dict):
+            return False
+
         # Create a backup of current state before restoration
         restoration_backup = create_character_backup(character_path, "pre_restoration")
         
-        # Copy backup to main file
-        shutil.copy2(backup_path, character_path)
+        if not safe_write_json(character_path, restored):
+            return False
         info(f"SUCCESS: Successfully restored {character_name} from backup", category="character_updates")
         
         if restoration_backup:
@@ -2308,6 +2313,8 @@ def update_character_info(
                     )
                     return False
 
+                # TABLETOP MODE: Preserve identity in staged and direct updates.
+                preserve_character_id(character_data, updated_data)
                 if _stage_only:
                     return updated_data
 
@@ -2939,6 +2946,8 @@ Please provide the CORRECT currency values:
             # Final repair pass before saving to ensure schema compliance
             updated_data = repair_character_data(updated_data)
 
+            # TABLETOP MODE: Provider output and schema cleanup do not own identity.
+            preserve_character_id(character_data, updated_data)
             if _stage_only:
                 return updated_data
             

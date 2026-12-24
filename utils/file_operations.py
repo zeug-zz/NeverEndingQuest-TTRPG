@@ -463,6 +463,7 @@ def safe_write_json(filepath: str, data: Any,
                    create_backup: bool = True, acquire_lock: bool = True,
                    json_kwargs: Optional[Dict[str, Any]] = None,
                    _party_tracker_snapshot_targets: Optional[tuple[Any, ...]] = None,
+                   _mint_character_id: bool = False,
                    ) -> bool:
     """Atomically write JSON data after entering any registered write guards."""
     # TABLETOP MODE: Load the domain guard even when a legacy standalone writer
@@ -507,6 +508,23 @@ def safe_write_json(filepath: str, data: Any,
                     )
 
             data_commit_callback = refresh_party_snapshots
+
+    # TABLETOP MODE: Protect live sheet identity under the same lock as the write.
+    # Authored sources, backups and save snapshots are not live owner records.
+    is_character_path = (
+        _is_valid_filepath(filepath)
+        and Path(filepath).suffix == ".json"
+        and Path(os.path.abspath(filepath)).parent == Path.cwd() / "characters"
+    )
+    if is_character_path:
+        from utils.pc_manager import prepare_canonical_character_write
+
+        def data_transformer(path: str, submitted: Any, current: Any, exists: bool) -> Any:
+            return prepare_canonical_character_write(submitted, current, exists, _mint_character_id)
+
+        acquire_lock = True
+    elif _mint_character_id:
+        return False
 
     with _safe_write_json_guards_lock:
         guards = tuple(_safe_write_json_guards)

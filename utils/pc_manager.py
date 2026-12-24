@@ -325,12 +325,49 @@ def ensure_stable_character_id(character_data: Dict[str, Any]) -> Dict[str, Any]
     if not isinstance(character_data, dict):
         return character_data
 
-    existing_id = str(character_data.get("character_id", "")).strip()
-    if existing_id:
+    existing_id = character_data.get("character_id")
+    if existing_id is not None and existing_id != "":
         return character_data
 
     character_data["character_id"] = str(uuid.uuid4())
     return character_data
+
+
+def preserve_character_id(existing: Dict[str, Any], updated: Dict[str, Any]) -> None:
+    """Keep an existing opaque sheet ID unchanged through a replacement."""
+    if existing.get("character_id") not in (None, ""):
+        updated["character_id"] = existing["character_id"]
+
+
+# TABLETOP MODE: The canonical JSON writer invokes this under its file lock.
+def prepare_canonical_character_write(
+    submitted: Any, current: Any, exists: bool, mint_identity: bool,
+) -> Dict[str, Any]:
+    """Protect live sheet identity during an update or explicit identity mint."""
+    if not isinstance(submitted, dict):
+        raise SafeWriteRejected("Canonical character sheets must be JSON objects")
+    if mint_identity:
+        if not exists or not isinstance(current, dict) or not current:
+            raise SafeWriteRejected("Cannot mint identity without a canonical character sheet")
+        return ensure_stable_character_id(current.copy())
+    updated = submitted.copy()
+    if exists and isinstance(current, dict):
+        preserve_character_id(current, updated)
+    return updated
+
+
+def get_or_create_character_id(path: str) -> Optional[str]:
+    """Read or mint identity for an already resolved, existing owner sheet."""
+    existing = safe_read_json(path)
+    if not isinstance(existing, dict) or not existing:
+        return None
+    opaque_id = existing.get("character_id")
+    if opaque_id in (None, ""):
+        if not safe_write_json(path, {}, _mint_character_id=True):
+            return None
+        persisted = safe_read_json(path)
+        opaque_id = persisted.get("character_id") if isinstance(persisted, dict) else None
+    return opaque_id if isinstance(opaque_id, str) and opaque_id.strip() else None
 
 
 def append_role_history_event(

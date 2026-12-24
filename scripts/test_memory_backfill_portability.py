@@ -35,7 +35,11 @@ parse_sources_arg = _module.parse_sources_arg
 
 class TestMemoryBackfillPortability(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp_dir = tempfile.mkdtemp(prefix="neq_memory_portability_test_")
+        root = os.getcwd()
+        self.temp_dir = os.path.abspath(tempfile.mkdtemp(dir="tmp", prefix="neq_memory_portability_test_"))
+        self.addCleanup(shutil.rmtree, self.temp_dir)
+        self.addCleanup(os.chdir, root)
+        os.chdir(self.temp_dir)
         self.db_path = os.path.join(self.temp_dir, "memory.db")
         self.journal_path = os.path.join(self.temp_dir, "journal.json")
         self.conversation_path = os.path.join(self.temp_dir, "conversation_history.json")
@@ -76,9 +80,6 @@ class TestMemoryBackfillPortability(unittest.TestCase):
                 },
                 handle,
             )
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_parse_sources_valid_and_invalid(self) -> None:
         self.assertEqual(parse_sources_arg("journal"), ["journal"])
