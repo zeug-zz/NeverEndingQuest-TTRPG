@@ -184,6 +184,7 @@ from core.managers.status_manager import (
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.module_path_manager import ModulePathManager
 from utils.authoritative_state_packet import build_authoritative_state_packet
+from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
@@ -2475,7 +2476,7 @@ def validate_ai_response(
     except (FileNotFoundError, json.JSONDecodeError):
         location_data = None
 
-    # TABLETOP MODE: Build authoritative packet for shared validation truth surface.
+    # TABLETOP MODE: Send the authoritative packet, including the DM note's shared place facts.
     authoritative_state_packet = build_authoritative_state_packet(
         party_tracker_data,
         area_data=area_data,
@@ -5652,43 +5653,6 @@ class _tts_block_scope:
         _emit_tts_scope(False)
 
 
-def _string_ids(raw_ids: object) -> list[str]:
-    """Return the non-empty string IDs from a list payload."""
-    if not isinstance(raw_ids, list):
-        return []
-    return [loc_id for loc_id in raw_ids if isinstance(loc_id, str) and loc_id]
-
-
-def _resolve_dm_note_connected_ids(
-    location_record: object,
-    party_tracker_data: object,
-    area_data: object,
-) -> list[str]:
-    """Resolve same-area connections for the DM Note connectivity section.
-
-    TABLETOP MODE: Authored ``connectivity`` wins. When it is empty, fall back
-    to the authoritative state packet's adjacency, built here from the same
-    party tracker and area data. The main loop previously referenced a
-    ``packet_location`` that only exists in the validator scope, which raised
-    NameError for every location without same-area connectivity.
-    """
-    connected_ids = []
-    if isinstance(location_record, dict):
-        connected_ids = _string_ids(location_record.get("connectivity", []))
-    if connected_ids:
-        return connected_ids
-
-    packet = build_authoritative_state_packet(
-        party_tracker_data if isinstance(party_tracker_data, dict) else {},
-        area_data=area_data if isinstance(area_data, dict) else None,
-        location_data=location_record if isinstance(location_record, dict) and location_record else None,
-    )
-    packet_location = packet.get("location", {}) if isinstance(packet, dict) else {}
-    if not isinstance(packet_location, dict):
-        return []
-    return _string_ids(packet_location.get("adjacent_location_ids", []))
-
-
 def main_game_loop():
     global needs_conversation_history_update, should_inject_creation_prompt
 
@@ -7074,14 +7038,6 @@ def main_game_loop():
             party_stats_str = (
                 "; ".join(party_stats_formatted) if party_stats_formatted else "None"
             )
-            current_location_name_note = world_conditions["currentLocation"]
-            if isinstance(current_location_name_note, str):
-                current_location_name_note = re.sub(
-                    r"^Room\s+\d+\s*:\s*",
-                    "",
-                    current_location_name_note,
-                    flags=re.IGNORECASE,
-                )
             current_location_id_note = world_conditions["currentLocationId"]
 
             # Check if current location has been peacefully resolved
@@ -7097,91 +7053,6 @@ def main_game_loop():
                 if is_resolved_here
                 else "Monsters should be active threats per engagement rules. "
             )
-
-            # --- CONNECTIVITY SECTION ---
-            connected_locations_display_str = "None listed"
-            connected_areas_display_str = ""  # Initialize as empty
-
-            current_area_full_data = load_json_file(
-                path_manager.get_area_path(current_area_id)
-            )
-            location_record_for_connectivity = (
-                location_data if isinstance(location_data, dict) else {}
-            )
-            fallback_location = None
-            if isinstance(current_area_full_data, dict) and current_location_id_note:
-                fallback_location = next(
-                    (
-                        loc
-                        for loc in current_area_full_data.get("locations", [])
-                        if isinstance(loc, dict)
-                        and loc.get("locationId") == current_location_id_note
-                    ),
-                    None,
-                )
-
-            if isinstance(fallback_location, dict) and (
-                not location_record_for_connectivity
-                or not location_record_for_connectivity.get("connectivity")
-            ):
-                location_record_for_connectivity = fallback_location
-
-            connected_ids_current_area = _resolve_dm_note_connected_ids(
-                location_record_for_connectivity,
-                party_tracker_data,
-                current_area_full_data,
-            )
-
-            if connected_ids_current_area:
-                connected_names_current_area = []
-                area_locations = (
-                    current_area_full_data.get("locations", [])
-                    if isinstance(current_area_full_data, dict)
-                    else []
-                )
-                for loc_id in connected_ids_current_area:
-                    found_loc = next(
-                        (
-                            l.get("name", loc_id)
-                            for l in area_locations
-                            if isinstance(l, dict) and l.get("locationId") == loc_id
-                        ),
-                        None,
-                    )
-                    if not found_loc and location_graph:
-                        found_loc = location_graph.get_location_name(loc_id)
-                    connected_names_current_area.append(found_loc or loc_id)
-
-                if connected_names_current_area:
-                    connected_locations_display_str = ", ".join(
-                        connected_names_current_area
-                    )
-
-            # Get connections to other areas
-            if isinstance(
-                location_record_for_connectivity, dict
-            ) and location_record_for_connectivity.get("areaConnectivityId"):
-                # Use the global location_graph to get info about connected locations
-                connected_area_details = []
-                for connected_loc_id in location_record_for_connectivity[
-                    "areaConnectivityId"
-                ]:
-                    # Get the full info for the connected location
-                    conn_loc_info = location_graph.get_location_info(connected_loc_id)
-                    if conn_loc_info:
-                        conn_loc_name = conn_loc_info["location_name"]
-                        conn_area_name = location_graph.get_area_name_from_location_id(
-                            connected_loc_id
-                        )
-                        connected_area_details.append(
-                            f"{conn_loc_name} (in {conn_area_name})"
-                        )
-
-                if connected_area_details:
-                    connected_areas_display_str = (
-                        ". Connects to other areas via: "
-                        + ", ".join(connected_area_details)
-                    )
 
             # --- INTER-MODULE CONNECTIVITY SECTION ---
             available_modules_str = ""
@@ -7237,8 +7108,9 @@ def main_game_loop():
 
                         if other_module_areas:
                             available_modules_str = (
-                                ". Available modules for travel: "
+                                "\nAvailable modules for travel: "
                                 + "; ".join(other_module_areas)
+                                + "."
                             )
             except Exception as e:
                 error(
@@ -7247,7 +7119,6 @@ def main_game_loop():
                     category="module_management",
                 )
             # --- END OF INTER-MODULE CONNECTIVITY SECTION ---
-            # --- END OF CONNECTIVITY SECTION ---
 
             # Use current module from party tracker for plot data
             current_module_for_plot = party_tracker_data.get("module", "").replace(
@@ -7530,13 +7401,9 @@ def main_game_loop():
 
                 traceback.print_exc()
 
-            # Sanitize location name before using in DM note
-            current_location_name_note = sanitize_text(current_location_name_note)
-
-            # Get current module, season, and area for enhanced DM note
+            # Get current module and season for enhanced DM note
             current_module_name = party_tracker_data.get("module", "Unknown")
             current_season = world_conditions.get("season", "Unknown")
-            current_area_name = world_conditions.get("currentArea", "Unknown")
 
             # Get established hubs information
             established_hubs_str = ""
@@ -7553,11 +7420,13 @@ def main_game_loop():
                         hub_type = hub_data.get("hubType", "settlement")
                         hub_details.append(f"{hub} ({hub_type}, {ownership})")
                     established_hubs_str = (
-                        f" Established hubs: {', '.join(hub_details)}."
+                        f"\nEstablished hubs: {', '.join(hub_details)}."
                     )
             except Exception as e:
                 debug(f"Could not load hub information: {e}", category="dm_note")
 
+            # TABLETOP MODE: Keep transfer and hub hints separate from local exits.
+            travel_hints = available_modules_str + established_hubs_str
             # TABLETOP MODE: Retain the roster-oriented note layout for groups.
             # This is formatting-only; it does not select another runtime or prompt.
             party_members_list = party_tracker_data.get("partyMembers", [])
@@ -7567,8 +7436,6 @@ def main_game_loop():
                 # Use enhanced multi-PC DM Note with [>] marker and sections
                 from utils.multi_pc_dm_note import build_multi_pc_dm_note
 
-                connected_locations_str = f"{connected_locations_display_str}{connected_areas_display_str}{available_modules_str}{established_hubs_str}"
-
                 dm_note = build_multi_pc_dm_note(
                     party_tracker_data=party_tracker_data,
                     location_data=location_data,
@@ -7576,14 +7443,12 @@ def main_game_loop():
                     date_time_str=date_time_str,
                     current_season=current_season,
                     current_module_name=current_module_name,
-                    current_location_name=current_location_name_note,
                     current_location_id=current_location_id_note,
-                    current_area_name=current_area_name,
                     plot_points_str=plot_points_str,
                     side_quests_str=side_quests_str,
                     monsters_str=monsters_str,
                     traps_str=traps_str,
-                    connected_locations_str=connected_locations_str,
+                    travel_hints=travel_hints,
                     module_creation_prompt=module_creation_prompt,
                     should_inject_creation_prompt=should_inject_creation_prompt,
                 )
@@ -7592,6 +7457,10 @@ def main_game_loop():
                     category="multi_pc_dm_note",
                 )
             else:
+                # TABLETOP MODE: Use the same place facts as the roster note and validator.
+                place_note = format_dm_note_place(
+                    build_authoritative_state_packet(party_tracker_data)["place"]
+                )
                 # Format party members and NPCs for standard single-PC DM note
                 party_members_str = (
                     ", ".join(party_members_list) if party_members_list else "None"
@@ -7611,22 +7480,20 @@ def main_game_loop():
                     dm_note = (
                         f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. "
                         f"Current module: {current_module_name}. "
-                        f"Current location: {current_location_name_note} ({current_location_id_note}) in the {current_area_name} area. "
                         f"Active Player Characters (User Controlled): {party_members_str}. "
                         f"Accompanied by Party NPCs (DM Controlled): {party_npcs_str}. "
-                        f"Party stats: {party_stats_str}. "
-                        f"Adjacent locations in this area: {connected_locations_display_str}{connected_areas_display_str}{available_modules_str}{established_hubs_str}.\n"
+                        f"Party stats: {party_stats_str}.\n"
+                        f"{place_note}{travel_hints}\n"
                     )
                 else:
                     # Normal DM note with all plot/quest/monster info
                     dm_note = (
                         f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. "
                         f"Current module: {current_module_name}. "
-                        f"Current location: {current_location_name_note} ({current_location_id_note}) in the {current_area_name} area. "
                         f"Active Player Characters (User Controlled): {party_members_str}. "
                         f"Accompanied by Party NPCs (DM Controlled): {party_npcs_str}. "
-                        f"Party stats: {party_stats_str}. "
-                        f"Adjacent locations in this area: {connected_locations_display_str}{connected_areas_display_str}{available_modules_str}{established_hubs_str}.\n"
+                        f"Party stats: {party_stats_str}.\n"
+                        f"{place_note}{travel_hints}\n"
                         f"Active plot points for this location:\n{plot_points_str}\n"
                         f"Active side quests for this location:\n{side_quests_str}\n"
                         f"Monsters in this location:\n{monsters_str}\n"

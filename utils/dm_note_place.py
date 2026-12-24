@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root
+# This software is subject to the terms of the Fair Source License.
+
+"""Render the shared place facts for either live narrator DM note."""
+
+import re
+from typing import Any
+
+from utils.encoding_utils import sanitize_text
+from utils.location_path_finder import AuthoredExit
+
+
+_ROOM_PREFIX = re.compile(r"^Room\s+\d+\s*:\s*", re.IGNORECASE)
+
+
+def _exit_label(exit_fact: AuthoredExit) -> str:
+    way = exit_fact["way"] or exit_fact["way_description"]
+    name = exit_fact["travel_area_name"] or exit_fact["destination_name"]
+    if not name:
+        if exit_fact["is_door"]:
+            return way.rstrip(".") if way else "Unnamed door"
+        return f"{way.rstrip('.')} (unexplored)" if way else "Unexplored way"
+    travel_id = exit_fact["travel_id"]
+    label = f"{name} [{travel_id}]" if travel_id else name
+    return f"{label} via {way.rstrip('.')}" if way else label
+
+
+def _landmark_label(landmark: dict[str, Any]) -> str:
+    name, description = landmark["name"], landmark["description"].rstrip(".")
+    return f"{name} ({description})" if name and description else name or description
+
+
+def format_dm_note_place(place: dict[str, Any]) -> str:
+    """Render local orientation, keeping unknown destinations unnamed."""
+    name = _ROOM_PREFIX.sub("", place["name"]) or "Unknown"
+    area = place["area_name"]
+    lines = [f"Place: {name} in {area}." if area and area != name else f"Place: {name}."]
+    landmarks, exits, doors, concealed = [], [], [], []
+    for landmark in place["landmarks"]:
+        (concealed if landmark["concealed"] else landmarks).append(_landmark_label(landmark))
+    for exit_fact in place["exits"]:
+        visible = doors if exit_fact["is_door"] else exits
+        (concealed if exit_fact["concealed"] else visible).append(_exit_label(exit_fact))
+    if landmarks:
+        lines.append(f"Landmarks: {'; '.join(landmarks)}.")
+    if doors:
+        lines.append(f"Doors: {'; '.join(doors)}.")
+    lines.append(f"Exits: {'; '.join(exits) or 'None listed'}.")
+    if concealed:
+        lines.append(f"Concealed (Narrator only, reveal when found): {'; '.join(concealed)}.")
+    lines.append("Players and narrator may invent colour and detail; narration alone creates no route.")
+    return sanitize_text("\n".join(lines))
