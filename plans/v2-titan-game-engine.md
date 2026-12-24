@@ -4,6 +4,11 @@ Status: Consolidated planning baseline; runtime implementation not yet authorise
 Date: 2026-10-27
 Scope: A unified, campaign-scoped, agentic world engine behind the Narrator.
 Delivery: One overarching delivery goal, decomposed into focused OpenSpec changes.
+Current programme sequence/status: [V2 narrative overview](v2-narrative-overview.md)
+s6/s7/s10.3. TITAN runtime follows the Narrator/Pilot prerequisites in this plan;
+later integration is W5 and joint campaign evidence is W6. The withdrawn
+production-seed request is not an action; its separately authorized verification
+remains a release dependency. This pointer authorizes no goal or runtime work.
 
 ## 1. Purpose and overriding experience
 
