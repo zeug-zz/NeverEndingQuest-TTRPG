@@ -276,6 +276,51 @@ class WeaveTests(_TempCampaign):
         self.assertIn(json.dumps([GOOD]), fake.call_args[0][1][1]["content"])
         self.assertEqual(self._state()["records"], {})
 
+    def test_threads_develop_across_a_return(self) -> None:
+        first = dict(GOOD, who="The cat Biscuit", sign="a tuft of fur")
+        second = dict(first, sign="Biscuit wears a ribbon")
+        transition = "Location transition: %s to %s"
+        inn, yard = "Inn (A01)", "Yard (A02)"
+        # The first visit is compressed by the time the party has come back.
+        revisit = [
+            {"role": "user", "content": transition % ("Road (A00)", inn)},
+            {"role": "assistant",
+             "content": "=== LOCATION SUMMARY ===\n\nSTALE SUMMARY"},
+            {"role": "user", "content": transition % (inn, yard)},
+            {"role": "user", "content": "STALE YARD LINE"},
+            {"role": "user", "content": transition % (yard, inn)},
+            {"role": "user",
+             "content": "Dungeon Master Note: hidden. Player: Biscuit hates rain."},
+            {"role": "assistant",
+             "content": json.dumps({"narration": "Rain starts.", "actions": []})},
+            {"role": "user", "content": transition % (inn, yard)},
+        ]
+        for members in (SOLO, FOUR):
+            replies = [json.dumps({"threads": [first]}),
+                       json.dumps({"threads": [second]}), "not json"]
+            with mock.patch.object(llm_router.llm, "call",
+                                   side_effect=replies) as fake:
+                self._depart(members)
+                for _ in range(2):
+                    # Walking back: nothing said in the yard, so no call for it.
+                    world_weaver.on_turn_end(_party("A01", members), [])
+                    world_weaver.on_turn_end(_party("A02", members), revisit)
+                    world_weaver._job.join(5)
+            self.assertEqual(fake.call_count, 3)
+            for call, earlier in zip(fake.call_args_list[1:], (first, second)):
+                request = call[0][1][1]["content"]
+                self.assertIn("Earlier threads: " + json.dumps([earlier]), request)
+                self.assertIn("Players: Biscuit hates rain.\nNarrator: Rain starts.",
+                              request)
+                for absent in ("STALE", "hidden", "I name the cat"):
+                    self.assertNotIn(absent, request)
+            record = self._state()["records"]["Test_Module:A01"]
+            self.assertEqual(record["threads"], [second])
+            self.assertIn("Biscuit wears a ribbon",
+                          world_weaver.outbound_block(_party("A01", members)))
+            os.remove("modules/world_weaver.json")
+            world_weaver._job = None
+
     def test_party_member_threads_are_dropped(self) -> None:
         threads = [dict(GOOD, who=name) for name in
                    ("Thorin the dwarf", "old Kessa", "The miller")]

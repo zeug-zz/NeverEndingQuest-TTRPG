@@ -36,11 +36,11 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
 
 ## 3. PR2 - threads develop across returns (players notice)
 
-- [ ] 3.1 Red then green: earlier threads feed the next weave; player-invented
+- [x] 3.1 Red then green: earlier threads feed the next weave; player-invented
       details are carried, not revised. Tests with a fake provider: prior
       threads and player lines are in the request; invalid reply keeps the old
       record. Verify: `scripts/test_world_weaver.py`.
-- [ ] 3.2 Run the core tier, ASCII check and
+- [x] 3.2 Run the core tier, ASCII check and
       `openspec validate v2-world-weaver --strict`. Verify: results in PR2.
 - [ ] 3.3 Orchestrator live session, 1-PC and four-PC (isolated capture, after
       preflight re-characterisation): invent a detail, leave, return. Human
