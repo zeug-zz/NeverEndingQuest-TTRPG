@@ -98,7 +98,8 @@ jobs:
       - name: Install pip-audit
         run: pip install pip-audit
       - name: Audit dependencies
-        run: pip-audit -r requirements.txt --strict
+        # Owner-accepted 2026-12-25 (see SECURITY.md): the Pillow finding is limited to unused ImageMath operations. Remove when a patched Pillow is released.
+        run: pip-audit -r requirements.txt --strict --ignore-vuln CVE-2026-137940
 
   # setup-node v7.1.0 = 949feb2413d6458794dcd2491c4babbbce0c15c1 and checkout v6.1.0 = d23441a48e516b6c34aea4fa41551a30e30af803, resolved via git ls-remote --tags on 2026-11-06
   frontend-dependency-audit:
