@@ -18,3 +18,7 @@
 ## Workflow follow-up
 
 - For each PR changing `main.py`, after all functional changes and focused checks, run exactly one FR-11 profile re-measurement and use the measured declaration update as that PR's last commit. Verify with `scripts/test_live_gate_preflight_profiles.py`; never skip or hand-edit the test. This is a PR closeout requirement, not permission to commit during planning or apply.
+
+## Status
+
+Slice 3 complete: #274 (b1d89d02), then #279, #280 and #281 merged together through #281.

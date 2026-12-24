@@ -4,8 +4,8 @@
 
 ## 2. Extraction
 
-- [ ] 2.1 Move the designated bodies into the single composer and repoint existing callers at their current assembly points. Wire debug-only named counts at the send boundaries. Verify the eight unchanged goldens, with metrics off and on, and assert exact UTF-8 counts, total reconciliation and fail-open behavior.
+- [x] 2.1 Move the designated bodies into the single composer and repoint existing callers at their current assembly points. Wire debug-only named counts at the send boundaries. Verify the eight unchanged goldens, with metrics off and on, and assert exact UTF-8 counts, total reconciliation and fail-open behavior.
 
 ## 3. Verification
 
-- [ ] 3.1 Run the focused golden and existing prompt/hygiene tests, the provider-free core tier, ASCII compliance and strict OpenSpec validation. Review the diff for duplicate moved code, unchanged prompt assets and policies, and combat edits confined to the router binding. Put exact commands, results and SHA in the PR description; no report files. Use at most two PRs.
+- [x] 3.1 Run the focused golden and existing prompt/hygiene tests, the provider-free core tier, ASCII compliance and strict OpenSpec validation. Review the diff for duplicate moved code, unchanged prompt assets and policies, and combat edits confined to the router binding. Put exact commands, results and SHA in the PR description; no report files. Use at most two PRs.
