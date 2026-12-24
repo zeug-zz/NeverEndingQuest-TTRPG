@@ -5,21 +5,28 @@
 
 """Validate and deliver typed speech from an already durable gameplay response."""
 
+import json
 import re
 from collections import Counter
-from typing import NamedTuple
+from copy import deepcopy
+from datetime import datetime, timezone
+from hashlib import sha256
+from typing import Callable, NamedTuple
 
 from core.memory.character_memory_identity import CharacterOwners, party_character_names
 from core.memory.committed_events import (
     ACCEPTED_UTTERANCE_KINDS, CommittedEventResult, record_committed_event,
 )
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
+from utils.campaign_identity import get_campaign_instance_id
+from utils.encoding_utils import sanitize_text
 from utils.enhanced_logger import warning
 
 
 _MAX_MOMENTS = 3
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 _PLAYER_PREFIX = re.compile(r"\A\[([^\]\r\n]+)\]:")
+_SPECIAL_ACTIONS = {"transitionLocation", "createNewModule", "createEncounter", "levelUp"}
 
 
 class UtteranceSource(NamedTuple):
@@ -32,6 +39,14 @@ class UtteranceSource(NamedTuple):
     session_id: str | None = None
 
 
+class StoryMomentTurn(NamedTuple):
+    """Inputs captured before gameplay actions can change the roster or scope."""
+
+    player_input: str
+    tracker: dict
+    scope: str
+
+
 class StoryMomentResult(NamedTuple):
     """Per-entry outcomes (including rejection) and aggregate reason counts."""
 
@@ -41,6 +56,43 @@ class StoryMomentResult(NamedTuple):
 
 def _nonblank(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def capture_story_moment_turn(
+    response: dict, player_input: str | None, tracker: dict,
+) -> StoryMomentTurn | None:
+    """Capture evidence only for a candidate ordinary turn."""
+    if player_input is None or not response.get("story_moments"):
+        return None
+    try:
+        if any(action.get("action") in _SPECIAL_ACTIONS for action in response.get("actions", [])):
+            return None
+        scope = get_campaign_instance_id()
+        if scope:
+            return StoryMomentTurn(player_input, deepcopy(tracker), scope)
+    except Exception as exc:
+        warning(f"STORY_MOMENTS: Turn evidence unavailable ({type(exc).__name__})", category="memory_db")
+    return None
+
+
+def save_accepted_story_moment_turn(
+    save_history: Callable[[list], bool], history: list, entry: dict,
+    response: dict, turn: StoryMomentTurn | None,
+) -> None:
+    """Save once, projecting speech only after the source entry is durable."""
+    if not save_history(history) or turn is None:
+        return
+    try:
+        # Match the canonical writer's sanitization without rewriting the entry.
+        # Frame the scope and content separately so the key can be reproduced.
+        persisted_content = sanitize_text(entry["content"])
+        source_key = sha256(json.dumps([turn.scope, persisted_content]).encode("utf-8")).hexdigest()
+        source = UtteranceSource(
+            source_key, turn.scope, datetime.now(timezone.utc).isoformat(), len(history) - 1,
+        )
+        deliver_story_moments(response, turn.player_input, turn.tracker, source)
+    except Exception as exc:
+        warning(f"STORY_MOMENTS: Post-save delivery failed ({type(exc).__name__})", category="memory_db")
 
 
 def _normalized_words(text: str) -> str:

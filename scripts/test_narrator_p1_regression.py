@@ -5,17 +5,21 @@
 
 """Provider-free Narrator P1 regressions against disposable state."""
 
+import ast
+import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
 from core.memory import memory_db
@@ -1211,6 +1215,160 @@ class TestStoryMoments(unittest.TestCase):
     def _rows(self, sql):
         with closing(sqlite3.connect("memory.db")) as conn:
             return conn.execute(sql).fetchall()
+
+    def _host(self):
+        # Execute the actual host functions without importing startup/provider clients.
+        from core.memory import story_moments
+        from utils.encoding_utils import safe_json_dump, sanitize_text
+
+        names = {
+            "extract_json_from_codeblock", "process_ai_response",
+            "save_conversation_history", "validate_json_structure",
+        }
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text())
+        loop = next(node for node in tree.body if getattr(node, "name", None) == "main_game_loop")
+        accepted_call = next(
+            node for node in ast.walk(loop)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "final_result"
+                    for target in node.targets)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "process_ai_response"
+        )
+        tree.body = [node for node in tree.body if getattr(node, "name", None) in names]
+        namespace = {
+            "json": json, "re": re, "story_moments": story_moments, "location_graph": None,
+            "json_file": "transcript.json", "safe_json_dump": safe_json_dump,
+            "sanitize_text": sanitize_text, "colored": lambda text, _: text,
+            "debug": Mock(), "info": Mock(), "warning": Mock(), "error": Mock(),
+            "is_creation_mode_active": Mock(return_value=False),
+            "ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR": False,
+            "IncrementalLocationCompressor": Mock(return_value=Mock(
+                should_compress=Mock(return_value=False))),
+            "action_handler": SimpleNamespace(process_action=Mock(return_value=True)),
+            "load_json_file": Mock(return_value={}),
+            "extract_atomic_tracked_transfer_pairs": lambda actions, _: ([], actions),
+        }
+        exec(compile(tree, "main.py", "exec"), namespace)
+        namespace["accept_from_loop"] = compile(
+            ast.Module(body=[accepted_call], type_ignores=[]), "main.py", "exec",
+        )
+        return namespace
+
+    def test_ordinary_host_delivery_requires_confirmed_write(self):
+        from core.memory import story_moments
+        from core.validation.dm_response_validator import DMResponseValidator
+
+        for count, write_ok, delivery_error in (
+            (1, True, False), (4, True, False), (4, False, False), (1, True, True),
+        ):
+            with self.subTest(count=count, write_ok=write_ok,
+                              delivery_error=delivery_error), isolated_campaign():
+                tracker = self._campaign(count)
+                roster_before = tracker["partyMembers"][:]
+                typed = "[Thane]: I promise to stay."
+                moment = self._moment(
+                    speaker="Thane", words="I promise to stay.", hearers=["Thane", "Lyra"],
+                )
+                payload = {"narration": "Mira nods.", "story_moments": [moment]}
+                host = self._host()
+                if count == 4:
+                    payload["actions"] = [{"updateTime": {"timeEstimate": 5}}]
+                    host["action_handler"].process_action.side_effect = (
+                        lambda *_: tracker["partyMembers"].remove("Lyra")
+                    )
+                valid, fixed, reason = host["validate_json_structure"](json.dumps(payload))
+                self.assertTrue(valid, reason)
+                valid, errors, parsed = DMResponseValidator().validate_response(fixed)
+                self.assertTrue(valid, errors)
+                self.assertEqual(parsed["story_moments"], [moment])
+                if not write_ok:
+                    host["safe_json_dump"] = Mock(return_value=False)
+                original_delivery = story_moments.deliver_story_moments
+
+                def deliver(*args):
+                    self.assertTrue(Path("transcript.json").exists())
+                    if delivery_error:
+                        raise RuntimeError("delivery unavailable")
+                    return original_delivery(*args, db_path="memory.db")
+
+                history = [{"role": "user", "content": typed + "\nDM Note: extra"}]
+                with patch.object(story_moments, "deliver_story_moments", side_effect=deliver) as delivery:
+                    with redirect_stdout(io.StringIO()) as output:
+                        exec(host["accept_from_loop"], host, {
+                            "ai_response_content": fixed, "party_tracker_data": tracker,
+                            "location_data": {}, "conversation_history": history,
+                            "user_input_text": typed, "retry_count": int(count == 4),
+                            "should_inject_creation_prompt": False,
+                        })
+                    self.assertIn("Dungeon Master: Mira nods.", output.getvalue())
+                    self.assertNotIn("I promise", output.getvalue())
+                    self.assertEqual(delivery.call_count, int(write_ok))
+                events = self._rows("SELECT source_key FROM committed_events")
+                if not write_ok:
+                    self.assertEqual(events, [])
+                    self.assertFalse(Path("transcript.json").exists())
+                    self.assertEqual(history[-1]["content"], fixed)
+                    continue
+                saved = safe_read_json("transcript.json")[-1]
+                self.assertEqual(saved, {"role": "assistant", "content": fixed})
+                parsed_arg, typed_arg, tracker_arg, source = delivery.call_args.args
+                self.assertEqual((parsed_arg, typed_arg), (parsed, typed))
+                self.assertEqual(tracker_arg["partyMembers"], roster_before)
+                self.assertEqual(source.source_key, sha256(
+                    json.dumps(["scope", saved["content"]]).encode("utf-8")
+                ).hexdigest())
+                self.assertEqual(events, [] if delivery_error else [
+                    (f"accepted_utterance:{source.source_key}:0",),
+                ])
+                if not delivery_error:
+                    replay = deliver(*delivery.call_args.args)
+                    self.assertEqual(replay.deliveries[0].status, "duplicate")
+                    later = deliver(parsed_arg, typed_arg, tracker_arg,
+                                    source._replace(source_order=source.source_order + 1))
+                    self.assertEqual(later.deliveries[0].status, "conflict")
+                    self.assertEqual(self._rows("SELECT source_key FROM committed_events"), events)
+
+    def test_nonordinary_host_responses_do_not_deliver(self):
+        from core.memory import story_moments
+
+        with isolated_campaign():
+            tracker = self._campaign()
+            for kind in (
+                "startup_or_followup", "transitionLocation", "createNewModule", "createEncounter",
+                "levelUp", "creation", "error", "invalid_json",
+            ):
+                with self.subTest(kind=kind):
+                    host = self._host()
+                    payload = {"narration": "I'll hold the gate.", "story_moments": [self._moment()],
+                               "actions": []}
+                    kwargs = {"ordinary_player_input": "[Thane]: Go on."}
+                    if kind == "startup_or_followup":
+                        kwargs.clear()
+                    elif kind == "creation":
+                        host["is_creation_mode_active"].return_value = True
+                        host["handle_character_creation_response"] = Mock(return_value="not_candidate")
+                    else:
+                        payload["actions"] = [{
+                            "action": kind if kind != "error" else "updateTime", "parameters": {},
+                        }]
+                    if kind == "error":
+                        host["action_handler"].process_action.return_value = {"status": "error"}
+                    response = "not JSON" if kind == "invalid_json" else json.dumps(payload)
+                    with patch.object(story_moments, "deliver_story_moments") as delivery:
+                        with redirect_stdout(io.StringIO()):
+                            host["process_ai_response"](response, tracker, {}, [], **kwargs)
+                        delivery.assert_not_called()
+
+    def test_transcript_writer_reports_actual_success_and_failure(self):
+        with isolated_campaign():
+            host = self._host()
+            self.assertIs(host["save_conversation_history"]([]), True)
+            host["safe_json_dump"] = Mock(return_value=False)
+            self.assertIs(host["save_conversation_history"]([]), False)
+            host["safe_json_dump"] = Mock(side_effect=OSError)
+            self.assertIs(host["save_conversation_history"]([]), False)
 
     def test_npc_oath_preserves_spoken_fact_and_known_hearers_in_both_party_shapes(self):
         for count, witnesses in ((1, ["thane"]), (4, ["lyra", "thane"])):

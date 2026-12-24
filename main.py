@@ -132,6 +132,8 @@ from updates.update_character_info import (
 )
 from core.managers.level_up_manager import LevelUpSession  # Add this line
 from core.ai.incremental_compression import IncrementalLocationCompressor
+# TABLETOP MODE: Accepted-response continuity is a post-transcript projection.
+from core.memory import story_moments
 
 # TABLETOP MODE: Import character creator for narrative-aware PC creation
 from utils.character_creator import (
@@ -3866,7 +3868,8 @@ def handle_character_creation_response(
 
 
 def process_ai_response(
-    response, party_tracker_data, location_data, conversation_history
+    response, party_tracker_data, location_data, conversation_history,
+    *, ordinary_player_input=None,
 ):
     global needs_conversation_history_update
 
@@ -3875,6 +3878,7 @@ def process_ai_response(
 
     # TABLETOP MODE: Check if we're in character creation mode and this is the final JSON
     if is_creation_mode_active():
+        ordinary_player_input = None  # TABLETOP MODE: Creation is not ordinary play.
         creation_status = handle_character_creation_response(
             response, party_tracker_data, conversation_history
         )
@@ -4047,6 +4051,11 @@ def process_ai_response(
             }
 
         # --- END NEW TRANSITION LOGIC ---
+
+        # TABLETOP MODE: Keep the pre-action roster for accepted speech.
+        story_moment_turn = story_moments.capture_story_moment_turn(
+            parsed_response, ordinary_player_input, party_tracker_data
+        )
 
         # If not a transition or levelup, proceed with normal processing
         narration = parsed_response.get("narration", "")
@@ -4544,7 +4553,11 @@ def process_ai_response(
         # preventing any possibility of the history and game state becoming out of sync.
         assistant_message = {"role": "assistant", "content": response}
         conversation_history.append(assistant_message)
-        save_conversation_history(conversation_history)
+        # TABLETOP MODE: Project only from the confirmed ordinary transcript write.
+        story_moments.save_accepted_story_moment_turn(
+            save_conversation_history, conversation_history, assistant_message,
+            parsed_response, None if pending_archive_info else story_moment_turn,
+        )
 
         # DELAYED ARCHIVING: Process any pending archive after the AI response is saved
         if pending_archive_info:
@@ -4711,7 +4724,7 @@ def process_ai_response(
         return assistant_message
 
 
-def save_conversation_history(history):
+def save_conversation_history(history) -> bool:
     try:
         # Check if we should compress before saving
         compressor = IncrementalLocationCompressor()
@@ -4738,13 +4751,15 @@ def save_conversation_history(history):
                 )
 
         # Save the (possibly compressed) history
-        safe_json_dump(history, json_file)
+        # TABLETOP MODE: Expose the atomic writer's confirmed outcome.
+        return safe_json_dump(history, json_file) is True
     except Exception as e:
         error(
             f"FAILURE: Failed to save conversation history",
             exception=e,
             category="file_operations",
         )
+        return False
 
 
 def get_ai_response(
@@ -7898,6 +7913,10 @@ def main_game_loop():
                     party_tracker_data,
                     location_data,
                     conversation_history,
+                    # TABLETOP MODE: Raw tagged input, not the DM-note-augmented history.
+                    ordinary_player_input=(
+                        user_input_text if not should_inject_creation_prompt else None
+                    ),
                 )
 
                 # After processing, we only need to check for control flow signals.
