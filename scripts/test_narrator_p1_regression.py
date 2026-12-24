@@ -1088,5 +1088,162 @@ class TestCommittedEvent(unittest.TestCase):
                     self.assertEqual(get_context_memories("combat", ["hero0"], db_path="memory.db"), [])
 
 
+class TestStoryMoments(unittest.TestCase):
+    def _campaign(self, count=1):
+        self.assertTrue(safe_write_json("modules/campaign.json", {"campaign_instance_id": "scope"}))
+        self.assertTrue(memory_db.init_memory_db("memory.db"))
+        pcs = ["Thane", "Lyra", "Bryn", "Iona"]
+        for name in [*pcs, "Elder Mira"]:
+            role = "player" if name in pcs else "npc"
+            self.assertTrue(safe_write_json(f"characters/{name}.json", {
+                "name": name, "character_id": name.lower(), "type": role,
+            }))
+        return {"partyMembers": pcs[:count], "active_character": pcs[0]}
+
+    def _moment(self, **changes):
+        return {
+            "kind": "oath", "speaker": "Elder Mira", "words": "I'll hold the gate.",
+            "about": ["Thane"], "hearers": ["Thane"], **changes,
+        }
+
+    def _deliver(self, tracker, moments, *, typed="", narration="I'll hold the gate.", scope="scope"):
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        return deliver_story_moments(
+            {"narration": narration, "story_moments": moments}, typed, tracker,
+            UtteranceSource("turn-1", scope, "2026-01-01T00:00:00Z", 11), db_path="memory.db",
+        )
+
+    def _rows(self, sql):
+        with closing(sqlite3.connect("memory.db")) as conn:
+            return conn.execute(sql).fetchall()
+
+    def test_npc_oath_preserves_spoken_fact_and_known_hearers_in_both_party_shapes(self):
+        for count, witnesses in ((1, ["thane"]), (4, ["lyra", "thane"])):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                moment = self._moment(hearers=["Thane", "Lyra"], about=["Unknown"])
+                first = self._deliver(tracker, [moment], narration="Mira says: \u201cI\u2019LL hold\n the gate.\u201d")
+                self.assertEqual(first.deliveries[0].status, "recorded")
+                second = self._deliver(tracker, [moment], narration="Mira says: \u201cI\u2019LL hold\n the gate.\u201d")
+                self.assertEqual(second.deliveries[0].status, "duplicate")
+                self.assertEqual(first.deliveries[0].event_id, second.deliveries[0].event_id)
+                self.assertEqual(self._rows(
+                    "SELECT source_kind, source_key, source_order, attribution FROM committed_events"
+                ), [("accepted_utterance", "accepted_utterance:turn-1:0", 11,
+                     "individual" if count == 4 else "unresolved")])
+                self.assertEqual(self._rows(
+                    "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+                    " ORDER BY link_role, opaque_id"
+                ), [("elder mira", "actor"), *((name, "witness") for name in witnesses)])
+                summary, detail = self._rows("SELECT summary, detail_json FROM memory_events")[0]
+                self.assertEqual(summary, "Elder Mira spoke an oath.")
+                self.assertEqual(json.loads(detail), {
+                    **moment, "unresolved_about": ["Unknown"],
+                    "unresolved_hearers": ["Lyra"] if count == 1 else [],
+                })
+
+    def test_pc_requires_own_input_even_if_narration_or_another_player_has_the_words(self):
+        with isolated_campaign():
+            tracker = self._campaign(4)
+            moment = self._moment(speaker="Thane", about=[], hearers=[])
+            for typed in ("[Thane]: I wait.", "[Lyra]: I'll hold the gate.",
+                          "[Lyra]: I wait.\n[Thane]: I'll hold the gate.", "I'll hold the gate."):
+                with self.subTest(typed=typed):
+                    self.assertEqual(self._deliver(tracker, [moment], typed=typed).drops,
+                                     {"words_not_in_player_input": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+            result = self._deliver(tracker, [moment], typed="[Thane]: \u2018I\u2019ll hold\n the gate.\u2019",
+                                   narration="Thane stays silent in the narration.")
+            self.assertEqual(result.deliveries[0].status, "recorded")
+            self.assertEqual(self._rows("SELECT attribution FROM committed_events"), [("unresolved",)])
+            self.assertEqual(self._rows(
+                "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+            ), [("thane", "actor")])
+
+    def test_typed_evidence_only_and_drop_counts(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            self.assertEqual(self._deliver(tracker, None).drops, {"malformed_story_moments": 1})
+            result = self._deliver(tracker, [
+                self._moment(kind="decision"), self._moment(speaker="Unsheeted NPC"),
+                self._moment(about="Thane"), self._moment(),
+            ])
+            self.assertEqual(result.drops, {
+                "unknown_kind": 1, "unresolved_speaker": 1, "malformed_entry": 1, "limit": 1,
+            })
+            self.assertEqual(self._deliver(tracker, [self._moment()], narration="Nothing said.").drops,
+                             {"words_not_in_narration": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+            result = self._deliver(tracker, [self._moment()] * 5)
+            self.assertEqual(result.drops, {"limit": 2})
+            self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 3)
+
+    def test_wrong_scope_and_generic_assistant_prose_create_no_events(self):
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        with isolated_campaign():
+            tracker = self._campaign()
+            result = deliver_story_moments(
+                {"narration": "Elder Mira says: I'll hold the gate."}, "", tracker,
+                UtteranceSource("turn-1", "scope", "2026-01-01T00:00:00Z", 11), db_path="memory.db",
+            )
+            self.assertEqual(result.deliveries, ())
+            result = deliver_story_moments(
+                {"narration": "I'll hold the gate.", "story_moments": [self._moment()]},
+                "", tracker, None, db_path="memory.db",
+            )
+            self.assertEqual(result.drops, {"invalid_source": 1})
+            self.assertEqual(self._deliver(tracker, [self._moment()], scope="wrong").drops,
+                             {"wrong_campaign_scope": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+
+    def test_normalized_roster_and_player_tag_match_full_display_name(self):
+        names = (("Thane Ironfist", "thane_ironfist"), ("Keira O'Neil", "keira_o_neil"))
+        for count in (1, 4):
+            for name, normalized in names:
+                with self.subTest(count=count, name=name), isolated_campaign():
+                    tracker = self._campaign(count)
+                    tracker["partyMembers"][0] = normalized
+                    self.assertTrue(safe_write_json(f"characters/{normalized}.json", {
+                        "name": name, "character_id": "speaker-pc", "type": "player",
+                    }))
+                    moment = self._moment(speaker=name, about=[], hearers=[name])
+                    result = self._deliver(tracker, [moment], typed=f"[{normalized}]: {moment['words']}",
+                                           narration="Silence.")
+                    self.assertEqual(result.drops, {})
+                    self.assertEqual(result.deliveries[0].status, "recorded")
+                    self.assertEqual(self._rows("SELECT attribution FROM committed_events"), [("individual",)])
+                    self.assertEqual(self._rows(
+                        "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+                        " ORDER BY link_role"
+                    ), [("speaker-pc", "actor"), ("speaker-pc", "witness")])
+
+    def test_ambiguous_names_are_not_guessed(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            self.assertTrue(safe_write_json("characters/other-thane.json", {
+                "name": "Thane", "character_id": "other-thane", "type": "player",
+            }))
+            result = self._deliver(tracker, [self._moment(speaker="Thane"), self._moment()])
+            self.assertEqual(result.drops, {"unresolved_speaker": 1})
+            self.assertEqual([event.status for event in result.deliveries], ["unresolved", "recorded"])
+            self.assertEqual(self._rows("SELECT link_role FROM memory_links"), [("actor",)])
+            detail = json.loads(self._rows("SELECT detail_json FROM memory_events")[0][0])
+            self.assertEqual(detail["unresolved_hearers"], ["Thane"])
+            self.assertEqual(detail["unresolved_about"], ["Thane"])
+
+    def test_busy_delivery_leaves_transcript_success_independent_of_memory(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            with closing(sqlite3.connect("memory.db")) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                result = self._deliver(tracker, [self._moment()])
+                self.assertEqual(result.deliveries[0].status, "not_delivered")
+                self.assertEqual(result.drops, {"storage_unavailable": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+            self.assertEqual(self._deliver(tracker, [self._moment()]).deliveries[0].status, "recorded")
+
+
 if __name__ == "__main__":
     unittest.main()
