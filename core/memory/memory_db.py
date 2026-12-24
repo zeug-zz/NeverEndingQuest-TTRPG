@@ -565,6 +565,13 @@ CREATE TABLE committed_event_conflicts (
 """
 
 
+# TABLETOP MODE: What players added, kept with the diary entry that covers it.
+MIGRATION_009_SESSION_DIARY_CONTRIBUTIONS = """
+BEGIN IMMEDIATE;
+ALTER TABLE session_diary_entries ADD COLUMN contributions_json TEXT NOT NULL DEFAULT '[]';
+"""
+
+
 def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, Any]:
     """Run all pending memory DB migrations and return summary."""
     migrations = [
@@ -576,6 +583,7 @@ def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, An
         ("006_session_diary_worldline_stamps", MIGRATION_006_SESSION_DIARY_WORLDLINE_STAMPS),
         ("007_typed_entity_identity", MIGRATION_007_TYPED_ENTITY_IDENTITY),
         ("008_committed_events", MIGRATION_008_COMMITTED_EVENTS),
+        ("009_session_diary_contributions", MIGRATION_009_SESSION_DIARY_CONTRIBUTIONS),
     ]
 
     applied_count = 0
