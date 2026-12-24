@@ -26,7 +26,7 @@ from utils.enhanced_logger import warning
 _MAX_MOMENTS = 3
 _QUOTES = str.maketrans("\u2018\u2019\u201c\u201d", "''\"\"")
 _PLAYER_PREFIX = re.compile(r"\A\[([^\]\r\n]+)\]:")
-_SPECIAL_ACTIONS = {"transitionLocation", "createNewModule", "createEncounter", "levelUp"}
+_SPECIAL_ACTIONS = {"createNewModule", "levelUp"}
 
 
 class UtteranceSource(NamedTuple):

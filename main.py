@@ -4556,7 +4556,7 @@ def process_ai_response(
         # TABLETOP MODE: Project only from the confirmed ordinary transcript write.
         story_moments.save_accepted_story_moment_turn(
             save_conversation_history, conversation_history, assistant_message,
-            parsed_response, None if pending_archive_info else story_moment_turn,
+            parsed_response, story_moment_turn,
         )
 
         # DELAYED ARCHIVING: Process any pending archive after the AI response is saved
