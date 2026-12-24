@@ -325,12 +325,114 @@ def ensure_stable_character_id(character_data: Dict[str, Any]) -> Dict[str, Any]
     if not isinstance(character_data, dict):
         return character_data
 
-    existing_id = str(character_data.get("character_id", "")).strip()
-    if existing_id:
+    existing_id = character_data.get("character_id")
+    if existing_id is not None and existing_id != "":
         return character_data
 
     character_data["character_id"] = str(uuid.uuid4())
     return character_data
+
+
+def preserve_character_id(existing: Dict[str, Any], updated: Dict[str, Any]) -> None:
+    """Keep an existing opaque sheet ID unchanged through a replacement."""
+    if existing.get("character_id") not in (None, ""):
+        updated["character_id"] = existing["character_id"]
+
+
+# TABLETOP MODE: The canonical JSON writer invokes this under its file lock.
+def prepare_canonical_character_write(
+    submitted: Any, current: Any, exists: bool, mint_identity: bool,
+    transition_context: str = "gameplay",
+    delivered_transitions: Optional[frozenset[str]] = None,
+) -> Dict[str, Any]:
+    """Protect canonical-only fields and record accepted life transitions."""
+    from utils.character_state_hygiene import (
+        LIFE_TRANSITIONS_FIELD, LIFE_TRANSITIONS_RETAIN_RECENT, is_mechanically_dead,
+    )
+
+    if not isinstance(submitted, dict):
+        raise SafeWriteRejected("Canonical character sheets must be JSON objects")
+    if mint_identity:
+        if not exists or not isinstance(current, dict) or not current:
+            raise SafeWriteRejected("Cannot mint identity without a canonical character sheet")
+        return ensure_stable_character_id(current.copy())
+    updated = submitted.copy()
+    updated.pop(LIFE_TRANSITIONS_FIELD, None)
+    if not isinstance(current, dict):
+        if delivered_transitions is not None:
+            raise SafeWriteRejected("Life transition evidence requires an existing character sheet")
+        return updated
+
+    history = current.get(LIFE_TRANSITIONS_FIELD, [])
+    if delivered_transitions is not None:
+        if not isinstance(history, list) or not all(
+            isinstance(entry, dict) and isinstance(entry.get("transition_id"), str)
+            for entry in history
+        ):
+            raise SafeWriteRejected("Invalid canonical life transition history")
+        updated = current.copy()
+        if history:
+            updated[LIFE_TRANSITIONS_FIELD] = [
+                entry for entry in history[:-LIFE_TRANSITIONS_RETAIN_RECENT]
+                if entry["transition_id"] not in delivered_transitions
+            ] + history[-LIFE_TRANSITIONS_RETAIN_RECENT:]
+        return updated
+    preserve_character_id(current, updated)
+    if LIFE_TRANSITIONS_FIELD in current:
+        updated[LIFE_TRANSITIONS_FIELD] = history
+    was_dead, is_dead = is_mechanically_dead(current), is_mechanically_dead(updated)
+    if transition_context == "gameplay" and not was_dead and is_dead:
+        transition = "died"
+    elif transition_context == "resurrection" and was_dead and not is_dead:
+        transition = "resurrected"
+    else:
+        return updated
+
+    if not isinstance(history, list) or (
+        history and (not isinstance(history[-1], dict) or type(history[-1].get("seq")) is not int)
+    ):
+        warning("Cannot append life transition to malformed canonical history", category="file_operations")
+        return updated
+    updated[LIFE_TRANSITIONS_FIELD] = [*history, {
+        "transition_id": str(uuid.uuid4()),
+        "seq": history[-1]["seq"] + 1 if history else 1,
+        "transition": transition,
+        "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "character_name": updated.get("name"),
+        "before": _life_facts(current),
+        "after": _life_facts(updated),
+    }]
+    return updated
+
+
+def _life_facts(sheet: Dict[str, Any]) -> Dict[str, Any]:
+    death_saves = sheet.get("deathSaves")
+    failures = (death_saves.get("failures", 0) if isinstance(death_saves, dict)
+                else sheet.get("deathSaveFailures", 0))
+    return {"status": sheet.get("status"), "failures": failures}
+
+
+def prune_delivered_life_transitions(path: str, delivered_ids: frozenset[str]) -> bool:
+    """Atomically prune delivered records older than the eight newest entries."""
+    if not isinstance(delivered_ids, frozenset) or not all(
+        isinstance(value, str) and value for value in delivered_ids
+    ):
+        return False
+    return safe_write_json(path, {}, create_backup=False, _delivered_life_transitions=delivered_ids)
+
+
+def get_or_create_character_id(path: str) -> Optional[str]:
+    """Read or mint identity for an already resolved, existing owner sheet."""
+    existing = safe_read_json(path)
+    if not isinstance(existing, dict) or not existing:
+        return None
+    opaque_id = existing.get("character_id")
+    if opaque_id in (None, ""):
+        if not safe_write_json(path, {}, _mint_character_id=True):
+            return None
+        persisted = safe_read_json(path)
+        opaque_id = persisted.get("character_id") if isinstance(persisted, dict) else None
+    return opaque_id if isinstance(opaque_id, str) and opaque_id.strip() else None
 
 
 def append_role_history_event(

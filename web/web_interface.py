@@ -118,6 +118,7 @@ from updates.update_character_info import normalize_character_name
 from utils.image_response_payload import convert_image_response_payload
 from core.managers.status_manager import set_status_callback, set_compression_callback
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
+from utils.character_state_hygiene import public_character_sheet
 from utils.toolkit_adaptation_output_safety import (
     is_adaptation_output_active,
     project_gui_payload,
@@ -227,6 +228,8 @@ from web.routes.player_sharing_routes import register_player_sharing_routes
 from web.routes.tabletop_party_routes import register_tabletop_party_routes
 from web.routes.toolkit_homebrew_routes import register_toolkit_homebrew_routes
 from web.routes.world_narrative_routes import register_world_narrative_routes
+from core.memory.character_memory_identity import link_legacy_character_entities
+from core.memory.life_transition_delivery import deliver_life_transitions
 from core.memory.memory_db import (
     DEFAULT_MEMORY_DB_PATH,
     DEFAULT_WORLD_NARRATIVE_SEED_DB_PATH,
@@ -393,6 +396,9 @@ try:
     )
     if init_memory_db(DEFAULT_MEMORY_DB_PATH):
         info(f"MEMORY_DB: Ready at {DEFAULT_MEMORY_DB_PATH}", category="web_interface")
+        # TABLETOP MODE: Legacy linking is optional; the surrounding startup guard fails open.
+        link_legacy_character_entities(DEFAULT_MEMORY_DB_PATH)
+        deliver_life_transitions(DEFAULT_MEMORY_DB_PATH)
         if bootstrap_result.get("status") == "success":
             info(
                 f"MEMORY_DB: Runtime DB bootstrapped from seed {DEFAULT_WORLD_NARRATIVE_SEED_DB_PATH}",
@@ -402,7 +408,7 @@ try:
         warning("MEMORY_DB: Initialization failed, using legacy JSON paths", category="web_interface")
 except Exception as memory_init_error:
     warning(
-        f"MEMORY_DB: Startup init exception, continuing without DB: {memory_init_error}",
+        f"MEMORY_DB: Optional startup setup failed, continuing gameplay: {memory_init_error}",
         category="web_interface",
     )
 
@@ -3816,12 +3822,16 @@ def handle_player_data_request(data):
                         if os.path.exists(npc_file):
                             with open(npc_file, 'r', encoding='utf-8') as f:
                                 npc_data = json.load(f)
-                                npcs.append(npc_data)
+                                if isinstance(npc_data, dict):
+                                    npcs.append(public_character_sheet(npc_data))
                 except:
                     pass
             
             response_data = npcs
         
+        # TABLETOP MODE: The legacy socket may return a whole PC sheet.
+        if isinstance(response_data, dict):
+            response_data = public_character_sheet(response_data)
         # TABLETOP MODE: Add portrait metadata for portrait cache coherence (stats only)
         if dataType == 'stats' and isinstance(response_data, dict):
             from web.extensions.tabletop_socket_handlers import (
@@ -3899,7 +3909,7 @@ def handle_npc_saves_request(data):
             with open(npc_file, 'r', encoding='utf-8') as f:
                 npc_data = json.load(f)
             
-            emit('npc_details_response', {'npcName': npc_name, 'data': npc_data, 'modalType': 'saves'})
+            emit('npc_details_response', {'npcName': npc_name, 'data': public_character_sheet(npc_data), 'modalType': 'saves'})
         else:
             emit('npc_details_response', {'npcName': npc_name, 'data': None, 'error': 'NPC file not found'})
             
@@ -3936,7 +3946,7 @@ def handle_npc_skills_request(data):
             with open(npc_file, 'r', encoding='utf-8') as f:
                 npc_data = json.load(f)
             
-            emit('npc_details_response', {'npcName': npc_name, 'data': npc_data, 'modalType': 'skills'})
+            emit('npc_details_response', {'npcName': npc_name, 'data': public_character_sheet(npc_data), 'modalType': 'skills'})
         else:
             emit('npc_details_response', {'npcName': npc_name, 'data': None, 'error': 'NPC file not found'})
             
@@ -3973,7 +3983,7 @@ def handle_npc_spells_request(data):
             with open(npc_file, 'r', encoding='utf-8') as f:
                 npc_data = json.load(f)
             
-            emit('npc_details_response', {'npcName': npc_name, 'data': npc_data, 'modalType': 'spells'})
+            emit('npc_details_response', {'npcName': npc_name, 'data': public_character_sheet(npc_data), 'modalType': 'spells'})
         else:
             emit('npc_details_response', {'npcName': npc_name, 'data': None, 'error': 'NPC file not found'})
             

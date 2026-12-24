@@ -73,6 +73,12 @@ from pathlib import Path
 from typing import Dict, List, Any, Optional
 import config
 from utils.llm_router import llm
+from utils.campaign_identity import (
+    CAMPAIGN_FILE,
+    default_campaign_state,
+    get_or_create_campaign_instance_id,
+    write_campaign_state,
+)
 from utils.encoding_utils import safe_json_load, safe_json_dump
 from utils.module_path_manager import ModulePathManager
 from utils.enhanced_logger import debug, info, warning, error, game_event, set_script_name
@@ -87,7 +93,7 @@ class CampaignManager:
     
     def __init__(self):
         """Initialize campaign manager"""
-        self.campaign_file = "modules/campaign.json"
+        self.campaign_file = CAMPAIGN_FILE
         self.summaries_dir = "modules/campaign_summaries"
         
         # Ensure directories exist
@@ -107,30 +113,19 @@ class CampaignManager:
     def _load_campaign_data(self) -> Dict[str, Any]:
         """Load campaign data or create default"""
         if os.path.exists(self.campaign_file):
+            # TABLETOP MODE: Mint once for a pre-identity campaign.
+            get_or_create_campaign_instance_id(self.campaign_file)
             return safe_json_load(self.campaign_file)
         else:
             # Create default campaign
-            default_campaign = {
-                "campaignName": "Fantasy Adventure Campaign",
-                "currentModule": None,
-                "hubModule": None,
-                "completedModules": [],
-                "availableModules": [],
-                "hubs": {},
-                "relationships": {},
-                "artifacts": {},
-                "worldState": {
-                    "keepOwnership": False,
-                    "majorDecisions": [],
-                    "crossModuleRelationships": {},
-                    "unlockedAreas": [],
-                    "hubEstablished": False
-                },
-                "lastUpdated": datetime.now().isoformat(),
-                "version": "1.0.0"
-            }
-            safe_json_dump(default_campaign, self.campaign_file)
+            default_campaign = default_campaign_state()
+            self._save_campaign_data(default_campaign)
             return default_campaign
+
+    def _save_campaign_data(self, data: Dict[str, Any]) -> None:
+        # TABLETOP MODE: A live manager may outlast a restore or campaign reset.
+        if write_campaign_state(self.campaign_file, data) is None:
+            error("Could not persist campaign state", category="module_loading")
     
     def _scan_for_new_modules(self):
         """Scan for new modules using module stitcher and sync with world registry"""
@@ -166,7 +161,7 @@ class CampaignManager:
                     
                     # Save updated campaign data
                     self.campaign_data['lastUpdated'] = datetime.now().isoformat()
-                    safe_json_dump(self.campaign_data, self.campaign_file)
+                    self._save_campaign_data(self.campaign_data)
                     
                     if newly_integrated:
                         info(f"INITIALIZATION: Integrated {len(newly_integrated)} new modules: {', '.join(newly_integrated)}", category="module_loading")
@@ -380,7 +375,7 @@ class CampaignManager:
         
         # Save campaign state
         self.campaign_data['lastUpdated'] = datetime.now().isoformat()
-        safe_json_dump(self.campaign_data, self.campaign_file)
+        self._save_campaign_data(self.campaign_data)
         
         return summary
     
@@ -765,7 +760,7 @@ Focus on story outcomes, character development, and decisions that will matter i
         
         # Save state
         self.campaign_data['lastUpdated'] = datetime.now().isoformat()
-        safe_json_dump(self.campaign_data, self.campaign_file)
+        self._save_campaign_data(self.campaign_data)
         
         info(f"STATE_CHANGE: Hub established: {hub_name}", category="module_loading")
     
@@ -787,7 +782,7 @@ Focus on story outcomes, character development, and decisions that will matter i
         
         # Save state
         self.campaign_data['lastUpdated'] = datetime.now().isoformat()
-        safe_json_dump(self.campaign_data, self.campaign_file)
+        self._save_campaign_data(self.campaign_data)
     
     def can_start_module(self, module_name: str) -> bool:
         """Check if a module can be started"""
@@ -907,7 +902,7 @@ Focus on story outcomes, character development, and decisions that will matter i
             
             # Save campaign state
             self.campaign_data['lastUpdated'] = datetime.now().isoformat()
-            safe_json_dump(self.campaign_data, self.campaign_file)
+            self._save_campaign_data(self.campaign_data)
             
             info(f"SUCCESS: {from_module} summarized and archived (visit #{summary.get('visitCount', 1)})", category="summary_building")
             return summary
