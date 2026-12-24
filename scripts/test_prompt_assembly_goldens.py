@@ -473,7 +473,7 @@ def _run_narrator_case(party_size: int, kind: str) -> Dict[str, Any]:
                         llm_router, "llm", router
                     ),
                     mock.patch.object(
-                        main,
+                        main.prompt_assembly,
                         "_resolve_party_entity_ids",
                         side_effect=resolve_party_entities,
                     ),
@@ -873,6 +873,94 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                 ),
                 case_name,
             )
+
+
+class PromptAssemblyMetricsTests(unittest.TestCase):
+    """Check named partitions at the same eight fake-router boundaries."""
+
+    def test_named_bytes_and_goldens_with_metrics_enabled(self):
+        from core.ai import prompt_block_metrics
+
+        fixture = json.loads(
+            (REPO_ROOT / "scripts" / "fixtures" / "prompt_assembly_goldens.json")
+            .read_text(encoding="utf-8")
+        )
+        for key, golden in fixture["cases"].items():
+            with self.subTest(case=key):
+                party_size = 1 if "_1pc_" in key else 4
+                combat = key.startswith("combat_main_")
+                kind = key.split("_", 2)[-1]
+
+                def run():
+                    if combat:
+                        return _run_combat_case(party_size)["messages"]
+                    return _run_narrator_case(party_size, kind)["messages"]
+
+                with (
+                    mock.patch.object(prompt_block_metrics, "_metrics_enabled", return_value=False),
+                    mock.patch.object(prompt_block_metrics, "_emit_metrics") as disabled,
+                ):
+                    without_metrics = run()
+                disabled.assert_not_called()
+                with (
+                    mock.patch.object(prompt_block_metrics, "_metrics_enabled", return_value=True),
+                    mock.patch.object(prompt_block_metrics, "_emit_metrics") as enabled,
+                ):
+                    messages = run()
+
+                self.assertEqual(messages, without_metrics)
+                self.assertEqual(_golden_for(messages), golden)
+                byte_events = [
+                    call.args[0] for call in enabled.call_args_list
+                    if call.args[0]["event"] == "narrator_prompt_bytes"
+                ]
+                self.assertEqual(len(byte_events), 2 if kind == "retry" else 1)
+                event = byte_events[-1]
+                total = sum(row[2] for row in golden["messages"])
+                self.assertEqual(event["total_content_utf8_bytes"], total)
+                if combat:
+                    expected = [("combat_prompt", total)]
+                else:
+                    expected = [("canonical_system_prompt", 39)]
+                    if kind != "retry":
+                        expected.append(("milestones", 53))
+                    expected.extend([
+                        ("world_state", 87),
+                        ("campaign_chronicles", 156),
+                        ("plot_status", 414),
+                        ("current_location", 221 if kind == "location_transition" else 218),
+                        ("character_sheets", 638 if party_size == 1 else 2548),
+                        ("retained_turns", (30 if party_size == 1 else 244)
+                         + (35 if kind == "location_transition" else 0)),
+                        ("dm_note_and_player_input", 49),
+                    ])
+                    if kind == "retry":
+                        expected.append(("retry_correction", 24))
+                    expected.extend([("full_world_atlas", 0), ("derived_location_history", 0)])
+
+                blocks = event["named_blocks"]
+                self.assertEqual(
+                    [(block["name"], block["content_utf8_bytes"]) for block in blocks],
+                    expected,
+                )
+                self.assertEqual(sum(block["content_utf8_bytes"] for block in blocks), total)
+
+    def test_raising_metrics_sink_does_not_change_router_messages(self):
+        from core.ai import prompt_block_metrics
+
+        for run in (_run_narrator_case, _run_combat_case):
+            with self.subTest(boundary=run.__name__):
+                args = (1, "retry") if run is _run_narrator_case else (1,)
+                baseline = run(*args)["messages"]
+                with (
+                    mock.patch.object(prompt_block_metrics, "_metrics_enabled", return_value=True),
+                    mock.patch.object(
+                        prompt_block_metrics, "_emit_metrics",
+                        side_effect=RuntimeError("fixture sink failed"),
+                    ) as sink,
+                ):
+                    self.assertEqual(run(*args)["messages"], baseline)
+                sink.assert_called()
 
 
 if __name__ == "__main__":

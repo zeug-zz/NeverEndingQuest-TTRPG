@@ -248,13 +248,14 @@ def _run_owner_request(
                 main, "load_json_file", return_value=working_party_tracker
             ),
             mock.patch.object(main, "status_processing_ai"),
-            mock.patch.object(main, "_resolve_party_entity_ids", return_value=[]),
+            mock.patch.object(main.prompt_assembly, "_resolve_party_entity_ids", return_value=[]),
             mock.patch.object(main, "debug"),
             mock.patch.object(main, "warning"),
             mock.patch.object(
                 main, "os", SimpleNamespace(makedirs=lambda *_args, **_kwargs: None)
             ),
             mock.patch.object(main, "open", side_effect=fake_open, create=True),
+            mock.patch.object(main.prompt_assembly, "open", side_effect=fake_open, create=True),
             mock.patch.object(
                 ai_client_factory, "get_fallback_notification", return_value=None
             ),

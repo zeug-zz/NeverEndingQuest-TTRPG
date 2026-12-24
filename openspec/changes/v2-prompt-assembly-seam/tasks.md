@@ -1,6 +1,6 @@
 ## 1. Goldens
 
-- [ ] 1.1 Before production edits, pin eight exact router-bound message lists on current main: ordinary, transient-correction retry, location transition, and normal `combat_main`, each for seeded 1-PC and four-PC parties. Reuse the fake-router/config stubs, immediate message capture and process tripwires from `scripts/test_narrator_p0_prompt_byte_identity.py`; exercise real history producers and combat projection with deterministic inputs and no provider calls. Verify all eight fixed goldens pass on the baseline in core tier and record the baseline SHA.
+- [x] 1.1 Before production edits, pin eight exact router-bound message lists on current main: ordinary, transient-correction retry, location transition, and normal `combat_main`, each for seeded 1-PC and four-PC parties. Reuse the fake-router/config stubs, immediate message capture and process tripwires from `scripts/test_narrator_p0_prompt_byte_identity.py`; exercise real history producers and combat projection with deterministic inputs and no provider calls. Verify all eight fixed goldens pass on the baseline in core tier and record the baseline SHA.
 
 ## 2. Extraction
 

@@ -185,7 +185,6 @@ PROMPT_ASSEMBLY_TARGETS = {
     ("main.py", "generate_seamless_transition_narration"): (),
     ("main.py", "validate_ai_response"): ("validation_conversation", "validation_messages_to_send"),
     ("main.py", "generate_module_summary"): ("summary_prompt",),
-    ("main.py", "get_ai_response"): ("messages_to_send",),
     ("core/combat/bootstrap.py", "_run_resume_narrative"): ("resume_prompt", "messages_to_send"),
     ("core/combat/bootstrap.py", "_run_initial_scene_generation"): ("initial_prompt", "messages_to_send"),
     ("core/combat/turn.py", "run_combat_provider_retry_stage"): ("messages_to_send",),
@@ -211,7 +210,8 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("main.py", "generate_seamless_transition_narration"): "fc66061146a6be70d8c1e86d36254dd8417d50f5d87035c7e046e190598a459f",
     ("main.py", "validate_ai_response"): "0cec84235d2b4d98572658a58a3fc3b46fa5ca7e1edfe7a08af81779d2a20549",
     ("main.py", "generate_module_summary"): "9e4430f0a45b79ed20270f874a18f2ab12998092498cabcd6c259eed10f3b139",
-    ("main.py", "get_ai_response"): "bf523ca98a02930bd5f029e8457d1759f77579020f4a20f5df25b499997ea0d8",
+    # FR-23: Pin the owner handoff and the relocated outbound composer together.
+    ("main.py", "get_ai_response"): "b84bd0b739a5bb2844104a1e9879507497a4f9eee3a18c9381ecae20bbd4c03f",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -236,10 +236,49 @@ PROMPT_ASSET_BASELINES = {
     "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "7f905bd2902bc74780eb4f24705d80645d4c5d229f57fe6dda8d9c4f13f84812",
 }
 
+NARRATOR_OWNER = ("main.py", "get_ai_response")
+NARRATOR_ASSEMBLY_PATH = "core/ai/prompt_assembly.py"
+NARRATOR_OUTBOUND_FUNCTIONS = (
+    "compose_narrator_prompt",
+    "_apply_hygiene",
+    "_sanitize_narrator_payload",
+    "_is_historical_location_context_message",
+    "_is_full_module_world_atlas_message",
+    "_compact_plot_status_for_narrator",
+    "_apply_singularity",
+    "dedupe_main_system_prompt_messages",
+    "_append_milestones",
+    "_resolve_party_entity_ids",
+    "_append_retry_correction",
+)
+
+
+def _narrator_handoff_digest(owner):
+    """Pin the ordered handoff and the full bodies of the relocated steps."""
+    handoff_names = {"conversation_history", "messages_to_send", "call_options", "model_tier"}
+    # Retain whole enclosing statements, not just assignments. This covers
+    # the export, router kwargs, and mutations before or after the send.
+    handoff = [
+        statement for statement in owner.body
+        if _boundaries(statement) or any(
+            isinstance(node, ast.Name) and node.id in handoff_names
+            for node in ast.walk(statement)
+        )
+    ]
+    helpers = _owner_functions(NARRATOR_ASSEMBLY_PATH)
+    dumps = [ast.dump(statement, include_attributes=False) for statement in handoff]
+    dumps.extend(
+        ast.dump(helpers[name], include_attributes=False)
+        for name in NARRATOR_OUTBOUND_FUNCTIONS
+    )
+    return hashlib.sha256(repr(dumps).encode("utf-8")).hexdigest(), len(dumps)
+
 
 def _prompt_assembly_digest(path, function_name):
-    """Hash source AST for prompt assembly, not transport/observer kwargs."""
+    """Hash source AST for prompt assembly and the Narrator's handoff."""
     functions = _owner_functions(path)
+    if (path, function_name) == NARRATOR_OWNER:
+        return _narrator_handoff_digest(functions[function_name])
     target_names = set(PROMPT_ASSEMBLY_TARGETS[(path, function_name)])
     pieces = []
     source_functions = [(path, function_name)] + list(PROMPT_ASSEMBLY_HELPERS.get((path, function_name), ()))
