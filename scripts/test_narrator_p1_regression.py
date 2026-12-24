@@ -1845,7 +1845,7 @@ class TestNextNarratorRequest(unittest.TestCase):
                 "type": "npc" if name == "Mira" else "player",
             }))
 
-    def _life(self, seq, kind, witnesses=(), supersedes=None, stamp=None):
+    def _life(self, seq, kind, witnesses=(), supersedes=None, stamp=None, subject="Acheron"):
         from core.memory.committed_events import record_committed_event
 
         before, after = ("alive", "dead") if kind == "died" else ("dead", "alive")
@@ -1853,7 +1853,7 @@ class TestNextNarratorRequest(unittest.TestCase):
         result = record_committed_event(
             memory_db.DEFAULT_MEMORY_DB_PATH, source_kind="life_transition",
             source_key=f"life-{seq}", campaign_scope="scope", source_ts=stamp, source_order=seq,
-            event_kind=kind, verification_class="canonical_commit", subjects=("Acheron",),
+            event_kind=kind, verification_class="canonical_commit", subjects=(subject,),
             witnesses=witnesses, attribution="individual" if witnesses else "unresolved",
             supersedes_event_id=supersedes, summary=kind, payload={"transition_id": f"life-{seq}", "transition": kind,
                                    "seq": seq, "timestamp": stamp,
@@ -2028,6 +2028,100 @@ class TestNextNarratorRequest(unittest.TestCase):
                     for order in range(4, 14)
                 ])
                 logged.assert_not_called()
+
+    def _moment(self, tracker, order, kind, speaker, words, hearers=None):
+        """One story moment per utterance: oaths are narrated NPC words, the rest typed PC words."""
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        moment = {"kind": kind, "speaker": speaker, "words": words}
+        if hearers is not None:
+            moment.update(about=["Acheron"], hearers=hearers)
+        narration, typed = (words, "") if kind == "oath" else ("So be it.", f"[{speaker}]: {words}")
+        result = deliver_story_moments(
+            {"narration": narration, "story_moments": [moment]}, typed, tracker,
+            UtteranceSource(f"moment-{order}", "scope", f"2026-01-02T00:00:{order:02d}Z", order),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded")
+
+    def test_old_death_survives_newer_oaths_and_player_lines(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died", stamp="2026-01-01T00:00:01Z")
+            for order in range(1, 21):
+                self._moment(tracker, order, "oath", "Mira", f"Oath {order} holds.", hearers=[])
+            for order in range(21, 41):
+                self._moment(tracker, order, "introduction", "Acheron", f"Stone {order} is here.")
+            path = Path("characters/acheron.json")
+            path.write_text(json.dumps({**safe_read_json(path), "status": "dead"}))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                messages = self._request(size, setup)
+                self.assertEqual(self._lines(messages), [
+                    "- Acheron died earlier and is dead now.",
+                    *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(10, 21)],
+                ])
+                block, = [msg["content"] for msg in messages
+                          if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
+                self.assertIn("This list is incomplete", block)
+
+    def test_newest_life_event_per_character_survives_newer_life_events_of_another(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died", stamp="2026-01-01T00:00:01Z")
+            for seq in range(2, 22):
+                kind = "died" if seq % 2 == 0 else "resurrected"
+                self._life(seq, kind, subject="Mira", stamp=f"2026-01-01T00:00:{seq:02d}Z")
+            path = Path("characters/acheron.json")
+            path.write_text(json.dumps({**safe_read_json(path), "status": "dead"}))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup))
+                self.assertEqual(len(lines), 12)
+                self.assertEqual(lines[0], "- Acheron died earlier and is dead now.")
+                self.assertEqual(
+                    lines[-1], "- Mira was brought back from death earlier and is alive now.")
+
+    def test_oaths_outrank_newer_player_lines(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            for order in range(1, 6):
+                self._moment(tracker, order, "oath", "Mira", f"Oath {order} holds.", hearers=[])
+            for order in range(6, 26):
+                self._moment(tracker, order, "introduction", "Acheron", f"Stone {order} is here.")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lines(self._request(size, setup)), [
+                    *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(1, 6)],
+                    *[f'- Acheron\'s player introduced: "Stone {order} is here."'
+                      for order in range(19, 26)],
+                ])
+
+    def test_overflow_is_debug_only_while_real_failures_still_warn(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            for seq in range(1, 14):
+                self._life(seq, "died" if seq % 2 else "resurrected",
+                           stamp=f"2026-01-01T00:00:{seq:02d}Z")
+
+        def unreadable(tracker):
+            self._prepare(tracker)
+            Path(memory_db.DEFAULT_MEMORY_DB_PATH).write_text("not a database")
+
+        for size in (1, 4):
+            with self.subTest(size=size, case="overflow"), patch(
+                "core.memory.narrator_continuity.warning"
+            ) as warned, patch("core.memory.narrator_continuity.debug") as debugged:
+                self.assertEqual(len(self._lines(self._request(size, setup))), 12)
+                warned.assert_not_called()
+                debugged.assert_called()
+            with self.subTest(size=size, case="unreadable"), patch(
+                "core.memory.narrator_continuity.warning"
+            ) as warned:
+                self._request(size, unreadable)
+                warned.assert_called_once()
 
     def test_offers_stay_out_of_campaign_milestones(self):
         from core.memory.memory_retrieval import build_campaign_milestones
