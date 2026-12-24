@@ -27,8 +27,17 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.core_chat_test_safety import arm_process_tripwires
+from utils.character_identity import normalize_character_name
 
 _TRIPWIRES = arm_process_tripwires()
+
+import debug_config
+
+
+def _temporary_fixture_directory():
+    scratch_root = REPO_ROOT / "tmp"
+    scratch_root.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=scratch_root)
 
 
 def _make_config_stub():
@@ -80,6 +89,15 @@ def _import_main_owner():
         "web.web_interface": web_stub,
     }
 
+    # The tripwires disable the logger's file sink, but logger construction
+    # still checks for its parent directory. Do not depend on a local logs dir.
+    with _temporary_fixture_directory() as log_dir, mock.patch.multiple(
+        debug_config,
+        ERROR_LOG_FILE=str(Path(log_dir) / "errors.log"),
+        DEBUG_LOG_FILE=str(Path(log_dir) / "debug.log"),
+    ):
+        importlib.import_module("utils.enhanced_logger")
+
     with mock.patch.dict(sys.modules, stubs):
         import utils.ai_client_factory as client_factory
 
@@ -91,7 +109,6 @@ def _import_main_owner():
 
 main = _import_main_owner()
 
-import debug_config
 import model_config
 import utils.ai_client_factory as ai_client_factory
 import utils.llm_router as llm_router
@@ -153,12 +170,6 @@ def _write_json(path: Path, data: Any) -> None:
         json.dumps(data, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-
-
-def _temporary_fixture_directory():
-    scratch_root = REPO_ROOT / "tmp"
-    scratch_root.mkdir(exist_ok=True)
-    return tempfile.TemporaryDirectory(dir=scratch_root)
 
 
 def _character_fixture(name: str) -> Dict[str, Any]:
@@ -341,7 +352,10 @@ def _write_narrator_fixture(party_size: int, location_transition: bool):
             },
         )
     for name in names:
-        _write_json(Path("characters") / (name + ".json"), _character_fixture(name))
+        _write_json(
+            Path("characters") / (normalize_character_name(name) + ".json"),
+            _character_fixture(name),
+        )
 
     history = [
         {"role": "system", "content": system_prompt},
