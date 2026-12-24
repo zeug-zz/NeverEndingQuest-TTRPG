@@ -40,3 +40,14 @@ The place check SHALL flag only clear contradictions of authored exits or landma
 #### Scenario: Validation context repeats a place fact
 - **WHEN** a place fact appears in both the authoritative packet and a legacy validator context block
 - **THEN** assembled validator evidence SHALL send that fact once and retain distinct evidence needed by other checks
+
+### Requirement: Ambiguous exit travel does not commit
+Travel SHALL NOT change the party's location when the current room has both a same-area exit and a cross-area exit to different rooms sharing the requested room ID.
+
+#### Scenario: Two authored exits share a requested room ID
+- **WHEN** a 1-PC or 4-PC party requests that bare room ID from the room with both exits
+- **THEN** travel SHALL be rejected through the existing correction flow, naming both destination rooms and their areas
+
+#### Scenario: Only one exit uses the requested room ID
+- **WHEN** another room shares the requested ID but is not an authored exit from the current room
+- **THEN** this ambiguity guard SHALL NOT reject the request on that basis

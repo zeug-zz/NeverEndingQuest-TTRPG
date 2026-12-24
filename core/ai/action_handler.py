@@ -2138,6 +2138,14 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             current_area_id=current_area_id,
         )
 
+        # TABLETOP MODE: A local ambiguity is not a cross-module travel prompt.
+        if authoritative_result.get("ambiguous"):
+            return create_return(
+                status="error",
+                needs_update=False,
+                response_data={"error_message": f"Path Validation: {authoritative_result['error_message']}"},
+            )
+
         if authoritative_result.get("applies"):
             is_valid = bool(authoritative_result.get("valid", False))
             error_message = str(authoritative_result.get("error_message", "") or "")

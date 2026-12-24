@@ -304,6 +304,69 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                     party_size,
                 )
 
+    def test_ambiguous_exit_rejects_without_moving_one_or_four_pcs(self):
+        with mock.patch.dict(
+            sys.modules, {"config": _make_config_stub(), "utils.enhanced_logger": _LOGGER_STUB},
+        ):
+            from core.ai import action_handler
+            from core.managers import location_manager
+
+        self.enterContext(mock.patch.dict(sys.modules, {"main": types.SimpleNamespace(
+            location_graph=types.SimpleNamespace(
+                nodes={"CA01": {}, "CA02": {}},
+                validate_location_id_format=lambda _location_id: True,
+            ),
+        )}))
+        TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        for party_size in (1, 4):
+            with (
+                self.subTest(party_size=party_size),
+                tempfile.TemporaryDirectory(prefix="ambiguous_", dir=TMP_ROOT) as scratch,
+            ):
+                self._assert_ambiguous_dispatch(
+                    scratch, action_handler, location_manager, party_size,
+                )
+
+    def _assert_ambiguous_dispatch(self, scratch, action_handler, location_manager, party_size):
+        tracker = _make_party_tracker(party_size)
+        area_dir = Path(scratch) / "modules" / tracker["module"] / "areas"
+        area_dir.mkdir(parents=True)
+        world = tracker["worldConditions"]
+        target_id = "CA01" if world["currentLocationId"] != "CA01" else "CA02"
+        safe_write_json(str(area_dir / f'{world["currentAreaId"]}.json'), {
+            "areaName": world["currentArea"],
+            "locations": [
+                {"locationId": world["currentLocationId"], "name": world["currentLocation"],
+                 "connectivity": [target_id], "areaConnectivity": ["Landing"], "areaConnectivityId": [target_id]},
+                {"locationId": target_id, "name": "Gallery"},
+            ],
+        }, create_backup=False)
+        safe_write_json(str(area_dir / "L001.json"), {
+            "areaName": "Landing", "locations": [{"locationId": target_id, "name": "Bridge"}],
+        }, create_backup=False)
+        party_path = Path(scratch) / "party_tracker.json"
+        safe_write_json(str(party_path), tracker, create_backup=False)
+        before = party_path.read_bytes()
+        original_directory = Path.cwd()
+        try:
+            os.chdir(scratch)
+            with (
+                mock.patch.object(location_manager, "handle_location_transition") as move,
+                mock.patch.object(action_handler, "status_transitioning_location"),
+                mock.patch.object(action_handler.llm, "call", side_effect=AssertionError("Unexpected provider call")),
+            ):
+                result = action_handler.process_action(
+                    {"action": "transitionLocation", "parameters": {"newLocation": target_id}}, tracker, {}, [],
+                )
+            move.assert_not_called()
+        finally:
+            os.chdir(original_directory)
+        self.assertFalse(result["needs_update"])
+        correction = result["response_data"]["error_message"]
+        self.assertIn("Gallery", correction)
+        self.assertIn("Bridge (Landing, L001)", correction)
+        self.assertEqual(party_path.read_bytes(), before)
+
     def _apply_transition(
         self,
         action_handler,

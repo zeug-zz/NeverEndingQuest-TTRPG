@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from utils.authoritative_state_packet import _extract_landmarks, build_authoritative_state_packet
+from utils.authoritative_transition_validator import validate_same_module_transition_authority
 from utils.dm_note_place import format_dm_note_place
 from utils.encoding_utils import sanitize_text
 from utils.location_path_finder import LocationGraph, query_authored_exits
@@ -90,6 +91,34 @@ class TestSharedPlaceTopology(unittest.TestCase):
         file = Path(path)
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(contents)
+
+    def test_travel_authority_names_both_authored_exits_with_the_same_id(self) -> None:
+        entry = {
+            "locationId": "A01", "name": "Entry", "connectivity": ["A02"],
+            "areaConnectivity": ["Landing"], "areaConnectivityId": ["A02"],
+        }
+        hall = {"areaName": "Hall", "locations": [
+            entry, {"locationId": "A02", "name": "Gallery"},
+        ]}
+        self._write_json("modules/Fixture/areas/A001.json", hall)
+        self._write_json("modules/Fixture/areas/B001.json", {
+            "areaName": "Landing", "locations": [{"locationId": "A02", "name": "Bridge"}],
+        })
+        result = validate_same_module_transition_authority("Fixture", "A01", "A02", "A001")
+        self.assertTrue(result["applies"])
+        self.assertFalse(result["valid"])
+        self.assertEqual(result["path"], [])
+        self.assertIn("Gallery (Hall, A001)", result["error_message"])
+        self.assertIn("Bridge (Landing, B001)", result["error_message"])
+
+        self._write_json("modules/Fixture/areas/A001_BU.json", hall)
+        del entry["areaConnectivity"]
+        del entry["areaConnectivityId"]
+        self._write_json("modules/Fixture/areas/A001.json", hall)
+        self.assertFalse(validate_same_module_transition_authority("Fixture", "A01", "A02", "A001")["valid"])
+
+        Path("modules/Fixture/areas/A001_BU.json").unlink()
+        self.assertTrue(validate_same_module_transition_authority("Fixture", "A01", "A02", "A001")["valid"])
 
     def test_packet_preserves_authored_ways_and_scopes_destinations_to_module(self) -> None:
         start = {

@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Set
 import os
 
 from utils.file_operations import safe_read_json
+from utils.location_path_finder import query_authored_exits
 from utils.module_path_manager import ModulePathManager
 
 
@@ -59,6 +60,8 @@ def _collect_location_records(area_payload: Dict[str, Any], area_id: str) -> Dic
             "name": str(location.get("name") or "").strip(),
             "connectivity": _normalize_neighbor_list(location.get("connectivity", [])),
             "area_connectivity": _normalize_neighbor_list(location.get("areaConnectivityId", [])),
+            "area_ids": location.get("areaConnectivityId"),
+            "area_labels": location.get("areaConnectivity"),
         }
     return records
 
@@ -70,22 +73,28 @@ def _merge_location_records(primary: Dict[str, Dict[str, Any]], fallback: Dict[s
         primary_record = primary.get(location_id, {})
         fallback_record = fallback.get(location_id, {})
         connectivity = primary_record.get("connectivity") or fallback_record.get("connectivity") or []
-        area_connectivity = primary_record.get("area_connectivity") or fallback_record.get("area_connectivity") or []
+        external_record = primary_record if primary_record.get("area_connectivity") else fallback_record
+        area_connectivity = external_record.get("area_connectivity") or []
         merged[location_id] = {
             "area_id": primary_record.get("area_id") or fallback_record.get("area_id") or "",
+            "locationId": location_id,
             "name": primary_record.get("name") or fallback_record.get("name") or "",
+            "connectivity": connectivity,
+            "areaConnectivity": external_record.get("area_labels"),
+            "areaConnectivityId": external_record.get("area_ids") or [],
             "neighbors": connectivity + area_connectivity,
         }
     return merged
 
 
-def _build_module_topology(module_name: str) -> Dict[str, Dict[str, Any]]:
+def _build_module_topology(module_name: str) -> tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """Build fresh location topology from current module area files.
 
     Prefer live runtime area data, but backfill static connectivity from canonical
     `_BU` area files when the live runtime copy has stale or missing topology.
     """
     topology: Dict[str, Dict[str, Any]] = {}
+    areas: Dict[str, Dict[str, Any]] = {}
     path_manager = ModulePathManager(module_name)
 
     for area_id in path_manager.get_area_ids():
@@ -97,9 +106,41 @@ def _build_module_topology(module_name: str) -> Dict[str, Dict[str, Any]]:
         live_records = _collect_location_records(live_area_data, area_id)
         backup_records = _collect_location_records(backup_area_data, area_id)
         area_topology = _merge_location_records(live_records, backup_records)
+        live_name = live_area_data.get("areaName") if isinstance(live_area_data, dict) else None
+        backup_name = backup_area_data.get("areaName") if isinstance(backup_area_data, dict) else None
+        areas[area_id] = {
+            "areaName": live_name or backup_name,
+            "locations": list(area_topology.values()),
+        }
         topology.update(area_topology)
 
-    return topology
+    return topology, areas
+
+
+# TABLETOP MODE: Reject a genuine choice before legacy bare-ID pathfinding.
+def _ambiguous_exit_correction(
+    module: str, areas: Dict[str, Dict[str, Any]], area_id: str, origin_id: str, destination_id: str,
+) -> str:
+    origin = next(
+        (room for room in areas.get(area_id, {}).get("locations", []) if room["locationId"] == origin_id),
+        {},
+    )
+    if destination_id not in origin.get("connectivity", []) or destination_id not in origin.get("areaConnectivityId", []):
+        return ""
+    same_area = set()
+    other_areas = set()
+    for exit_fact in query_authored_exits(module, area_id, origin, areas):
+        qualified = exit_fact["destination_id"]
+        if not qualified or qualified.rsplit(":", 1)[1] != destination_id:
+            continue
+        target_area = qualified.split(":", 2)[1]
+        area_name = areas[target_area]["areaName"] or target_area
+        choices = same_area if target_area == area_id else other_areas
+        choices.add(f'{exit_fact["destination_name"]} ({area_name}, {target_area})')
+    if same_area and other_areas:
+        choices = "; ".join(sorted(same_area) + sorted(other_areas))
+        return f"Ambiguous exit '{destination_id}': {choices}. The party stays here; ask which exit they intend."
+    return ""
 
 
 def _find_path(topology: Dict[str, Dict[str, Any]], origin_id: str, destination_id: str) -> List[str]:
@@ -168,7 +209,18 @@ def validate_same_module_transition_authority(
             "path": [],
         }
 
-    topology = _build_module_topology(module_slug)
+    topology, areas = _build_module_topology(module_slug)
+    correction = _ambiguous_exit_correction(module_slug, areas, origin_area_id, origin_id, destination_id)
+    if correction:
+        return {
+            "applies": True,
+            "valid": False,
+            "ambiguous": True,
+            "error_message": correction,
+            "area_connectivity_id": None,
+            "destination_area_id": "",
+            "path": [],
+        }
     if origin_id not in topology or destination_id not in topology:
         return {
             "applies": False,
