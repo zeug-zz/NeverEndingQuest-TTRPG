@@ -1,6 +1,13 @@
 # V2 Memory and World Seed Pilot for TITAN
 
 Status: Proposed planning and review reference; not implementation authorization.
+Current programme order/status: [V2 narrative overview](v2-narrative-overview.md)
+s6/s7/s10.3. Pilot P0 docs are delivered; thresholds remain owner-pending, and
+the baseline measurement is deferred to Pilot P1; candidate measurements wait
+for owner ratification of the resulting thresholds. Pilot P1-P2 follow
+Narrator P1; Pilot P3 may consume merged P2a under FR-33, not a Gate P2 PASS.
+The 240-fragment evaluation remains bounded; the production-seed request is
+withdrawn and no production job is active.
 Date: 2026-10-28
 
 Owner clarification, 2026-11-05: evaluate the delivered 240-fragment pilot

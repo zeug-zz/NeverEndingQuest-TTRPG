@@ -6,7 +6,7 @@ Repo-wide durable guidance for coding agents. Active OpenSpec changes define tas
 
 NeverEndingQuest is an AI Dungeon Master platform for SRD 5.2.1-compatible tabletop campaigns, with a web interface and module-authoring toolkit. It is designed for locally facilitated play; the web UI switches among party character sheets, while Python owns PC identity and state. This is an independently developed fork; upstream is read-only historical/reference material, not a merge or compatibility target (ADR-0031).
 
-There is one tabletop runtime with a party of 1..x player characters plus NPCs. A one-PC party is the regression floor; a four-PC party is the primary test shape (ADR-0032). `MULTIPLAYER_MODE` and remaining party-size checks are migration debt owned by the dedicated unification change: do not remove or alter them opportunistically, and do not add new party-size gates. Python owns mechanical, persistence, publication, and campaign-state truth; the LLM interprets and narrates within those boundaries.
+There is one tabletop runtime with a party of 1..x player characters plus NPCs. A one-PC party is the regression floor; a four-PC party is the primary test shape (ADR-0032). `MULTIPLAYER_MODE` is compatibility-only: read a legacy false value once at startup, warn once, and give it no runtime effect. Do not add party-size gates. Python owns mechanical, persistence, publication, and campaign-state truth; the LLM interprets and narrates within those boundaries.
 
 The overriding V2 gameplay UX goal is the theatre of the players' mind: judge each change by whether it makes the players' shared imagined world more coherent, more vivid, and easier to act on. The art is the balance of determinism and indeterminism: Python keeps concrete world facts consistent, while the LLM keeps open-ended play flexible and alive. Require deterministic precision only where players would notice its absence or a decision or rule depends on it; do not pursue exhaustive Python modelling that constrains narrative flexibility. The interpretation guide is section 2 of `plans/v2-narrative-overview.md`.
 
@@ -72,6 +72,10 @@ PYTHONPATH=. .venv/bin/python -m scripts.run_tests --tier core --jobs 1 --timeou
 
 Run the focused tests for the change and report exact commands/results. Diary rebuild, remediation, Story PDF, and diary/runtime-hook checks must also use `.venv/bin/python`.
 
+OpenSpec scaffolds and apply instructions for all tiers follow
+[`openspec/frontier_builder_profile.md`](openspec/frontier_builder_profile.md);
+the OpenSpec CLI config points to the same durable profile.
+
 ### Orchestrator-Owned Runtime Capture Gates
 
 - When an approved change requires live gameplay evidence, the primary orchestrator runs and judges the capture after the relevant focused tests; builders implement tooling and fixes, not the final gate verdict.
@@ -94,9 +98,11 @@ Run the focused tests for the change and report exact commands/results. Diary re
 
 ## Runtime and architecture constraints
 
-The unification roadmap and current decision are linked at [`docs/architecture/plugin-runtime-roadmap.md`](docs/architecture/plugin-runtime-roadmap.md); ADR-0032 is authoritative and supersedes ADR-0004. Do not drive-by edit `MULTIPLAYER_MODE` or party-size gates; only the dedicated unification change owns their removal. Shared paths require 1-PC and multi-PC regression checks.
+The unification roadmap and current decision are linked at [`docs/architecture/plugin-runtime-roadmap.md`](docs/architecture/plugin-runtime-roadmap.md); ADR-0032 is authoritative and supersedes ADR-0004. Shared paths require 1-PC and multi-PC regression checks.
 
 Combat prompt/state and phase contracts are recorded in the relevant ADRs (including ADR-0008 and ADR-0010) and active OpenSpec changes; preserve deterministic Python authority over mechanical state.
+
+The V2 narrative principle is theatre of the players' mind: Python keeps noticed world facts consistent while the LLM preserves open-ended, vivid play and character-knowledge boundaries.
 
 Per ADR-0033, mechanical legality for migrated rule families is decided by the pinned Firelight engine through the Python bridge; Python stays host and canonical store. Families not yet migrated keep their Python guards.
 
