@@ -10,10 +10,15 @@ Memory backfill source selection and portability tests.
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import unittest
 import importlib.util
+from contextlib import closing, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -158,6 +163,165 @@ class TestMemoryBackfillPortability(unittest.TestCase):
 
         validation = validate_memory_package(package_dir)
         self.assertEqual(validation.get("status"), "error")
+
+    def _backfill(self, **kwargs):
+        return backfill_memory_db_from_histories(
+            self.db_path, self.journal_path, self.conversation_path, self.combat_path, **kwargs,
+        )
+
+    def _query(self, sql):
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            return conn.execute(sql).fetchall()
+
+    def test_preview_reports_selected_rows_without_writing(self):
+        Path(self.journal_path).write_text(json.dumps([
+            None, {"content": "A guard fell.", "timestamp": "2026-02-13"},
+        ]))
+        before = {p.name: p.read_bytes() for p in Path(".").iterdir()}
+        result = self._backfill(sources=["journal"], preview=True, max_rows=2)
+        self.assertEqual(result["selected_sources"], ["journal"])
+        self.assertEqual(result["rows_examined"], 2)
+        self.assertEqual(result["proposed_entries"], 1)
+        self.assertEqual(result["error_items"][0]["source_ref"], f"{self.journal_path}:0")
+        self.assertIn("time", result["unresolved_items"][0])
+        self.assertEqual({p.name: p.read_bytes() for p in Path(".").iterdir()}, before)
+
+        self._backfill(sources=["journal"])
+        db_before = Path(self.db_path).read_bytes()
+        self._backfill(sources=["journal"], preview=True)
+        self.assertEqual(Path(self.db_path).read_bytes(), db_before)
+
+    def test_resume_replays_committed_rows_and_retries_failed_write(self):
+        Path(self.journal_path).write_text(json.dumps([
+            {"content": "A"}, False, {"content": "B"}, {"content": "C"},
+        ]))
+        first = self._backfill(sources=["journal", "conversation"], max_rows=1)
+        cursor = first["next_cursor"]
+        self.assertFalse(first["complete"])
+        self.assertIsNotNone(cursor)
+
+        # Simulate a process interruption after B was committed but before C.
+        from core.memory import memory_ingest
+
+        create_event = memory_ingest._create_event_for_entry
+
+        def interrupted(*args, **kwargs):
+            if kwargs["summary"] == "C":
+                raise KeyboardInterrupt
+            return create_event(*args, **kwargs)
+
+        with patch.object(memory_ingest, "_create_event_for_entry", side_effect=interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                self._backfill(sources=["conversation", "journal"], cursor=cursor, batch_size=1)
+        self.assertEqual(self._query("SELECT content FROM journal_entries ORDER BY entry_id"), [("A",), ("B",)])
+
+        def storage_failure(*args, **kwargs):
+            if kwargs["summary"] == "C":
+                raise sqlite3.OperationalError("test write failure")
+            return create_event(*args, **kwargs)
+
+        with patch.object(memory_ingest, "_create_event_for_entry", side_effect=storage_failure):
+            failed = self._backfill(sources=["journal", "conversation"], cursor=cursor)
+        self.assertEqual(failed["status"], "error")
+        self.assertFalse(failed["complete"])
+        self.assertEqual(failed["error_items"][0]["source_ref"], f"{self.journal_path}:1")
+        self.assertEqual(failed["error_items"][1]["source_ref"], f"{self.journal_path}:3")
+        self.assertEqual(failed["events_created"], 0)
+        self.assertEqual(self._query("SELECT content FROM journal_entries ORDER BY entry_id"), [("A",), ("B",)])
+
+        resumed = self._backfill(sources=["journal", "conversation"], cursor=failed["next_cursor"])
+        self.assertTrue(resumed["complete"])
+        self.assertEqual(resumed["events_created"], 3)
+        with patch.object(memory_ingest, "_utc_now_iso", return_value="2099-01-01T00:00:00Z"):
+            replay = self._backfill(sources=["journal", "conversation"])
+        self.assertEqual(replay["events_created"], 0)
+        self.assertEqual(self._query("SELECT count(*) FROM journal_entries"), [(5,)])
+        self.assertEqual(self._query("SELECT count(*) FROM memory_events"), [(5,)])
+        self.assertEqual(self._query(
+            "SELECT count(*) FROM journal_entries WHERE created_at = '2099-01-01T00:00:00Z'",
+        ), [(0,)])
+
+    def test_cursor_cannot_resume_with_a_changed_source_snapshot(self):
+        first = self._backfill(sources=["conversation"], max_rows=1)
+        cursor = first["next_cursor"]
+        different = self._backfill(sources=["combat"], cursor=cursor)
+        self.assertEqual(different["status"], "error")
+        Path(self.conversation_path).write_text("[]")
+        changed = self._backfill(sources=["conversation"], cursor=cursor)
+        self.assertEqual(changed["status"], "error")
+        self.assertEqual(self._query("SELECT count(*) FROM journal_entries"), [(1,)])
+
+    def test_cli_preview_cursor_does_not_skip_writes(self):
+        args = [
+            "backfill_memory_db.py", "--db-path", self.db_path,
+            "--conversation-path", self.conversation_path, "--sources", "conversation", "--max-rows", "1",
+        ]
+        with patch.object(sys, "argv", args + ["--dry-run"]), redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(_module.main(), 0)
+        preview = json.loads(stdout.getvalue())
+        self.assertTrue(preview["dry_run"])
+        self.assertFalse(preview["complete"])
+        self.assertFalse(Path(self.db_path).exists())
+        with patch.object(sys, "argv", args + ["--cursor", preview["next_cursor"]]), redirect_stdout(StringIO()):
+            self.assertEqual(_module.main(), 1)
+        self.assertFalse(Path(self.db_path).exists())
+
+    def test_diary_refresh_drains_all_bounded_pages(self):
+        from core.memory import session_diary
+
+        def bounded_refresh(**kwargs):
+            return self._backfill(**{key: value for key, value in kwargs.items() if key != "db_path"}, max_rows=1)
+
+        with patch.object(session_diary, "backfill_memory_db_from_histories", side_effect=bounded_refresh):
+            result = session_diary._refresh_diary_source_history(self.db_path)
+        self.assertTrue(result["complete"])
+        self.assertEqual(self._query("SELECT count(*) FROM journal_entries"), [(5,)])
+
+    def test_source_time_and_legacy_attribution_for_one_and_four_pcs(self):
+        Path("characters").mkdir()
+        Path("modules").mkdir()
+        Path("modules/campaign.json").write_text('{"campaign_instance_id":"backfill-test"}')
+        Path("characters/twin-a.json").write_text('{"name":"Twin","character_id":"a"}')
+        Path("characters/twin-b.json").write_text('{"name":"Twin","character_id":"b"}')
+        Path(self.conversation_path).write_text(json.dumps([
+            {"role": "system", "content": "Skip this"},
+            {
+                "role": "assistant", "content": "Twin died. I swear to return.",
+                "entry_ts": "2026-01-01T00:00:00Z", "timestamp": "2026-01-02T00:00:00Z",
+            },
+            {"role": "assistant", "content": "Dawn broke.", "timestamp": "2026-01-01T00:00:00Z"},
+        ]))
+        for count in (1, 4):
+            with self.subTest(count=count):
+                pcs = [f"PC{index}" for index in range(count)]
+                for name in pcs:
+                    Path(f"characters/{name}.json").write_text(json.dumps({"name": name, "character_id": name}))
+                Path("party_tracker.json").write_text(json.dumps({
+                    "partyMembers": pcs, "partyNPCs": ["Twin"],
+                }))
+                self.db_path = f"memory-{count}.db"
+                preview = self._backfill(sources=["conversation"], preview=True)
+                result = self._backfill(sources=["conversation"])
+                self.assertEqual(result["unresolved_items"], preview["unresolved_items"])
+                self.assertEqual(result["unresolved_items"][0]["identity"], ["Twin"])
+                self.assertIn("time", result["unresolved_items"][0])
+                self.assertEqual(result["sources_ingested"]["conversation_history"], 2)
+                rows = self._query("SELECT entry_ts, created_at, source_ref FROM journal_entries ORDER BY entry_id")
+                self.assertEqual(rows[0][0], "")
+                self.assertTrue(rows[0][1])
+                self.assertTrue(rows[0][2].endswith(":1"))
+                self.assertEqual(rows[1][0], "2026-01-01T00:00:00Z")
+                self.assertNotEqual(rows[1][0], rows[1][1])
+                saved_issue, = self._query("SELECT metadata_json FROM journal_entries WHERE entry_ts = ''")
+                self.assertEqual(
+                    json.loads(saved_issue[0])["backfill_unresolved"]["time"],
+                    result["unresolved_items"][0]["time"],
+                )
+                self.assertEqual(self._query("SELECT event_ts FROM memory_events ORDER BY entry_id"), [
+                    ("",), ("2026-01-01T00:00:00Z",),
+                ])
+                self.assertEqual(self._query("SELECT count(*) FROM memory_links"), [(0,)])
+                self.assertEqual(self._query("SELECT count(*) FROM committed_events"), [(0,)])
 
 
 if __name__ == "__main__":

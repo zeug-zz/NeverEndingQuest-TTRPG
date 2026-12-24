@@ -167,18 +167,25 @@ def _connect(db_path: str) -> sqlite3.Connection:
 def _refresh_diary_source_history(db_path: str) -> Dict[str, Any]:
     """Best-effort sync of runtime history sources into memory DB before checkpoints."""
     try:
-        result = backfill_memory_db_from_histories(
-            db_path=db_path,
-            include_system_messages=False,
-            sources=DIARY_BACKFILL_SOURCES,
-            batch_size=100,
-        )
-        if result.get("status") == "error":
-            debug(
-                f"SESSION_DIARY: Source sync degraded: {result.get('message')}",
-                category="memory_db",
+        # Drain one fixed snapshot to preserve the diary's existing full refresh.
+        cursor = None
+        while True:
+            result = backfill_memory_db_from_histories(
+                db_path=db_path,
+                include_system_messages=False,
+                sources=DIARY_BACKFILL_SOURCES,
+                batch_size=100,
+                cursor=cursor,
             )
-        return result
+            if result.get("status") == "error":
+                debug(
+                    f"SESSION_DIARY: Source sync degraded: {result.get('message')}",
+                    category="memory_db",
+                )
+                return result
+            if result["complete"]:
+                return result
+            cursor = result["next_cursor"]
     except Exception as sync_error:
         debug(
             f"SESSION_DIARY: Source sync suppressed: {sync_error}",

@@ -1405,11 +1405,19 @@ class TestStoryMoments(unittest.TestCase):
                 }]))
                 legacy = backfill_memory_db_from_histories("memory.db", sources=["journal"])
                 self.assertEqual(legacy["status"], "success", legacy)
+                self.assertEqual(self._rows("SELECT event_id FROM memory_links"), [])
+                self.assertEqual(self._rows("SELECT event_id FROM committed_events"), [])
+                # Simulate an older database that already contained an inferred witness.
+                with closing(sqlite3.connect("memory.db")) as conn, conn:
+                    conn.execute(
+                        "INSERT INTO memory_links (event_id, entity_id, link_role, link_salience, metadata_json)"
+                        " SELECT event_id, entity_id, 'witness', 0.2, '{\"inferred\":true}'"
+                        " FROM memory_events CROSS JOIN entities WHERE opaque_id='thane'"
+                    )
                 self.assertEqual(self._rows(
                     "SELECT opaque_id, link_role, json_extract(memory_links.metadata_json, '$.inferred')"
                     " FROM memory_links JOIN entities USING(entity_id)"
                 ), [("thane", "witness", 1)])
-                self.assertEqual(self._rows("SELECT event_id FROM committed_events"), [])
 
                 result = self._deliver(tracker, [
                     self._moment(about=["Thane"], hearers=["Thane"]),

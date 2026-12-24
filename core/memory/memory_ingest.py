@@ -13,14 +13,20 @@ import hashlib
 import json
 import re
 import sqlite3
+from collections import Counter
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set
+from itertools import islice
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional
 
 from utils.enhanced_logger import error, info, warning
 from utils.file_operations import safe_read_json
 
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from core.memory.character_memory_identity import CharacterOwners, party_character_names
+
+DEFAULT_BACKFILL_MAX_ROWS = 1000
 
 
 def _utc_now_iso() -> str:
@@ -59,6 +65,8 @@ def ingest_journal_entry(
     entry: Dict[str, Any],
     db_path: str = DEFAULT_MEMORY_DB_PATH,
     conn: Optional[sqlite3.Connection] = None,
+    *,
+    recorded_at: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Idempotently insert one journal entry by (source_type, checksum).
     
@@ -66,6 +74,8 @@ def ingest_journal_entry(
         entry: The journal entry to ingest
         db_path: Database path (used only if conn is None)
         conn: Optional shared connection for batch operations
+        recorded_at: Import time for historical sources with an explicit entry_ts
+            (empty if the source occurrence time is unknown).
     """
     source_type = str(entry.get("source_type", "journal")).strip() or "journal"
     content = str(entry.get("content", "")).strip()
@@ -77,14 +87,14 @@ def ingest_journal_entry(
 
     checksum = str(entry.get("checksum", "")).strip() or _build_entry_checksum(entry, source_type)
     payload = {
-        "entry_ts": _resolve_entry_timestamp(entry),
+        "entry_ts": entry["entry_ts"] if recorded_at is not None else _resolve_entry_timestamp(entry),
         "title": str(entry.get("title", "")).strip() or None,
         "content": content,
         "source_type": source_type,
         "source_ref": str(entry.get("source_ref", "")).strip() or None,
         "checksum": checksum,
         "metadata_json": entry.get("metadata_json") if isinstance(entry.get("metadata_json"), str) else json.dumps(entry.get("metadata", {})),
-        "created_at": _resolve_entry_timestamp(entry),
+        "created_at": recorded_at if recorded_at is not None else _resolve_entry_timestamp(entry),
     }
 
     should_close_conn = conn is None
@@ -176,15 +186,15 @@ def ingest_journal_entry(
             conn.close()
 
 
+def _journal_rows(source_data: Any) -> List[Any]:
+    if isinstance(source_data, dict):
+        source_data = source_data.get("journal_entries") or source_data.get("entries") or []
+    return source_data if isinstance(source_data, list) else []
+
+
 def _to_journal_entries(source_data: Any) -> List[Dict[str, Any]]:
     """Normalize journal file into a list of entry dictionaries."""
-    if isinstance(source_data, list):
-        return [entry for entry in source_data if isinstance(entry, dict)]
-    if isinstance(source_data, dict):
-        entries = source_data.get("journal_entries") or source_data.get("entries") or []
-        if isinstance(entries, list):
-            return [entry for entry in entries if isinstance(entry, dict)]
-    return []
+    return [entry for entry in _journal_rows(source_data) if isinstance(entry, dict)]
 
 
 def ingest_journal_entries_batch(
@@ -437,13 +447,12 @@ def ingest_journal_file(
     }
 
 
-def _extract_party_entities(conn: sqlite3.Connection, owners: CharacterOwners) -> Dict[str, Dict[str, str]]:
+def _extract_party_entities(
+    conn: sqlite3.Connection, owners: CharacterOwners, roster: Dict[str, str],
+) -> Dict[str, Dict[str, str]]:
     """Resolve roster labels to scoped sheet identities for this backfill."""
-    tracker = safe_read_json("party_tracker.json") or {}
     entity_map: Dict[str, Dict[str, str]] = {}
-    if not isinstance(tracker, dict):
-        return entity_map
-    for name, role in party_character_names(tracker):
+    for name, role in roster.items():
         entity_id = owners.resolve(conn, name, create=True)
         if entity_id:
             entity_map.setdefault(entity_id, {"display_name": name, "role": role})
@@ -487,26 +496,6 @@ def _upsert_entity(conn: sqlite3.Connection, entity_id: str, display_name: str, 
             """,
             (entity_id, role, now_ts),
         )
-
-
-def _extract_linked_entity_ids(text: str, entity_map: Dict[str, Dict[str, str]]) -> List[str]:
-    """Find known entity names in text using case-insensitive whole-term matching."""
-    content = str(text or "")
-    if not content:
-        return []
-
-    lowered = content.lower()
-    matches: List[str] = []
-    for entity_id, details in entity_map.items():
-        display_name = str(details.get("display_name", "")).strip()
-        if not display_name:
-            continue
-
-        pattern = r"\b" + re.escape(display_name.lower()) + r"\b"
-        if re.search(pattern, lowered):
-            matches.append(entity_id)
-
-    return matches
 
 
 def _create_event_for_entry(
@@ -578,71 +567,233 @@ def _link_event_entities(
     conn: sqlite3.Connection,
     event_id: str,
     linked_entities: List[str],
-    fallback_entity_id: Optional[str],
 ) -> int:
-    """Link entities to an event, with witness fallback when no names matched."""
-    linked_count = 0
-    if linked_entities:
-        for entity_id in linked_entities:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO memory_links (event_id, entity_id, link_role, link_salience, metadata_json)
-                VALUES (?, ?, 'actor', 0.7, ?)
-                """,
-                (event_id, entity_id, json.dumps({"backfill": True, "inferred": False})),
-            )
-            linked_count += 1
-        return linked_count
-
-    if fallback_entity_id:
+    """Retain legacy mention links, never a witness link inferred from text or roster."""
+    for entity_id in linked_entities:
         conn.execute(
             """
             INSERT OR IGNORE INTO memory_links (event_id, entity_id, link_role, link_salience, metadata_json)
-            VALUES (?, ?, 'witness', 0.2, ?)
+            VALUES (?, ?, 'actor', 0.7, ?)
             """,
-            (event_id, fallback_entity_id, json.dumps({"backfill": True, "inferred": True, "deferred_linking": True})),
+            (event_id, entity_id, json.dumps({"backfill": True, "inferred": True})),
         )
-        return 1
-
-    return 0
+    return len(linked_entities)
 
 
-def _build_history_entries(
-    history_data: Any,
-    source_path: str,
-    source_type: str,
-    include_system: bool = False,
-) -> List[Dict[str, Any]]:
-    """Normalize conversation/combat history arrays into ingest entries."""
-    if not isinstance(history_data, list):
-        return []
+def _backfill_source_rows(payload: Any, source_type: str) -> List[Any]:
+    if source_type == "journal":
+        return _journal_rows(payload)
+    if isinstance(payload, dict):
+        payload = payload.get("conversation_history")
+    return payload if isinstance(payload, list) else []
 
-    entries: List[Dict[str, Any]] = []
-    for index, item in enumerate(history_data):
-        if not isinstance(item, dict):
+
+def _historical_timestamp(raw: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
+    """Keep the original evidence; only use explicitly zoned, agreeing source times."""
+    candidates = {key: raw[key] for key in ("entry_ts", "timestamp", "source_ts") if raw.get(key) is not None}
+    if not candidates:
+        return "", {"reason": "missing_source_time"}
+    try:
+        values = [value.strip() for value in candidates.values() if isinstance(value, str)]
+        times = [datetime.fromisoformat(value.replace("Z", "+00:00")) for value in values]
+        if len(times) == len(candidates) and all(t.tzinfo is not None for t in times) and len(set(times)) == 1:
+            return values[0], {}
+    except (ValueError, OverflowError):
+        pass
+    return "", {"reason": "ambiguous_source_time", "candidates": candidates}
+
+
+def _historical_entry(
+    raw: Any, source_type: str, source_ref: str, include_system: bool,
+) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        raise ValueError("Expected a source row object")
+    role = raw.get("role", "")
+    if source_type != "journal" and not isinstance(role, str):
+        raise ValueError("Expected a string role")
+    if source_type != "journal" and role.strip().lower() == "system" and not include_system:
+        return None
+    content = raw.get("content")
+    if source_type == "journal":
+        content = content or raw.get("entry") or raw.get("summary")
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError("Expected nonempty string content")
+
+    entry_ts, time_issue = _historical_timestamp(raw)
+    metadata = raw.get("metadata", {})
+    metadata = dict(metadata) if isinstance(metadata, dict) else {"source_metadata": metadata}
+    if source_type == "journal":
+        title = raw.get("title") or raw.get("location") or "Journal Entry"
+    else:
+        role = role.strip().lower()
+        title = f"{source_type}:{role}"
+        content = content.strip()
+        metadata["role"] = role
+    if not isinstance(title, str):
+        raise ValueError("Expected a string title")
+    title.encode("utf-8")
+    content.encode("utf-8")
+    return {
+        "entry_ts": entry_ts, "title": title, "content": content,
+        "source_type": source_type, "source_ref": source_ref, "metadata": metadata,
+        "time_issue": time_issue,
+    }
+
+
+def _backfill_legacy_mentions(
+    entry: Dict[str, Any], roster: Dict[str, str], resolved_names: set[str],
+) -> tuple[list[str], Dict[str, Any]]:
+    mentions = [
+        name for name in roster
+        if re.search(r"\b" + re.escape(name.strip()) + r"\b", entry["content"], re.IGNORECASE)
+    ]
+    issue: Dict[str, Any] = {}
+    unresolved = [name for name in mentions if name not in resolved_names]
+    if unresolved or not mentions:
+        issue.update(identity=unresolved, identity_reason="no_unique_legacy_attribution")
+    if entry["time_issue"]:
+        issue["time"] = entry["time_issue"]
+    return [name for name in mentions if name in resolved_names], issue
+
+
+def _backfill_rows(
+    selected_paths: list[tuple[str, str]], db_path: str, include_system: bool, preview: bool,
+) -> tuple[str, list[tuple[str, str, List[Any]]]]:
+    # Bind offsets to the exact selected snapshot. A rewritten history must be
+    # restarted from the beginning, where source/checksum deduplication still applies.
+    scope = [str(Path(db_path).resolve()), include_system, preview, selected_paths]
+    digest = hashlib.sha256(json.dumps(scope).encode("utf-8"))
+    sources = []
+    for source_type, source_path in selected_paths:
+        try:
+            data = Path(source_path).read_bytes()
+        except FileNotFoundError:
+            digest.update(b"missing")
+            sources.append((source_type, source_path, []))
             continue
+        try:
+            payload = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError) as exc:
+            raise ValueError(f"Invalid JSON source: {source_path}") from exc
+        digest.update(hashlib.sha256(data).digest())
+        sources.append((source_type, source_path, _backfill_source_rows(payload, source_type)))
+    return digest.hexdigest(), sources
 
-        role = str(item.get("role", "")).strip().lower()
-        content = str(item.get("content", "")).strip()
-        if not content:
-            continue
 
-        # Skip bulky system prompt scaffolding by default for backfill signal quality.
-        if role == "system" and not include_system:
-            continue
+def _backfill_page(
+    sources: list[tuple[str, str, List[Any]]], start: int, stop: int,
+) -> Iterator[tuple[str, str, Any]]:
+    for source_type, source_path, rows in sources:
+        length = len(rows)
+        for index in range(max(start, 0), min(stop, length)):
+            yield source_type, f"{source_path}:{index}", rows[index]
+        start -= length
+        stop -= length
+        if stop <= 0:
+            return
 
-        entries.append(
-            {
-                "entry_ts": _utc_now_iso(),
-                "title": f"{source_type}:{role}",
-                "content": content,
-                "source_type": source_type,
-                "source_ref": f"{source_path}:{index}",
-                "metadata": {"role": role},
-            }
-        )
 
-    return entries
+def _report_backfill_row_error(
+    result: Dict[str, Any], source_type: str, source_ref: str, exc: Exception,
+) -> None:
+    result["source_errors"][source_type] += 1
+    result["error_items"].append({"source_ref": source_ref, "message": str(exc)})
+
+
+def _store_historical_entry(
+    conn: sqlite3.Connection, entry: Dict[str, Any], linked_ids: List[str], active_ids: List[str],
+) -> tuple[int, int]:
+    ingested = ingest_journal_entry(entry, conn=conn, recorded_at=_utc_now_iso())
+    if ingested["status"] != "success" or not ingested.get("entry_id"):
+        raise sqlite3.DatabaseError(ingested.get("message", "Missing ingested entry"))
+    event_id = _create_event_for_entry(
+        conn, entry_id=ingested["entry_id"], entry_ts=entry["entry_ts"], source_type=entry["source_type"],
+        summary=entry["content"], source_ref=entry["source_ref"], checksum=ingested["checksum"],
+        linked_entities=linked_ids, active_entity_ids=active_ids,
+    )
+    if event_id is None:
+        return 0, 0
+    return 1, _link_event_entities(conn, event_id, linked_ids)
+
+
+def _run_backfill_batch(
+    conn: Optional[sqlite3.Connection],
+    rows: list[tuple[str, str, Any]],
+    result: Dict[str, Any],
+    roster: Dict[str, str],
+    resolved_names: set[str],
+    entity_ids: Dict[str, str],
+    active_ids: List[str],
+    include_system: bool,
+) -> None:
+    ingested: Counter[str] = Counter()
+    events = links = 0
+    with (conn if conn is not None else nullcontext()):
+        for source_type, source_ref, raw in rows:
+            result["rows_examined"] += 1
+            try:
+                entry = _historical_entry(raw, source_type, source_ref, include_system)
+            except ValueError as exc:
+                _report_backfill_row_error(result, source_type, source_ref, exc)
+                continue
+            if entry is None:
+                continue
+            names, unresolved = _backfill_legacy_mentions(entry, roster, resolved_names)
+            if unresolved:
+                result["unresolved_items"].append({"source_ref": source_ref, **unresolved})
+                entry["metadata"]["backfill_unresolved"] = unresolved
+            result["proposed_entries"] += 1
+            if conn is None:
+                continue
+            try:
+                new_events, new_links = _store_historical_entry(
+                    conn, entry, list(dict.fromkeys(entity_ids[name] for name in names)), active_ids,
+                )
+            except sqlite3.Error as exc:
+                _report_backfill_row_error(result, source_type, source_ref, exc)
+                raise
+            ingested[source_type] += 1
+            events += new_events
+            links += new_links
+    for source_type, count in ingested.items():
+        result["sources_ingested"][source_type] += count
+    result["events_created"] += events
+    result["links_created"] += links
+
+
+def _run_backfill_page(
+    conn: Optional[sqlite3.Connection],
+    rows: Iterator[tuple[str, str, Any]],
+    result: Dict[str, Any],
+    snapshot: str,
+    start: int,
+    stop: int,
+    batch_size: int,
+    include_system: bool,
+) -> None:
+    # TABLETOP MODE: Preserve legacy owner linking on writes only.
+    tracker = safe_read_json("party_tracker.json") if Path("party_tracker.json").is_file() else None
+    roster = dict(party_character_names(tracker)) if isinstance(tracker, dict) else {}
+    owners = CharacterOwners()
+    entity_ids: Dict[str, str] = {}
+    active_ids: List[str] = []
+    if conn is not None:
+        with conn:
+            result["identity_linking"] = owners.link_legacy_rows(conn)
+            entity_map = _extract_party_entities(conn, owners, roster)
+            for entity_id, details in entity_map.items():
+                _upsert_entity(conn, entity_id, details["display_name"], details["role"])
+            active_ids = [entity_id for entity_id, details in entity_map.items() if details["role"] == "player"]
+            entity_ids = {details["display_name"]: entity_id for entity_id, details in entity_map.items()}
+        result["entity_count"] = len(entity_map)
+    resolved_names = (
+        set(entity_ids) if conn is not None
+        else {name for name in roster if owners.resolve_named_reference(name) is not None}
+    )
+    for index in range(start, stop, batch_size):
+        batch = list(islice(rows, batch_size))
+        _run_backfill_batch(conn, batch, result, roster, resolved_names, entity_ids, active_ids, include_system)
+        result["next_cursor"] = f"{snapshot}:{index + len(batch)}"
 
 
 def backfill_memory_db_from_histories(
@@ -653,201 +804,69 @@ def backfill_memory_db_from_histories(
     include_system_messages: bool = False,
     sources: Optional[List[str]] = None,
     batch_size: int = 50,
+    *,
+    preview: bool = False,
+    max_rows: int = DEFAULT_BACKFILL_MAX_ROWS,
+    cursor: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Backfill memory DB from current journal and conversation histories using shared connection and batched transactions.
-    
-    Args:
-        db_path: Path to the memory database
-        journal_path: Path to journal.json
-        conversation_path: Path to conversation history
-        combat_history_path: Path to combat conversation history
-        include_system_messages: Whether to include system messages in history ingestion
-        sources: List of sources to ingest ("journal", "conversation", "combat")
-        batch_size: Number of entries per transaction batch
+    """Process at most max_rows raw rows from the selected JSON snapshot.
+
+    Pass next_cursor with the same DB, source paths, selection and system policy.
+    If a process stops, replay from the last returned cursor (or from the start).
+    Malformed rows are reported and passed over; failed batches remain retryable.
+    Preview examines source work only and never opens the database.
     """
     from core.memory.memory_db import init_memory_db
 
-    init_ok = init_memory_db(db_path)
-    if not init_ok:
-        return {
-            "status": "error",
-            "message": "Memory DB init failed",
-            "db_path": db_path,
-        }
-
-    selected_sources: Set[str]
+    result: Dict[str, Any] = {"status": "error", "db_path": db_path}
+    if type(batch_size) is not int or type(max_rows) is not int or min(batch_size, max_rows) < 1:
+        return {**result, "message": "batch_size and max_rows must be positive integers"}
     if sources:
         selected_sources = {str(item).strip().lower() for item in sources if str(item).strip()}
     else:
         selected_sources = {"journal", "conversation", "combat"}
 
-    conn: Optional[sqlite3.Connection] = None
-    created_events = 0
-    created_links = 0
-    source_totals = {
-        "journal": 0,
-        "conversation_history": 0,
-        "combat_history": 0,
-    }
-    source_errors = {
-        "journal": 0,
-        "conversation_history": 0,
-        "combat_history": 0,
-    }
-
+    definitions = [
+        ("journal", "journal", journal_path),
+        ("conversation", "conversation_history", conversation_path),
+        ("combat", "combat_history", combat_history_path),
+    ]
+    selected_paths = [(kind, str(path)) for label, kind, path in definitions if label in selected_sources]
     try:
-        conn = _connect(db_path)
-        
-        # TABLETOP MODE: Link uniquely established legacy owners before allocating new rows.
-        with conn:
-            owners = CharacterOwners()
-            identity_linking = owners.link_legacy_rows(conn)
-            entity_map = _extract_party_entities(conn, owners)
-            for entity_id, details in entity_map.items():
-                _upsert_entity(conn, entity_id, details["display_name"], details["role"])
-        active_entity_ids = [entity_id for entity_id, details in entity_map.items() if details["role"] == "player"]
-        fallback_entity_id = active_entity_ids[0] if active_entity_ids else None
+        snapshot, snapshot_rows = _backfill_rows(selected_paths, db_path, include_system_messages, preview)
+        total = sum(len(rows) for _, _, rows in snapshot_rows)
+        start = 0
+        if cursor is not None:
+            fingerprint, _, offset = cursor.partition(":") if isinstance(cursor, str) else ("", "", "")
+            if fingerprint != snapshot or not offset.isascii() or not offset.isdecimal():
+                raise ValueError("Cursor does not match this backfill source snapshot")
+            start = int(offset)
+            if start > total:
+                raise ValueError("Cursor is outside this backfill source snapshot")
+    except (OSError, ValueError) as exc:
+        return {**result, "message": str(exc)}
 
-        # Source 1: journal
-        if "journal" in selected_sources:
-            journal_data = safe_read_json(journal_path)
-            journal_entries = _to_journal_entries(journal_data)
-            
-            for i in range(0, len(journal_entries), batch_size):
-                batch = journal_entries[i:i + batch_size]
-                try:
-                    with conn:
-                        for index, raw_entry in enumerate(batch):
-                            try:
-                                entry_payload = {
-                                    "entry_ts": _resolve_entry_timestamp(raw_entry),
-                                    "title": raw_entry.get("title") or raw_entry.get("location") or "Journal Entry",
-                                    "content": raw_entry.get("content") or raw_entry.get("entry") or raw_entry.get("summary") or "",
-                                    "source_type": "journal",
-                                    "source_ref": f"{journal_path}:{i + index}",
-                                    "metadata": raw_entry.get("metadata", {}),
-                                }
-                                ingest_result = ingest_journal_entry(entry_payload, db_path=db_path, conn=conn)
-                                if ingest_result.get("status") != "success":
-                                    source_errors["journal"] += 1
-                                    continue
-
-                                source_totals["journal"] += 1
-                                linked_entities = _extract_linked_entity_ids(entry_payload["content"], entity_map)
-
-                                event_id = _create_event_for_entry(
-                                    conn,
-                                    entry_id=int(ingest_result["entry_id"]),
-                                    entry_ts=entry_payload["entry_ts"],
-                                    source_type="journal",
-                                    summary=entry_payload["content"],
-                                    source_ref=entry_payload["source_ref"],
-                                    checksum=str(ingest_result.get("checksum", "")),
-                                    linked_entities=linked_entities,
-                                    active_entity_ids=active_entity_ids,
-                                )
-                                if event_id:
-                                    created_events += 1
-                                    created_links += _link_event_entities(conn, event_id, linked_entities, fallback_entity_id)
-                            except Exception as entry_error:
-                                source_errors["journal"] += 1
-                                error(f"MEMORY_INGEST: Journal backfill failure at index {i + index}: {entry_error}", category="memory_ingest")
-                except Exception as batch_error:
-                    error(f"MEMORY_INGEST: Journal batch failed: {batch_error}", category="memory_ingest")
-                    for _ in batch:
-                        source_errors["journal"] += 1
-
-        # Source 2 and 3: conversation histories
-        source_definitions = [
-            (conversation_path, "conversation_history", "conversation_history"),
-            (combat_history_path, "combat_history", "conversation_history"),
-        ]
-        for source_path, source_type, history_key in source_definitions:
-            if source_type == "conversation_history" and "conversation" not in selected_sources:
-                continue
-            if source_type == "combat_history" and "combat" not in selected_sources:
-                continue
-
-            history_payload = safe_read_json(source_path)
-            history_items = []
-            if isinstance(history_payload, dict):
-                history_items = history_payload.get(history_key, [])
-            elif isinstance(history_payload, list):
-                history_items = history_payload
-
-            entries = _build_history_entries(
-                history_items,
-                source_path,
-                source_type,
-                include_system=include_system_messages,
+    stop = min(start + max_rows, total)
+    result.update(
+        preview=preview, include_system_messages=include_system_messages,
+        selected_sources=sorted(selected_sources),
+        sources_ingested={kind: 0 for _, kind, _ in definitions},
+        source_errors={kind: 0 for _, kind, _ in definitions},
+        rows_examined=0, proposed_entries=0, events_created=0, links_created=0,
+        error_items=[], unresolved_items=[], complete=False, next_cursor=f"{snapshot}:{start}",
+    )
+    try:
+        if not preview and not init_memory_db(db_path):
+            return {**result, "message": "Memory DB init failed"}
+        with (nullcontext() if preview else closing(_connect(db_path))) as conn:
+            _run_backfill_page(
+                conn, _backfill_page(snapshot_rows, start, stop), result, snapshot,
+                start, stop, batch_size, include_system_messages,
             )
-            
-            for i in range(0, len(entries), batch_size):
-                batch = entries[i:i + batch_size]
-                try:
-                    with conn:
-                        for entry in batch:
-                            try:
-                                ingest_result = ingest_journal_entry(entry, db_path=db_path, conn=conn)
-                                if ingest_result.get("status") != "success":
-                                    source_errors[source_type] += 1
-                                    continue
-
-                                source_totals[source_type] += 1
-                                linked_entities = _extract_linked_entity_ids(entry["content"], entity_map)
-                                event_id = _create_event_for_entry(
-                                    conn,
-                                    entry_id=int(ingest_result["entry_id"]),
-                                    entry_ts=entry["entry_ts"],
-                                    source_type=source_type,
-                                    summary=entry["content"],
-                                    source_ref=entry["source_ref"],
-                                    checksum=str(ingest_result.get("checksum", "")),
-                                    linked_entities=linked_entities,
-                                    active_entity_ids=active_entity_ids,
-                                )
-                                if event_id:
-                                    created_events += 1
-                                    created_links += _link_event_entities(conn, event_id, linked_entities, fallback_entity_id)
-                            except Exception as entry_error:
-                                source_errors[source_type] += 1
-                                error(
-                                    f"MEMORY_INGEST: {source_type} backfill failure at {entry.get('source_ref', 'unknown')}: {entry_error}",
-                                    category="memory_ingest",
-                                )
-                except Exception as batch_error:
-                    error(f"MEMORY_INGEST: {source_type} batch failed: {batch_error}", category="memory_ingest")
-                    for _ in batch:
-                        source_errors[source_type] += 1
-
-        result = {
-            "status": "success",
-            "db_path": db_path,
-            "include_system_messages": include_system_messages,
-            "selected_sources": sorted(selected_sources),
-            "sources_ingested": source_totals,
-            "source_errors": source_errors,
-            "entity_count": len(entity_map),
-            "identity_linking": identity_linking,
-            "events_created": created_events,
-            "links_created": created_links,
-        }
-        info(
-            f"MEMORY_INGEST: Backfill complete events={created_events} links={created_links}",
-            category="memory_ingest",
-        )
-        return result
-    except Exception as backfill_error:
-        error(
-            f"MEMORY_INGEST: Backfill failed: {backfill_error}",
-            exception=backfill_error,
-            category="memory_ingest",
-        )
-        return {
-            "status": "error",
-            "message": str(backfill_error),
-            "db_path": db_path,
-        }
-    finally:
-        if conn is not None:
-            conn.close()
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        return {**result, "message": str(exc)}
+    result["status"] = "success"
+    result["complete"] = stop == total
+    if result["complete"]:
+        result["next_cursor"] = None
+    return result
