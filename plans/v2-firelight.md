@@ -4,6 +4,11 @@ Status: Master plan for owner review; not implementation authorization.
 Date: 2026-11-04.
 Track: G (Firelight rules engine). Program index: [V2 narrative overview](v2-narrative-overview.md).
 Owner decisions recorded 2026-11-04 (s2). ADR required before G2 (s3).
+Current sequence/status: overview s6/s7/s10.3. G1 passed at 1-PC/4-PC but
+failed the 10,000-item stress budget; G2 remains conditional on the owner's
+large-world resolution/G1 gate, shared-identity re-confirmation, Narrator P1 PR1
+and no frozen-configuration study in flight in S (OD-4). There is no SP3 prerequisite and
+no budget relaxation. G2 is sequenced after the release line (overview s7).
 
 ## 1. Purpose: piggyback on upstream's rules engine
 
@@ -254,6 +259,9 @@ s2). Budgets come from the fork's own Narrator P0 baseline.
 ## 10. Timeline and worktree
 
 Week 0 is 2026-10-28, as in the overview. Gates, not dates, decide completion.
+The week table below is a historical 2026-11-04 estimate; the current
+gate-keyed sequence is overview s6/s7 and the G2 prerequisites above supersede
+its pilot-SP3 opening condition. It does not authorize a worktree.
 
 | Weeks | Track G work |
 | --- | --- |

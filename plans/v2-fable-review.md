@@ -39,8 +39,10 @@ the Overseer can run.
 2. Run the Wave 0 STANDING packages (FR-01, FR-02 part A, FR-04).
 3. Put the section 4 decision sheet in front of the owner in one sitting. Record
    each answer in s10.1 and s10.4. An unanswered item keeps its stated default.
-4. Run Waves 1 to 3 in order. Inside a wave, packages are independent unless a
-   "Depends on" line says otherwise.
+4. Use the historical W1.5-W6 labels in overview s7 and the work-package
+   crosswalk in section 6. Inside a window, packages are independent unless a
+    "Depends on" line says otherwise. Overview s7 sets the build order; the
+    Overseer's rulings authorize each start.
 5. Every implementation package goes through an OpenSpec change and
    `openspec-build-loop`, with the owning plan's gates. Package text here is the
    seed for the proposal, not a substitute for it.
@@ -138,7 +140,15 @@ Each item has a recommendation and a default that applies if it is not approved.
 | OD-11 | Concurrency: at most three worktree goals at once (N, S/SB, R), with G replacing N when N retires; Builder MB0-MB1 held to Wave 4 | Approve. Owner review time is the limit, not builder capacity | As the index reads today |
 | OD-12 | One seeded 1-PC and one four-PC capture session may feed more than one track's evidence where the scenario requirements of each owning plan are met in full | Approve as a rule; each ledger still judges its own rows | One window per track per gate |
 
+OD-11 records the historical accepted limit of three concurrent goal sessions.
+The later owner constraint in overview s10.1 supersedes it with a maximum of two;
+the current limit and the release-line order in overview s7 govern all
+scheduling.
+
 ## 5. Work packages
+
+The wave labels in this section are historical labels, not current sequencing;
+section 6 points to overview section 7 for current order.
 
 ### Wave 0: reconcile and decide
 
@@ -425,14 +435,17 @@ proposal requires, judged by the primary orchestrator.
 
 #### FR-20 Narrator P1 in worktree R (OWNER, OD-2)
 
-Tasks and gate as in `plans/v2-narrator.md:547-560`. Land it as three PRs so
+Tasks and gate as in Narrator section 14, P1. Land it as three PRs so
 the other tracks can rebase early:
 
 1. identity registry and migrations (contract FR-12 B);
 2. envelope and commit hooks, generalising `core/combat/turn_commit.py`;
 3. backfill, anchors and delivery repair.
 
-PR 1 merging is the trigger for S1a event IDs, Firelight G2 and worktree M.
+PR 1 is necessary but not sufficient: S1a also needs shared identity
+reconfirmation, G2 needs every FR-22 condition, and worktree M may prepare only
+(see FR-34). Targeted FR-24 canonical writer prerequisites must land before PR
+2; FR-23 Step 1 must precede prompt consumers.
 
 #### FR-21 Spatial S1a and S1b (OWNER, OD-9; SB goal in worktree S after SP4)
 
@@ -451,15 +464,22 @@ PR 1 merging is the trigger for S1a event IDs, Firelight G2 and worktree M.
   adopts (`plans/v2-spatial.md:142-144`); movement, discovery and feature
   changes as committed events after FR-20 PR 2.
 
-The S1 exit criteria are unchanged; S1 passes only when both halves do. The
-mise-en-scene change finishes under its existing rulings and is not disturbed.
+S1a requires owner reconfirmation before opening. The S1 exit criteria are
+unchanged; S1 passes only when both halves do. The mise-en-scene evaluation is
+closed research that informs S1b; there is no replay. The existing change
+finishes under its rulings and is not disturbed.
 
 #### FR-22 Firelight G2 in worktree G (OWNER, OD-4)
 
-Content as in `plans/v2-firelight.md:203`. Prerequisites restated: G1 gate,
-identity contract FR-12 B, and FR-20 PR 1 merged. At the next Firelight plan
-review, state that shadowing covers the G4-G6 families only; G3 families are
-new state with nothing to shadow (`plans/v2-firelight-g0/design.md:108-114`).
+Content as in `plans/v2-firelight.md:203`. Open G2 only after Narrator P1 and
+when every FR-22 condition below is satisfied. Prerequisites restated: G1 gate
+(including owner resolution of its large-world stress failure), re-confirmed
+shared identity contract FR-12 B, FR-20 PR 1 merged, and no frozen-configuration
+study in flight in S (OD-4). SP3 is not a prerequisite. Overview s7 sets the
+build order; the Overseer's rulings authorize each start. At the next Firelight
+plan review, state that shadowing covers the G4-G6 families only; G3 families
+are new state with nothing to shadow
+(`plans/v2-firelight-g0/design.md:108-114`).
 
 #### FR-23 `v2-context-views` as the prompt-assembly seam (OWNER, OD-10)
 
@@ -488,7 +508,8 @@ change a block instead of editing `main.py`.
 
 #### FR-24 Atomic persistence remediation (OWNER, OD-10)
 
-Where: main checkout. Depends on FR-12 F.
+Where: main checkout. Depends on FR-12 F. Complete the targeted FR-24 owner
+prerequisite before opening PR 2 of FR-20.
 
 1. Convert every site classified as persisted state to `safe_write_json` or the
    canonical writer for that record. `conversation_utils.py:1256` is the first
@@ -510,7 +531,7 @@ Acceptance: no unclassified direct write in runtime code; guard test in the
 | FR-31 | Spatial S2a | OWNER, OD-9 | See below |
 | FR-32 | Firelight G3: storage, trade, charged items | Per the G goal | Joins a tester build only if merged before the tagged SHA (overview s7) |
 | FR-33 | Narrator P2, ordered | OWNER, OD-8 | See below |
-| FR-34 | Memory Pilot P1-P2 on the 240-fragment bundle, worktree M | OWNER (worktree M) | Opens after FR-20 PR 1 merges, as the index already says |
+| FR-34 | Memory Pilot P1-P2 on the 240-fragment bundle, worktree M | OWNER (worktree M) | Pilot P1-P2 follow Narrator P1; FR-20 PR 1 alone opens conditional preparation only. |
 
 **FR-31 Spatial S2a.** Depends on S1a and FR-23 Step 1. A Narrator spatial
 packet built from existing topology: exits with known or explicitly unknown
@@ -529,11 +550,13 @@ fencing and campaign-switching task (`plans/v2-narrator.md:570-571`) first, as
 follow as "P2b". The P2 gate is unchanged and still needs the real service.
 The proposed change is to the prerequisite other tracks quote: Memory Pilot P3,
 Builder MB3, the S1b overlay and the Firelight live-state record would wait on
-"P2a merged" instead of the P2 gate. FR-12 must first confirm that the manifest
-can carry bank-registry and ingestion fields as empty until P2b
-(`plans/v2-narrator.md:477-490`). If it cannot, drop this package.
+"P2a merged" instead of the P2 gate. FR-12 required confirmation that the
+manifest can carry bank-registry and ingestion fields as empty until P2b
+(`plans/v2-narrator.md:477-490`); that condition is confirmed by
+`plans/v2-narrator-p0/campaign-bundle-contract.md`; P2a does not claim P2b
+service or ingestion completion and does not pass Gate P2.
 
-### Wave 4 and later
+### Historical Wave 4+ order (superseded by section 6)
 
 Order as the owning plans give it:
 
@@ -541,11 +564,24 @@ Order as the owning plans give it:
   MB0-MB2.
 - Then Narrator P5-P6; SC3-SC4; G6; TITAN P2 onward; MB3-MB5; S5.
 
-Builder MB0-MB1 need no TITAN runtime, Hindsight service or production seed and
-stay clear of the hotspots. They can move earlier whenever the owner has review
-time for a fourth stream (OD-11).
+The original MB0-MB1 early-start suggestion and fourth-stream allowance were
+based on OD-11's historical three-session ceiling. The current sequence places
+MB0-MB2 in W4; the two-session limit governs, and no phase moves earlier
+without an explicit owner decision.
 
-## 6. Revised order
+## 6. Order and index authority
+
+The sole current programme order is the W1.5-W6 sequence in
+[overview s7](v2-narrative-overview.md); the sole current programme status
+ledger is [overview s10.3](v2-narrative-overview.md). This review retains the
+work-package scope and acceptance notes in section 5, not a duplicate schedule
+or status ledger. The sequence is dependency order. Overview s7 sets the build
+order; the Overseer's rulings authorize each start. The maximum is two goal
+orchestrator sessions, and FR-11 exact-SHA preflight, Network-first booking
+priority and OD-12 full per-plan evidence requirements remain in force.
+The order below is superseded and retained for provenance only.
+
+### Superseded 2026-11-10 order (historical)
 
 ```text
 Wave 0  FR-01 ledger | FR-02 status + IDs | FR-03 AGENTS | FR-04 archive
@@ -563,7 +599,7 @@ Wave 3  N: N4 testers ; SB: FR-31 S2a ; G: FR-32 G3
 Wave 4+ as the owning plans order it
 ```
 
-What moves compared with overview s6 and s7:
+Historical changes compared with the then-current overview s6 and s7:
 
 - R opens on the Narrator P0 gate, not the pilot gate.
 - G opens on the G1 gate and the identity contract, not on "pilot SP3".
