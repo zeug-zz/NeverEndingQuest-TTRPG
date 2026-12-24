@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Reset SHALL leave no memory of the old campaign
-After a successful backup, reset MUST remove the runtime memory database and its side files, and MUST remove pending life-transition records from surviving character sheets. The backup SHALL hold every committed row. If the backup fails, reset MUST NOT remove memory.
+After a successful backup, reset MUST remove the runtime memory database and its side files, and MUST remove pending life-transition records from surviving character sheets. The backup SHALL hold every committed row, companion memory and character sheet that reset removes or edits. If the backup fails, reset MUST NOT remove memory.
 
 #### Scenario: New campaign after reset
 - **WHEN** a campaign is reset and play starts again with same-named characters

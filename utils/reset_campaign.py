@@ -18,9 +18,13 @@ and the complete fresh campaign startup process.
 import os
 import json
 import shutil
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from utils.pc_manager import replace_party_tracker_data
+from core.memory.memory_portability import snapshot_memory_db
+from utils.character_state_hygiene import LIFE_TRANSITIONS_FIELD
+from utils.file_operations import safe_read_json, safe_write_json
 
 # ANSI colors for output
 GREEN = "\033[32m"
@@ -67,7 +71,8 @@ def create_backup():
         "debug_npc_update.json", "debug_player_update.json", "debug_second_model.json",
         "npc_update_debug_log.json", "npc_update_detailed_log.json", "prompt_validation.json",
         "training_data.json", "debug.txt", "claude.txt",
-        "modules/effects_tracker.json", "modules/default/effects_tracker.json"
+        "modules/effects_tracker.json", "modules/default/effects_tracker.json",
+        "player_storage.json"
     ]
     
     for file in root_files:
@@ -94,6 +99,12 @@ def create_backup():
         print(f"Backing up debug_log_backups directory...")
         shutil.copytree("debug_log_backups", os.path.join(backup_dir, "debug_log_backups"))
     
+    # TABLETOP MODE: Reset deletes companion memory and edits sheets, so keep both.
+    for directory in ["characters", "data/companion_memories", "data/companion_memories_compressed"]:
+        if os.path.exists(directory):
+            print(f"Backing up {directory} directory...")
+            shutil.copytree(directory, os.path.join(backup_dir, directory))
+
     # TABLETOP MODE: Backup memory state artifact if present
     memory_db_path = "data/memory.db"
     memory_backed_up = False
@@ -101,7 +112,7 @@ def create_backup():
         print(f"  Backing up memory state artifact...")
         memory_backup_dir = os.path.join(backup_dir, "data")
         os.makedirs(memory_backup_dir, exist_ok=True)
-        shutil.copy2(memory_db_path, os.path.join(memory_backup_dir, "memory.db"))
+        _backup_memory_db(memory_db_path, os.path.join(memory_backup_dir, "memory.db"))
         print(f"  [OK] Memory state artifact backed up to {memory_backup_dir}/memory.db")
         memory_backed_up = True
     else:
@@ -113,6 +124,18 @@ def create_backup():
     
     print(f"{GREEN}[OK] Backup complete: {backup_dir}{RESET}")
     return backup_dir
+
+def _backup_memory_db(source: str, target: str) -> None:
+    """TABLETOP MODE: Consistent copy; a busy database stops the reset."""
+    try:
+        snapshot_memory_db(source, target)
+    except sqlite3.OperationalError:
+        raise
+    except sqlite3.DatabaseError:
+        # A damaged database must not block reset: keep its bytes as they are.
+        for suffix in ("", "-wal"):
+            if os.path.exists(source + suffix):
+                shutil.copy2(source + suffix, target + suffix)
 
 def _verify_backup_layout_compatibility(backup_dir: str, memory_backed_up: bool) -> None:
     """Verify backup directory layout remains compatible with reset/restore expectations.
@@ -173,7 +196,8 @@ def discover_modules():
             path = os.path.join("modules", item)
             if os.path.isdir(path) and not item.startswith('.') and not item.endswith('_backup'):
                 # Skip campaign_archives and campaign_summaries
-                if item not in ["campaign_archives", "campaign_summaries"]:
+                # TABLETOP MODE: "backups" is not a module; resetting it rewrites backups.
+                if item not in ["campaign_archives", "campaign_summaries", "backups"]:
                     modules.append(item)
     return modules
 
@@ -360,6 +384,21 @@ def clear_all_files():
         shutil.rmtree("modules/campaign_summaries")
         os.makedirs("modules/campaign_summaries")
         print("  [PASS] Cleared campaign_summaries")
+
+    clear_campaign_memory()
+
+def clear_campaign_memory():
+    """TABLETOP MODE: Remove memory that the backup now holds."""
+    # Pending death records would be delivered into the next campaign at startup.
+    for sheet in sorted(Path("characters").glob("*.json")):
+        data = None if sheet.is_symlink() else safe_read_json(str(sheet))
+        if not isinstance(data, dict) or LIFE_TRANSITIONS_FIELD not in data:
+            continue
+        if not safe_write_json(str(sheet), {}, create_backup=False, _life_transition_context="reset"):
+            raise OSError(f"Could not clear old life records from {sheet}")
+    for suffix in ("-wal", "-shm", ""):
+        Path(f"data/memory.db{suffix}").unlink(missing_ok=True)
+    print("  [PASS] Cleared campaign memory")
 
 def perform_reset_logic():
     """The core logic of the reset, without prompts or top-level error handling."""

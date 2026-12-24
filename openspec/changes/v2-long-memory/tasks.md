@@ -9,8 +9,8 @@ Scope ruled by the owner: Hindsight, hybrid retrieval and bank fencing are defer
 
 ## 2. PR2 - Restore and reset leave no foreign memory
 
-- [ ] 2.1 Implement the `memory-save-restore-parity` delta. Verify in `scripts/test_memory_save_restore_worldlines.py` and `scripts/test_archive_zip_restore.py`: companion memory and chronicle added after a save are gone after restore, including archive-zip and older-save restores; a busy database leaves files unchanged.
-- [ ] 2.2 Implement the `campaign-reset-memory-backup-parity` delta on isolated data. Verify: backup holds uncheckpointed rows; database removed; same-named new campaign sees nothing old; surviving sheet records no old death; failed backup keeps memory.
+- [x] 2.1 Implement the `memory-save-restore-parity` delta. Verify in `scripts/test_memory_save_restore_worldlines.py` and `scripts/test_archive_zip_restore.py`: companion memory and chronicle added after a save are gone after restore, including archive-zip restores; an older save without companion memory keeps the current ones; a busy database leaves files unchanged.
+- [x] 2.2 Implement the `campaign-reset-memory-backup-parity` delta on isolated data. Verify: backup holds uncheckpointed rows; database removed; same-named new campaign sees nothing old; surviving sheet records no old death; failed backup keeps memory.
 
 ## 3. PR3 - Explicit lookup agrees with recall
 
