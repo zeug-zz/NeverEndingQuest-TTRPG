@@ -72,6 +72,17 @@ def _stop_backup_if_locked(status: int, _remaining: int, _total: int) -> None:
         raise sqlite3.OperationalError("Memory database is busy during backup")
 
 
+def snapshot_memory_db(source_db_path: str, target_db_path: str) -> None:
+    """Copy committed rows, including the WAL, into the target in one SQLite transaction.
+
+    Raises sqlite3.Error when either database is busy or unreadable; the target
+    is then left as it was.
+    """
+    os.makedirs(os.path.dirname(target_db_path) or ".", exist_ok=True)
+    with closing(sqlite3.connect(source_db_path)) as source, closing(sqlite3.connect(target_db_path)) as target:
+        source.backup(target, progress=_stop_backup_if_locked)
+
+
 def export_memory_db_package(
     source_db_path: str,
     output_dir: str,
@@ -97,8 +108,8 @@ def export_memory_db_package(
     package_db_path = os.path.join(output_dir, db_filename)
     # TABLETOP MODE: Copy a committed SQLite snapshot, including identity in the WAL.
     try:
-        with closing(sqlite3.connect(source_db_path)) as source, closing(sqlite3.connect(package_db_path)) as conn:
-            source.backup(conn, progress=_stop_backup_if_locked)
+        snapshot_memory_db(source_db_path, package_db_path)
+        with closing(sqlite3.connect(package_db_path)) as conn:
             row_counts = {
                 table: _count_rows(conn, table)
                 for table in (
@@ -244,11 +255,7 @@ def import_memory_db_package(
                 return migration
             # Use SQLite's write transaction on the live target rather than
             # replacing its file while existing connections still own its WAL.
-            with (
-                closing(sqlite3.connect(staged_db)) as source,
-                closing(sqlite3.connect(target_db_path)) as target,
-            ):
-                source.backup(target, progress=_stop_backup_if_locked)
+            snapshot_memory_db(staged_db, target_db_path)
         info(
             f"MEMORY_PORTABILITY: Imported package DB to {target_db_path}",
             category="memory_db",

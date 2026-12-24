@@ -7,7 +7,7 @@ Lets the Narrator recognise people, promises and player inventions from earlier 
 ## ADDED Requirements
 
 ### Requirement: Scene matches are kept ahead of unrelated events
-Within the existing event and character limits, the continuity block MUST keep events matching the present scene ahead of newer unmatched events, after each character's newest death or return. At most 12 places SHALL go to matches. The match is, strongest first: named in the player's latest words; names a companion or an NPC present; happened at the current place.
+Within the existing limits, the block MUST keep scene matches ahead of newer unmatched events, after each character's newest death or return, using at most 12 places. Strongest first: (0) full non-party name typed; (1) one distinctive word of it typed; (2) names an NPC of this location; (3) happened here; (4) party member typed or companion present. The party is player characters and companions. Distinctive means 4+ letters, not a common word or part of a party name.
 
 #### Scenario: Old promise returns
 - **WHEN** more events than fit exist and the player names a person from an old oath
@@ -17,9 +17,24 @@ Within the existing event and character limits, the continuity block MUST keep e
 - **WHEN** a player earlier introduced a thing with no character sheet and now names it
 - **THEN** that introduction is in the next request with its original attribution
 
+#### Scenario: Party names do not crowd out the scene
+- **WHEN** many newer events involve a typed player character or a present companion, and an older one concerns a typed place or happened at the current place
+- **THEN** the older event is preferred over them
+
+#### Scenario: One word of a name
+- **WHEN** the player types only `ferry` and an old event concerns `Grey Ferry`
+- **THEN** that event is matched
+
 #### Scenario: Back at the same place
 - **WHEN** the party returns to the place where an event was recorded
 - **THEN** that event is preferred over newer events from elsewhere
+
+### Requirement: One long record cannot stop the block
+A single rendered line over 1024 characters SHALL be left out as unrenderable.
+
+#### Scenario: Very long record
+- **WHEN** a matched event would render as more than 1024 characters
+- **THEN** it is left out and the other events are still listed
 
 ### Requirement: Selection changes neither knowledge nor scope
 Selection MUST use only this campaign's committed events and MUST NOT change attribution, hearers or correction marks. It MUST NOT call a model or network service, write any state, or depend on party size.
