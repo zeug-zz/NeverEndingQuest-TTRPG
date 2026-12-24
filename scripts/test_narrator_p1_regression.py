@@ -1049,6 +1049,100 @@ class TestCommittedEvent(unittest.TestCase):
                     " ORDER BY c.source_ts, c.source_order"
                 ).fetchall(), [("died", died.event_id, 1, 1), ("resurrected", revived.event_id, 2, 1)])
 
+    def test_c04_death_witness_does_not_carry_over_to_resurrection(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                self._campaign(count)
+                self.assertTrue(safe_write_json("characters/priest.json", {
+                    "name": "Priest", "character_id": "npc-1", "type": "npc",
+                }))
+                index = count - 1
+                path = Path(f"characters/hero{index}.json")
+                death = self._life_event(index)
+                # Only the envelope API can take separately verified witness evidence.
+                recorded = self._record({**death, "witnesses": ("npc-1",), "attribution": "individual"})
+                self.assertEqual(recorded.status, "recorded")
+                self.assertEqual(safe_read_json(path)["status"], "dead")
+                self.assertTrue(safe_write_json(
+                    path, {**safe_read_json(path), "status": "alive"}, _life_transition_context="resurrection",
+                ))
+                before_delivery = safe_read_json(path)
+                revival = before_delivery["_life_transitions"][-1]
+                self.assertEqual(self._record({
+                    **death, "source_key": revival["transition_id"], "source_ts": revival["timestamp"],
+                    "source_order": revival["seq"], "event_kind": revival["transition"],
+                    "summary": f"Hero{index} returned.", "payload": revival,
+                }).status, "recorded")
+                self.assertEqual(safe_read_json(path), before_delivery)
+                with closing(sqlite3.connect("memory.db")) as conn:
+                    rows = conn.execute(
+                        "SELECT c.source_key, c.source_order, me.event_type, c.attribution,"
+                        " json_extract(me.detail_json, '$.before.status'),"
+                        " json_extract(me.detail_json, '$.after.status'), l.link_role, e.opaque_id"
+                        " FROM committed_events c JOIN memory_events me USING(event_id)"
+                        " JOIN memory_links l USING(event_id) JOIN entities e USING(entity_id)"
+                        " ORDER BY c.source_order, l.link_role"
+                    ).fetchall()
+                    self.assertEqual(rows, [
+                        (death["source_key"], 1, "died", "individual", "alive", "dead", "subject", f"pc-{index}"),
+                        (death["source_key"], 1, "died", "individual", "alive", "dead", "witness", "npc-1"),
+                        (revival["transition_id"], 2, "resurrected", "unresolved",
+                         "dead", "alive", "subject", f"pc-{index}"),
+                    ])
+
+    def test_c05_spoken_claim_and_correction_keep_separate_provenance(self):
+        # The envelope can preserve accepted words and a caller-supplied correction
+        # reference, not decide whether a rumour is true or who privately believes it.
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                self._campaign(count)
+                self.assertTrue(safe_write_json("characters/priest.json", {
+                    "name": "Priest", "character_id": "npc-1", "type": "npc",
+                }))
+                original = {
+                    "source_kind": "accepted_utterance", "source_key": "accepted_utterance:rumour:0",
+                    "campaign_scope": "scope", "source_ts": "2026-01-01T00:00:00Z",
+                    "source_order": 1, "event_kind": "oath", "verification_class": "accepted_speech",
+                    "payload": {"words": "I swear I heard the vault key was stolen. Tell no one."},
+                    "summary": "The priest spoke an oath.", "subjects": (),
+                    "actors": ("npc-1",), "recipients": (f"pc-{count - 1}",), "attribution": "individual",
+                }
+                first = self._record(original)
+                self.assertEqual(first.status, "recorded")
+                sql = (
+                    "SELECT c.source_key, c.source_order, c.source_kind, c.verification_class,"
+                    " c.attribution, c.supersedes_event_id, c.payload_hash, me.detail_json"
+                    " FROM committed_events c JOIN memory_events me USING(event_id)"
+                    " ORDER BY c.source_order"
+                )
+                with closing(sqlite3.connect("memory.db")) as conn:
+                    before = conn.execute(sql).fetchall()
+                    second = self._record({
+                        **original, "source_key": "accepted_utterance:correction:0", "source_order": 2,
+                        "source_ts": "2026-01-01T00:01:00Z", "supersedes_event_id": first.event_id,
+                        "payload": {"words": "I swear I was mistaken; the key was not stolen."},
+                        "recipients": (), "attribution": "group",
+                    })
+                    self.assertEqual(second.status, "recorded")
+                    after = conn.execute(sql).fetchall()
+                    self.assertEqual(after[:1], before)
+                    self.assertEqual([row[:6] for row in after], [
+                        ("accepted_utterance:rumour:0", 1, "accepted_utterance", "accepted_speech",
+                         "individual", None),
+                        ("accepted_utterance:correction:0", 2, "accepted_utterance", "accepted_speech",
+                         "group", first.event_id),
+                    ])
+                    self.assertNotEqual(after[0][6], after[1][6])
+                    self.assertEqual([json.loads(row[7]) for row in after], [
+                        original["payload"], {"words": "I swear I was mistaken; the key was not stolen."},
+                    ])
+                    self.assertEqual(conn.execute(
+                        "SELECT c.source_order, l.link_role, e.opaque_id FROM committed_events c"
+                        " JOIN memory_links l USING(event_id) JOIN entities e USING(entity_id)"
+                        " ORDER BY c.source_order, l.link_role"
+                    ).fetchall(), [(1, "actor", "npc-1"), (1, "recipient", f"pc-{count - 1}"),
+                                   (2, "actor", "npc-1")])
+
     def test_missing_db_and_mid_transaction_failure_do_not_claim_delivery(self):
         with isolated_campaign():
             self._campaign()
@@ -1142,6 +1236,48 @@ class TestStoryMoments(unittest.TestCase):
                     **moment, "unresolved_about": ["Unknown"],
                     "unresolved_hearers": ["Lyra"] if count == 1 else [],
                 })
+
+    def test_c03_one_npc_keeps_pc_attribution_separate_from_legacy_fallback(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                self.assertIsNotNone(pc_manager.replace_party_tracker_data(tracker))
+                self.assertTrue(safe_write_json("journal.json", [{
+                    "timestamp": "2026-01-01T00:00:00Z", "content": "The gate remains shut.",
+                }]))
+                legacy = backfill_memory_db_from_histories("memory.db", sources=["journal"])
+                self.assertEqual(legacy["status"], "success", legacy)
+                self.assertEqual(self._rows(
+                    "SELECT opaque_id, link_role, json_extract(memory_links.metadata_json, '$.inferred')"
+                    " FROM memory_links JOIN entities USING(entity_id)"
+                ), [("thane", "witness", 1)])
+                self.assertEqual(self._rows("SELECT event_id FROM committed_events"), [])
+
+                result = self._deliver(tracker, [
+                    self._moment(about=["Thane"], hearers=["Thane"]),
+                    self._moment(words="I'll return your favor.", about=["Lyra"], hearers=["Lyra"]),
+                    self._moment(words="I'll keep watch alone.", about=["Thane"], hearers=[]),
+                ], narration="I'll hold the gate. I'll return your favor. I'll keep watch alone.")
+                self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 3)
+                self.assertEqual(self._rows(
+                    "SELECT source_key, attribution, link_role, opaque_id FROM committed_events"
+                    " JOIN memory_links USING(event_id) JOIN entities USING(entity_id)"
+                    " ORDER BY source_key, link_role, opaque_id"
+                ), [
+                    ("accepted_utterance:turn-1:0", "individual", "actor", "elder mira"),
+                    ("accepted_utterance:turn-1:0", "individual", "subject", "thane"),
+                    ("accepted_utterance:turn-1:0", "individual", "witness", "thane"),
+                    ("accepted_utterance:turn-1:1", "individual" if count == 4 else "unresolved",
+                     "actor", "elder mira"),
+                    ("accepted_utterance:turn-1:1", "individual" if count == 4 else "unresolved",
+                     "subject", "lyra"),
+                    *([("accepted_utterance:turn-1:1", "individual", "witness", "lyra")] if count == 4 else []),
+                    ("accepted_utterance:turn-1:2", "unresolved", "actor", "elder mira"),
+                    ("accepted_utterance:turn-1:2", "unresolved", "subject", "thane"),
+                ])
+                self.assertEqual(self._rows(
+                    "SELECT COUNT(*) FROM memory_links WHERE event_id NOT IN (SELECT event_id FROM committed_events)"
+                ), [(1,)])
 
     def test_pc_requires_own_input_even_if_narration_or_another_player_has_the_words(self):
         with isolated_campaign():
