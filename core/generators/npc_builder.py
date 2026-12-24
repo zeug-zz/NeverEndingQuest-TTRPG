@@ -44,6 +44,7 @@ from utils.ai_client_factory import handle_provider_error
 from utils.llm_router import llm
 from utils.module_path_manager import ModulePathManager
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
+from utils.character_state_hygiene import public_character_sheet
 
 # Token tracking import
 try:
@@ -93,6 +94,8 @@ def save_json(file_name, data):
         return False
 
 def generate_npc(npc_name, schema, npc_race=None, npc_class=None, npc_level=None, npc_background=None):
+    # TABLETOP MODE: Generation must not request canonical source records.
+    prompt_schema = {**schema, "properties": public_character_sheet(schema.get("properties", {}))}
     system_prompt_text = load_prompt("prompts/generators/npc_builder_prompt.txt") # Renamed variable
     if not system_prompt_text:
         return None
@@ -112,7 +115,7 @@ Adhere strictly to 5e rules and the provided schema."""
     
     prompt_messages = [ # Renamed variable
         {"role": "system", "content": system_message},
-        {"role": "user", "content": f"Create an NPC named '{npc_name}' using 5e rules. Race: {npc_race or 'Any appropriate race'}, Class: {npc_class or 'Any appropriate class'}, Level: {level_guidance}, Background: {npc_background or 'Any appropriate background'}. Schema: {json.dumps(schema)}"}
+        {"role": "user", "content": f"Create an NPC named '{npc_name}' using 5e rules. Race: {npc_race or 'Any appropriate race'}, Class: {npc_class or 'Any appropriate class'}, Level: {level_guidance}, Background: {npc_background or 'Any appropriate background'}. Schema: {json.dumps(prompt_schema)}"}
     ]
 
     try:

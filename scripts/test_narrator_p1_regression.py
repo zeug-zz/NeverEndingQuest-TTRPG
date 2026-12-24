@@ -5,6 +5,7 @@
 
 """Provider-free Narrator P1 regressions against disposable state."""
 
+import json
 import os
 import shutil
 import sqlite3
@@ -12,7 +13,9 @@ import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import UUID
 
 from core.memory import memory_db
 from core.memory import party_transition_memory as transitions
@@ -348,6 +351,268 @@ class TestNarratorIdentity(unittest.TestCase):
                 self.assertTrue(safe_write_json(path, {"hitPoints": 5}))
             self.assertTrue(identity)
             self.assertEqual(safe_read_json(path), {"hitPoints": 5, "character_id": identity})
+
+
+class TestLifeTransitionSource(unittest.TestCase):
+    def setUp(self):
+        self.root = Path.cwd()
+        self.enterContext(isolated_campaign())
+        self.path = "characters/hero.json"
+        self.alive = {"name": "Hero", "character_id": "hero-id", "status": "normal", "hitPoints": 10}
+        self.dead = dict(self.alive, status="dead", hitPoints=0)
+        self.assertTrue(safe_write_json(self.path, self.alive))
+
+    def records(self):
+        return safe_read_json(self.path).get("_life_transitions", [])
+
+    def test_death_edges_in_one_and_four_pc_parties(self):
+        members = ["Hero"]
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                while len(members) < party_size:
+                    name = f"Ally{len(members)}"
+                    members.append(name)
+                    self.assertTrue(safe_write_json(f"characters/{name.lower()}.json", {"name": name}))
+                self.assertIsNotNone(pc_manager.replace_party_tracker_data({"partyMembers": members}))
+                self.assertTrue(safe_write_json(self.path, self.alive))
+                downed = dict(self.alive, status="unconscious", hitPoints=0, deathSaves={"failures": 2})
+                previous = self.records()
+                self.assertTrue(safe_write_json(self.path, downed))
+                self.assertEqual(self.records(), previous)
+                dead = self.dead if party_size == 1 else dict(downed, deathSaves={"failures": 3})
+                self.assertTrue(safe_write_json(self.path, dead))
+                record = self.records()[-1]
+                self.assertEqual(record["transition"], "died")
+                self.assertEqual(record["seq"], len(previous) + 1)
+                self.assertEqual(UUID(record["transition_id"]).version, 4)
+                self.assertTrue(record["timestamp"].endswith("Z"))
+                self.assertEqual(record["before"], {"status": "unconscious", "failures": 2})
+                self.assertEqual(record["after"], {
+                    "status": dead["status"], "failures": 0 if party_size == 1 else 3,
+                })
+                self.assertTrue(safe_write_json(self.path, dead))
+                self.assertEqual(self.records(), [*previous, record])
+                for name in members[1:]:
+                    self.assertNotIn("_life_transitions", safe_read_json(f"characters/{name.lower()}.json"))
+
+    def test_untrusted_history_cannot_be_inserted_edited_or_removed(self):
+        forged = dict(self.alive, _life_transitions=[{"transition_id": "forged"}])
+        for path in (self.path, "characters/new.json", "characters/unreadable.json"):
+            with self.subTest(path=path):
+                if path.endswith("unreadable.json"):
+                    Path(path).write_text("{broken", encoding="ascii")
+                self.assertTrue(safe_write_json(path, forged))
+                self.assertNotIn("_life_transitions", safe_read_json(path))
+        stale_sheet = dict(safe_read_json(self.path), _life_transitions=[])
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        original = self.records()
+        self.assertTrue(safe_write_json(self.path, dict(stale_sheet, status="dead", hitPoints=0)))
+        self.assertEqual(self.records(), original)
+        self.assertTrue(safe_write_json(self.path, dict(self.dead, _life_transitions=[
+            dict(original[0], transition="resurrected"),
+        ])))
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        self.assertEqual(self.records(), original)
+
+    def test_provider_forged_history_is_ignored_without_retrying_the_update(self):
+        from updates import update_character_info as character_updates
+
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        original = self.records()
+        schema = json.loads((self.root / "schemas/char_schema.json").read_text(encoding="ascii"))
+        with (
+            patch.object(character_updates, "load_schema", return_value=schema),
+            patch.object(character_updates, "get_character_path", return_value=self.path),
+            patch.object(character_updates, "validate_character_data", return_value=(True, "")),
+            patch.object(character_updates, "load_conversation_history", return_value=[]),
+            patch.object(character_updates, "AICharacterValidator") as validator,
+            patch.object(character_updates, "AICharacterEffectsValidator") as effects,
+            patch.object(character_updates, "warning") as warning,
+            patch.object(character_updates.llm, "call", return_value=(
+                '{"armorClass": 16, "_life_transitions": [{"transition_id": "forged"}]}'
+            )) as provider,
+        ):
+            validator.return_value.validate_and_correct_character_smart.side_effect = lambda sheet: sheet
+            effects.return_value.validate_character_effects_safe.return_value = ({}, True)
+            self.assertTrue(character_updates.update_character_info("Hero", "Set armor class to 16", "npc"))
+        provider.assert_called_once()
+        self.assertTrue(any("_life_transitions" in call.args[0] for call in warning.call_args_list))
+        self.assertEqual(safe_read_json(self.path)["armorClass"], 16)
+        self.assertEqual(self.records(), original)
+
+    def test_failed_atomic_write_leaves_no_death_record(self):
+        with patch("utils.file_operations.os.replace", side_effect=OSError("test replace failure")):
+            self.assertFalse(safe_write_json(self.path, self.dead, create_backup=False))
+        self.assertEqual(safe_read_json(self.path), self.alive)
+
+    def test_only_accepted_resurrection_records_the_alive_edge(self):
+        from core.ai.action_handler import _process_resurrect_character
+        from updates import update_character_info as character_updates
+
+        action = {"character": "Hero", "mode": "ordinary_resurrection", "hitPoints": 10, "source": "ritual"}
+        self.assertFalse(_process_resurrect_character(action, {})["applied"])
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        before = self.records()
+        with patch.object(character_updates, "update_character_info", return_value=False):
+            self.assertFalse(_process_resurrect_character(action, {})["applied"])
+        self.assertEqual(self.records(), before)
+        self.assertTrue(safe_write_json(self.path, self.alive))
+        self.assertEqual(self.records(), before)
+        self.assertTrue(safe_write_json(self.path, self.dead))
+
+        def commit_provider_result(_name, _description, *, _accepted_resurrection):
+            self.assertTrue(_accepted_resurrection)
+            return safe_write_json(self.path, self.alive, _life_transition_context="resurrection")
+
+        with patch.object(character_updates, "update_character_info", side_effect=commit_provider_result):
+            self.assertTrue(_process_resurrect_character(action, {})["applied"])
+        self.assertEqual([row["transition"] for row in self.records()], ["died", "died", "resurrected"])
+        self.assertEqual(self.records()[-1]["before"]["status"], "dead")
+        self.assertEqual(self.records()[-1]["after"]["status"], "normal")
+
+    def test_prune_removes_only_acknowledged_old_records(self):
+        for _ in range(11):
+            self.assertTrue(safe_write_json(self.path, self.dead))
+            self.assertTrue(safe_write_json(self.path, self.alive))
+        records = self.records()
+        ids = frozenset(record["transition_id"] for record in records[1:])
+        self.assertTrue(pc_manager.prune_delivered_life_transitions(self.path, ids))
+        self.assertEqual(self.records(), [records[0], *records[-8:]])
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        self.assertEqual(self.records()[-1]["seq"], 12)
+
+    def test_level_up_interview_and_validation_hide_raw_evidence(self):
+        from core.managers import level_up_manager
+
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        sheet = safe_read_json(self.path)
+        session = level_up_manager.LevelUpSession.__new__(level_up_manager.LevelUpSession)
+        session.character_data = sheet
+        session.character_name = "Hero"
+        session.current_level, session.new_level = 1, 2
+        with (
+            patch.object(session, "_load_system_prompts", return_value=("interview", "validator", "rules")),
+            patch.object(level_up_manager.llm, "call", return_value="VALID") as call,
+        ):
+            session._initialize_conversation()
+            session._get_ai_response()
+            self.assertTrue(session._validate_level_up_response("{}")[0])
+        self.assertEqual(call.call_count, 2)
+        for request in call.call_args_list:
+            text = "\n".join(message["content"] for message in request.kwargs["messages"])
+            self.assertIn('"name": "Hero"', text)
+            self.assertNotIn("_life_transitions", text)
+            self.assertNotIn(self.records()[0]["transition_id"], text)
+        self.assertEqual(session.character_data, safe_read_json(self.path))
+
+    def test_updater_prompt_and_legacy_player_socket_hide_raw_evidence(self):
+        from updates.update_character_info import _character_update_sheet_context
+
+        sandbox = Path.cwd()
+        try:
+            os.chdir(self.root)
+            from web import web_interface
+        finally:
+            os.chdir(sandbox)
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        sheet = safe_read_json(self.path)
+        record_id = self.records()[0]["transition_id"]
+        prompt = _character_update_sheet_context(sheet)
+        self.assertIn('"name": "Hero"', prompt)
+        self.assertNotIn("_life_transitions", prompt)
+        self.assertNotIn(record_id, prompt)
+
+        with (
+            patch.object(web_interface.pc_manager, "get_party_tracker", return_value={"partyMembers": ["Hero"]}),
+            patch.object(web_interface, "emit") as emit,
+        ):
+            web_interface.handle_player_data_request({"dataType": "spells"})
+        event, response = emit.call_args.args
+        self.assertEqual(event, "player_data_response")
+        self.assertEqual(response["data"]["name"], "Hero")
+        self.assertNotIn("_life_transitions", response["data"])
+        self.assertEqual(safe_read_json(self.path), sheet)
+
+    def test_single_sheet_backup_restores_state_not_history(self):
+        from updates import update_character_info as character_updates
+
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        self.assertTrue(safe_write_json(self.path, self.alive))
+        original = self.records()
+        self.assertEqual(len(original), 1)
+        self.assertTrue(safe_write_json(self.path + ".backup_latest", self.dead))
+        with patch.object(character_updates, "get_character_path", return_value=self.path):
+            self.assertTrue(character_updates.restore_character_from_backup("Hero", character_role="player"))
+        self.assertEqual(self.records(), original)
+        self.assertEqual(safe_read_json(self.path)["status"], "dead")
+
+    def test_full_restore_discards_later_record_without_reusing_its_id(self):
+        from updates.save_game_manager import SaveGameManager
+
+        Path("saved/characters").mkdir(parents=True)
+        self.assertTrue(safe_write_json("saved/" + self.path, self.alive))
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        discarded = self.records()[0]
+        manager = SaveGameManager()
+        with patch.object(manager, "_import_memory_package", return_value={"status": "skipped"}):
+            ok, message = manager._execute_restore_core("saved", {})
+        self.assertTrue(ok, message)
+        self.assertEqual(self.records(), [])
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        self.assertEqual(len(self.records()), 1)
+        self.assertNotEqual(self.records()[0]["transition_id"], discarded["transition_id"])
+
+    def test_combat_recovery_skips_the_already_written_sheet_with_extra_evidence(self):
+        from core.combat.bootstrap import recover_pending_combat_turn
+        from core.combat.turn_commit import (
+            COMBAT_TURN_COMMIT_MANIFEST_KEY, TurnCharacterEffect, TurnCommitError,
+            commit_combat_turn, read_turn_receipts,
+        )
+
+        encounter = {"encounterId": "arena", "combat_round": 1, "combat_phase": "PC_PHASE", "creatures": []}
+        self.assertTrue(safe_write_json("arena.json", encounter))
+        def save_manifest(manifest):
+            return safe_write_json("history.json", [{
+                "role": "user", "turn_id": manifest["turn_id"],
+                COMBAT_TURN_COMMIT_MANIFEST_KEY: manifest,
+            }])
+
+        def fail_receipt(path, data):
+            return path != "arena.json" and safe_write_json(path, data)
+
+        with self.assertRaisesRegex(TurnCommitError, "encounter_write"):
+            commit_combat_turn(
+                "arena", "1b987c93-daa2-44ff-be33-0163fb025db3", "arena.json", encounter,
+                [TurnCharacterEffect("Hero", self.path, lambda _: self.dead)],
+                read_json=safe_read_json, write_json=fail_receipt, validate_character=lambda *_: True,
+                manifest_details={"path": "normal", "success_narration": "The turn ended."},
+                manifest_writer=save_manifest,
+            )
+        history = safe_read_json("history.json")
+        self.assertNotIn("_life_transitions", history[0][COMBAT_TURN_COMMIT_MANIFEST_KEY]["character_effects"][0]["payload"])
+        committed_sheet = safe_read_json(self.path)
+        self.assertEqual(len(committed_sheet["_life_transitions"]), 1)
+        self.assertFalse(read_turn_receipts(safe_read_json("arena.json")))
+        writes = []
+
+        def track_write(path, data):
+            writes.append(path)
+            return safe_write_json(path, data)
+
+        recovered = recover_pending_combat_turn(
+            encounter_id="arena", encounter_path="arena.json", history=history,
+            path_manager=SimpleNamespace(get_character_path=lambda _: self.path),
+            encounter_data=safe_read_json("arena.json"), party_tracker_data={},
+            session=None, multi_pc_manager=None,
+            dependencies=SimpleNamespace(
+                safe_json_load=safe_read_json, write_json=track_write,
+                validate_character=lambda *_: True, publish_narration=lambda *_, **__: None,
+            ),
+        )
+        self.assertTrue(recovered.recovered)
+        self.assertEqual(writes, ["arena.json"])
+        self.assertEqual(safe_read_json(self.path), committed_sheet)
+        self.assertEqual(read_turn_receipts(safe_read_json("arena.json"))[0]["applied_id"], recovered.applied_id)
 
 
 if __name__ == "__main__":

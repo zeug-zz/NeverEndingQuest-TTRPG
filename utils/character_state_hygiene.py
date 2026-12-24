@@ -16,6 +16,15 @@ See LICENSE file for full terms.
 from typing import Any, Dict, List
 
 
+# TABLETOP MODE: Canonical evidence is not sheet context for clients or models.
+LIFE_TRANSITIONS_FIELD = "_life_transitions"
+
+
+def public_character_sheet(sheet: Dict[str, Any]) -> Dict[str, Any]:
+    """Copy a sheet without canonical-only life transition evidence."""
+    return {key: value for key, value in sheet.items() if key != LIFE_TRANSITIONS_FIELD}
+
+
 def is_mechanically_dead(character_data: Dict[str, Any]) -> bool:
     """Check if character is mechanically dead (status='dead' or 3 death save failures).
 

@@ -464,6 +464,8 @@ def safe_write_json(filepath: str, data: Any,
                    json_kwargs: Optional[Dict[str, Any]] = None,
                    _party_tracker_snapshot_targets: Optional[tuple[Any, ...]] = None,
                    _mint_character_id: bool = False,
+                   _life_transition_context: str = "gameplay",
+                   _delivered_life_transitions: Optional[frozenset[str]] = None,
                    ) -> bool:
     """Atomically write JSON data after entering any registered write guards."""
     # TABLETOP MODE: Load the domain guard even when a legacy standalone writer
@@ -520,10 +522,13 @@ def safe_write_json(filepath: str, data: Any,
         from utils.pc_manager import prepare_canonical_character_write
 
         def data_transformer(path: str, submitted: Any, current: Any, exists: bool) -> Any:
-            return prepare_canonical_character_write(submitted, current, exists, _mint_character_id)
+            return prepare_canonical_character_write(
+                submitted, current, exists, _mint_character_id,
+                _life_transition_context, _delivered_life_transitions,
+            )
 
         acquire_lock = True
-    elif _mint_character_id:
+    elif _mint_character_id or _delivered_life_transitions is not None:
         return False
 
     with _safe_write_json_guards_lock:

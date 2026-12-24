@@ -118,6 +118,7 @@ from updates.update_character_info import normalize_character_name
 from utils.image_response_payload import convert_image_response_payload
 from core.managers.status_manager import set_status_callback, set_compression_callback
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
+from utils.character_state_hygiene import public_character_sheet
 from utils.toolkit_adaptation_output_safety import (
     is_adaptation_output_active,
     project_gui_payload,
@@ -3819,12 +3820,16 @@ def handle_player_data_request(data):
                         if os.path.exists(npc_file):
                             with open(npc_file, 'r', encoding='utf-8') as f:
                                 npc_data = json.load(f)
-                                npcs.append(npc_data)
+                                if isinstance(npc_data, dict):
+                                    npcs.append(public_character_sheet(npc_data))
                 except:
                     pass
             
             response_data = npcs
         
+        # TABLETOP MODE: The legacy socket may return a whole PC sheet.
+        if isinstance(response_data, dict):
+            response_data = public_character_sheet(response_data)
         # TABLETOP MODE: Add portrait metadata for portrait cache coherence (stats only)
         if dataType == 'stats' and isinstance(response_data, dict):
             from web.extensions.tabletop_socket_handlers import (
@@ -3902,7 +3907,7 @@ def handle_npc_saves_request(data):
             with open(npc_file, 'r', encoding='utf-8') as f:
                 npc_data = json.load(f)
             
-            emit('npc_details_response', {'npcName': npc_name, 'data': npc_data, 'modalType': 'saves'})
+            emit('npc_details_response', {'npcName': npc_name, 'data': public_character_sheet(npc_data), 'modalType': 'saves'})
         else:
             emit('npc_details_response', {'npcName': npc_name, 'data': None, 'error': 'NPC file not found'})
             
@@ -3939,7 +3944,7 @@ def handle_npc_skills_request(data):
             with open(npc_file, 'r', encoding='utf-8') as f:
                 npc_data = json.load(f)
             
-            emit('npc_details_response', {'npcName': npc_name, 'data': npc_data, 'modalType': 'skills'})
+            emit('npc_details_response', {'npcName': npc_name, 'data': public_character_sheet(npc_data), 'modalType': 'skills'})
         else:
             emit('npc_details_response', {'npcName': npc_name, 'data': None, 'error': 'NPC file not found'})
             
@@ -3976,7 +3981,7 @@ def handle_npc_spells_request(data):
             with open(npc_file, 'r', encoding='utf-8') as f:
                 npc_data = json.load(f)
             
-            emit('npc_details_response', {'npcName': npc_name, 'data': npc_data, 'modalType': 'spells'})
+            emit('npc_details_response', {'npcName': npc_name, 'data': public_character_sheet(npc_data), 'modalType': 'spells'})
         else:
             emit('npc_details_response', {'npcName': npc_name, 'data': None, 'error': 'NPC file not found'})
             

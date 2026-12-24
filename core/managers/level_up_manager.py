@@ -55,6 +55,7 @@ import re
 import sys
 from config import LEVEL_UP_MODEL, DM_VALIDATION_MODEL
 from utils.file_operations import safe_read_json
+from utils.character_state_hygiene import public_character_sheet
 from utils.enhanced_logger import debug, info, warning, error
 from updates.update_character_info import update_character_info, normalize_character_name
 from utils.encoding_utils import safe_json_dump
@@ -210,10 +211,11 @@ class LevelUpSession:
 
     def _initialize_conversation(self):
         level_up_prompt, _, leveling_info = self._load_system_prompts()
+        # TABLETOP MODE: Keep canonical life evidence out of both provider requests.
         self.conversation = [
             {"role": "system", "content": level_up_prompt},
             {"role": "system", "content": f"LEVELING INFORMATION (Reference):\n{leveling_info}"},
-            {"role": "system", "content": f"Current Character Data:\n{json.dumps(self.character_data, indent=2)}"},
+            {"role": "system", "content": f"Current Character Data:\n{json.dumps(public_character_sheet(self.character_data), indent=2)}"},
             {"role": "user", "content": f"Begin the interactive level-up interview for {self.character_name}, who is advancing from level {self.current_level} to level {self.new_level}."}
         ]
 
@@ -242,7 +244,7 @@ class LevelUpSession:
         _, validation_prompt, leveling_info = self._load_system_prompts()
         validation_messages = [
             {"role": "system", "content": validation_prompt},
-            {"role": "system", "content": f"CURRENT CHARACTER DATA:\n{json.dumps(self.character_data, indent=2)}"},
+            {"role": "system", "content": f"CURRENT CHARACTER DATA:\n{json.dumps(public_character_sheet(self.character_data), indent=2)}"},
             {"role": "system", "content": f"LEVELING INFORMATION (Reference):\n{leveling_info}"},
             {"role": "user", "content": f"Validate this final level up action JSON. Is it a valid, complete, and rules-compliant update?\n\n{ai_response}"}
         ]

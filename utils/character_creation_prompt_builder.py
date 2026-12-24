@@ -21,6 +21,7 @@ import os
 from typing import Any, Dict, List
 
 from utils.file_operations import safe_read_json
+from utils.character_state_hygiene import public_character_sheet
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import error
 
@@ -114,6 +115,8 @@ def _build_startup_system_prompt() -> str:
     schema = safe_json_load("schemas/char_schema.json")
     if not schema:
         schema = {}
+    if "properties" in schema:
+        schema = {**schema, "properties": public_character_sheet(schema["properties"])}
 
     leveling_info = _load_text_file("prompts/leveling/leveling_info.txt")
     npc_rules = _load_text_file("prompts/generators/npc_builder_prompt.txt")
