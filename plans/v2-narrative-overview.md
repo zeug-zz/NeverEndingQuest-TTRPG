@@ -310,12 +310,19 @@ Accepted ADRs and gates are unchanged.
 The release line is the shortest path to the experience V2 exists for: a
 Narrator that remembers, a place that stays put, and a world that moves.
 
+The LLM supplies the baseline; the players supply what makes a story great. The
+Narrator invites invention and builds on each player's typed input rather than
+steering back to its own plot. A table that plays richly gets a richer story.
+
+New Year target: slices 1 to 4, played in one 1-PC and one four-PC session by
+2026-12-31. The later slices follow straight on.
+
 | Order | Slice | What players notice | Phases | Stream |
 | --- | --- | --- | --- | --- |
 | 1 | Prompt seam | Nothing; output is byte-identical. Every later slice plugs into it | FR-23 Step 1 | A |
 | 2 | Immediate continuity | The next reply knows who died, who came back and what was sworn, and to whom | Narrator P1 with targeted FR-24 | B |
 | 3 | A shared place | Exits, landmarks and position stay consistent from turn to turn | S1a, S2a, FR-23 Step 2 | A |
-| 4 | Players as co-authors | A person, place or bond a player invents stays part of the story | Small extension of Narrator P1 events | B |
+| 4 | Players as co-authors | What a player invents stays part of the story, and the Story so far credits them | Small extension of Narrator P1 events, the session diary and the Story so far compiler | B |
 | 5 | Long memory | People and promises are recognised sessions later, and a save carries that memory | Narrator P2a, P2b, P3 | B |
 | 6 | A living world | Things change while the party is away, for reasons it can discover | One background world weaver first, then TITAN P0-P4 on Pilot P1-P3 | A |
 | 7 | Long campaigns | Long sessions stay coherent and story hooks adapt to choices | Narrator P4, P5 | B |
@@ -344,6 +351,12 @@ P4-P6. Working Python guards already cover the rules Firelight would take over,
 and the rest adds precision or authoring reach rather than the core experience.
 The owner can move any of them up. A release-line slice that needs a piece of a
 later phase takes only that piece.
+
+After V2, not planned in detail here: a blog-ready export of the Story so far
+that the facilitator reviews and players consent to before anything is
+published, then a Linux server hosting several isolated campaigns, each with its
+own published story. The `LICENSE` restricts competing and commercial hosting
+services, so a paid service needs the owner's licence check first.
 
 Lean delivery rules, for every slice:
 
@@ -911,6 +924,11 @@ claim, a driver exit code or green unit tests alone never move a row to PASS.
   build that world picture ... the Narrator must engage the humans in
   collaborative storytelling and world building." (spelling normalised).
   Recorded as release-line slices 4 and 6 in s7 (a-report-152).
+- Owner direction to stream A, 2026-12-25 (a-report-153, a-report-154): the story
+  follows each player's text input and grows the Story so far, later published
+  as a blog; the longer-term aim is a multi-campaign Linux server with competing
+  campaign stories. Same day: the build should be done before New Year's Eve.
+  Recorded in s7.
 
 ### 10.2 Worktrees and goals
 
