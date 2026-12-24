@@ -2204,9 +2204,10 @@ class TestSceneRecall(unittest.TestCase):
             return goldens._run_narrator_case(size, "ordinary", setup=setup)["messages"]
 
     def _unmatched(self, size, setup, typed="I look around."):
-        from core.ai import prompt_assembly
+        import scripts.test_prompt_assembly_goldens as goldens
 
-        with patch.object(prompt_assembly, "build_scene_cues", return_value=None):
+        # The object main calls; a fresh import can be a different one.
+        with patch.object(goldens.main.prompt_assembly, "build_scene_cues", return_value=None):
             return self._request(size, setup, typed)
 
     def _said(self, tracker, order, words, kind="oath", speaker="Mira",
@@ -2351,7 +2352,9 @@ class TestSceneRecall(unittest.TestCase):
                         self._request(size, setup, typed), self._unmatched(size, setup, typed))
 
     def test_unreadable_area_file_leaves_the_other_scene_facts(self):
-        from core.memory import narrator_continuity
+        import scripts.test_prompt_assembly_goldens as goldens
+
+        cue_globals = goldens.main.prompt_assembly.build_scene_cues.__globals__
 
         def setup(tracker):
             self._old(about=["Brannoc"])(tracker)
@@ -2360,8 +2363,8 @@ class TestSceneRecall(unittest.TestCase):
 
         broken = SimpleNamespace(get_area_path=lambda _area: "broken.json")
         for size in (1, 4):
-            with self.subTest(size=size), patch.object(
-                narrator_continuity, "ModulePathManager", return_value=broken,
+            with self.subTest(size=size), patch.dict(
+                cue_globals, {"ModulePathManager": lambda _module: broken},
             ):
                 self.assertEqual(self._request(size, setup), self._unmatched(size, setup))
                 self.assertEqual(self._lines(self._request(size, setup, "Brannoc?"))[0], self.OATH)
@@ -2395,6 +2398,66 @@ class TestSceneRecall(unittest.TestCase):
                     [line.split('"')[1] for line in lines if "is watched" in line],
                     [f"Ford {order} is watched." for order in range(9, 21)],
                 )
+
+    def test_typed_pc_does_not_hide_an_older_promise_about_a_typed_place(self):
+        def setup(tracker):
+            self._old(about=["Grey Ferry"])(tracker)
+            for order in range(200, 220):
+                self._said(tracker, order, f"Road {order} it is.", kind="decision", speaker="Acheron")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup, "Acheron and I go back to the Grey Ferry."))
+                self.assertIn(self.OATH, lines)
+
+    def test_group_words_count_as_the_party(self):
+        def setup(tracker):
+            self._old(about=["Grey Ferry"])(tracker)
+            for order in range(200, 220):
+                self._said(tracker, order, f"Watch {order} is set.",
+                           hearers=["the party", "Everyone"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(
+                    size, setup, "Everyone in the party goes to the Grey Ferry."))
+                self.assertIn(self.OATH, lines)
+
+    def test_present_companion_does_not_hide_an_older_event_here(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            tracker["partyNPCs"] = [{"name": "Brannoc"}]
+            self.assertIsNotNone(pc_manager.replace_party_tracker_data(tracker))
+            self._said(tracker, 1, "I will watch the ford.", hearers=["Acheron"], location="LOC01")
+            for order in range(100, 130):
+                self._said(tracker, order, f"Filler {order} holds.", hearers=["Brannoc"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertIn(self.OATH, self._lines(self._request(size, setup)))
+
+    def test_one_distinctive_word_of_a_name_finds_it(self):
+        for name, typed, found in (
+            ("Grey Ferry", "Back to the ferry.", True),
+            ("Captain Marta", "Where is Marta?", True),
+            ("Captain Marta", "Ask the captain.", False),
+        ):
+            for size in (1, 4):
+                with self.subTest(size=size, typed=typed):
+                    lines = self._lines(self._request(size, self._old(about=[name]), typed))
+                    self.assertEqual(self.OATH in lines, found)
+
+    def test_one_overlong_line_does_not_stop_the_block(self):
+        def setup(tracker):
+            self._old(about=["Grey Ferry"])(tracker)
+            self._said(tracker, 200, "Long " * 900, about=["Grey Ferry"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup, "The Grey Ferry."))
+                self.assertIn(self.OATH, lines)
+                self.assertEqual(len(lines), 24)
+                self.assertFalse(any(len(line) > 1024 for line in lines))
 
 
 class TestNextRequestCompanions(unittest.TestCase):

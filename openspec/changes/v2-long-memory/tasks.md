@@ -5,7 +5,7 @@ Scope ruled by the owner: Hindsight, hybrid retrieval and bank fencing are defer
 ## 1. PR1 - Scene-relevant recall
 
 - [x] 1.1 Implement `narrator-scene-relevant-recall` (design decisions 1-4). Verify in `scripts/test_narrator_p1_regression.py`, on the final outbound messages for one-PC and four-PC: old oath, old invention and same place return past a full block; non-hearer not credited; other campaign excluded; unchanged bytes with no match and with all events fitting; unreadable area file; party name ignored unless typed. Record the measured time at 2000 events.
-  - Evidence: `test_narrator_p1_regression.py` 85 OK, goldens 4 OK, contracts 19 OK; scene recall at 2000 events 42.6 ms median, 47.6 ms max (local).
+  - Evidence: `test_narrator_p1_regression.py` 85 OK, goldens 4 OK, contracts 19 OK; scene recall at 2000 events 42.6 ms median, 47.6 ms max (local). After the match-order fix: 89 OK, 42.5 ms median, 43.8 ms max.
 
 ## 2. PR2 - Restore and reset leave no foreign memory
 

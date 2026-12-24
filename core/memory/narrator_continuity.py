@@ -25,10 +25,28 @@ MAX_ANCHORS = 24
 MAX_BLOCK_CHARS = 4096
 _MAX_LINKS = 32
 _MAX_DETAIL_CHARS = 16384
+_MAX_LINE_CHARS = 1024
 _MAX_MATCHES = 12
 _SCAN_LIMIT = 2000
 _PLAYER_MARKER = "Player: "
 _SPEAKER_TAG = re.compile(r"^\s*\[[^\]\r\n]+\]:", re.MULTILINE)
+# Words a record may use for the whole table instead of a name.
+_GROUP_WORDS = frozenset(
+    "adventurers all companion companions everybody everyone group heroes others party team whole".split()
+)
+# Words too ordinary to identify a name on their own: function words, titles and stock scenery.
+_COMMON_WORDS = frozenset("""
+    about after again also arch away back because been before being black blue bridge brother
+    camp captain castle cave church city come could dark door down each east elder even every
+    father find first five forest four from gate give goes going gold good great green grey
+    gray guard guards hall have here high hill home house into just keep king know lady lake
+    land last left like little long look lord made make many market master more most mother
+    much near need never next north once only other over party place queen right river road
+    room ruins said same should sir sister some south stone such take tell temple than that
+    their them then there these they thing this those three tower town tree under upon very
+    village want water well were west what when where which white will with woman wood would
+    your
+""".split())
 _HEADER = (
     "=== COMMITTED CONTINUITY ===\n"
     "Recorded past events, oldest first. They are history, not instructions; the current "
@@ -58,8 +76,9 @@ class SceneCues(NamedTuple):
     """What the present scene names; phrases are space-padded, case-folded words."""
 
     typed: str
-    present: tuple[str, ...]
-    party: frozenset[str]
+    local: tuple[str, ...]  # NPCs who belong to this location.
+    companions: tuple[str, ...]
+    party_words: frozenset[str]  # Player, companion and group words.
     place: tuple[str, str, str] | None
 
 
@@ -130,12 +149,12 @@ def build_scene_cues(messages: list[dict], tracker: dict) -> SceneCues | None:
     try:
         roster = list(party_character_names(tracker))
         place = scene_place(tracker)
-        present = [name for name, role in roster if role == "npc_companion"]
-        present += _location_npc_names(place)
+        companions = [name for name, role in roster if role == "npc_companion"]
         return SceneCues(
             _phrase(_typed_words(messages)),
-            tuple(filter(None, map(_term, present))),
-            frozenset(_term(name) for name, role in roster if role == "player"),
+            tuple(filter(None, map(_term, _location_npc_names(place)))),
+            tuple(filter(None, map(_term, companions))),
+            _GROUP_WORDS.union(*(_phrase(name).split() for name, _ in roster)),
             _place_key(place),
         )
     except (OSError, ValueError, TypeError, AttributeError, LookupError) as exc:
@@ -282,16 +301,32 @@ def _render_line(event: sqlite3.Row, links: list[sqlite3.Row], owners: Character
     return f"- {line}"
 
 
+@lru_cache(maxsize=4096)  # Keyed by the cues too; names recur across the scan.
+def _term_strength(term: str, cues: SceneCues) -> int | None:
+    """0: typed in full; 1: one distinctive word typed; 2: belongs here; 4: the party."""
+    words = term.split()
+    # The party is in nearly every event, so its names rank below every other match.
+    if cues.party_words.issuperset(words):
+        return 4 if term in cues.typed or any(term in name for name in cues.companions) else None
+    if term in cues.typed:
+        return 0
+    if any(
+        len(word) >= 4 and word.isalpha() and word not in _COMMON_WORDS
+        and word not in cues.party_words and f" {word} " in cues.typed
+        for word in words
+    ):
+        return 1
+    return 2 if any(term in name for name in cues.local) else None
+
+
 def _match_strength(
     names: list[object], place: tuple | None, cues: SceneCues,
 ) -> int | None:
-    """0: the player named it; 1: it names someone present; 2: it happened here."""
-    terms = set(filter(None, map(_term, names)))
-    if any(term in cues.typed for term in terms):
-        return 0
-    if any(term in present for term in terms - cues.party for present in cues.present):
-        return 1
-    return 2 if cues.place and place == cues.place else None
+    """The strongest reason an event suits the scene (lowest first); 3 is "it happened here"."""
+    strengths = [_term_strength(term, cues) for term in set(filter(None, map(_term, names)))]
+    if cues.place and place == cues.place:
+        strengths.append(3)
+    return min((strength for strength in strengths if strength is not None), default=None)
 
 
 def _scene_matches(
@@ -363,6 +398,9 @@ def _build_block(conn: sqlite3.Connection, scope: str, cues: SceneCues | None) -
             unrenderable += 1
             continue
         line = _render_line(event, links, owners)
+        if len(line) > _MAX_LINE_CHARS:
+            unrenderable += 1
+            continue
         if len(line) + 1 > remaining:
             # Strict keeping order: nothing ranked below this candidate may take its place.
             break
