@@ -1945,14 +1945,14 @@ class TestNextNarratorRequest(unittest.TestCase):
     def test_overflow_is_bounded_and_said_out_loud(self):
         def setup(tracker):
             self._prepare(tracker)
-            for seq in range(1, 14):
+            for seq in range(1, 27):
                 stamp = f"2026-01-01T00:00:{seq:02d}Z"
                 self._life(seq, "died" if seq % 2 else "resurrected", stamp=stamp)
 
         messages = self._request(4, setup)
         block, = [msg["content"] for msg in messages
                   if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
-        self.assertEqual(len(self._lines(messages)), 12)
+        self.assertEqual(len(self._lines(messages)), 24)
         self.assertIn("This list is incomplete", block)
         self.assertLessEqual(len(block), 4096)
 
@@ -2011,7 +2011,7 @@ class TestNextNarratorRequest(unittest.TestCase):
             self._prepare(tracker)
             self._life(1, "died")
             self._oath(tracker, [])
-            for order in range(1, 14):
+            for order in range(1, 31):
                 self._offer(tracker, "introduction", f"Stone {order} is here.", order)
 
         for size in (1, 4):
@@ -2019,13 +2019,13 @@ class TestNextNarratorRequest(unittest.TestCase):
                 "core.memory.narrator_continuity.warning"
             ) as logged:
                 lines = self._lines(self._request(size, setup))
-                self.assertEqual(len(lines), 12)
+                self.assertEqual(len(lines), 24)
                 self.assertIn("Acheron died earlier", lines[0])
                 self.assertTrue(lines[1].startswith("- Mira swore"), lines)
                 # Newest offers fill what is left, still oldest first.
                 self.assertEqual(lines[2:], [
                     f'- Acheron\'s player introduced: "Stone {order} is here."'
-                    for order in range(4, 14)
+                    for order in range(9, 31)
                 ])
                 logged.assert_not_called()
 
@@ -2047,9 +2047,9 @@ class TestNextNarratorRequest(unittest.TestCase):
         def setup(tracker):
             self._prepare(tracker)
             self._life(1, "died", stamp="2026-01-01T00:00:01Z")
-            for order in range(1, 21):
+            for order in range(1, 31):
                 self._moment(tracker, order, "oath", "Mira", f"Oath {order} holds.", hearers=[])
-            for order in range(21, 41):
+            for order in range(31, 51):
                 self._moment(tracker, order, "introduction", "Acheron", f"Stone {order} is here.")
             path = Path("characters/acheron.json")
             path.write_text(json.dumps({**safe_read_json(path), "status": "dead"}))
@@ -2059,7 +2059,7 @@ class TestNextNarratorRequest(unittest.TestCase):
                 messages = self._request(size, setup)
                 self.assertEqual(self._lines(messages), [
                     "- Acheron died earlier and is dead now.",
-                    *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(10, 21)],
+                    *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(8, 31)],
                 ])
                 block, = [msg["content"] for msg in messages
                           if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
@@ -2069,7 +2069,7 @@ class TestNextNarratorRequest(unittest.TestCase):
         def setup(tracker):
             self._prepare(tracker)
             self._life(1, "died", stamp="2026-01-01T00:00:01Z")
-            for seq in range(2, 22):
+            for seq in range(2, 32):
                 kind = "died" if seq % 2 == 0 else "resurrected"
                 self._life(seq, kind, subject="Mira", stamp=f"2026-01-01T00:00:{seq:02d}Z")
             path = Path("characters/acheron.json")
@@ -2078,7 +2078,7 @@ class TestNextNarratorRequest(unittest.TestCase):
         for size in (1, 4):
             with self.subTest(size=size):
                 lines = self._lines(self._request(size, setup))
-                self.assertEqual(len(lines), 12)
+                self.assertEqual(len(lines), 24)
                 self.assertEqual(lines[0], "- Acheron died earlier and is dead now.")
                 self.assertEqual(
                     lines[-1], "- Mira was brought back from death earlier and is alive now.")
@@ -2088,7 +2088,7 @@ class TestNextNarratorRequest(unittest.TestCase):
             self._prepare(tracker)
             for order in range(1, 6):
                 self._moment(tracker, order, "oath", "Mira", f"Oath {order} holds.", hearers=[])
-            for order in range(6, 26):
+            for order in range(6, 36):
                 self._moment(tracker, order, "introduction", "Acheron", f"Stone {order} is here.")
 
         for size in (1, 4):
@@ -2096,13 +2096,28 @@ class TestNextNarratorRequest(unittest.TestCase):
                 self.assertEqual(self._lines(self._request(size, setup)), [
                     *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(1, 6)],
                     *[f'- Acheron\'s player introduced: "Stone {order} is here."'
-                      for order in range(19, 26)],
+                      for order in range(17, 36)],
                 ])
+
+    def test_early_introduction_survives_thirty_newer_decisions(self):
+        intro = '- Acheron\'s player introduced: "My sister Ilse keeps the ferry."'
+
+        def setup(tracker):
+            self._prepare(tracker)
+            self._moment(tracker, 1, "introduction", "Acheron", "My sister Ilse keeps the ferry.")
+            for order in range(2, 32):
+                self._moment(tracker, order, "decision", "Acheron", f"Gate {order} is ours.")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup))
+                self.assertEqual(lines[0], intro)
+                self.assertIn('- Acheron\'s player decided: "Gate 31 is ours."', lines)
 
     def test_overflow_is_debug_only_while_real_failures_still_warn(self):
         def setup(tracker):
             self._prepare(tracker)
-            for seq in range(1, 14):
+            for seq in range(1, 27):
                 self._life(seq, "died" if seq % 2 else "resurrected",
                            stamp=f"2026-01-01T00:00:{seq:02d}Z")
 
@@ -2114,7 +2129,7 @@ class TestNextNarratorRequest(unittest.TestCase):
             with self.subTest(size=size, case="overflow"), patch(
                 "core.memory.narrator_continuity.warning"
             ) as warned, patch("core.memory.narrator_continuity.debug") as debugged:
-                self.assertEqual(len(self._lines(self._request(size, setup))), 12)
+                self.assertEqual(len(self._lines(self._request(size, setup))), 24)
                 warned.assert_not_called()
                 debugged.assert_called()
             with self.subTest(size=size, case="unreadable"), patch(

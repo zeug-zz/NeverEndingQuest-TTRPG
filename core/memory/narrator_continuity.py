@@ -16,7 +16,7 @@ from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from utils.campaign_identity import get_campaign_instance_id
 from utils.enhanced_logger import debug, warning
 
-MAX_ANCHORS = 12
+MAX_ANCHORS = 24
 MAX_BLOCK_CHARS = 4096
 _MAX_LINKS = 32
 _MAX_DETAIL_CHARS = 16384
@@ -43,8 +43,8 @@ STORY_MOMENT_INSTRUCTION = (
 )
 
 # Candidates in keeping order: tier 0 is each character's newest life event (deaths and returns),
-# tier 1 oaths, tier 2 introductions and decisions, tier 3 older life events of the same characters.
-# Each tier is bounded by its own window, so a flood in one tier cannot cut another tier's rows.
+# tier 1 oaths, tier 2 introductions, tier 3 decisions, tier 4 older life events of the same
+# characters. Each tier is bounded by its own window, so a flood in one tier cannot cut another.
 _EVENTS = """
     WITH life AS (
         SELECT ce.event_id, me.event_type, ce.attribution, ce.source_ts, ce.source_order,
@@ -62,12 +62,12 @@ _EVENTS = """
           AND me.event_type IN ('died', 'resurrected')
     ), ranked AS (
         SELECT event_id, event_type, attribution, source_ts, source_order, source_key,
-               supersedes_event_id, CASE WHEN subject_rank = 1 THEN 0 ELSE 3 END AS tier
+               supersedes_event_id, CASE WHEN subject_rank = 1 THEN 0 ELSE 4 END AS tier
         FROM life
         UNION ALL
         SELECT ce.event_id, me.event_type, ce.attribution, ce.source_ts, ce.source_order,
                ce.source_key, ce.supersedes_event_id,
-               CASE WHEN me.event_type = 'oath' THEN 1 ELSE 2 END AS tier
+               CASE me.event_type WHEN 'oath' THEN 1 WHEN 'introduction' THEN 2 ELSE 3 END AS tier
         FROM committed_events AS ce
         JOIN memory_events AS me ON me.event_id = ce.event_id
         WHERE ce.campaign_scope = :scope AND ce.source_kind = 'accepted_utterance'
