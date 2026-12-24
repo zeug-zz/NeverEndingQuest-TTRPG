@@ -848,9 +848,10 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
             with self.subTest(party_size=party_size):
                 note = _run_live_note_case(party_size, self)
                 self.assertIn("Place: Quiet Gallery in Fixture Harbor.", note)
+                self.assertIn("Doors: Copper Door.", note)
                 self.assertIn(
                     "Exits: Blue Room [LOC02]; Chart Room [LOC03]; Salt Landing [LOC04]; "
-                    "Unmapped Stair (unexplored); Copper Door (unexplored).",
+                    "Unmapped Stair (unexplored).",
                     note,
                 )
                 self.assertIn("Established hubs: Lantern House (inn, party).", note)

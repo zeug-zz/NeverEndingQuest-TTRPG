@@ -65,6 +65,7 @@ Examples:
 """
 
 import os
+import re
 import sys
 from collections import deque, defaultdict
 from itertools import zip_longest
@@ -103,6 +104,12 @@ class AuthoredExit(TypedDict):
     way: Optional[str]
     way_description: Optional[str]
     concealed: bool
+    is_door: bool
+    travel_id: Optional[str]
+    travel_area_name: Optional[str]
+
+
+_CONCEALED_NAME = re.compile(r"\b(?:secret|hidden|concealed)\b", re.IGNORECASE)
 
 
 def is_authored_concealed(record: Dict) -> bool:
@@ -123,16 +130,22 @@ def query_authored_exits(
     area_id: str,
     location: Dict,
     module_areas: Dict[str, Dict],
+    *,
+    travel_conflicts: frozenset[str] = frozenset(),
 ) -> List[AuthoredExit]:
     """Read exit facts in the source module, never consulting global bare aliases.
 
-    External IDs and labels pair by index. An explicit unknown ID does not
-    fall back to a name; a door's prose never establishes a destination.
+    Local IDs belong to the source area. External IDs and labels pair by
+    index; the paired area name can disambiguate a reused external ID.
     """
     if not module_name or not area_id:
         return []
     by_id: Dict[str, List[Tuple[str, str, str, bool]]] = defaultdict(list)
     by_name: Dict[str, List[Tuple[str, str, str, bool]]] = defaultdict(list)
+    area_names = {
+        key: _authored_text(area.get("areaName")) or _authored_text(area.get("name"))
+        for key, area in module_areas.items()
+    }
     for candidate_area, area in module_areas.items():
         for candidate in _authored_entries(area, "locations"):
             if not isinstance(candidate, dict):
@@ -148,28 +161,50 @@ def query_authored_exits(
         matches = by_id.get(target_id, []) if target_id else by_name.get(target_name, [])
         if local:
             matches = [match for match in matches if match[0] == area_id]
-        if len(matches) != 1 or len(by_id[matches[0][1]]) != 1:
-            return None
-        return matches[0]
+        elif target_id and target_name and len(matches) > 1:
+            matches = [match for match in matches if area_names[match[0]] == target_name]
+        return matches[0] if len(matches) == 1 else None
+
+    def travel_alias(destination_area: str, destination_id: str) -> Tuple[Optional[str], Optional[str]]:
+        # These aliases are for legacy transitionLocation, not packet identity.
+        if len(by_id[destination_id]) == 1 and destination_id not in travel_conflicts:
+            return destination_id, None
+        if destination_area != area_id and destination_area not in by_id and destination_area not in travel_conflicts:
+            return destination_area, area_names[destination_area] or None
+        return None, None
 
     def fact(entry: object, target_id: str = "", *, local: bool = False, door: bool = False) -> AuthoredExit:
         fields = entry if isinstance(entry, dict) else {}
         label = _legacy_connection_name(entry, module_areas)
+        authored_name = _authored_text(fields.get("name")) or _authored_text(fields.get("areaName"))
+        authored_name = authored_name or _authored_text(entry)
         target_id = target_id or _authored_text(fields.get("locationId"))
-        if local:
-            target_id = target_id or _authored_text(entry)
-        destination = resolve(target_id, "" if local or door else label, local=local)
+        if local and not door and authored_name in by_id:
+            target_id = target_id or authored_name
+        target_name = "" if door else (authored_name if local else label)
+        destination = resolve(target_id, target_name, local=local)
         way = _authored_text(fields.get("way")) or _authored_text(fields.get("door"))
-        if not way and (door or (not local and destination is None)):
+        # Unresolved local IDs are not useful prose, but preserve authored names.
+        if not way and (door or (destination is None and (not local or fields))):
             way = label
+        destination_area, destination_id, destination_name, hidden = destination or ("", "", "", False)
+        travel_id, travel_area_name = travel_alias(destination_area, destination_id) if destination else (None, None)
+        concealed = hidden or is_authored_concealed(fields) or any(
+            _CONCEALED_NAME.search(name)
+            for name in (authored_name, destination_name, _authored_text(fields.get("way")),
+                         _authored_text(fields.get("door")))
+        )
         return {
             "destination_known": destination is not None,
-            "destination_id": f"{module_name}:{destination[1]}" if destination else None,
-            "destination_name": destination[2] if destination else None,
-            "relation": ("same_area" if destination[0] == area_id else "other_area") if destination else None,
+            "destination_id": f"{module_name}:{destination_area}:{destination_id}" if destination else None,
+            "destination_name": destination_name or None,
+            "relation": ("same_area" if destination_area == area_id else "other_area") if destination else None,
             "way": way or None,
             "way_description": _authored_text(fields.get("description")) or None,
-            "concealed": is_authored_concealed(fields) or bool(destination and destination[3]),
+            "concealed": concealed,
+            "is_door": door,
+            "travel_id": travel_id,
+            "travel_area_name": travel_area_name,
         }
 
     exits = [
@@ -186,25 +221,20 @@ def query_authored_exits(
         if isinstance(entry, dict) or _authored_text(entry) or _authored_text(target_id)
     )
     exits.extend(
-        fact(entry, door=True)
+        fact(entry, local=True, door=True)
         for entry in _authored_entries(location, "doors")
         if isinstance(entry, dict) or _authored_text(entry)
     )
 
-    # Collapse alternate encodings of the same resolved, undescribed edge,
-    # but keep distinct ways and unresolved authored exits.
-    described_ids = {
+    # An undescribed duplicate of a concealed door should not announce that route.
+    concealed_doors = {
         row["destination_id"] for row in exits
-        if row["way"] or row["way_description"] or row["concealed"]
+        if row["is_door"] and row["concealed"] and row["destination_known"]
     }
-    result: List[AuthoredExit] = []
     for row in exits:
-        if (row["destination_known"] and row["destination_id"] in described_ids
-                and not (row["way"] or row["way_description"] or row["concealed"])):
-            continue
-        if not row["destination_known"] or row not in result:
-            result.append(row)
-    return result
+        if row["destination_id"] in concealed_doors and not (row["way"] or row["way_description"]):
+            row["concealed"] = True
+    return exits
 
 
 def write_debug(message: str):

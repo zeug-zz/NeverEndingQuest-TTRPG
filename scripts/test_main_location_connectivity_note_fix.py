@@ -79,13 +79,17 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
                 self.assertIn("Place: Lonely Hill in Fixture Area.", note)
                 self.assertIn("Exits: None listed.", note)
 
-    def test_concealed_ways_do_not_leak_through_duplicate_edges_or_landmarks(self):
+    def test_concealed_entries_are_retained_separately_in_both_notes(self):
         location = {
             "locationId": "L01", "name": "Lonely Hill",
-            "connectivity": ["L02", "L03", "L04"],
+            "connectivity": ["L02", "L03", "L04", "L05"],
+            "areaConnectivity": [
+                {"name": "River Walk", "description": "A hidden alcove overlooks it."},
+                {"name": "Hidden Passage"},
+            ],
             "doors": [
                 {"name": "Hearth Hatch", "type": "secret", "locationId": "L02"},
-                {"name": "Oak Door", "description": "Leads to the Unseen Treasury."},
+                {"name": "Oak Door", "description": "Leads to the hidden treasury."},
                 {"name": "False Wall", "isHidden": True},
             ],
             "features": [
@@ -99,19 +103,22 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
             {"locationId": "L02", "name": "Smugglers' Cellar"},
             {"locationId": "L03", "name": "Market"},
             {"locationId": "L04", "name": "Royal Vault", "secret": True},
+            {"locationId": "L05", "name": "Secret Garden"},
         ]}
-        packet = build_authoritative_state_packet(_party_tracker(PARTIES[0]), area_data=area)
-        place = packet["place"]
-        self.assertIn("Smugglers' Cellar", [row["destination_name"] for row in place["exits"]])
-        note = format_dm_note_place(place)
-        self.assertIn("Old Well (By the bank)", note)
-        self.assertIn("Market [L03]", note)
-        self.assertIn("Oak Door (unexplored)", note)
-        for secret in (
-            "Hearth Hatch", "False Wall", "Smugglers' Cellar", "L02",
-            "Burial Urn", "hidden chest", "Unseen Treasury", "Royal Vault", "L04",
-        ):
-            self.assertNotIn(secret, note)
+        notes = [
+            format_dm_note_place(build_authoritative_state_packet(_party_tracker(members), area_data=area)["place"])
+            for members in PARTIES
+        ]
+        self.assertEqual(notes[0], notes[1])
+        lines = dict(line.split(": ", 1) for line in notes[0].splitlines() if ": " in line)
+        self.assertEqual(lines["Landmarks"], "Old Well (By the bank); A hidden chest under the bench.")
+        self.assertEqual(lines["Doors"], "Oak Door.")
+        self.assertEqual(lines["Exits"], "Market [L03]; River Walk (unexplored).")
+        self.assertEqual(
+            lines["Concealed (Narrator only, reveal when found)"],
+            "Burial Urn; Smugglers' Cellar [L02]; Royal Vault [L04]; Secret Garden [L05]; Hidden Passage (unexplored); "
+            "Smugglers' Cellar [L02] via Hearth Hatch; False Wall.",
+        )
 
 
 if __name__ == "__main__":
