@@ -23,15 +23,13 @@ Usage:
 import argparse
 import json
 import os
-import shutil
 import sys
-import tempfile
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
-from core.memory.memory_ingest import backfill_memory_db_from_histories
+from core.memory.memory_ingest import DEFAULT_BACKFILL_MAX_ROWS, backfill_memory_db_from_histories
 from core.memory.memory_portability import export_memory_db_package, import_memory_db_package, validate_memory_package
 
 
@@ -82,7 +80,7 @@ def main() -> int:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Backfill: use temporary DB copy. Import: validate only without writing.",
+        help="Backfill: preview selected sources without writing. Import: validate only without writing.",
     )
     parser.add_argument(
         "--export-package",
@@ -105,6 +103,11 @@ def main() -> int:
         default=50,
         help="Number of entries per transaction batch for backfill (default: 50)",
     )
+    parser.add_argument(
+        "--max-rows", type=int, default=DEFAULT_BACKFILL_MAX_ROWS,
+        help=f"Maximum raw source rows per backfill page (default: {DEFAULT_BACKFILL_MAX_ROWS})",
+    )
+    parser.add_argument("--cursor", help="Resume from next_cursor with the same source snapshot and options")
     args = parser.parse_args()
 
     if args.export_package and args.import_package:
@@ -163,33 +166,22 @@ def main() -> int:
         print(json.dumps({"status": "error", "message": f"--batch-size must be positive, got {args.batch_size}"}, indent=2))
         return 1
 
-    db_path_to_use = args.db_path
-    temp_dir = None
+    result = backfill_memory_db_from_histories(
+        db_path=args.db_path,
+        journal_path=args.journal_path,
+        conversation_path=args.conversation_path,
+        combat_history_path=args.combat_path,
+        include_system_messages=bool(args.include_system),
+        sources=selected_sources,
+        batch_size=args.batch_size,
+        preview=args.dry_run,
+        max_rows=args.max_rows,
+        cursor=args.cursor,
+    )
     if args.dry_run:
-        temp_dir = tempfile.mkdtemp(prefix="neq_memory_backfill_dry_run_")
-        db_path_to_use = os.path.join(temp_dir, "memory_dry_run.db")
-        if os.path.exists(args.db_path):
-            shutil.copy2(args.db_path, db_path_to_use)
-
-    try:
-        result = backfill_memory_db_from_histories(
-            db_path=db_path_to_use,
-            journal_path=args.journal_path,
-            conversation_path=args.conversation_path,
-            combat_history_path=args.combat_path,
-            include_system_messages=bool(args.include_system),
-            sources=selected_sources,
-            batch_size=args.batch_size,
-        )
-        if args.dry_run:
-            result["dry_run"] = True
-            result["target_db_path"] = args.db_path
-            result["temp_db_path"] = db_path_to_use
-        print(json.dumps(result, indent=2))
-        return 0 if result.get("status") == "success" else 1
-    finally:
-        if temp_dir and os.path.exists(temp_dir):
-            shutil.rmtree(temp_dir, ignore_errors=True)
+        result["dry_run"] = True
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("status") == "success" else 1
 
 
 if __name__ == "__main__":

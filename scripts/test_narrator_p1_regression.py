@@ -27,6 +27,7 @@ from core.memory import memory_db, story_moments
 from core.memory import party_transition_memory as transitions
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from core.memory.memory_portability import export_memory_db_package, import_memory_db_package
+from core.memory.narrator_continuity import STORY_MOMENT_INSTRUCTION
 from utils import pc_manager
 from utils.encoding_utils import safe_json_dump
 from utils.file_operations import safe_read_json, safe_write_json
@@ -1591,11 +1592,19 @@ class TestStoryMoments(unittest.TestCase):
                 }]))
                 legacy = backfill_memory_db_from_histories("memory.db", sources=["journal"])
                 self.assertEqual(legacy["status"], "success", legacy)
+                self.assertEqual(self._rows("SELECT event_id FROM memory_links"), [])
+                self.assertEqual(self._rows("SELECT event_id FROM committed_events"), [])
+                # Simulate an older database that already contained an inferred witness.
+                with closing(sqlite3.connect("memory.db")) as conn, conn:
+                    conn.execute(
+                        "INSERT INTO memory_links (event_id, entity_id, link_role, link_salience, metadata_json)"
+                        " SELECT event_id, entity_id, 'witness', 0.2, '{\"inferred\":true}'"
+                        " FROM memory_events CROSS JOIN entities WHERE opaque_id='thane'"
+                    )
                 self.assertEqual(self._rows(
                     "SELECT opaque_id, link_role, json_extract(memory_links.metadata_json, '$.inferred')"
                     " FROM memory_links JOIN entities USING(entity_id)"
                 ), [("thane", "witness", 1)])
-                self.assertEqual(self._rows("SELECT event_id FROM committed_events"), [])
 
                 result = self._deliver(tracker, [
                     self._moment(about=["Thane"], hearers=["Thane"]),
@@ -1723,6 +1732,245 @@ class TestStoryMoments(unittest.TestCase):
                 self.assertEqual(result.drops, {"storage_unavailable": 1})
             self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
             self.assertEqual(self._deliver(tracker, [self._moment()]).deliveries[0].status, "recorded")
+
+
+class TestNextNarratorRequest(unittest.TestCase):
+    """What the Narrator is actually sent on the very next turn."""
+
+    WORDS = "I will hold the gate."
+
+    def _request(self, size, setup=None):
+        from scripts.test_prompt_assembly_goldens import _run_narrator_case
+
+        return _run_narrator_case(size, "ordinary", setup=setup)["messages"]
+
+    def _lines(self, messages):
+        blocks = [msg["content"] for msg in messages
+                  if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
+        self.assertEqual(len(blocks), 1)
+        return [line for line in blocks[0].splitlines() if line.startswith("- ")]
+
+    def _prepare(self, tracker):
+        """Campaign DB, live sheets for the party, an NPC and an absent PC."""
+        campaign = safe_read_json("modules/campaign.json") or {}
+        self.assertTrue(safe_write_json(
+            "modules/campaign.json", {**campaign, "campaign_instance_id": "scope"},
+        ))
+        self.assertTrue(memory_db.init_memory_db(memory_db.DEFAULT_MEMORY_DB_PATH))
+        Path("characters").mkdir(exist_ok=True)
+        for name in [*tracker["partyMembers"], "Mira", "Absent PC"]:
+            path = Path(f"characters/{name.lower().replace(' ', '_')}.json")
+            sheet = safe_read_json(path) if path.exists() else {}
+            self.assertTrue(safe_write_json(path, {
+                "status": "alive", **sheet, "name": name, "character_id": name,
+                "type": "npc" if name == "Mira" else "player",
+            }))
+
+    def _life(self, seq, kind, witnesses=(), supersedes=None, stamp=None):
+        from core.memory.committed_events import record_committed_event
+
+        before, after = ("alive", "dead") if kind == "died" else ("dead", "alive")
+        stamp = stamp or f"2026-01-01T00:00:0{seq}Z"
+        result = record_committed_event(
+            memory_db.DEFAULT_MEMORY_DB_PATH, source_kind="life_transition",
+            source_key=f"life-{seq}", campaign_scope="scope", source_ts=stamp, source_order=seq,
+            event_kind=kind, verification_class="canonical_commit", subjects=("Acheron",),
+            witnesses=witnesses, attribution="individual" if witnesses else "unresolved",
+            supersedes_event_id=supersedes, summary=kind, payload={"transition_id": f"life-{seq}", "transition": kind,
+                                   "seq": seq, "timestamp": stamp,
+                                   "before": {"status": before, "failures": 0},
+                                   "after": {"status": after, "failures": 0}},
+        )
+        self.assertEqual(result.status, "recorded")
+        return result.event_id
+
+    def _oath(self, tracker, hearers):
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        result = deliver_story_moments(
+            {"narration": self.WORDS, "story_moments": [{
+                "kind": "oath", "speaker": "Mira", "words": self.WORDS,
+                "about": ["Acheron"], "hearers": hearers,
+            }]}, "", tracker, UtteranceSource("turn-2", "scope", "2026-01-01T00:00:03Z", 3),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded")
+
+    def test_death_then_resurrection_is_ordered_plain_english(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died", ("Mira",))
+            self._life(2, "resurrected")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lines(self._request(size, setup)), [
+                    "- Acheron died earlier but is alive now. (seen by: Mira)",
+                    "- Acheron was brought back from death earlier and is alive now.",
+                ])
+
+    def test_current_sheet_wins_over_the_latest_recorded_event(self):
+        cases = (
+            (("died",), "alive", ["- Acheron died earlier but is alive now."]),
+            (("died", "resurrected"), "dead", [
+                "- Acheron died earlier and is dead now.",
+                "- Acheron was brought back from death earlier but is dead now.",
+            ]),
+        )
+        for size in (1, 4):
+            for kinds, status, expected in cases:
+                def setup(tracker):
+                    self._prepare(tracker)
+                    for seq, kind in enumerate(kinds, 1):
+                        self._life(seq, kind)
+                    # A raw edit: the sheet disagrees with the journal (no new event).
+                    path = Path("characters/acheron.json")
+                    path.write_text(json.dumps({**safe_read_json(path), "status": status}))
+
+                with self.subTest(size=size, status=status):
+                    self.assertEqual(self._lines(self._request(size, setup)), expected)
+
+    def test_spoken_oath_names_only_the_hearers_who_were_there(self):
+        for size, hearers in ((1, ["Acheron"]), (4, ["Acheron", "Vitreol"])):
+            def setup(tracker):
+                self._prepare(tracker)
+                self._oath(tracker, [*hearers, "Missing", "Absent PC"])
+
+            with self.subTest(size=size):
+                line, = self._lines(self._request(size, setup))
+                prefix = f'- Mira swore to Acheron: "{self.WORDS}" (heard by: '
+                self.assertTrue(line.startswith(prefix), line)
+                self.assertCountEqual(line.removeprefix(prefix).rstrip(")").split(", "), hearers)
+
+    def test_oath_without_hearers_claims_no_knowledge(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._oath(tracker, [])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lines(self._request(size, setup)),
+                                 [f'- Mira swore to Acheron: "{self.WORDS}"'])
+
+    def test_correction_is_said_in_words(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            first = self._life(1, "died")
+            self._life(2, "resurrected", supersedes=first)
+
+        self.assertEqual(self._lines(self._request(1, setup)), [
+            "- An earlier record that Acheron died was later corrected; their state now: alive.",
+            "- Acheron was brought back from death earlier and is alive now."
+            " (This corrects an earlier record.)",
+        ])
+
+    def test_overflow_is_bounded_and_said_out_loud(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            for seq in range(1, 14):
+                stamp = f"2026-01-01T00:00:{seq:02d}Z"
+                self._life(seq, "died" if seq % 2 else "resurrected", stamp=stamp)
+
+        messages = self._request(4, setup)
+        block, = [msg["content"] for msg in messages
+                  if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
+        self.assertEqual(len(self._lines(messages)), 12)
+        self.assertIn("This list is incomplete", block)
+        self.assertLessEqual(len(block), 4096)
+
+    def test_json_only_restart_keeps_the_game_going(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died")
+            os.remove(memory_db.DEFAULT_MEMORY_DB_PATH)
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._request(size), self._request(size, setup))
+
+    def test_no_events_or_unreadable_db_add_only_the_static_instruction(self):
+        def unreadable(tracker):
+            self._prepare(tracker)
+            Path(memory_db.DEFAULT_MEMORY_DB_PATH).write_text("not a database")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                baseline = self._request(size)
+                self.assertFalse(any("=== COMMITTED CONTINUITY ===" in msg["content"]
+                                     for msg in baseline))
+                self.assertEqual(
+                    sum(msg["content"] == STORY_MOMENT_INSTRUCTION for msg in baseline), 1,
+                )
+                self.assertEqual(baseline, self._request(size, unreadable))
+                self.assertEqual(baseline, self._request(size, self._prepare))
+
+
+class TestNextRequestCompanions(unittest.TestCase):
+    """The companion block the next Narrator request is built from."""
+
+    HEADER = "=== COMPANION MEMORIES (Compressed) ==="
+    DATA = Path("data/companion_memories")
+
+    def _remember(self, tracker, text):
+        """Save owner state through the real companion-memory owner."""
+        from core.memories.companion_memory import CompanionMemoryManager
+
+        manager = CompanionMemoryManager(mode="refresh", data_dir=str(self.DATA))
+        manager.process_journal_entry(
+            {"date": "1492 Springmonth 1", "time": "10:00:00", "location": "Gate", "summary": text},
+            ["Blarg"], party_members=[{"display_name": name} for name in tracker["partyMembers"]],
+        )
+        manager.save_all_memories()
+
+    def _stale_packet(self):
+        packet = self.DATA / "memories_compressed.json"
+        self.DATA.mkdir(parents=True, exist_ok=True)
+        self.assertTrue(safe_write_json(packet, {"npcs": [{
+            "n": "Blarg", "ti": 1, "es": [0.9, 0, 0, 0, 0], "bm": [0, 0, 0, 0, 0],
+            "mem": [], "rm": ["STALE"],
+        }]}))
+        os.utime(packet, (1, 1))
+
+    def _companions(self, size, setup):
+        from scripts.test_prompt_assembly_goldens import _run_narrator_case
+
+        messages = _run_narrator_case(size, "ordinary", setup=setup)["messages"]
+        blocks = [msg["content"] for msg in messages if msg["content"].startswith(self.HEADER)]
+        self.assertLessEqual(len(blocks), 1)
+        return json.loads(blocks[0].splitlines()[1]) if blocks else []
+
+    def test_stale_packet_is_rebuilt_before_the_next_request(self):
+        def setup(tracker):
+            self._remember(tracker, "Acheron comforted Blarg and offered reassurance.")
+            self._stale_packet()
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                npc, = self._companions(size, setup)
+                self.assertNotIn("STALE", json.dumps(npc))
+                # Acheron is the active PC only in the 1-PC party.
+                self.assertIn("Acheron", npc["ap" if size == 1 else "sp"])
+                self.assertEqual("ap" in npc, size == 1)
+
+    def test_unrefreshable_packet_is_unavailable_and_the_turn_continues(self):
+        def setup(tracker):
+            self._stale_packet()
+            (self.DATA / "blarg_memories.json").write_text("not json")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._companions(size, setup), [])
+
+    def test_another_sentences_actions_stay_with_the_group(self):
+        def setup(tracker):
+            self._remember(tracker, "Acheron scouted the ridge alone. "
+                           "A stranger comforted Blarg and offered reassurance.")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                npc, = self._companions(size, setup)
+                self.assertNotIn("ap", npc)
+                self.assertNotIn("sp", npc)
+                self.assertGreater(max(npc["gs"]), 0)
 
 
 if __name__ == "__main__":

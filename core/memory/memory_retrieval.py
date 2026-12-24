@@ -62,6 +62,16 @@ def _connect_readonly(db_path: str) -> Optional[sqlite3.Connection]:
         return None
 
 
+# TABLETOP MODE: Backfilled events may store an empty event_ts (source time unknown).
+# Ranking uses COALESCE(NULLIF(event_ts, ''), created_at) as rank_ts for those rows;
+# the stored and displayed event_ts are never rewritten.
+
+
+def _without_rank_ts(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop the internal ranking column so public result shapes stay unchanged."""
+    return [{key: value for key, value in row.items() if key != "rank_ts"} for row in rows]
+
+
 def _log_retrieval_audit(
     conn: sqlite3.Connection,
     request_type: str,
@@ -122,7 +132,7 @@ def build_campaign_milestones(
         seen: Dict[str, str] = {}
 
         for entity_id in party_entity_ids:
-            events = get_entity_timeline(
+            events = _entity_timeline_rows(
                 entity_id, limit=5, db_path=db_path, enable_audit=False
             )
             for event in events:
@@ -137,7 +147,7 @@ def build_campaign_milestones(
         ]
 
         qualified.sort(
-            key=lambda ev: (-ev.get("retrieval_score", 0), ev.get("event_ts", "") or ""),
+            key=lambda ev: (-ev.get("retrieval_score", 0), ev.get("rank_ts", "") or ""),
         )
 
         top = qualified[:max_events]
@@ -154,7 +164,8 @@ def build_campaign_milestones(
             summary = (ev.get("summary") or "")
             summary = summary[:max_chars_per_entry]
             summary = summary.encode("ascii", errors="replace").decode("ascii")
-            line = f"    [{date_part}] {eid}: {summary}"
+            date_prefix = f"[{date_part}] " if date_part else ""
+            line = f"    {date_prefix}{eid}: {summary}"
             lines.append(line)
 
         if not lines:
@@ -174,6 +185,18 @@ def get_entity_timeline(
     enable_audit: bool = False,
 ) -> List[Dict[str, Any]]:
     """Get deterministic ranked timeline for one entity with bounded candidate pre-selection."""
+    return _without_rank_ts(
+        _entity_timeline_rows(entity_id, limit=limit, db_path=db_path, enable_audit=enable_audit)
+    )
+
+
+def _entity_timeline_rows(
+    entity_id: str,
+    limit: int = 25,
+    db_path: str = DEFAULT_MEMORY_DB_PATH,
+    enable_audit: bool = False,
+) -> List[Dict[str, Any]]:
+    """Timeline rows including the internal rank_ts ranking column."""
     if not entity_id:
         return []
 
@@ -202,7 +225,8 @@ def get_entity_timeline(
                 me.reinforcement_count,
                 me.priority_active_pc,
                 me.pinned,
-                CAST((julianday('now') - julianday(me.event_ts)) AS REAL) AS age_days,
+                COALESCE(NULLIF(me.event_ts, ''), me.created_at) AS rank_ts,
+                CAST((julianday('now') - julianday(COALESCE(NULLIF(me.event_ts, ''), me.created_at))) AS REAL) AS age_days,
                 (
                     CASE WHEN me.pinned = 1 THEN 100 ELSE 0 END +
                     CASE WHEN me.priority_active_pc = 1 THEN 25 ELSE 0 END +
@@ -221,7 +245,7 @@ def get_entity_timeline(
                 FROM memory_links ml
                 WHERE ml.entity_id = :entity_id
             )
-            ORDER BY prelim_score DESC, me.event_ts DESC, me.event_id ASC
+            ORDER BY prelim_score DESC, rank_ts DESC, me.event_id ASC
             LIMIT :candidate_limit
         ),
         scored AS (
@@ -266,9 +290,10 @@ def get_entity_timeline(
             summary,
             priority_active_pc,
             pinned,
-            retrieval_score
+            retrieval_score,
+            rank_ts
         FROM scored
-        ORDER BY retrieval_score DESC, event_ts DESC, event_id ASC
+        ORDER BY retrieval_score DESC, rank_ts DESC, event_id ASC
         LIMIT :limit;
         """
 
@@ -350,7 +375,8 @@ def get_context_memories(
                 me.persistence_class,
                 me.priority_active_pc,
                 me.pinned,
-                me.modality_tags_json
+                me.modality_tags_json,
+                COALESCE(NULLIF(me.event_ts, ''), me.created_at) AS rank_ts
             FROM memory_events me
             JOIN memory_links ml ON ml.event_id = me.event_id
             JOIN active_entities ae ON ae.entity_id = ml.entity_id
@@ -393,15 +419,17 @@ def get_context_memories(
             summary,
             retrieval_score,
             priority_active_pc,
-            pinned
+            pinned,
+            rank_ts
         FROM scored
-        ORDER BY retrieval_score DESC, event_ts DESC, event_id ASC
+        ORDER BY retrieval_score DESC, rank_ts DESC, event_id ASC
         LIMIT ?
         """
 
         params = [*active_entities, scene_type, scene_type, scene_type, safe_limit]
         rows = conn.execute(sql, params).fetchall()
         result = [dict(row) for row in rows]
+        public_result = _without_rank_ts(result)
 
         # Count pre-limit candidates (distinct events linked to active entities)
         pre_candidate_count = conn.execute(
@@ -424,7 +452,7 @@ def get_context_memories(
                     request_type="scene_pack",
                     scene_type=scene_type,
                     entity_scope={"active_entities": active_entities},
-                    rows=result,
+                    rows=public_result,
                     candidate_count=pre_candidate_count,
                     latency_ms=int((time.perf_counter() - started) * 1000),
                 )
@@ -435,7 +463,7 @@ def get_context_memories(
                 if audit_conn is not None:
                     audit_conn.close()
 
-        return result
+        return public_result
     except Exception as retrieval_error:
         error(
             f"MEMORY_RETRIEVAL: Context query failed for scene {scene_type}: {retrieval_error}",
@@ -476,7 +504,8 @@ def get_retirement_return_memories(
             me.summary,
             me.pinned,
             me.importance,
-            ml.link_role
+            ml.link_role,
+            COALESCE(NULLIF(me.event_ts, ''), me.created_at) AS rank_ts
         FROM memory_events me
         JOIN memory_links ml ON ml.event_id = me.event_id
         WHERE ml.entity_id = :entity_id
@@ -486,7 +515,7 @@ def get_retirement_return_memories(
               OR me.summary LIKE '%return%'
               OR me.persistence_class IN ('identity_core', 'campaign_major')
           )
-        ORDER BY me.pinned DESC, me.importance DESC, me.event_ts DESC, me.event_id ASC
+        ORDER BY me.pinned DESC, me.importance DESC, rank_ts DESC, me.event_id ASC
         LIMIT :limit
         """
 
@@ -530,7 +559,7 @@ def get_retirement_return_memories(
                 if audit_conn is not None:
                     audit_conn.close()
 
-        return result
+        return _without_rank_ts(result)
     except Exception as retrieval_error:
         error(
             f"MEMORY_RETRIEVAL: Retirement/return query failed for {entity_id}: {retrieval_error}",
