@@ -1030,6 +1030,31 @@ class TestCommittedEvent(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone(), (0,))
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM entities").fetchone(), (0,))
 
+    def test_accepted_utterance_waits_briefly_for_busy_database(self):
+        with isolated_campaign():
+            self._campaign()
+            self.assertTrue(safe_write_json("characters/npc.json", {"name": "Priest", "character_id": "npc-1"}))
+            oath = {
+                **self._life_event(), "source_kind": "accepted_utterance", "source_key": "story-moment-1",
+                "event_kind": "oath", "verification_class": "accepted_speech",
+                "payload": {"words": "I will bring her back."}, "summary": "An oath was spoken.",
+                "actors": ("npc-1",), "witnesses": ("pc-0",), "attribution": "individual",
+                "source_order": 2,
+            }
+            with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self._record(oath).status, "recorded")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.kwargs["timeout"], 1.0)
+
+    def test_life_transition_does_not_wait_on_busy_database(self):
+        with isolated_campaign():
+            self._campaign()
+            event = self._life_event()
+            with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self._record(event).status, "recorded")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.kwargs["timeout"], 0.0)
+
     def test_life_edges_sort_by_occurrence_even_when_delivered_out_of_order(self):
         with isolated_campaign():
             self._campaign()

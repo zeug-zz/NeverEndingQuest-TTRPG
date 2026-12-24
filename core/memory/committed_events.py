@@ -239,9 +239,11 @@ def record_committed_event(
 
     try:
         db_uri = Path(db_path).absolute().as_uri() + "?mode=rw"
-        # Delivery runs after a gameplay write. Leave busy SQLite for recovery
-        # rather than making the caller wait on another database transaction.
-        with closing(sqlite3.connect(db_uri, uri=True, timeout=0.0)) as conn, conn:
+        # Delivery runs after a gameplay write. Life transitions stay non-blocking
+        # because a missed death can be recovered from the sheet; a spoken oath
+        # cannot be recovered, so it gets a short busy wait before falling back.
+        busy_timeout = 1.0 if source_kind == "accepted_utterance" else 0.0
+        with closing(sqlite3.connect(db_uri, uri=True, timeout=busy_timeout)) as conn, conn:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("BEGIN IMMEDIATE")
             fields["recorded_at"] = _utc_timestamp(datetime.now(timezone.utc).isoformat())
