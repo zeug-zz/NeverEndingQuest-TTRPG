@@ -1448,6 +1448,18 @@ def _build_combat_retry_dependencies() -> CombatRetryDependencies:
 
     def retry_llm_call(task, messages, **kwargs):
         from utils.llm_router import llm
+
+        # TABLETOP MODE: Measure only the completed normal combat payload.
+        if task == "combat_main":
+            try:
+                from core.ai.prompt_block_metrics import log_narrator_prompt_bytes
+
+                log_narrator_prompt_bytes(
+                    messages, named_blocks=lambda sizes: [("combat_prompt", sum(sizes))]
+                )
+            except Exception:
+                # Optional diagnostics must not affect the router call.
+                pass
         return llm.call(task, messages, **kwargs)
 
     def retry_receipt_observer_factory(**kwargs):

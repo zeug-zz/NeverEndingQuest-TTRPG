@@ -1,0 +1,529 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root.
+# This software is subject to the terms of the Fair Source License.
+
+"""Narrator history ordering and outbound composition, not state ownership."""
+
+import os
+from functools import partial
+from typing import Any
+
+from utils.encoding_utils import safe_json_load
+from utils.enhanced_logger import debug, warning
+from utils.location_context_hygiene import (
+    derived_context_matches_scene,
+    is_derived_location_context_message,
+)
+
+Message = dict[str, Any]
+Messages = list[Message]
+Boundary = tuple[int, int]  # Message index and appended character count.
+Boundaries = dict[str, Boundary]
+
+_FALLBACK_CANONICAL_START = "You are the Dungeon Master for the world's most popular roleplaying game, 5th Edition."
+
+
+def compose_narrator_prompt(
+    supplied_history: Messages,
+    party_tracker_data: dict[str, Any],
+    validation_retry_count: int,
+    transient_correction: str | None,
+) -> tuple[Messages, Boundaries]:
+    """Assemble outgoing messages and keep diagnostics boundaries out of band."""
+    messages = supplied_history
+    boundaries: Boundaries = {}
+    steps = (
+        ("hygiene", partial(_apply_hygiene, party_tracker_data=party_tracker_data)),
+        ("singularity", _apply_singularity),
+        ("milestones", partial(
+            _append_milestones, party_tracker_data=party_tracker_data,
+            validation_retry_count=validation_retry_count,
+        )),
+        ("retry_correction", partial(
+            _append_retry_correction, transient_correction=transient_correction,
+        )),
+    )
+    for name, step in steps:
+        messages, boundary = step(messages)
+        if boundary is not None:
+            boundaries[name] = boundary
+    return messages, boundaries
+
+
+def _apply_hygiene(
+    messages_to_send: Messages, party_tracker_data: dict[str, Any]
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Narrator payload hygiene pass.
+    # This pass is outbound-only and does not mutate canonical conversation history.
+    current_module_name = str(
+        (party_tracker_data or {}).get("module", "") or ""
+    ).replace(" ", "_")
+    current_location_id = str(
+        (
+            ((party_tracker_data or {}).get("worldConditions", {}) or {}).get(
+                "currentLocationId", ""
+            )
+            or ""
+        )
+    )
+    return _sanitize_narrator_payload(
+        messages_to_send, current_module_name, current_location_id
+    ), None
+
+
+def _apply_singularity(
+    messages_to_send: Messages,
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Prompt singularity guard.
+    # Ensure exactly one canonical main system prompt in outbound payload,
+    # removing legacy prompt variants and duplicate canonical copies.
+    try:
+        with open(
+            "prompts/system_prompt_compressed.txt", "r", encoding="utf-8"
+        ) as prompt_file:
+            canonical_prompt_text = prompt_file.read()
+        messages_to_send = dedupe_main_system_prompt_messages(
+            messages_to_send, canonical_prompt_text
+        )
+        if canonical_prompt_text.strip():
+            return messages_to_send, (0, 0)
+    except Exception as e:
+        warning(
+            f"PROMPT_GUARD: Failed to apply main prompt singularity dedupe; continuing fail-open: {e}",
+            category="conversation_management",
+        )
+    return messages_to_send, None
+
+
+def _append_milestones(
+    messages_to_send: Messages, *, party_tracker_data: dict[str, Any],
+    validation_retry_count: int,
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Campaign milestone injection (after singularity guard)
+    if validation_retry_count != 0:
+        return messages_to_send, None
+    try:
+        party_entity_ids = _resolve_party_entity_ids(party_tracker_data)
+        if not party_entity_ids:
+            return messages_to_send, None
+        from core.memory.memory_retrieval import build_campaign_milestones
+
+        milestones_block = build_campaign_milestones(party_entity_ids)
+        if not milestones_block:
+            return messages_to_send, None
+        for i, msg in enumerate(messages_to_send):
+            if msg.get("role") == "system" and "@DUNGEON_MASTER" in msg.get("content", ""):
+                suffix = "\n\n" + milestones_block
+                messages_to_send[i]["content"] += suffix
+                return messages_to_send, (i, len(suffix))
+    except Exception as e:
+        warning(
+            f"MILESTONE_INJECT: Failed to build milestones: {e}",
+            category="narrator_memory",
+        )
+    return messages_to_send, None
+
+
+def _append_retry_correction(
+    messages_to_send: Messages, *, transient_correction: str | None,
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Step 3.2 - Inject transient correction note without polluting conversation history
+    # This correction is passed to the AI for this request only, not persisted
+    if transient_correction:
+        messages_to_send = messages_to_send + [
+            {"role": "user", "content": transient_correction}
+        ]
+        debug(
+            f"RETRY: Injected transient correction note (not persisted)",
+            category="ai_validation",
+        )
+        return messages_to_send, (len(messages_to_send) - 1, 0)
+    return messages_to_send, None
+
+
+def narrator_named_block_bytes(
+    messages: Messages, boundaries: Boundaries, sizes: list[int]
+) -> list[tuple[str, int]]:
+    """Partition final content bytes; use append boundaries rather than text guesses."""
+    canonical_index, _ = boundaries.get("singularity", (-1, 0))
+    milestone_index, milestone_chars = boundaries.get("milestones", (-1, 0))
+    retry_index, _ = boundaries.get("retry_correction", (-1, 0))
+    current_user = next(
+        (i for i in reversed(range(len(messages)))
+         if i != retry_index and messages[i].get("role") == "user"),
+        -1,
+    )
+    counts: dict[str, int] = {}
+    for i, (message, size) in enumerate(zip(messages, sizes)):
+        if i == retry_index:
+            name = "retry_correction"
+        elif i == current_user:
+            name = "dm_note_and_player_input"
+        elif i == canonical_index:
+            name = "canonical_system_prompt"
+        else:
+            name = _supplied_block_name(message)
+        if i == milestone_index:
+            suffix_bytes = len(message["content"][-milestone_chars:].encode("utf-8"))
+            counts[name] = counts.get(name, 0) + size - suffix_bytes
+            counts["milestones"] = suffix_bytes
+        else:
+            counts[name] = counts.get(name, 0) + size
+    counts["full_world_atlas"] = 0
+    counts["derived_location_history"] = 0
+    return list(counts.items())
+
+
+def _supplied_block_name(message: Message) -> str:
+    if message.get("role") != "system":
+        return "retained_turns"
+    content = message["content"]
+    if content.startswith(_FALLBACK_CANONICAL_START[:50]):
+        return "canonical_system_prompt"
+    for prefix, name in (
+        ("=== COMPANION MEMORIES (Compressed) ===", "companion_memory"),
+        ("WORLD STATE CONTEXT:", "world_state"),
+        ("=== CAMPAIGN CONTEXT ===", "campaign_chronicles"),
+        ("=== ADVENTURE PLOT STATUS (NARRATOR COMPACT) ===", "plot_status"),
+        ("Current Location:", "current_location"),
+        ("Here's the updated character data for", "character_sheets"),
+        ("Here's the NPC data for", "npc_sheets"),
+    ):
+        if content.startswith(prefix):
+            return name
+    return "supplied_system_context"
+
+
+def _is_historical_location_context_message(message: Message) -> bool:
+    """Return True for derived assistant location-memory blocks."""
+    return is_derived_location_context_message(message)
+
+
+def _is_full_module_world_atlas_message(message: Message) -> bool:
+    """Return True for full module atlas system packets."""
+    if not isinstance(message, dict):
+        return False
+    if message.get("role") != "system":
+        return False
+
+    content = str(message.get("content", ""))
+    return "=== COMPLETE MODULE WORLD ATLAS ===" in content
+
+
+def _compact_plot_status_for_narrator(plot_content: str) -> str:
+    """Compact completed plot prose while preserving active/upcoming pressure."""
+    if (
+        not isinstance(plot_content, str)
+        or "=== ADVENTURE PLOT STATUS ===" not in plot_content
+    ):
+        return plot_content
+
+    lines = plot_content.splitlines()
+    adventure_line = ""
+    main_goal_line = ""
+
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("ADVENTURE:") and not adventure_line:
+            adventure_line = stripped
+        elif stripped.startswith("MAIN GOAL:") and not main_goal_line:
+            main_goal_line = stripped
+
+    active_lines = []
+    upcoming_lines = []
+    completed_count = 0
+    current_bucket = None
+
+    for line in lines:
+        stripped = line.strip()
+
+        if stripped.startswith("[COMPLETED]:"):
+            completed_count += 1
+            current_bucket = None
+            continue
+        if stripped.startswith("[ACTIVE]:"):
+            current_bucket = active_lines
+            if len(current_bucket) < 40:
+                current_bucket.append(line)
+            continue
+        if stripped.startswith("[UPCOMING]:"):
+            current_bucket = upcoming_lines
+            if len(current_bucket) < 40:
+                current_bucket.append(line)
+            continue
+        if stripped.startswith("[") and "]:" in stripped:
+            current_bucket = None
+            continue
+
+        if current_bucket is not None and len(current_bucket) < 40:
+            current_bucket.append(line)
+
+    compact_lines = ["=== ADVENTURE PLOT STATUS (NARRATOR COMPACT) ===", ""]
+    if adventure_line:
+        compact_lines.append(adventure_line)
+    if main_goal_line:
+        compact_lines.append(main_goal_line)
+
+    compact_lines.append("")
+    compact_lines.append("STORY PRESSURE:")
+    compact_lines.append(
+        f"[COMPLETED]: {completed_count} prior plot beat(s) recorded. Details omitted for live narration."
+    )
+
+    if active_lines:
+        compact_lines.extend(active_lines)
+    else:
+        compact_lines.append("[ACTIVE]: No active plot beats listed.")
+
+    if upcoming_lines:
+        compact_lines.extend(upcoming_lines)
+    else:
+        compact_lines.append("[UPCOMING]: No upcoming plot beats listed.")
+
+    return "\n".join(compact_lines)
+
+
+def _sanitize_narrator_payload(
+    messages_to_send: Messages, current_module_name: str = "", current_location_id: str = "",
+) -> Messages:
+    """Sanitize outbound narrator payload without mutating canonical history."""
+    sanitized_messages = []
+
+    for message in messages_to_send:
+        if not isinstance(message, dict):
+            continue
+
+        if _is_historical_location_context_message(message):
+            if not derived_context_matches_scene(
+                message, current_module_name, current_location_id
+            ):
+                continue
+            # TABLETOP MODE: even matching derived location summaries remain excluded
+            # from live narrator payload to prevent summary poisoning; current scene
+            # packet plus recent raw turns are the preferred truth source.
+            continue
+        if _is_full_module_world_atlas_message(message):
+            continue
+
+        sanitized_message = dict(message)
+        if "active_pc" in sanitized_message:
+            del sanitized_message["active_pc"]
+
+        content = sanitized_message.get("content", "")
+        if (
+            sanitized_message.get("role") == "system"
+            and isinstance(content, str)
+            and "=== ADVENTURE PLOT STATUS ===" in content
+        ):
+            sanitized_message["content"] = _compact_plot_status_for_narrator(content)
+
+        sanitized_messages.append(sanitized_message)
+
+    return sanitized_messages
+
+
+def _resolve_party_entity_ids(party_tracker_data: dict[str, Any] | None) -> list[str]:
+    """Resolve party members and NPCs to normalized entity IDs for memory queries."""
+    try:
+        from updates.update_character_info import normalize_character_name
+
+        entity_ids = set()
+
+        # Extract PCs from partyMembers
+        for member in party_tracker_data.get("partyMembers", []):
+            if isinstance(member, str):
+                normalized = normalize_character_name(member)
+                if normalized:
+                    entity_ids.add(normalized)
+
+        # Extract NPCs from partyNPCs (handles both string and dict forms)
+        for npc in party_tracker_data.get("partyNPCs", []):
+            if isinstance(npc, str):
+                normalized = normalize_character_name(npc)
+                if normalized:
+                    entity_ids.add(normalized)
+            elif isinstance(npc, dict):
+                name = npc.get("name", "")
+                if name:
+                    normalized = normalize_character_name(name)
+                    if normalized:
+                        entity_ids.add(normalized)
+
+        return list(entity_ids)
+    except Exception:
+        return []
+
+
+def take_primary_system_prompt(
+    conversation_history: Messages, main_system_prompt_text: str
+) -> Message | None:
+    """Remove and return the first matching system prompt for history rebuild."""
+    main_prompt_start = main_system_prompt_text[:50]
+    primary_system_prompt = None
+    for msg in conversation_history:
+        if msg["role"] == "system" and msg["content"].startswith(main_prompt_start):
+            primary_system_prompt = msg
+            break
+
+    if primary_system_prompt:
+        conversation_history.remove(primary_system_prompt)
+    return primary_system_prompt
+
+
+def ensure_main_system_prompt(
+    conversation_history: Messages, main_system_prompt_text: str
+) -> Messages:
+    """Ensure the main system prompt is first in the conversation history."""
+    return dedupe_main_system_prompt_messages(
+        conversation_history, main_system_prompt_text
+    )
+
+
+def dedupe_main_system_prompt_messages(
+    conversation_history: Messages, main_system_prompt_text: str
+) -> Messages:
+    """Deduplicate legacy/canonical main prompts and keep one canonical copy first."""
+    legacy_prompt_identifiers = [
+        "These are Ashiralis's Sowhains' game rules",
+        "## Section 1: Core Foundation",
+        "You are a world-class 5th edition Dungeon Master",
+    ]
+
+    canonical_prompt_start = ""
+    if isinstance(main_system_prompt_text, str) and main_system_prompt_text.strip():
+        canonical_prompt_start = main_system_prompt_text[:50]
+
+    deduped_history = []
+    preserved_main_prompt = None
+
+    for msg in conversation_history:
+        if not isinstance(msg, dict):
+            continue
+
+        if msg.get("role") != "system":
+            deduped_history.append(msg)
+            continue
+
+        content = msg.get("content", "")
+        if not isinstance(content, str):
+            deduped_history.append(msg)
+            continue
+
+        is_canonical_prompt = False
+        if canonical_prompt_start and content.startswith(canonical_prompt_start):
+            is_canonical_prompt = True
+        elif content.startswith(_FALLBACK_CANONICAL_START[:50]):
+            is_canonical_prompt = True
+
+        is_legacy_prompt = any(
+            content.startswith(prefix) for prefix in legacy_prompt_identifiers
+        )
+
+        if is_canonical_prompt:
+            if preserved_main_prompt is None:
+                preserved_main_prompt = content
+            continue
+
+        if is_legacy_prompt:
+            debug(
+                f"Removing legacy main system prompt starting with: {content[:50]}...",
+                category="conversation_management",
+            )
+            continue
+
+        deduped_history.append(msg)
+
+    if isinstance(main_system_prompt_text, str) and main_system_prompt_text.strip():
+        canonical_prompt = main_system_prompt_text
+    elif preserved_main_prompt is not None:
+        canonical_prompt = preserved_main_prompt
+    else:
+        return deduped_history
+
+    return [{"role": "system", "content": canonical_prompt}] + deduped_history
+
+
+def order_conversation_messages(
+    conversation_history: Messages, main_system_prompt_text: str
+) -> Messages:
+    """Order conversation messages with main system prompt first, then other system prompts."""
+    main_prompt = None
+    other_system_prompts = []
+    non_system_messages = []
+
+    for msg in conversation_history:
+        if msg["role"] == "system":
+            if msg["content"].startswith(main_system_prompt_text[:50]):
+                main_prompt = msg
+            else:
+                other_system_prompts.append(msg)
+        else:
+            non_system_messages.append(msg)
+
+    # Reconstruct with proper order
+    ordered_history = []
+    if main_prompt:
+        ordered_history.append(main_prompt)
+    ordered_history.extend(other_system_prompts)
+    ordered_history.extend(non_system_messages)
+
+    return ordered_history
+
+
+def inject_campaign_summaries(
+    new_history: Messages, current_module: str | None = None
+) -> None:
+    """Inject prior campaign chronicles as separate system messages."""
+    try:
+        summaries_dir = "modules/campaign_summaries"
+        if os.path.exists(summaries_dir):
+            summary_files = [f for f in os.listdir(summaries_dir) if '_summary_' in f and f.endswith('.json')]
+
+            # Load all summaries with their completion dates for proper chronological sorting
+            summaries_with_dates = []
+            for summary_file in summary_files:
+                try:
+                    summary_path = os.path.join(summaries_dir, summary_file)
+                    summary_data = safe_json_load(summary_path)
+                    if summary_data and "completionDate" in summary_data:
+                        summaries_with_dates.append((summary_data["completionDate"], summary_file, summary_data))
+                except Exception as e:
+                    debug(f"WARNING: Could not load completion date from {summary_file}", exception=e, category="campaign_context")
+
+            # Sort by completion date (chronological order)
+            summaries_with_dates.sort(key=lambda x: x[0])
+
+            if summaries_with_dates:
+                for completion_date, summary_file, summary_data in summaries_with_dates:
+                    try:
+                        if summary_data and "summary" in summary_data:
+                            module_name = summary_data.get("moduleName", "Unknown Module")
+                            sequence = summary_data.get("sequenceNumber", 1)
+
+                            # Skip the current module's summaries
+                            # Normalize module names for comparison (handle underscore vs space differences)
+                            normalized_module_name = module_name.replace('_', ' ')
+                            normalized_current = current_module.replace('_', ' ') if current_module else None
+
+                            if normalized_current and normalized_module_name == normalized_current:
+                                debug(f"INFO: Skipping summary for current module {module_name}", category="campaign_context")
+                                continue
+
+                            # Create the full content for this single chronicle
+                            chronicle_content = (
+                                f"=== CAMPAIGN CONTEXT ===\n\n"
+                                f"--- {module_name} (Chronicle {sequence:03d}) ---\n"
+                                f"{summary_data['summary']}"
+                            )
+
+                            # Append it as a new, separate system message
+                            new_history.append({"role": "system", "content": chronicle_content})
+
+                            debug(f"SUCCESS: Injected chronicle for {module_name} (completed {completion_date}) as a separate system message", category="campaign_context")
+                    except Exception as e:
+                        debug(f"FAILURE: Could not inject summary {summary_file}", exception=e, category="campaign_context")
+            else:
+                debug(f"INFO: No campaign summary files found in {summaries_dir}", category="campaign_context")
+    except Exception as e:
+        debug(f"FAILURE: Error injecting campaign summaries", exception=e, category="campaign_context")
