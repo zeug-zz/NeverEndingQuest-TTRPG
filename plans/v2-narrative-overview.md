@@ -323,7 +323,7 @@ New Year target: slices 1 to 4, played in one 1-PC and one four-PC session by
 | 2 | Immediate continuity | The next reply knows who died, who came back and what was sworn, and to whom | Narrator P1 with targeted FR-24 | B |
 | 3 | A shared place | Exits, landmarks and position stay consistent from turn to turn | S1a, S2a, FR-23 Step 2 | A |
 | 4 | Players as co-authors | What a player invents stays part of the story, and the Story so far credits them | Small extension of Narrator P1 events, the session diary and the Story so far compiler | B |
-| 5 | Long memory | People and promises are recognised sessions later, and a save carries that memory | Narrator P2a, P2b, P3 | B |
+| 5 | Long memory | People and promises are recognised sessions later, and a save carries that memory | Narrator P2a, P2b, P3 (Hindsight, hybrid retrieval and bank fencing deferred, see below) | B |
 | 6 | A living world | Things change while the party is away, for reasons it can discover | One background world weaver first, then TITAN P0-P4 on Pilot P1-P3 | A |
 | 7 | Long campaigns | Long sessions stay coherent and story hooks adapt to choices | Narrator P4, P5 | B |
 | 8 | People with their own aims | Allies and villains act on what they know and want | TITAN P5 | A |
@@ -345,7 +345,9 @@ only. Further agents are added when play shows a gap one agent cannot fill.
 Automatic promotion of story facts to canon waits for the owner's decision on
 [ADR-0035](../adrs/0035-story-canon-without-blanket-approval.md) (Proposed).
 
-Sequenced after the release line, still part of V2 and not cancelled: Firelight
+Sequenced after the release line, still part of V2 and not cancelled: the
+Hindsight service, hybrid retrieval and bank fencing (Narrator P2a/P2b and Gate
+P2, owner ruling), Firelight
 G2-G6, Spatial S1b and S3-S5, spatial combat SC0-SC4, Builder MB3-MB5 and Pilot
 P4-P6. Working Python guards already cover the rules Firelight would take over,
 and the rest adds precision or authoring reach rather than the core experience.

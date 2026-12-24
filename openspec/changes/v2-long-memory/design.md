@@ -23,7 +23,7 @@ Goals: relevant recall and no foreign or later memory. Non-goals are in the prop
 6. **Reset:** back up with SQLite's backup call, then delete the database and `-wal`/`-shm`. Clear `_life_transitions` on surviving sheets through the canonical sheet writer, otherwise startup delivery would re-record old deaths under the new campaign. The world seed bootstrap already recreates a missing database at next start.
 7. **Lookup** reuses the PR1 matcher and line renderer.
 
-**Simpler alternative considered:** raise the 24 and 4096 limits. It grows every request and still loses old events in a long campaign. **Also rejected:** Hindsight or embeddings, which add a service, cost and latency for a gap that name and place matching covers.
+**Simpler alternative considered:** raise the 24 and 4096 limits. It grows every request and still loses old events in a long campaign. **Deferred until after the release line (owner ruling), not cancelled:** Hindsight or embeddings; name and place matching covers the release-line gap without a service, cost or latency.
 
 ## Risks / Trade-offs
 

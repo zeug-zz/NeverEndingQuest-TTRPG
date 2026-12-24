@@ -20,6 +20,7 @@ from core.memory.committed_events import (
     record_committed_event,
 )
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
+from core.memory.narrator_continuity import scene_place
 from utils.campaign_identity import get_campaign_instance_id
 from utils.encoding_utils import safe_json_load, sanitize_text
 from utils.enhanced_logger import warning
@@ -149,6 +150,7 @@ def _resolve_names(
 def _deliver_moment(
     entry: object, index: int, narration: object, player_input: object,
     owners: CharacterOwners, roster: dict[str, str], source: UtteranceSource, db_path: str,
+    place: dict[str, str] | None,
 ) -> CommittedEventResult:
     if not isinstance(entry, dict):
         return CommittedEventResult("rejected", reason="malformed_entry")
@@ -186,6 +188,7 @@ def _deliver_moment(
         payload={
             "kind": kind, "speaker": speaker, "words": words, "about": about, "hearers": hearers,
             "unresolved_about": unresolved_about, "unresolved_hearers": unresolved_hearers,
+            **({"place": place} if place else {}),
         },
         subjects=subjects, actors=(speaker_id,), witnesses=witnesses,
         attribution="individual" if witnesses and not unresolved_hearers else "unresolved",
@@ -231,9 +234,10 @@ def _deliver_batch(
             roster.setdefault(owner[0], role)
     if len(moments) > _MAX_MOMENTS:
         drops["limit"] += len(moments) - _MAX_MOMENTS
+    place = scene_place(tracker)
     for index, entry in enumerate(moments[:_MAX_MOMENTS]):
         result = _deliver_moment(entry, index, response.get("narration"), player_input,
-                                 owners, roster, source, db_path)
+                                 owners, roster, source, db_path, place)
         if result.status not in ("recorded", "duplicate"):
             drops[result.reason or result.status] += 1
         deliveries.append(result)
