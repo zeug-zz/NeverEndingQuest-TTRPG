@@ -8,6 +8,10 @@ by them. Mise-en-scene remains the overall spatial goal. Items marked *[pilot]*
 are resolved by that outcome; their specifics are settled in the owning phases.
 Date: 2026-11-03.
 Track: F (Spatial). Program index: [V2 narrative overview](v2-narrative-overview.md).
+Current sequence/status: overview s6/s7/s10.3. SP4 is closed and ADR-0034 is
+accepted. S1a follows shared identity/Narrator P1 PR1; S2a follows FR-23 Step 1;
+S1b follows its format decisions and Narrator P1 PR2, with overlay persistence
+adopting P2a. S1a and S1b together remain S1; this pointer authorizes no work.
 Supersedes as planning input: the drafts in `plans/version-2/mapping/` (s13).
 
 ## 1. Overriding goal: the theatre of the players' mind
