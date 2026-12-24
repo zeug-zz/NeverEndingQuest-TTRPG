@@ -13,7 +13,7 @@ The system SHALL initialize and migrate a canonical SQLite memory schema that is
 - **WHEN** the committed-event envelope is added to an existing memory database
 - **THEN** existing event, entity, link, and provenance records remain readable
 - **AND** the new schema can represent event identity separately from source commit identity, source timing, and attribution
-- **AND** it can distinguish prepared source intent from a source with a verified successful commit outcome
+- **AND** it records each event's verification class, and only verified sources (a committed write or an accepted response) are stored
 
 #### Scenario: Conflicting source evidence
 - **WHEN** an existing source identity is encountered with a different immutable payload hash

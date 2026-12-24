@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterator, Optional
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH, resolve_entity_id
 from utils.campaign_identity import get_campaign_instance_id, get_or_create_campaign_instance_id
 from utils.character_identity import normalize_character_name
+from utils.character_state_hygiene import is_mechanically_dead
 from utils.enhanced_logger import warning
 from utils.file_operations import safe_read_json
 from utils.pc_manager import get_or_create_character_id
@@ -38,6 +39,7 @@ class CharacterOwners:
         self.ids: Dict[Path, str] = {}
         self.id_counts: Counter[str] = Counter()
         self.display_names_by_id: Dict[str, str] = {}
+        self._dead_by_id: Dict[str, bool] = {}
         self.sheet_roles: Dict[Path, str] = {}
         self.scope = get_campaign_instance_id()
         for path in sorted(Path("characters").glob("*.json")):
@@ -59,8 +61,15 @@ class CharacterOwners:
             if isinstance(opaque_id, str) and opaque_id.strip():
                 self.ids[path] = opaque_id
                 self.id_counts[opaque_id] += 1
+                self._dead_by_id[opaque_id] = is_mechanically_dead(data)
                 if label:
                     self.display_names_by_id[opaque_id] = name
+
+    def current_life_state(self, opaque_id: str) -> str:
+        """Read current mechanical life state only from an unambiguous live sheet."""
+        if self.id_counts[opaque_id] != 1 or opaque_id not in self._dead_by_id:
+            return "unknown"
+        return "dead" if self._dead_by_id[opaque_id] else "alive"
 
     def _identity(self, path: Path, create: bool) -> Optional[tuple[str, str]]:
         opaque_id = self.ids.get(path)

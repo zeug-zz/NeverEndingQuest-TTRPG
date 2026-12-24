@@ -528,7 +528,7 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
             os.chdir(original_cwd)
 
 
-def _run_narrator_case(party_size: int, kind: str) -> Dict[str, Any]:
+def _run_narrator_case(party_size: int, kind: str, setup=None) -> Dict[str, Any]:
     original_cwd = os.getcwd()
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
@@ -537,6 +537,8 @@ def _run_narrator_case(party_size: int, kind: str) -> Dict[str, Any]:
             tracker, plot, history, system_prompt, location_id = (
                 _write_narrator_fixture(party_size, location_transition)
             )
+            if setup is not None:
+                setup(tracker)
             plot_file = json.loads(
                 Path(
                     "modules/Prompt_Assembly_Golden/module_plot.json"
@@ -1082,6 +1084,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                         ("plot_status", 414),
                         ("current_location", 221 if kind == "location_transition" else 218),
                         ("character_sheets", 638 if party_size == 1 else 2548),
+                        ("story_moment_instruction", 485),
                         ("retained_turns", (30 if party_size == 1 else 244)
                          + (35 if kind == "location_transition" else 0)),
                         ("dm_note_and_player_input", 49),

@@ -10,6 +10,7 @@ from functools import partial
 from typing import Any
 
 from core.managers import world_weaver
+from core.memory.narrator_continuity import STORY_MOMENT_INSTRUCTION, build_continuity_block
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, warning
 from utils.location_context_hygiene import (
@@ -37,6 +38,8 @@ def compose_narrator_prompt(
     steps = (
         ("hygiene", partial(_apply_hygiene, party_tracker_data=party_tracker_data)),
         ("singularity", _apply_singularity),
+        ("story_moment_instruction", partial(_insert_system_block, text=STORY_MOMENT_INSTRUCTION)),
+        ("committed_continuity", _insert_continuity),
         ("milestones", partial(
             _append_milestones, party_tracker_data=party_tracker_data,
             validation_retry_count=validation_retry_count,
@@ -98,6 +101,18 @@ def _apply_singularity(
             category="conversation_management",
         )
     return messages_to_send, None
+
+
+def _insert_system_block(messages: Messages, *, text: str) -> tuple[Messages, Boundary | None]:
+    if not text:
+        return messages, None
+    index = next((i for i, msg in enumerate(messages) if msg.get("role") != "system"), len(messages))
+    return messages[:index] + [{"role": "system", "content": text}] + messages[index:], (index, 0)
+
+
+def _insert_continuity(messages: Messages) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Local committed context is separate from the exchange and retry note.
+    return _insert_system_block(messages, text=build_continuity_block())
 
 
 def _append_milestones(
@@ -171,7 +186,7 @@ def narrator_named_block_bytes(
     canonical_index, _ = boundaries.get("singularity", (-1, 0))
     milestone_index, milestone_chars = boundaries.get("milestones", (-1, 0))
     retry_index, _ = boundaries.get("retry_correction", (-1, 0))
-    world_index, _ = boundaries.get("world_threads", (-1, 0))
+    standalone = {index: name for name, (index, chars) in boundaries.items() if not chars}
     current_user = next(
         (i for i in reversed(range(len(messages)))
          if i != retry_index and messages[i].get("role") == "user"),
@@ -179,14 +194,12 @@ def narrator_named_block_bytes(
     )
     counts: dict[str, int] = {}
     for i, (message, size) in enumerate(zip(messages, sizes)):
-        if i == retry_index:
-            name = "retry_correction"
-        elif i == current_user:
+        if i == current_user:
             name = "dm_note_and_player_input"
         elif i == canonical_index:
             name = "canonical_system_prompt"
-        elif i == world_index:
-            name = "world_threads"
+        elif i in standalone:
+            name = standalone[i]
         else:
             name = _supplied_block_name(message)
         if i == milestone_index:

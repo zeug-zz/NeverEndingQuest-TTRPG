@@ -350,8 +350,11 @@ def create_compressed_file():
 
     # Save compressed version
     output_path = memory_dir / "memories_compressed.json"
-    with open(output_path, 'w') as f:
+    # TABLETOP MODE: Replace atomically so a timed-out rebuild leaves no partial packet.
+    partial_path = output_path.with_suffix('.json.tmp')
+    with open(partial_path, 'w') as f:
         json.dump(compressed, f, separators=(',', ':'), ensure_ascii=True)
+    os.replace(partial_path, output_path)
 
     # Recalculate after saving
     compressed_size = os.path.getsize(output_path)

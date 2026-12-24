@@ -12,10 +12,12 @@ import sys
 import tempfile
 import sqlite3
 import json
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.memory.memory_retrieval import (
+    build_campaign_milestones,
     get_entity_timeline,
     get_context_memories,
     get_retirement_return_memories,
@@ -424,6 +426,78 @@ def test_candidate_telemetry_consistency():
     print("Test 5.4/5.5 PASSED\n")
 
 
+def test_undated_event_ranks_by_ingest_time():
+    """Backfilled events with empty event_ts rank by created_at, not as oldest.
+
+    An undated event imported now must outrank an otherwise equal event dated a
+    year ago through the real retrieval functions, while its displayed event_ts
+    and milestone line stay undated.
+    """
+    print("Test: undated backfilled event ranks by ingest time...")
+
+    now = datetime.now(timezone.utc)
+    ingested_now = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    dated_year_ago = (now - timedelta(days=365)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = os.path.join(tmpdir, "test.db")
+        init_memory_db(db_path)
+
+        conn = sqlite3.connect(db_path)
+        conn.execute("""
+            INSERT INTO entities (entity_id, display_name, entity_kind, created_at, updated_at)
+            VALUES ('char1', 'Character 1', 'character', '2024-01-01', '2024-01-01')
+        """)
+        # Same importance, class, decay and pin state; decay 'none' gives no age bonus,
+        # so only the ranking timestamp separates the two events. The dated event
+        # id sorts first so event_id ASC cannot explain the outcome.
+        for event_id, event_ts, summary in (
+            ("a-dated", dated_year_ago, "Dated event"),
+            ("z-undated", "", "Undated event"),
+        ):
+            conn.execute("""
+                INSERT INTO memory_events
+                (event_id, event_ts, event_type, summary, importance, persistence_class, decay_profile, created_at, pinned, priority_active_pc)
+                VALUES (?, ?, 'narration', ?, 50, 'procedural', 'none', ?, 0, 0)
+            """, (event_id, event_ts, summary, ingested_now))
+            conn.execute("""
+                INSERT INTO memory_links (event_id, entity_id, link_role, link_salience)
+                VALUES (?, 'char1', 'subject', 1.0)
+            """, (event_id,))
+        conn.commit()
+        conn.close()
+
+        timeline = get_entity_timeline("char1", limit=5, db_path=db_path)
+        assert [row["event_id"] for row in timeline] == ["z-undated", "a-dated"], (
+            f"Undated event must outrank the year-old event: {timeline}"
+        )
+        assert timeline[0]["event_ts"] == "", f"Undated event must keep blank event_ts: {timeline[0]}"
+        assert timeline[1]["event_ts"] == dated_year_ago
+        assert set(timeline[0]) == {"event_id", "event_ts", "event_type", "summary",
+                                    "priority_active_pc", "pinned", "retrieval_score"}, (
+            f"Ranking column must not leak into results: {sorted(timeline[0])}"
+        )
+        print(f"  [OK] Timeline ranks undated first: {[row['event_id'] for row in timeline]}")
+
+        context = get_context_memories("narration", ["char1"], limit=5, db_path=db_path)
+        assert [row["event_id"] for row in context] == ["z-undated", "a-dated"], (
+            f"Context pack must rank undated event first: {context}"
+        )
+        assert context[0]["event_ts"] == ""
+        print("  [OK] Context memories rank undated first")
+
+        milestones = build_campaign_milestones(["char1"], db_path=db_path)
+        assert "\n    char1: Undated event" in milestones, (
+            f"Undated milestone must show no date prefix: {milestones}"
+        )
+        assert f"[{dated_year_ago[:10]}] char1: Dated event" in milestones, (
+            f"Dated milestone lost its date: {milestones}"
+        )
+        print("  [OK] Milestones keep the undated line blank")
+
+    print("Test PASSED\n")
+
+
 def main():
     print("=" * 60)
     print("Memory Retrieval/Ingest - Section 3 Regression Coverage")
@@ -434,6 +508,7 @@ def main():
     test_readonly_no_create()
     test_deterministic_tie_breaker()
     test_context_memories_determinism()
+    test_undated_event_ranks_by_ingest_time()
     
     print("=" * 60)
     print("Memory Retrieval/Ingest - Section 5 Hardening Compliance")

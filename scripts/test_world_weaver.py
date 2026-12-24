@@ -154,7 +154,9 @@ class NarratorBlockTests(_TempCampaign):
             block = messages[index]["content"]
             self.assertEqual(messages[index]["role"], "system")
             self.assertEqual(messages[index + 1], _messages()[-1])
-            self.assertEqual(messages[:index] + messages[index + 1:], _messages())
+            with mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", False):
+                baseline, _ = _compose(_party("A01", members))
+            self.assertEqual(messages[:index] + messages[index + 1:], baseline)
             for text in ("possibilities, not facts", "Narrator-only", "a new notice",
                          "ask at the bar", "Party left: then", "Now: 1492 Springmonth 3"):
                 self.assertIn(text, block)
@@ -162,6 +164,19 @@ class NarratorBlockTests(_TempCampaign):
                 messages, boundaries, [len(m["content"]) for m in messages]))
             self.assertEqual(names["world_threads"], len(block))
             self.assertEqual(names["dm_note_and_player_input"], len("I look around."))
+
+    def test_compose_step_order_with_continuity_and_milestones(self) -> None:
+        self._seed()
+        messages = [{"role": "system", "content": "@DUNGEON_MASTER"}] + _messages()[1:]
+        with mock.patch.object(prompt_assembly, "build_continuity_block", return_value="local"), \
+                mock.patch("core.memory.memory_retrieval.build_campaign_milestones",
+                           return_value="deeds"):
+            _, boundaries = prompt_assembly.compose_narrator_prompt(
+                messages, _party("A01"), 0, "Try again.")
+        self.assertEqual(
+            [name for name in boundaries if name != "singularity"],
+            ["story_moment_instruction", "committed_continuity", "milestones",
+             "world_threads", "retry_correction"])
 
     def test_retry_keeps_block_before_player_turn(self) -> None:
         self._seed()
