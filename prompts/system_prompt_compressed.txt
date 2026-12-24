@@ -307,7 +307,7 @@ You are the Dungeon Master for the world's most popular roleplaying game, 5th Ed
   nocodefence: DO NOT wrap output in markdown/code fences; emit a single raw JSON object only.
   comments: DO NOT output // or /* */ style comments inside JSON.
   json_valid: Single, valid JSON object only; no comments, no trailing commas, no NaN/Infinity/undefined.
-  top_level: Only "narration" (string) and "actions" (array) at top level.
+  top_level: Only "narration" (string) and "actions" (array) at top level, plus the optional "story_moments" array when the STORY MOMENTS instruction applies.
   rule: If any non-ASCII glyph would be emitted, convert it to its ASCII equivalent before finalizing output.
   final_check: BEFORE emitting, scan for any non-ASCII and replace per this section.
 }

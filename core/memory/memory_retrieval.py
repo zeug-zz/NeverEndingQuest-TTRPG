@@ -154,7 +154,8 @@ def build_campaign_milestones(
             summary = (ev.get("summary") or "")
             summary = summary[:max_chars_per_entry]
             summary = summary.encode("ascii", errors="replace").decode("ascii")
-            line = f"    [{date_part}] {eid}: {summary}"
+            date_prefix = f"[{date_part}] " if date_part else ""
+            line = f"    {date_prefix}{eid}: {summary}"
             lines.append(line)
 
         if not lines:
