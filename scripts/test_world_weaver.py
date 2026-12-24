@@ -42,13 +42,14 @@ GOOD = {"who": "The innkeeper", "wants": "a buyer", "sign": "a new notice",
 
 
 def _party(location: str, members: list[str] = SOLO, module: str = "Test Module",
-           time: str = "10:00:00") -> dict[str, Any]:
+           time: str = "10:00:00", area: str = "R01") -> dict[str, Any]:
     return {
         "module": module,
         "partyMembers": list(members),
         "partyNPCs": [{"name": "Old Kessa"}],
         "worldConditions": {"year": 1492, "month": "Springmonth", "day": 3,
-                            "time": time, "currentLocationId": location},
+                            "time": time, "currentAreaId": area,
+                            "currentLocationId": location},
     }
 
 
@@ -104,8 +105,9 @@ class _TempCampaign(unittest.TestCase):
               campaign_id: str = "campaign-a", jobs: int = 0) -> None:
         Path("modules/world_weaver.json").write_text(json.dumps({
             "campaignId": campaign_id, "jobsUsed": jobs,
-            "lastSeen": {"module": "Test_Module", "locationId": location},
-            "records": {"Test_Module:" + location: {
+            "lastSeen": {"module": "Test_Module", "areaId": "R01",
+                         "locationId": location},
+            "records": {"Test_Module:R01:" + location: {
                 "departedAt": "then", "threads": threads or [GOOD]}},
         }), encoding="utf-8")
 
@@ -216,12 +218,38 @@ class WeaveTests(_TempCampaign):
             self.assertIn("Players: I name the cat Biscuit.\nNarrator: Biscuit purrs.", request)
             for hidden in ("SECRET", "HIDDEN", "ARRIVAL", "transition"):
                 self.assertNotIn(hidden, request)
-            record = self._state()["records"]["Test_Module:A01"]
+            record = self._state()["records"]["Test_Module:R01:A01"]
             self.assertEqual(record["threads"], [GOOD])
             self.assertEqual(self._state()["jobsUsed"], 1)
             self.assertIn("a new notice", world_weaver.outbound_block(_party("A01", members)))
             self.assertIsNone(world_weaver.outbound_block(_party("A02", members)))
             os.remove("modules/world_weaver.json")
+
+    def test_reused_room_id_in_another_area_is_another_place(self) -> None:
+        for members in (SOLO, FOUR):
+            fake = self._fake_call(json.dumps({"threads": [GOOD]}))
+            other = _party("A01", members, area="R02")
+            world_weaver.on_turn_end(_party("A01", members), _history())
+            world_weaver.on_turn_end(other, _history())
+            world_weaver._job.join(5)
+            fake.assert_called_once()
+            self.assertEqual(list(self._state()["records"]), ["Test_Module:R01:A01"])
+            self.assertIsNone(world_weaver.outbound_block(other))
+            self.assertIn("a new notice",
+                          world_weaver.outbound_block(_party("A01", members)))
+            os.remove("modules/world_weaver.json")
+
+    def test_entries_without_an_area_are_ignored(self) -> None:
+        self._seed()
+        state = self._state()
+        state["lastSeen"] = {"module": "Test_Module", "locationId": "A01"}
+        state["records"] = {"Test_Module:A01": state["records"]["Test_Module:R01:A01"]}
+        Path("modules/world_weaver.json").write_text(json.dumps(state), encoding="utf-8")
+        self.assertIsNone(world_weaver.outbound_block(_party("A01")))
+        fake = self._fake_call('{"threads": []}')
+        world_weaver.on_turn_end(_party("A02"), _history())
+        fake.assert_not_called()
+        self.assertEqual(self._state()["lastSeen"]["areaId"], "R01")
 
     def test_turn_end_does_not_wait_and_busy_job_skips(self) -> None:
         started, release = threading.Event(), threading.Event()
@@ -246,7 +274,7 @@ class WeaveTests(_TempCampaign):
                 release.set()
                 job.join(5)
         fake.assert_called_once()
-        self.assertIn("Test_Module:A01", self._state()["records"])
+        self.assertIn("Test_Module:R01:A01", self._state()["records"])
 
     def test_failures_keep_the_earlier_record(self) -> None:
         too_long = dict(GOOD, sign="x" * 201)
@@ -262,7 +290,7 @@ class WeaveTests(_TempCampaign):
             world_weaver.on_turn_end(_party("A02"), _history())
             world_weaver._job.join(5)
             fake.assert_called_once()
-            record = self._state()["records"]["Test_Module:A01"]
+            record = self._state()["records"]["Test_Module:R01:A01"]
             self.assertEqual(record["threads"], [GOOD], repr(outcome))
             self.assertEqual(record["departedAt"], "1492 Springmonth 3 10:00:00")
             mock.patch.stopall()
@@ -326,7 +354,7 @@ class WeaveTests(_TempCampaign):
                    ("Thorin the dwarf", "old Kessa", "The miller")]
         self._fake_call(json.dumps({"threads": threads}))
         self._depart(FOUR)
-        record = self._state()["records"]["Test_Module:A01"]
+        record = self._state()["records"]["Test_Module:R01:A01"]
         self.assertEqual([t["who"] for t in record["threads"]], ["The miller"])
 
     def test_job_cap_stops_calls(self) -> None:
@@ -335,13 +363,13 @@ class WeaveTests(_TempCampaign):
         fake = self._fake_call(json.dumps({"threads": []}))
         world_weaver.on_turn_end(_party("A02"), _history())
         fake.assert_not_called()
-        self.assertEqual(self._state()["records"]["Test_Module:A01"]["threads"], [GOOD])
+        self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["threads"], [GOOD])
 
     def test_only_twenty_locations_are_kept(self) -> None:
         self._seed()
         state = self._state()
         state["records"] = {
-            "Test_Module:B%d" % i: {"departedAt": "then", "threads": [GOOD]}
+            "Test_Module:R01:B%d" % i: {"departedAt": "then", "threads": [GOOD]}
             for i in range(20)
         }
         Path("modules/world_weaver.json").write_text(json.dumps(state), encoding="utf-8")
@@ -350,8 +378,8 @@ class WeaveTests(_TempCampaign):
         world_weaver._job.join(5)
         records = self._state()["records"]
         self.assertEqual(len(records), 20)
-        self.assertIn("Test_Module:A01", records)
-        self.assertNotIn("Test_Module:B0", records)
+        self.assertIn("Test_Module:R01:A01", records)
+        self.assertNotIn("Test_Module:R01:B0", records)
 
     def test_stale_job_cannot_publish(self) -> None:
         for abandon in (world_weaver.discard, world_weaver.invalidate):

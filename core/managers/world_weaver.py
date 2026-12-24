@@ -27,6 +27,7 @@ from utils.campaign_identity import get_campaign_instance_id
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
+from utils.location_path_finder import RoomRef
 
 STATE_FILE = "modules/world_weaver.json"
 _MAX_RECORDS = 20
@@ -61,11 +62,14 @@ def _enabled() -> bool:
     return bool(getattr(model_config, "ENABLE_WORLD_WEAVER", False))
 
 
-def _location(party_tracker_data: dict[str, Any]) -> Optional[tuple[str, str]]:
-    module = str((party_tracker_data or {}).get("module") or "").replace(" ", "_")
-    world = (party_tracker_data or {}).get("worldConditions") or {}
-    location_id = str(world.get("currentLocationId") or "")
-    return (module, location_id) if module and location_id else None
+def _location(party_tracker_data: dict[str, Any]) -> Optional[RoomRef]:
+    # Room ids repeat across areas, so the area is part of the identity.
+    room = RoomRef.from_tracker(party_tracker_data or {})
+    return room if room.module and room.location_id else None
+
+
+def _key(module: Any, area_id: Any, location_id: Any) -> str:
+    return "%s:%s:%s" % (module, area_id, location_id)
 
 
 def _world_time(party_tracker_data: dict[str, Any]) -> str:
@@ -272,15 +276,16 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         if state is None:
             return
         last = state.get("lastSeen")
-        seen = {"module": here[0], "locationId": here[1]}
+        seen = {"module": here.module, "areaId": here.area_id,
+                "locationId": here.location_id}
         if last == seen:
             return
         state["lastSeen"] = seen
-        if not isinstance(last, dict):
+        if not isinstance(last, dict) or "areaId" not in last:
             _save_state(state)
             return
         departed_id = str(last.get("locationId") or "")
-        key = "%s:%s" % (last.get("module"), departed_id)
+        key = _key(last.get("module"), last["areaId"], departed_id)
         departed_at = _world_time(party_tracker_data)
         earlier: list[dict[str, str]] = []
         record = state["records"].get(key)
@@ -351,7 +356,8 @@ def outbound_block(party_tracker_data: dict[str, Any]) -> Optional[str]:
             return None
         with _lock:
             state = _load_state()
-        record = state["records"].get("%s:%s" % here) if state else None
+        key = _key(here.module, here.area_id, here.location_id)
+        record = state["records"].get(key) if state else None
         if not isinstance(record, dict):
             return None
         return _render(record, _world_time(party_tracker_data))
