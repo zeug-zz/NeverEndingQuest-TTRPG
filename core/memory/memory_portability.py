@@ -101,7 +101,10 @@ def export_memory_db_package(
             source.backup(conn, progress=_stop_backup_if_locked)
             row_counts = {
                 table: _count_rows(conn, table)
-                for table in ("entities", "journal_entries", "memory_events", "memory_links")
+                for table in (
+                    "entities", "journal_entries", "memory_events", "memory_links",
+                    "committed_events", "committed_event_conflicts",
+                )
             }
             applied_migrations = _get_applied_migrations(conn)
     except sqlite3.Error as export_error:

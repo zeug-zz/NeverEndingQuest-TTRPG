@@ -532,6 +532,39 @@ CREATE UNIQUE INDEX idx_entities_typed_identity
 """
 
 
+# TABLETOP MODE: The existing event/link tables remain the retrieval projection.
+MIGRATION_008_COMMITTED_EVENTS = """
+BEGIN IMMEDIATE;
+CREATE TABLE committed_events (
+    event_id TEXT PRIMARY KEY NOT NULL REFERENCES memory_events(event_id),
+    envelope_version INTEGER NOT NULL DEFAULT 1,
+    content_version INTEGER NOT NULL CHECK (content_version > 0),
+    campaign_scope TEXT NOT NULL,
+    source_kind TEXT NOT NULL,
+    source_key TEXT NOT NULL UNIQUE,
+    payload_hash TEXT NOT NULL,
+    verification_class TEXT NOT NULL,
+    source_ts TEXT NOT NULL,
+    source_order INTEGER NOT NULL CHECK (source_order >= 0),
+    recorded_at TEXT NOT NULL,
+    session_id TEXT,
+    world_time TEXT,
+    attribution TEXT NOT NULL CHECK (attribution IN ('individual', 'group', 'unresolved')),
+    supersedes_event_id TEXT REFERENCES committed_events(event_id),
+    caused_by_event_id TEXT REFERENCES committed_events(event_id),
+    CHECK (event_id <> source_key)
+);
+CREATE INDEX idx_committed_events_scope_order
+    ON committed_events(campaign_scope, source_ts, source_order);
+CREATE TABLE committed_event_conflicts (
+    source_key TEXT NOT NULL REFERENCES committed_events(source_key),
+    incoming_payload_hash TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (source_key, incoming_payload_hash)
+);
+"""
+
+
 def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, Any]:
     """Run all pending memory DB migrations and return summary."""
     migrations = [
@@ -542,6 +575,7 @@ def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, An
         ("005_session_diary_checkpoint_identity", MIGRATION_005_SESSION_DIARY_CHECKPOINT_IDENTITY),
         ("006_session_diary_worldline_stamps", MIGRATION_006_SESSION_DIARY_WORLDLINE_STAMPS),
         ("007_typed_entity_identity", MIGRATION_007_TYPED_ENTITY_IDENTITY),
+        ("008_committed_events", MIGRATION_008_COMMITTED_EVENTS),
     ]
 
     applied_count = 0

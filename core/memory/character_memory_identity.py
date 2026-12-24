@@ -37,6 +37,7 @@ class CharacterOwners:
         self.names: Dict[str, list[Path]] = defaultdict(list)
         self.ids: Dict[Path, str] = {}
         self.id_counts: Counter[str] = Counter()
+        self.display_names_by_id: Dict[str, str] = {}
         self.scope = get_campaign_instance_id()
         for path in sorted(Path("characters").glob("*.json")):
             if ".backup" in path.name or ".bak" in path.name or path.is_symlink():
@@ -51,6 +52,8 @@ class CharacterOwners:
             if isinstance(opaque_id, str) and opaque_id.strip():
                 self.ids[path] = opaque_id
                 self.id_counts[opaque_id] += 1
+                if label:
+                    self.display_names_by_id[opaque_id] = name
 
     def _identity(self, path: Path, create: bool) -> Optional[tuple[str, str]]:
         opaque_id = self.ids.get(path)
@@ -76,6 +79,15 @@ class CharacterOwners:
         return resolve_entity_id(
             conn, entity_kind="character", owner_scope=identity[0], opaque_id=identity[1],
             display_name=name if create else None,
+        )
+
+    def resolve_opaque(self, conn: sqlite3.Connection, owner_scope: str, opaque_id: str) -> Optional[str]:
+        """Resolve a canonical character reference, without minting or matching by label."""
+        if owner_scope != self.scope or self.id_counts[opaque_id] != 1:
+            return None
+        return resolve_entity_id(
+            conn, entity_kind="character", owner_scope=owner_scope, opaque_id=opaque_id,
+            display_name=self.display_names_by_id.get(opaque_id),
         )
 
     def link_legacy_rows(self, conn: sqlite3.Connection) -> Dict[str, Any]:

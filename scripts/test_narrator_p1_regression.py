@@ -187,7 +187,7 @@ class TestNarratorIdentity(unittest.TestCase):
             shutil.copy2("legacy.db", "copy.db")
             result = memory_db.run_memory_migrations("copy.db")
             self.assertEqual(result["status"], "success", result)
-            self.assertEqual(result["migrations_applied"], 1)
+            self.assertEqual(result["migrations_applied"], 2)
             self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 0)
             with closing(sqlite3.connect("copy.db")) as conn:
                 self.assertEqual(conn.execute(
@@ -618,6 +618,199 @@ class TestLifeTransitionSource(unittest.TestCase):
         self.assertEqual(writes, ["arena.json"])
         self.assertEqual(safe_read_json(self.path), committed_sheet)
         self.assertEqual(read_turn_receipts(safe_read_json("arena.json"))[0]["applied_id"], recovered.applied_id)
+
+
+class TestCommittedEvent(unittest.TestCase):
+    def _campaign(self, count=1):
+        self.assertTrue(safe_write_json("modules/campaign.json", {"campaign_instance_id": "scope"}))
+        for index in range(count):
+            self.assertTrue(safe_write_json(
+                f"characters/hero{index}.json",
+                {"name": f"Hero{index}", "character_id": f"pc-{index}", "status": "alive"},
+            ))
+        self.assertIsNotNone(pc_manager.replace_party_tracker_data({
+            "partyMembers": [f"Hero{index}" for index in range(count)],
+            "active_character": "Hero0",
+        }))
+        self.assertTrue(memory_db.init_memory_db("memory.db"))
+
+    def _life_event(self, index=0):
+        path = f"characters/hero{index}.json"
+        self.assertTrue(safe_write_json(path, {**safe_read_json(path), "status": "dead"}))
+        transition = safe_read_json(path)["_life_transitions"][-1]
+        return {
+            "source_kind": "life_transition", "source_key": transition["transition_id"],
+            "campaign_scope": "scope", "source_ts": transition["timestamp"],
+            "source_order": transition["seq"], "event_kind": transition["transition"],
+            "verification_class": "canonical_commit", "payload": transition,
+            "summary": f"Hero{index} died.", "subjects": (f"pc-{index}",),
+        }
+
+    def _record(self, event, db_path="memory.db"):
+        from core.memory.committed_events import record_committed_event
+
+        return record_committed_event(db_path, **event)
+
+    def test_pre008_copy_preserves_prior_records(self):
+        with isolated_campaign():
+            TestNarratorIdentity()._legacy_db()
+            with closing(memory_db._connect("legacy.db")) as conn, conn:
+                memory_db._apply_migration(
+                    conn, "007_typed_entity_identity", memory_db.MIGRATION_007_TYPED_ENTITY_IDENTITY,
+                )
+                conn.execute("UPDATE entities SET owner_scope='scope', opaque_id='old-id'")
+                conn.execute(
+                    "INSERT INTO journal_entries (entry_ts, content, source_type, source_ref, checksum, created_at)"
+                    " VALUES ('t','prior','journal','source','checksum','t')"
+                )
+                conn.execute("UPDATE memory_events SET entry_id=1 WHERE event_id='old-event'")
+            shutil.copy2("legacy.db", "copy.db")
+            self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 1)
+            self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 0)
+            with closing(sqlite3.connect("copy.db")) as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT e.event_id, n.opaque_id, j.source_ref FROM memory_events e"
+                    " JOIN journal_entries j ON j.entry_id=e.entry_id"
+                    " JOIN memory_links l USING(event_id) JOIN entities n USING(entity_id)"
+                ).fetchall(), [("old-event", "old-id", "source")])
+                self.assertEqual(conn.execute("SELECT * FROM committed_events").fetchall(), [])
+
+    def test_retry_conflict_correction_and_package_round_trip(self):
+        with isolated_campaign():
+            self._campaign()
+            event = self._life_event()
+            first = self._record(event)
+            self.assertEqual(first.status, "recorded")
+            self.assertNotEqual(first.event_id, event["source_key"])
+            retry = self._record(event)
+            self.assertEqual((retry.status, retry.event_id), ("duplicate", first.event_id))
+            conflict = self._record({**event, "payload": {**event["payload"], "before": {
+                "status": "alive", "failures": 1,
+            }}})
+            self.assertEqual((conflict.status, conflict.event_id), ("conflict", first.event_id))
+
+            correction = {
+                **event, "source_kind": "accepted_utterance", "source_key": "story-moment-1",
+                "event_kind": "oath", "verification_class": "accepted_speech",
+                "payload": {"words": "I will bring her back."}, "summary": "An oath was spoken.",
+                "actors": ("npc-1",), "witnesses": ("pc-0",), "attribution": "individual",
+                "source_order": 2, "session_id": "session-1", "world_time": "dawn",
+                "supersedes_event_id": first.event_id,
+            }
+            self.assertTrue(safe_write_json("characters/npc.json", {"name": "Priest", "character_id": "npc-1"}))
+            second = self._record(correction)
+            self.assertEqual(second.status, "recorded")
+            self.assertNotIn(second.event_id, (first.event_id, correction["source_key"]))
+            exported = export_memory_db_package("memory.db", "package")
+            self.assertEqual(exported["status"], "success", exported)
+            self.assertEqual(exported["row_counts"]["committed_events"], 2)
+            self.assertEqual(exported["row_counts"]["committed_event_conflicts"], 1)
+            self.assertEqual(import_memory_db_package("package", "restored.db")["status"], "success")
+            self.assertEqual(self._record(event, "restored.db"), retry)
+            with closing(sqlite3.connect("restored.db")) as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT e.event_id, e.summary, c.supersedes_event_id, c.source_order,"
+                    " c.session_id, c.world_time FROM memory_events e"
+                    " JOIN committed_events c USING(event_id) ORDER BY c.source_order"
+                ).fetchall(), [
+                    (first.event_id, event["summary"], None, 1, None, None),
+                    (second.event_id, correction["summary"], first.event_id, 2, "session-1", "dawn"),
+                ])
+                self.assertEqual(conn.execute(
+                    "SELECT c.event_id, c.payload_hash != x.incoming_payload_hash"
+                    " FROM committed_events c JOIN committed_event_conflicts x USING(source_key)"
+                ).fetchall(), [(first.event_id, 1)])
+                self.assertEqual(conn.execute(
+                    "SELECT kind.opaque_id, link.link_role FROM memory_links link"
+                    " JOIN entities kind USING(entity_id) WHERE link.event_id=? ORDER BY link.link_role",
+                    (second.event_id,),
+                ).fetchall(), [("npc-1", "actor"), ("pc-0", "subject"), ("pc-0", "witness")])
+                self.assertEqual(json.loads(conn.execute(
+                    "SELECT detail_json FROM memory_events WHERE event_id=?", (second.event_id,),
+                ).fetchone()[0]), correction["payload"])
+
+    def test_missing_or_wrong_scope_identity_and_unverified_source_fail_closed(self):
+        with isolated_campaign():
+            self._campaign()
+            event = self._life_event()
+            for changes, status in (
+                ({"campaign_scope": "other"}, "unresolved"),
+                ({"subjects": ()}, "unresolved"),
+                ({"subjects": ("Hero0",)}, "unresolved"),
+                ({"witnesses": ("not-an-owner",), "attribution": "individual"}, "unresolved"),
+                ({"source_key": "turn-instead-of-transition-id"}, "rejected"),
+                ({"source_ts": "2026-12-25T00:00:00"}, "rejected"),
+                ({"verification_class": "denied"}, "rejected"),
+                ({"supersedes_event_id": "unresolved-event"}, "unresolved"),
+            ):
+                with self.subTest(changes=changes):
+                    result = self._record({**event, **changes})
+                    self.assertEqual((result.status, result.event_id), (status, None))
+                    self.assertTrue(result.reason)
+            with closing(sqlite3.connect("memory.db")) as conn:
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone(), (0,))
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM entities").fetchone(), (0,))
+
+    def test_life_edges_sort_by_occurrence_even_when_delivered_out_of_order(self):
+        with isolated_campaign():
+            self._campaign()
+            death = self._life_event()
+            path = "characters/hero0.json"
+            self.assertTrue(safe_write_json(
+                path, {**safe_read_json(path), "status": "alive"}, _life_transition_context="resurrection",
+            ))
+            transition = safe_read_json(path)["_life_transitions"][-1]
+            revived = self._record({
+                **death, "source_key": transition["transition_id"], "source_ts": transition["timestamp"],
+                "source_order": transition["seq"], "event_kind": transition["transition"],
+                "summary": "Hero0 returned.", "payload": transition,
+            })
+            died = self._record(death)
+            self.assertEqual((revived.status, died.status), ("recorded", "recorded"))
+            with closing(sqlite3.connect("memory.db")) as conn:
+                self.assertEqual(conn.execute(
+                    "SELECT e.event_type, e.event_id, c.source_order, c.source_ts <= c.recorded_at"
+                    " FROM committed_events c JOIN memory_events e USING(event_id)"
+                    " ORDER BY c.source_ts, c.source_order"
+                ).fetchall(), [("died", died.event_id, 1, 1), ("resurrected", revived.event_id, 2, 1)])
+
+    def test_missing_db_and_mid_transaction_failure_do_not_claim_delivery(self):
+        with isolated_campaign():
+            self._campaign()
+            event = self._life_event()
+            result = self._record(event, "missing/memory.db")
+            self.assertEqual((result.status, result.event_id), ("not_delivered", None))
+            with closing(sqlite3.connect("memory.db")) as conn, conn:
+                conn.execute(
+                    "CREATE TRIGGER fail_link BEFORE INSERT ON memory_links BEGIN"
+                    " SELECT RAISE(ABORT, 'test write failure'); END"
+                )
+                result = self._record(event)
+                self.assertEqual((result.status, result.event_id), ("not_delivered", None))
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone(), (0,))
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM committed_events").fetchone(), (0,))
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM entities").fetchone(), (0,))
+                conn.execute("DROP TRIGGER fail_link")
+            self.assertEqual(self._record(event).status, "recorded")
+
+    def test_one_and_four_pc_retrieval_without_witness_fallback(self):
+        from core.memory.memory_retrieval import get_context_memories
+
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                self._campaign(count)
+                event = self._life_event(count - 1)
+                result = self._record({**event, "attribution": "group"})
+                self.assertEqual(result.status, "recorded")
+                with closing(sqlite3.connect("memory.db")) as conn:
+                    self.assertEqual(conn.execute(
+                        "SELECT e.opaque_id, l.link_role, c.attribution FROM memory_links l"
+                        " JOIN entities e USING(entity_id) JOIN committed_events c USING(event_id)"
+                    ).fetchall(), [(f"pc-{count - 1}", "subject", "group")])
+                memories = get_context_memories("combat", [f"hero{count - 1}"], db_path="memory.db")
+                self.assertEqual([row["event_id"] for row in memories], [result.event_id])
+                if count == 4:
+                    self.assertEqual(get_context_memories("combat", ["hero0"], db_path="memory.db"), [])
 
 
 if __name__ == "__main__":
