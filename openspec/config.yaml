@@ -15,13 +15,10 @@ context: |
     accepted requirement names; remove untraceable items instead of deferring them.
   - Budget the capability set: one spec file per capability, no more.
 
-  Frontier-safe OpenSpec execution profile (all model tiers):
-  - Use a two-layer writing model in every artifact:
-    1) Contract Layer (MUST): normative, testable, and enforceable statements.
-    2) Guidance Layer (SHOULD): implementation preferences and execution hints.
-  - Conflict rule: if MUST and SHOULD guidance conflict, MUST always wins.
-  - Keep requirements machine-checkable and human-auditable; avoid ambiguous phrasing in MUST statements.
-  - Use concise guidance so high-capability models can optimize execution without losing contract fidelity.
+  OpenSpec scaffolds and apply instructions for every tier MUST follow
+  openspec/frontier_builder_profile.md. It is the single detailed source for
+  artifact quality, implementation boundaries, tests, evidence, and stop rules;
+  this config supplies CLI-injected context and artifact-specific requirements.
 
   Core guardrails:
   - Prefer local extension boundaries when they improve ownership or testing.
@@ -29,8 +26,8 @@ context: |
   - Mark host changes when the marker communicates fork ownership or authority boundaries.
   - Evaluate external code as reference material and port it only through an approved contract.
   - Maintain 1-PC party and multi-PC party compatibility; a 1-PC party is the regression floor (ADR-0032).
-  - Runtime activation is config-gated today (MULTIPLAYER_MODE defaults True); party-size gates are migration debt and new code must not add them (ADR-0032).
-  - Python state is ground truth for mechanics; narrative generation must align with persisted state.
+  - MULTIPLAYER_MODE is compatibility-only: legacy False is read once and warned once at startup; it has no runtime effect. Do not add party-size gates (ADR-0032).
+  - Python owns host, canonical state, persistence, and mechanics; the pinned Firelight engine decides legality only for migrated rule families through the Python bridge. Non-migrated families retain Python guards.
   - Use atomic JSON operations (safe_read_json/safe_write_json), no ad-hoc file writes for game state.
   - ASCII-only output in Python user-facing console/log text (Windows cp1252 compatibility).
 
@@ -45,8 +42,8 @@ context: |
     spec deltas MUST set `skip_specs: true` in its `.openspec.yaml`.
   - Active changes come from `openspec list --json`; archived changes live under
     openspec/changes/archive/. Do not hard-code change names here.
-  - Focused verification is `.venv/bin/python -m py_compile <files>` plus the
-    matching `scripts/test_*.py` suite.
+  - Follow the profile's configured quality checks and evidence rules; never
+    imply a check or live gate passed when unavailable or not run.
 
   Current initiative:
   - Fork independence governance (fork-independence-pivot and
@@ -63,6 +60,7 @@ rules:
     - Label mandatory constraints as MUST and optional preferences as SHOULD.
     - "Declare capabilities with exact existing paths; set `skip_specs: true` instead when no spec-level behavior changes."
     - Do not invent risks, edge cases, fallbacks, or migration work that no accepted requirement names.
+    - MUST state the observable outcome, reuse considered, and affected callers/features.
 
   specs:
     - MUST define requirements and scenarios with explicit acceptance outcomes; create one spec file per capability and no more.
@@ -79,6 +77,9 @@ rules:
     - Avoid model-specific lock-in; prefer profile/capability-based routing.
     - Separate hard design constraints (MUST) from implementation heuristics (SHOULD).
     - Resolve design Open Questions before tasks.md is authored.
+    - MUST trace callers, dynamic references, affected features and tests; state ownership, boundary validation, pure logic versus I/O, and migration/rollback when applicable.
+    - MUST specify applicable error, resource, timeout, retry, and idempotence behavior. Require typed validated boundaries; no `Any`, type ignores, or unapproved dependencies.
+    - MUST keep control-flow nesting at two levels or fewer; document public interfaces and create variants only for genuine multi-implementation needs with shared contract tests. Use scoped real-adapter integration only when isolated and authorized.
 
   tasks:
     - MUST be dependency-ordered, verifiable, and traceable to a requirement; drop untraceable items.
@@ -86,6 +87,8 @@ rules:
     - Use only `- [ ]` and `- [x]` checkbox markers; the apply phase treats every other marker as unfinished.
     - Mark a checkbox complete only after its stated verification passes; never check a task that is partially implemented or deferred.
     - Do not include auto-commit, auto-push, or destructive git steps.
+    - MUST identify builder/non-builder roles, gate owner, and prerequisites without model names. Keep task order; each production behavior slice MUST have its own builder task with characterization first, then expected-failing regression test, green change, and evidence-backed refactor. Bug fixes first reproduce the bug; include negative cases and affected suites.
+    - MUST distinguish narrow lightweight work from production changes and require applicable configured build, formatter, lint, type, ASCII/strict-change, main-spec, affected-suite, and mandated gate checks. Record unavailable checks and known debt explicitly; do not invent gates for docs or weaken safety.
 
 operations:
   apply:
@@ -94,6 +97,7 @@ operations:
       - Treat `context` as a required prompt input and `operationGuidance` as advisory; neither replaces CLI-returned state, tasks, or missingArtifacts.
       - Run the task's own verification before checking it off; pause and report instead of narrowing, deferring, or silently absorbing extra scope.
       - Do not archive, commit, push, or rewrite git history during apply.
+      - Before any apply, stop on CLI or owner/workflow holds; inspect archived research and superseded work even if CLI is ready. Identify gate ownership; never bypass, implicitly resume, or skip. Follow profile and first-unchecked task order. Builder handles assigned work; planner refreshes caller map/instructions, verifies diff, and reruns focused checks. Security decisions and live gates remain non-builder work; never claim synthetic PASS.
   archive:
     guidance:
       - Confirm the change is complete and `openspec validate <change> --strict` passes before archiving.

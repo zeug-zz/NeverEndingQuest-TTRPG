@@ -1,6 +1,13 @@
 # V2 Narrator: The Sentient Ghost in the Machine
 
 Status: Consolidated implementation plan for owner review; not runtime-build authorization.
+Current programme order/status: [V2 narrative overview](v2-narrative-overview.md)
+s6/s7/s10.3. P1 runs PR1 identity -> targeted FR-24 writer prerequisites ->
+PR2 envelope -> PR3 backfill/local anchors; FR-23 Step 1 is independent and
+precedes its consumers. FR-33 permits empty bank-registry/ingestion fields in
+P2a, but Gate P2 and Narrator P3 still require real-service evidence. P1 must
+collect the missing baseline observations for the 12 deferred budget dimensions,
+then propose and ratify budgets before candidate measurement.
 
 Planning date: 2026-10-27.
 

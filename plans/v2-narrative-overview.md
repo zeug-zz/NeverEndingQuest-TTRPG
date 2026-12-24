@@ -7,6 +7,10 @@ Updated 2026-11-04: Track G Firelight rules engine and phased context
 compression (s8.3, s8.4); owner decisions in `plans/v2-firelight.md` s2.
 Updated 2026-11-05: owner approval to start the build; B0 recorded; worktrees
 N and S approved; build ledger and goal prompts (s10).
+Reconciled 2026-12-18 against checkout `353b7e19cd638135c0be29d1e2a1f1086516cb3e`:
+current W1.5-W6 order and evidence status are in s6, s7 and s10. The owner
+lifted the 2026-12-12 pause on 2026-12-24; s7 "Release line and lean
+delivery rules" sets the build order.
 Replaces: `plans/archive/v2-narrative-track.md` (2026-03-09 cohesion spine, its
 phase map, "Next Milestone" and exit criteria). Archived/ADR links to the old
 path remain provenance only.
@@ -153,7 +157,7 @@ Prime directive:
 | `plans/v2-titan-game-engine.md` | Five-head engine, alignment ledger, interventions, personification, P0-P6 | Track D |
 | `plans/v2-module-builder.md` | Faithful source model, reviewed adaptation, seed-enriched playable blueprint, DM presentation, campaign binding and TITAN consumer, MB0-MB5 | Track E; companion producer, not a second engine |
 | `plans/v2-mapping-pilot.md` | Live Capture Arena spatial research: arms A/B/D, theatre-of-the-mind zone ledger, layout feasibility, map sketches, decision gate SP0-SP4 | Track F research; first Track F worktree |
-| `plans/v2-spatial.md` | Spatial authority and projections, exploration and Narrator spatial phases S1-S5, spatial combat SC0-SC4 | Track F; provisional on the pilot gate |
+| `plans/v2-spatial.md` | Spatial authority and projections, exploration and Narrator spatial phases S1-S5, spatial combat SC0-SC4 | Track F; SP4 closed and ADR-0034 accepted; phase-owned details remain |
 | `plans/v2-firelight.md` | Firelight rules engine under Python host authority: ADR, pin and upgrade policy, bridge, shadow, family cutovers G0-G6 and GU; phased context compression | Track G |
 | `plans/version-2/mapping/*` (six drafts) and `map-review-oct26.md` | Earlier mapping designs; deliberation record | Superseded reference; the review stays the deliberation record |
 | `plans/neq-world-handover.md` | Seed producer contract | External dependency |
@@ -199,32 +203,47 @@ Prime directive:
 B0: router + combat refactor committed (incl. llm-router-cleanup,
     combat-ally-controller), reviewed/merged clean base on origin,
     completed active changes archived, exact base SHA recorded
- |-- Track A  Network N0..N4 -> invited human testers on thin clients
- |-- Track F  Mapping pilot SP0..SP4 (research; worktree S alongside Network)
- |     pilot gate + spatial ADR -> S1 foundation (event wiring after Narrator P1;
- |       overlay joins the Narrator P2 save manifest)
- |     S1 -> S2 Narrator spatial packet -> consumed by Narrator P4
+ |-- Track A  N0-N2 PASS -> freeze SHA/package digests; N3 packaging task 6.1
+ |     clean-install/update evidence plus separately booked contract-v6 task
+ |     6.2 macOS/native-Linux legs at the same SHA -> N4 approved matrix,
+ |     route, external handoff and primary-owned live gate -> tester release
+ |     (no release before N3/N4 and owner tag/pin/SHA requirements)
+ |-- Track F  Mapping pilot SP0-SP4 closed; ADR-0034 accepted
+ |     -> S1a identity/graph/query after shared identity + Narrator P1 PR1
+ |     -> S2a after the independent FR-23 Step 1 byte-identical seam
+ |     -> S1b after format decisions + Narrator P1 PR2; overlay adopts P2a
+ |     -> S2/S3/S4; S1a and S1b together remain the S1 scope
  |     S2 + Network N2 -> S4 shared player map (tester follow-up cohort)
- |     S1 + Builder MB1/MB2 -> S3 authored layouts (backfill only if pilot D1 passes)
+ |     S1 + Builder MB1/MB2 -> S3 Builder-authored layouts; legacy S3 backfill
+ |       remains closed under OD-1
  |     S1 + SC0 contracts -> SC1 zone ledger -> SC2 tactics -> SC3 intent ; + S4 -> SC4
  |     S4 + SC2 + TITAN P0 + a separate regional plan -> S5 regional layer
- |-- Track G  Firelight G0 ADR (docs in main; accepted before Narrator P0
- |     ratifies the envelope) ; G1 offline spike (scripts/tmp)
- |     G0 + G1 gate + pilot SP3 done -> worktree G: G2 bridge + shadow
+ |-- Track G  G0 accepted; G1 1-PC/4-PC pass but 10,000-item stress FAIL
+ |     -> G2 requires the G1 gate, including owner large-world resolution,
+ |       shared-identity re-confirmation, Narrator P1 PR1, and no
+ |       frozen-configuration study in flight in S; SP3 is not a prerequisite
  |     G2 -> G3 new capabilities (storage, trade, charges) -> G4 inventory/AC
  |     G4 + SC0 -> G5 resources/conditions/clock (combat bookkeeping SC-owned)
  |     G5 -> G6 progression/quests/occupants ; GU per upstream release
- |-- Track B  Narrator P0 (docs in main) ; worktree R opens after the Narrator P0 gate (OD-2, 2026-11-10)
- |     P0..P6
- |     P1 merged  -> Track C Pilot P1-P2  (Pilot P0 is docs/audit; may start before B0)
- |     P2 passed  -> Pilot P3 -> P4 -> P5 ; pilot + MB2 evidence -> schema sign-off
+ |-- Track B  P0 docs/contracts closed
+ |     P1: PR1 identity -> targeted FR-24 writer prerequisites
+ |       -> PR2 envelope -> PR3 backfill/local anchors
+ |     FR-23 Step 1 byte-identical seam is independent of P1 and precedes
+ |       S2a/P3/P4/Firelight prompt consumers; Step 2 context views follow
+ |     P2a manifest/fencing -> P2b real Hindsight service and portability
+ |       -> Gate P2 (P2a is not a P2 PASS); Narrator P3 requires Gate P2
+ |-- Track C  Pilot P0 docs closed; Pilot P1-P2 after Narrator P1
+ |     P2a merged -> Pilot P3; then P4-P5; Pilot P0 thresholds remain pending
+ |     P1 may gather baselines; owner ratification is required before candidate
+ |     measurements
  |     signed-off schema + separate producer authorization -> full export -> Pilot P6
- |-- Track D  TITAN P0 contracts + superseding ADR (after Pilot P0, alongside Narrator P2)
+ |-- Track D  TITAN P0 contracts + superseding ADR; runtime follows its
+ |     Narrator/Pilot prerequisites and remains later-track work
  |     TITAN P1 = delivered by Pilot P2-P4 ; TITAN P2 ledger after Pilot P3
  |     TITAN P3+ after Narrator P5 and Pilot P4 ; TITAN P6 live may use Track A clients
  |-- Track E  Builder MB0 -> MB1 -> MB2 blueprint/presentation with fixtures
        Pilot P1/P2 -> MB2 real seed retrieval ; Pilot P6 -> enriched release clearance
-       Narrator P1/P2 + Pilot P3 -> MB3 campaign binding/continuity
+       Narrator P1 + P2a + Pilot P3 -> MB3 campaign binding/continuity
        Narrator P5 -> any published conditional agendas
        MB3 + TITAN P0/P3/P4 -> MB4 ; TITAN P5 -> personification scenarios
        MB4 + TITAN P6 + Narrator/Pilot portability -> MB5 joint acceptance
@@ -240,19 +259,21 @@ The existing week bands below remain estimates, not promises of staffing or new
 Builder delivery dates. Builder work uses the dependency windows in section 8.1;
 no calendar estimate overrides a shared-contract or release gate.
 
-Revised 2026-11-03 (owner decision). The build opens with two concurrent
+Historical 2026-11-03 (owner decision). The build opened with two concurrent
 worktrees: Network, so human testers arrive as early as possible, and the
 mapping pilot, because spatial decisions shape the Narrator's context, combat
 and the Builder's output. Narrator P0 proceeds as docs in the main checkout.
-Worktree R opens after the pilot gate [superseded 2026-11-10: OD-2 moves this to the Narrator P0 gate]. This moves Narrator delivery about five
+Worktree R was to open after the pilot gate [superseded 2026-11-10: OD-2 moves this to the Narrator P0 gate]. This moves Narrator delivery about five
 weeks later than the 2026-10-30 timeline; Network and the tester date are
 unchanged.
 
-Revised 2026-11-10 (owner decisions OD-1 to OD-12, s10.1). Actual dates: B0
+Historical order revised 2026-11-10 (owner decisions OD-1 to OD-12, s10.1).
+Actual dates: B0
 and N0/SP0/SP1/G0 on 2026-11-05 (week 1); N1 and SP2/SP3 2026-11-06 (week 1);
 N2 implementation merged 2026-11-07 (bands said weeks 5-8); ADR-0034 accepted
 2026-11-09. The week bands below are now HISTORICAL estimates. The governing
-order is gate-keyed, from the [V2 fable review](v2-fable-review.md) s6:
+order recorded here was gate-keyed, from the [V2 fable review](v2-fable-review.md)
+s6; that sequence is superseded by the 2026-12-18 order below:
 
 ```text
 Wave 0  ledger reconciliation | status lines + ID hygiene | AGENTS commands | archive finished pilot changes
@@ -270,12 +291,178 @@ Wave 3  N: N4 testers ; SB: S2a ; G: G3 ; R: P2a -> P2b ; M: Pilot P1-P2
 Wave 4+ as the owning plans order it (MB0-MB1 when review time allows)
 ```
 
-Changes from the bands: R opens on the Narrator P0 gate; G opens on the G1
+Historical changes from the bands: R was to open on the Narrator P0 gate; G was
+to open on the G1
 gate and the identity contract; S1a is separable from the format decision; one
 identity contract and one prompt-assembly seam land before their consumers;
 unification lands before the baseline. Live windows follow the fable review s7
 rules (preflight before booking, driver-enforced caps, shared sessions under
 OD-12, booking priority Network > baselines > track gates).
+
+### Release line and lean delivery rules (2026-12-24)
+
+Owner direction, 2026-12-24: the 2026-12-12 pause is lifted, the build
+continues, the whole V2 build is wanted early in the new year, and the Overseer
+may revise the plan to keep it lean. This subsection decides what is built
+first. The gate-keyed order below still gives the dependencies between phases.
+Accepted ADRs and gates are unchanged.
+
+The release line is the shortest path to the experience V2 exists for: a
+Narrator that remembers, a place that stays put, and a world that moves.
+
+| Order | Slice | What players notice | Phases | Stream |
+| --- | --- | --- | --- | --- |
+| 1 | Prompt seam | Nothing; output is byte-identical. Every later slice plugs into it | FR-23 Step 1 | A |
+| 2 | Immediate continuity | The next reply knows who died, who came back and what was sworn, and to whom | Narrator P1 with targeted FR-24 | B |
+| 3 | A shared place | Exits, landmarks and position stay consistent from turn to turn | S1a, S2a, FR-23 Step 2 | A |
+| 4 | Players as co-authors | A person, place or bond a player invents stays part of the story | Small extension of Narrator P1 events | B |
+| 5 | Long memory | People and promises are recognised sessions later, and a save carries that memory | Narrator P2a, P2b, P3 | B |
+| 6 | A living world | Things change while the party is away, for reasons it can discover | One background world weaver first, then TITAN P0-P4 on Pilot P1-P3 | A |
+| 7 | Long campaigns | Long sessions stay coherent and story hooks adapt to choices | Narrator P4, P5 | B |
+| 8 | People with their own aims | Allies and villains act on what they know and want | TITAN P5 | A |
+| 9 | Richer modules | New adventures arrive with detail the Narrator can use | Builder MB0-MB2 | first free stream |
+| 10 | Play over the internet | Invited players join from their own devices | N3, N4 | A with the owner |
+| 11 | Joint acceptance | One campaign played across several sessions, with a 1-PC and a four-PC party | Narrator P6, TITAN P6 | Overseer and owner |
+
+N3 and N4 run whenever their owner-held inputs arrive; they do not wait for
+slices 1 to 9.
+
+Slice 4 captures what players add to the story after a turn: who said it, when,
+and what it concerns. Python rejects anything that would change mechanics. The
+record is attributed story memory, not canon, so it can ship under ADR-0027.
+
+Slice 6 starts with one bounded background agent, the world weaver. It runs
+between turns, never delays a reply, and writes derived outlines and agendas
+only. Further agents are added when play shows a gap one agent cannot fill.
+
+Automatic promotion of story facts to canon waits for the owner's decision on
+[ADR-0035](../adrs/0035-story-canon-without-blanket-approval.md) (Proposed).
+
+Sequenced after the release line, still part of V2 and not cancelled: Firelight
+G2-G6, Spatial S1b and S3-S5, spatial combat SC0-SC4, Builder MB3-MB5 and Pilot
+P4-P6. Working Python guards already cover the rules Firelight would take over,
+and the rest adds precision or authoring reach rather than the core experience.
+The owner can move any of them up. A release-line slice that needs a piece of a
+later phase takes only that piece.
+
+Lean delivery rules, for every slice:
+
+1. One OpenSpec change per slice where practical, and about three PRs per
+   change. Each PR delivers behavior players notice or a seam the next PR uses.
+2. No bookkeeping-only PRs. Task ticks and status rows ride with the next code
+   PR.
+3. Evidence lives in the PR description: commands, results and SHA. Separate
+   report files are for live gates and security reviews only.
+4. Extend the existing owner first. A new module, table, service or dependency
+   needs one sentence saying why the existing one cannot do the job.
+5. No new harnesses. Use `scripts/run_tests.py` and the Capture Arena. N4
+   tooling is frozen except for defects found while running it.
+6. Run focused tests while building and the core tier once before the PR. CI is
+   authoritative.
+7. Batch live gates: one 1-PC and one four-PC session per slice, shared under
+   OD-12. Propose a numeric budget only when a slice is about to measure it.
+8. Not negotiable: ADRs, security reviews, exact-SHA preflight, both party
+   shapes, no knowledge or campaign leaks, no invented mechanics, and human
+   review of continuity and agency.
+
+### Current gate-keyed order (reconciled 2026-12-18)
+
+These are dependency windows, not calendar promises. Live bookings need their
+own authorization. Build order within these windows follows the release line
+above. The historical three-session limit in OD-11 is superseded by the current
+maximum of two goal orchestrator sessions (s10.1).
+
+```text
+W1.5  Standards, reconciliation and baseline readiness
+      Reconcile status/dependency pointers and apply the existing test-tier,
+      exact-SHA preflight, shared-contract and evidence rules. Narrator P0 docs
+      and reference baselines are accepted; do not rerun them or treat them as
+      candidate evidence. The 12 unproposed Narrator P1 budget dimensions are
+      prompt-layer token caps; protected recent range; retrieval query count and
+      deadline; worker concurrency, calls/refresh and time; per-session
+      memory/worker cost; queue convergence; evaluated history scale; relevant
+       evidence recall; and critical-anchor retention. P1 gathers missing
+       dimension-specific baseline observations, derives and ratifies each
+       budget before its candidate measurement.
+       Baseline snapshot: `plans/v2-engineering-baseline.md` (reviewed SHA;
+       supplied validation results are labelled not rerun).
+       Player outcome: no new gameplay behavior is claimed; the work protects
+       continuity and agency by keeping future changes evidence-led.
+
+W2    Network closeout alongside Narrator P1
+      N: freeze the reviewed SHA and package digests; run packaging 6.1
+         clean-install/update evidence on macOS arm64 and Linux arm64, then
+         separately book contract-v6 task 6.2 on those packages for macOS and
+         native Linux at the same SHA. Prepare N4 only after N3 PASS and its
+         owner matrix/route/handoff conditions.
+      R: P1 PR1 identity -> only the FR-24 canonical-writer prerequisites
+         required by that identity/commit path -> PR2 envelope -> PR3
+         previewable backfill, immediate anchors and delivery repair.
+      Main: FR-23 Step 1 byte-identical prompt-assembly extraction is
+         independent of P1. FR-24 remainder proceeds by owner/file; core/combat
+         writes remain SC-owned.
+        G: G2 requires the G1 gate, including owner resolution of the 10,000-item
+           stress FAIL, shared-identity re-confirmation, Narrator P1 PR1, and no
+           frozen-configuration study in flight in S (OD-4); SP3 is not a prerequisite.
+        Player outcome: immediate resurrection/oath continuity with correct
+          character/NPC perspective and attribution; Network is not yet
+          tester-ready.
+
+W3    First shared consumers and portability seam
+      S: S1a after shared identity/P1 PR1 -> S2a after FR-23 Step 1.
+      Main: FR-23 Step 2 context views after Step 1 and the accepted P0
+         baseline; consumers do not bypass the extracted seam.
+      R: P2a manifest/snapshot/fencing first. Its bank_registry and ingestion
+         fields may be present but empty; P2a is not Gate P2.
+      N: N4 external gameplay only if N3, exact-SHA preflight, approved
+         matrix/route, operator handoff and booking prerequisites are met;
+         otherwise it remains pending.
+      Player outcome: spatial orientation uses one shared, stable scene view;
+      P2a structures portability/fencing but does not claim real-service recall.
+
+W4    Real service, bounded pilot and early producer/spatial work
+      R: P2b real Hindsight service/portability and Gate P2; Narrator P3
+         follows Gate P2, not just the P2a merge.
+      M: Pilot P1-P2 after Narrator P1; Pilot P3 may consume merged P2a per
+         FR-33. Keep design/provider-free preparation distinct from each
+         phase's evidence gate. Pilot thresholds require owner ratification
+         before candidate measurements.
+      E: MB0-MB2; MB0/MB1 need no TITAN runtime, and MB2 evaluates the delivered
+         240-fragment bundle using accepted Pilot P1/P2 APIs. No production-seed
+         request/job.
+      F: S1b follows its format decisions and Narrator P1 PR2.
+      Player outcome: once the owning gates pass, players can carry and recall
+      campaign continuity across sessions while authored settings remain
+      bounded to the delivered 240-fragment pilot rather than a production seed.
+
+W5    Later integration, conditional on the owning gates
+      TITAN runtime, Narrator P4-P6, S3/S4 and SC0-SC4, plus Builder MB3-MB4,
+      follow their cross-track contracts. MB3 waits for Narrator P1/P2a and
+      Pilot P3; MB4 retains TITAN P0/P3/P4 and P5 dependencies.
+      Firelight G3-G6 remain conditional on G2 and their owning gates; G2 does
+      not inherit a pass or start merely because a window is reached.
+      Player outcome: world changes and mechanical consequences remain
+      consistent with authored facts and deterministic rule authority.
+
+W6    Joint campaign evidence
+      MB5/TITAN P6/Narrator and Pilot portability evidence is jointly planned
+      only after each owner prerequisite. Each ledger judges its own required
+      scenarios; shared evidence is reusable only under OD-12 and never
+      waives Pilot P6's separately authorized production-seed verification.
+      Player outcome: demonstrate coherent multi-session party continuity and
+      recovery across the integrated campaign without crossing campaign or
+      character-knowledge boundaries.
+```
+
+Wave 1.5 evidence: [engineering baseline snapshot](v2-engineering-baseline.md),
+including its source SHA, reproducible inventory counts and apply-routing holds.
+
+FR-11 requires a provider-free preflight with zero infrastructure failures at
+the exact SHA before every live booking. The shared live window remains
+serialized, with booking priority Network > baseline captures > track gates;
+OD-12 permits shared sessions only when every consuming plan's full scenario,
+party-shape and evidence requirements are met. Missed dependencies move work
+forward without relaxing gates or changing immutable goal criteria.
 
 Historical week bands (2026-11-03 estimate):
 
@@ -294,6 +481,10 @@ Historical week bands (2026-11-03 estimate):
 
 ### Goals (one per worktree)
 
+The rows retain the original goal-template mapping and immutable objectives;
+they do not assert that a goal is active or authorize creating/resuming one.
+Current goal/session status is recorded in s10.2.
+
 | Worktree | Goal objective | Notes |
 | --- | --- | --- |
 | N `feature/v2-network` | Network N0-N4 delivered to invited testers; full prompt in s10.5 | Tester builds come from a tagged `main` SHA |
@@ -304,7 +495,7 @@ Historical week bands (2026-11-03 estimate):
 | M | Candidate objective of `plans/v2-memory-pilot.md` s4 | Full-seed criterion may end BLOCKED on the producer; report it, never drop it |
 | T (later) | TITAN P0 and P2-P6; P1 recorded as delivered by the pilot | Separate goal so a blocked pilot does not hold the engine open |
 | B `feature/v2-module-builder` | Candidate objective and full completion criteria of `plans/v2-module-builder.md` s8/s9 | Create only after owner approval and B0; MB0-MB2 may precede TITAN runtime, but full completion retains seed/MB3-MB5 gates |
-| G `feature/v2-firelight` | Candidate goal of `plans/v2-firelight.md` s13 | After the G1 gate and the shared identity contract, with no frozen-configuration study in flight in S (OD-4, 2026-11-10); G0/G1 run in main and `tmp/` beforehand |
+| G `feature/v2-firelight` | Candidate goal of `plans/v2-firelight.md` s13 | G2 requires the G1 gate (including owner resolution of the large-world stress failure), shared-identity re-confirmation, Narrator P1 PR1, and no frozen-configuration study in flight in S (OD-4); no SP3 prerequisite. G0/G1 run in main and `tmp/`. |
 
 ### Parallel-worktree rules
 
@@ -330,8 +521,9 @@ Historical week bands (2026-11-03 estimate):
   - G1 stays in `scripts/` and `tmp/`; no runtime hook before worktree G.
   - G owns `core/rules/firelight/`, the `updates/` mechanics paths, the
     mechanics guards and prechecks, and the validator rules sections.
-  - Worktree G opens only after pilot SP3, so the pilot's frozen production
-    configuration is not disturbed.
+  - G2 requires the G1 gate (including owner resolution of the large-world
+    stress failure), shared-identity re-confirmation, Narrator P1 PR1, and no
+    frozen-configuration study in flight in S (OD-4). SP3 is not a prerequisite.
   - `main.py` and the prompt files are shared hotspots with R and S2: small
     PRs, rebase after each merge.
 - Live captures are serialized: the pilot's SP3 matrix window must not overlap
@@ -351,16 +543,18 @@ foundations:
 
 - The pilot is effectively TITAN's seed/P0 verification plus P1 substrate. Track
   it that way rather than building it twice.
-- Pilot P0 (docs/audit, pilot feedback and schema-review preparation) starts
-  immediately. The existing 240-fragment bundle is the evaluation input.
+- Pilot P0 (docs/audit, pilot feedback and schema-review preparation) is
+  delivered/closed. The existing 240-fragment bundle remains the bounded
+  evaluation input; the withdrawn production-seed request is not an action.
 - Pilot P1-P5 and Builder MB2 supply evidence for bounded schema iteration
   with NEQ-world. Optimized schema sign-off precedes separate authorization
   of the roughly 40k-fragment production job. Pilot P6 verifies that later
   export; it does not block the pilot evaluation that informs its contract.
 - Pilot P1-P2 wait for Narrator P1 so the `memory.db` migration chain has one
   merge order.
-- Pilot P3 waits for Narrator P2 and extends the Narrator event envelope and
-  fencing rather than defining a rival model.
+- Pilot P3 may consume merged Narrator P2a under FR-33, with its own evidence
+  gate; it extends the Narrator event envelope and fencing rather than defining
+  a rival model. P2a does not pass Narrator Gate P2.
 - TITAN P0 (contracts + superseding ADR) is written alongside Pilot P0 and
   Narrator P2; TITAN runtime (P3+) needs Narrator P5 and Pilot P4.
 - After Pilot P0 lands, `plans/v2-memory-draft.md` is reference-only.
@@ -374,11 +568,11 @@ failure policies and gates live in `plans/v2-module-builder.md` sections 7-9.
 | Dependency window | Builder work | Owning-track coordination |
 | --- | --- | --- |
 | Whole-plan review; before B0 | Read-only audit and manual prototype design only | Choose rights-clear source/second-module link and shared quality exemplar; no runtime authorization |
-| After B0 and per-change approval | MB0 baseline closure/contracts, then MB1 faithful source/review | Reconcile accurate-ingest versus advisory adaptation, known test drift, continuity versioning and old import wording |
-| Alongside early Narrator/pilot/TITAN contracts | MB2 blueprint and readable/machine projections with labelled fixtures | No requirement to wait for live heads; consume Pilot P1/P2 when delivered rather than implementing another seed reader |
-| Narrator P1/P2 and Pilot P3 available | MB3 campaign bindings and continuity projections | Shared identity/commit/fencing/save APIs; consume Narrator P5 if publishing agendas; coordinate Pilot P4 continuity scenarios |
+| W4 after B0 and per-change approval | MB0 baseline closure/contracts, then MB1 faithful source/review | Reconcile accurate-ingest versus advisory adaptation, known test drift, continuity versioning and old import wording |
+| W4 after MB0/MB1 | MB2 blueprint and readable/machine projections with labelled fixtures | No requirement to wait for live heads; consume Pilot P1/P2 APIs when delivered; evaluate the bounded 240-fragment bundle, not a production seed |
+| Narrator P1/P2a and Pilot P3 available | MB3 campaign bindings and continuity projections | Shared identity/commit/fencing/save APIs; consume Narrator P5 if publishing agendas; coordinate Pilot P4 continuity scenarios |
 | TITAN P0 operation/policy contract, P3 scheduling, P4 publication | MB4 exact blueprint-to-operation adapter | TITAN owns risk/validators and dependency-safe publication; actor examples additionally require P5 lazy personification |
-| TITAN P6 and Narrator/pilot portability ready | MB5 integrated cross-module, divergence and restore gates | Shared immutable evidence may satisfy separately judged ledgers; Pilot P6 full public-seed verification is still a release dependency |
+| W6: TITAN P6 and Narrator/pilot portability ready | MB5 integrated cross-module, divergence and restore gates | Shared immutable evidence may satisfy separately judged ledgers; Pilot P6 full public-seed verification is still a release dependency |
 
 TITAN P0 should review the producer/consumer boundary alongside its existing
 operation inventory; P4 consumes dependency/permission metadata; P5 consumes
@@ -407,7 +601,7 @@ spatial truth to every consumer. Details live in `plans/v2-spatial.md` s8.
 
 | Track | Seam | When |
 | --- | --- | --- |
-| Narrator | S1 movement/discovery events on the P1 envelope; overlay in the P2 save manifest and fencing; S2 packet as a P4 current-state region; stable location IDs for P3 recall | P0 records the seams; R rebases onto S2 |
+| Narrator | S1 movement/discovery events use the P1 envelope; overlay follows P2a manifest/fencing; S2a follows FR-23 Step 1; S2 packet is a P4 current-state region; stable location IDs support P3 recall | S1a after shared identity/P1 PR1; S1b after format/P1 PR2; P3 after Gate P2 |
 | Network | Player map projection as a P1 protocol message; S4 panel after N2; second tester cohort rates the map | N1 reserves the message type; S4 after N2 |
 | Combat baseline | SC0 reconciles `combat-tactical-cover`, `combat-turn-receipt-model`, `combat-tactical-brain` and ally contracts; SC4 reruns affected archived gates | After S1 |
 | Builder | MB1/MB2 emit scene layouts, route data and feature IDs to the S1 schema; MB3 binds overlays and placements | MB0 adopts the schema draft from SP4 |
@@ -448,9 +642,11 @@ and the removal of rules from prompts as Firelight takes them over. Ownership
 is split across existing phases (`plans/v2-firelight.md` s9):
 
 - Narrator P0: per-block byte counts and cached-token logging in the baseline.
-- `v2-context-views` (main, or the first R task, after SP3 and the P0
-  baseline): compact validator evidence, one mention per fact, fixed
-  instructions in the system prompt, typed history markers.
+- FR-23 Step 1: byte-identical prompt-assembly extraction, independent of P1 and
+  before consumers such as S2a; Step 2 context views follow Step 1 and the
+  accepted P0 baseline (not a new SP3 gate): compact validator evidence, one
+  mention per fact, fixed instructions in the system prompt, typed history
+  markers.
 - Spatial S2: atlas once per revision, one mention for exits and adjacency.
 - Narrator P4: stable cacheable prefix and cache key; the Archivist replaces
   the old location and history summarisers; no silent truncation.
@@ -479,8 +675,9 @@ at the cost of a less vivid shared picture (s2).
    - schematic layout versus metric distance;
    - observed versus enforced legality.
 
-   `plans/v2-spatial.md` stays marked provisional until the pilot gate is
-   recorded.
+   `plans/v2-spatial.md`'s pilot-provisional marker was lifted at SP4 closeout;
+   format, combat granularity/enforcement and Builder data-pipeline details
+   remain phase-owned under OD-1.
 8. The owning plans adopt their Track F seams (s8.2) at their next review:
    Narrator P0, Network N1, Builder MB0 and TITAN P0. Until then, this index
    records each seam without expanding those plans' requirements.
@@ -621,8 +818,9 @@ claim, a driver exit code or green unit tests alone never move a row to PASS.
   - OD-9 Spatial S1 splits into S1a and S1b; S2a is added (FR-21, FR-31).
   - OD-10 `v2-context-views` starts with a byte-identical prompt-assembly
     extraction (FR-23); new change for atomic-write remediation (FR-24).
-  - OD-11 at most three worktree goals at once (N, S/SB, R); G replaces N when
-    N retires; Builder MB0-MB1 held to Wave 4.
+  - OD-11 (historical) at most three worktree goals at once (N, S/SB, R); G
+    replaces N when N retires; Builder MB0-MB1 held to Wave 4. The current
+    two-session maximum below supersedes that concurrency allowance.
   - OD-12 one seeded 1-PC and one four-PC capture session may feed more than
     one track's evidence when each owning plan's requirements are met in full;
     each ledger judges its own rows.
@@ -648,7 +846,10 @@ claim, a driver exit code or green unit tests alone never move a row to PASS.
   resumes, next-phase starts after a passed gate). Owner escalation remains
   for security-rule relaxation, production or schema changes outside an
   approved change, ADR acceptance, larger spend, owner-only judgements,
-  credentials, destructive actions and outward publication.
+    credentials, destructive actions and outward publication. Later owner pause
+    rulings `neq-owner-pause-20261212-A/B` superseded any delegated authority to
+    resume or open build-worker sessions until the owner lifted the pause on
+    2026-12-24.
 - Coordination relay (2026-11-08 onward): campaign `neq-current-build` under
   `<git-common-dir>/overseer-relay/campaigns/` binds N as role A and S as role
   B; framed reports accompany the prose inbox; gated goal resumes are enabled.
@@ -687,16 +888,37 @@ claim, a driver exit code or green unit tests alone never move a row to PASS.
   -- grid schema and scale, the exemplar set, validation by machine scoring
   against authored source (no owner row-by-row audits), combat granularity,
   TITAN open-fact interfaces and the Narrator packet shape -- are worked
-  through in the owning builds: Builder MB0-MB2, Spatial S1a/S1b, S2/S2a and
-  SC0, TITAN, Narrator and Firelight.
+   through in the owning builds: Builder MB0-MB2, Spatial S1a/S1b, S2/S2a and
+   SC0, TITAN, Narrator and Firelight.
+- Wave 1 closeout, 2026-12-05, merged as PR #228 (`3ec11168`): FR-12/13/14
+  dispositions, the two P0 documentation archives and the G1 archive are
+  recorded in their owning artifacts and s10.3. This merge does not establish closure of an
+  overall build goal or pass any later phase/gate; goal closure remains
+  separately evidenced and is not inferred from #228.
+- Owner pause rulings `neq-owner-pause-20261212-A/B`: both build-worker sessions
+  remained paused after 2026-12-12. This 2026-12-18 documentation reconciliation
+  did not resume either session, create a goal, authorize implementation, or
+  authorize live work. The owner lifted these rulings on 2026-12-24.
+- Owner direction, 2026-12-24: pause lifted (`neq-owner-pause-20261212-A/B` no
+  longer in force); build order and lean delivery rules recorded in s7. The
+  owner asked for the whole V2 build early in the new year and delegated KISS
+  revisions to the Overseer. Narrator P1
+  (`narrator-continuity-event-foundation`), FR-23 and the targeted FR-24 writers
+  are authorized for implementation.
+- Owner direction to stream A, 2026-12-25: "I want an engaged Narrator LLM
+  creatively reacting to human player input and responding to a TITAN shaped
+  world, with as many subagent background agents as it needs to cohesively
+  build that world picture ... the Narrator must engage the humans in
+  collaborative storytelling and world building." (spelling normalised).
+  Recorded as release-line slices 4 and 6 in s7 (a-report-152).
 
 ### 10.2 Worktrees and goals
 
 | Worktree | Branch | Base | Goal | Current phase | Next gate |
 | --- | --- | --- | --- | --- | --- |
-| N | per-change feature branches (N3: `feat/n3-*`) | B0 | Opened 2026-11-05 (goal `611274ea`) | N2 PASS and archived (#141-#143, #145); N3 sharing lifecycle (#140, #143, #147, #151, #152) and packaging (#144, #149, #150) merged; earlier live attempt 3 FAIL at L02; macOS arm64 live leg PASS 2026-12-02 (attempt 28, run `n3-20261202-attempt28`, SHA `5f048e4f`, 10/10 rows, evidence `tmp/router-rollout/v2-network/n3/n3-20261202-attempt28/capture`); Linux arm64 owner-run leg pending; contract v6 and one macOS rerun at the final SHA planned per ruling `neq-n3-linux-leg-d1-d5-20261202` | Contract v6; macOS/Linux v6 legs at final SHA |
+| N | per-change feature branches (N3: `feat/n3-*`) | B0 | Opened 2026-11-05 (goal `611274ea`) | N0-N2 PASS; N3 v5 macOS attempt 28 is historical only. N3 contract-v6 tasks 6.2/8.5 still require a macOS rerun and native-Linux owner leg at one SHA; packaging task 6.1 clean-install/update evidence is pending. N4 live work is not started: matrix/route/handoff prerequisites remain; 7.8 code review passed but owner-held Windows live self-check is pending; 7.10 is checked and planner verification is recorded at `openspec/changes/v2-internet-gameplay-verification/tasks.md:155` (446/448 Node tests, with two known scanner-related handoff failures and related local scanner-EPERM Python failures); these are recorded outcomes, not a new 7.10 gate. 7.11 security review passed under `neq-n-pr265-secreview-20261209` (#265), with checkbox bookkeeping pending. Release-line stream A builds FR-23 Step 1 in a scratch worktree while N3/N4 wait on owner inputs. | N3 v6 + packaging 6.1 at the same reviewed SHA; then approved N4 prerequisites and live evidence |
 | S | final PRs #127, #146, #148 merged | B0 | Closed 2026-11-11 (goal `a9effa87`, unmet: completion criterion 5 discharged only by owner waiver) | Pilot closed; Study 3/3b tooling (#127), FR-04 archive (#146), SP4 closeout (#148) | -- |
-| main | per-package branches | -- | Free slot; Wave 1 goal awaits owner creation | -- | FR-11 preflight tool |
+| main | per-package branches | -- | No goal; Overseer rulings direct the session | Release-line stream B: Narrator P1 | Gate P1 |
 | (scratch) | detached `tmp/overseer/main-baseline` at `1a94e364` | -- | none | Overseer scratch checkout for independent verification | -- |
 
 Both worktrees were created 2026-11-05 as siblings of the main checkout:
@@ -903,8 +1125,9 @@ standing owner instruction:
 | N0 transport feasibility | N | PASS | 2026-11-05 | `openspec/changes/v2-network-transport-feasibility/n0-verdict.md`; independently reviewed macOS 22/22 and Linux arm64-container 23/23; teardowns verified; 12 fixture tests and 63 driver self-test PASS entries (0 FAIL); strict validation; required CI and CodeQL pass; advisory Semgrep findings reviewed, not suppressed; assumed (standing instruction) | #89 (`62e9ec17` integrated head) |
 | N1 player boundary and contract | N | PASS | 2026-11-06 | Initial head `196fd98d` held after the Overseer reproduced a stale active-PC revision rollback; one bounded correction plus verification-only continuation; Overseer independently re-verified the final head `a7abddcd`: focused N1 99 OK, rollback reproducer and lifecycle probes 0 failures (1-PC/4-PC), host/combat suites 75/26/13/13/7/15 OK, ASCII/Bandit/Semgrep clean, CI 10/10. Pre-existing request-path gaps surfaced by CodeQL fixed separately in #98/#99; remaining character-name alerts dismissed as false positive with owner approval (private review `plans/security/pr93-n1-review.md`). N2 requires separate authorization | #93 (`0b12f44f` integrated head) |
 | N2 React vertical slice | N | PASS (Chrome and Firefox; 1-PC and 4-PC) | 2026-11-11 | P1 `tmp/router-rollout/v2-network/n2-firefox/p1-ff2-20261111T023456Z` and P4 `tmp/router-rollout/v2-network/n2-firefox/p4-ff-20261111T023550Z` (N worktree), each 11/11 PASS; the Firefox test client ran with its own content sandbox disabled inside nono (test environment only); change archived | #141, #142, #143, #145 |
-| N3 tunnel, installers, sharing UX | N | in progress: macOS arm64 live leg PASS 2026-12-02 (attempt 28, run `n3-20261202-attempt28`, SHA `5f048e4f`, 10/10 rows); Linux arm64 owner-run leg pending; contract v6 and one macOS rerun at final SHA planned per ruling `neq-n3-linux-leg-d1-d5-20261202` | 2026-12-03 | `tmp/router-rollout/v2-network/n3/n3-20261202-attempt28/capture` | #140, #144, #147, #149, #150, #151, #152 |
-| N4 internet gameplay and release | N | pending | -- | -- | -- |
+| N3 tunnel, installers, sharing UX | N | pending: earlier attempt 3 FAIL at L02 remains recorded. macOS arm64 attempt 28 was a v5 PASS on 2026-12-02 (run `n3-20261202-attempt28`, SHA `5f048e4f9f82e557de9be02f4df4f5ed3b25d1f5`, 10/10 rows; ruling `neq-n3-macos-pass-linux-leg-20261202`) and is historical only; v6 ruling `neq-n3-linux-leg-d1-d5-20261202` requires same-SHA macOS rerun and native-Linux owner leg under task 6.2/8.5 | 2026-12-18 status reconciliation; no new verdict | `openspec/changes/v2-opentunnel-sharing-lifecycle/tasks.md`; historical v5 capture `tmp/router-rollout/v2-network/n3/n3-20261202-attempt28/capture` | #140, #144, #147, #149, #150, #151, #152 |
+| N3 installed-package clean-install/update (packaging task 6.1) | N / primary | pending; task 6.1 requires install/update evidence on macOS arm64 and Linux arm64 plus the separately booked N3 task 6.2 result on those packages; no production release claimed | 2026-12-18 status reconciliation; no new verdict | `openspec/changes/v2-network-packaging-release/tasks.md:45` | -- |
+| N4 internet gameplay and release | N / primary | pending; no live work. N3 PASS, approved matrix/route, external operator handoff, task 7.8 final verdict (code review PASS; owner-held Windows live self-check still pending), exact-SHA preflight and booking remain prerequisites. Task 7.10 planner verification is recorded (see s10.2), not an open review; known scanner failures do not waive the focused-check gate. Task 7.11 security review PASSED under `neq-n-pr265-secreview-20261209` (#265); its unchecked box is bookkeeping, not an outstanding security review. | 2026-12-18 status reconciliation; no new N4 verdict | `openspec/changes/v2-internet-gameplay-verification/tasks.md:147-156`; ruling `neq-n-pr265-secreview-20261209`; #265 at SHA `353b7e19` | #229, #230-#265 |
 | SP0 preregistration reviewed | S | PASS | 2026-11-05 | `plans/v2-mapping-pilot-prereg/` (MANIFEST.sha256 verified 10/10); owner reviewed and approved | #81 (`c6ed675b`) |
 | SP1 tooling | S | PASS | 2026-11-05 | Overseer reviewed exact PR head; 16/16 tasks, strict change validation, frozen hashes 10/10; post-merge provider-free suite 133/133 PASS (`tmp/overseer/pr87-postmerge-tests.log`); research-only changed-path boundary verified; assumed (standing instruction) | #87 (`c11bd385` integrated head) |
 | SP2 offline D1/M1 | S | M1 below threshold; D1 NOT AUDITED (OD-1) | 2026-11-07 | Original M1 16/16 owner-rated: 2.625 legibility / 2.875 usefulness, below 3.5. Combat fixtures 5/5; redesign ratings excluded. D1 20 attempts (11 validated, 9 invalid layouts); 1,048 claim rows unaudited. See owner feedback for exact scores and next planning direction | #94 (`e40e4899`) |
@@ -912,9 +1135,13 @@ standing owner instruction:
 | SP4 decision gate | S | CLOSED; owner-decided outcome recorded 2026-11-12 (s10.1) | 2026-11-12 | `openspec/changes/v2-mapping-pilot-execution/reports/sp4-primary-report.md`; D1 not audited and transcripts waived (OD-1); completion criterion 5 by owner waiver | #148 |
 | Mise-en-scene LLM staging studies | S | CLOSED as a standalone LLM staging pass (mise-en-scene remains the spatial goal): studies 1-2 FAIL (protocol defects); study 3 FAIL as run (1 model-attributable guarded leak, 2 harness parity); study 3b 2/3 deterministic PASS, Overseer semantic review safe and faithful but extractive (low staging value); no Study 4 | 2026-11-12 | `tmp/router-rollout/mapping-pilot/mise-en-scene-offline/` (S worktree); total spend about USD 0.047 | #127 |
 | Narrator P0 contracts (extended, FR-12) | main | PASS (P0 docs; baselines p1-06/p4-06 accepted as reference baselines, complete-with-caveat; identity contract accepted as starting position; 4/16 budgets ratified, 12 deferred to Narrator P1) | 2026-12-05 | `plans/v2-narrator-p0/*.md`; `openspec/changes/narrator-p0-contracts` (archived); ruling `neq-w1-fr12-14-closeout-20261205` | #185, #200, #205, #207, #215 |
-| Firelight G1 offline spike | main | 1-PC and 4-PC PASS in both modes; 10,000-item stress FAIL (engine-side process call p50 about 54-61 ms vs 50); writeback 30.09 -> 7.81 ms (#219); modes equivalent (2,133 pairs, 0 exceptions); G2 not started, large-world decision with owner | 2026-12-05 | `openspec/changes/firelight-g1-offline-spike/design.md` (Post-G1 evidence; archived with the change) | #210, #213, #217, #219, #225, #227 |
+| Narrator P1 / FR-20 | R | pending; identity contract is an accepted starting position, not a final cross-track signature. Sequence PR1 identity -> targeted FR-24 writer prerequisites -> PR2 envelope -> PR3 backfill/local anchors. The 12 deferred budgets require dimension-specific baseline observations, then budget proposals and ratification before candidate measurements. | -- | `plans/v2-narrator-p0/identity-contract.md`; `plans/v2-narrator-p0/budgets-and-fixtures.md`; `plans/v2-fable-review.md` s5 FR-20/FR-24; `narrator-continuity-event-foundation` is a planning-only reference scaffold, not approved implementation (`plans/v2-narrator.md:662`) | -- |
+| Narrator P2a/P2b and Gate P2 | R | pending; FR-33 confirms P2a may carry empty bank-registry/ingestion fields, but does not pass Gate P2. P2b real-service retain-to-recall, restart, restore/switch and clean-host import remain required for Gate P2 and Narrator P3. | -- | `plans/v2-narrator-p0/campaign-bundle-contract.md`; `plans/v2-narrator.md` s14 | -- |
+| Memory Pilot P1-P3 | M | pending; P1-P2 follow Narrator P1; P3 may consume merged P2a under FR-33, with prep distinguished from its own gated evidence. Pilot P0 thresholds remain owner-pending; no production seed job is active. | -- | `plans/v2-memory-pilot.md` s8; `plans/v2-fable-review.md` s5 FR-33 | -- |
+| Firelight G1 offline spike | main | 1-PC and 4-PC PASS in both modes; 10,000-item stress FAIL (engine-side process call p50 about 54-61 ms vs 50); writeback 30.09 -> 7.81 ms (#219); modes equivalent (2,133 pairs, 0 exceptions). G2 remains conditional on the G1 gate including owner large-world resolution, shared-identity re-confirmation, Narrator P1 PR1 and no frozen-configuration study in flight in S (OD-4); no SP3 prerequisite or budget relaxation. | 2026-12-05 | `openspec/changes/archive/2026-12-05-firelight-g1-offline-spike/design.md` (post-G1 evidence) | #210, #213, #217, #219, #225, #227 |
+| Narrator G4 fixture-consistency live rerun | primary | pending; provider-free fixture tasks 1.1-3.1 pass, but primary-owned tasks 4.1-4.4 (fresh booking, preflight, 1-PC/4-PC reruns and review) remain unchecked. This is independent of P0 and does not pass the full G4 gate. | -- | `openspec/changes/narrator-g4-fixture-consistency/tasks.md:20-25` | -- |
 | G0 ADR, audit and pin (docs) | main | PASS | 2026-11-05 | ADR-0033 accepted by the owner; `plans/v2-firelight-g0/gap-inventory.md`, `design.md`; release `SHA256SUMS` matches `gh release download v0.1.0` | #83 |
-| Memory Pilot P0 contracts | main | docs delivered; numeric thresholds PENDING OWNER RATIFICATION; baseline measurement deferred to Pilot P1 | 2026-12-05 | `plans/v2-memory-pilot-p0/{baseline-audit,fixtures,rubric,budgets}.md`; fixture manifest (240 ID+hash rows), rubric and budget contracts delivered; all numeric thresholds PENDING OWNER RATIFICATION; production seed request withdrawn; ruling `neq-w1-fr12-14-closeout-20261205` | #84 (audit); #187 (scope correction: fixtures, rubric, budgets) |
+| Memory Pilot P0 contracts | main | docs delivered; numeric thresholds PENDING OWNER RATIFICATION; baseline measurement deferred to Pilot P1, which must obtain ratification before candidate measurements. Production seed request remains withdrawn; no production job is active. | 2026-12-05 | `plans/v2-memory-pilot-p0/{baseline-audit,fixtures,rubric,budgets}.md`; fixture manifest (240 ID+hash rows), rubric and budget contracts delivered; ruling `neq-w1-fr12-14-closeout-20261205` | #84 (audit); #187 (scope correction: fixtures, rubric, budgets) |
 
 Verdicts are PASS, FAIL or BLOCKED, each with an evidence path. Pending means
 not yet judged.
@@ -956,19 +1183,34 @@ are authorized. Missing evidence is reported explicitly.
 
 ### 10.4 Pending owner actions
 
-All decision-sheet items OD-1 to OD-12 were answered 2026-11-10 (s10.1). Open:
+All decision-sheet items OD-1 to OD-12 were answered 2026-11-10 (s10.1).
+Current pending owner/primary actions:
 
-1. Open the Wave 1 main-checkout goal in the free slot (goals are created
-   only at the owner's request).
-2. LuLu outbound allow rule for the capture-copy companion
-   (`~/Projects/neq-v2-network/tmp/combat_capture/runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel`)
-   before the next N3 live attempt; the N3 Linux leg remains owner-run.
-3. Repository variable `PLAYER_BUNDLE_PUBLISHERS` before the first tester
-   release tag.
-4. NEQ-world production seed job: awaits sign-off of the 240-fragment pilot
-   schema.
-5. Making the `test-runner-ci-tier` check required after ten green runs
-   (branch protection is an owner action).
+1. Before the first player-bundle publication, configure repository variable
+   `PLAYER_BUNDLE_PUBLISHERS`; the owner must create the player-bundle `v0.1.0`
+   release tag, review the resulting pin commit and exact source SHA. No bundle
+   tag/pin or tester release is claimed here.
+2. N3: the primary still needs the LuLu outbound allow rule for the capture-copy
+   companion
+   (`~/Projects/neq-v2-network/tmp/combat_capture/runtime/opentunnel/v0.6.2/opentunnel-darwin-arm64/opentunnel`),
+   packaging task 6.1 clean-install/update evidence, and separately booked
+   contract-v6 macOS rerun plus native-Linux owner leg at the same reviewed SHA.
+3. N4: owner review of matrix and provider/model route, external operator/device/
+   network handoff, and the owner-held Windows task 7.8 live self-check remain
+   outstanding; 7.8's code review has passed but its final verdict awaits that
+   live result. N4 live booking also requires N3 PASS, all focused checks, the
+   exact-SHA FR-11 preflight and a frozen manifest; no release until the primary
+   judges the complete evidence and the owner tag resolves to that tested SHA.
+4. Firelight G2 awaits the owner's large-world resolution to G1's 10,000-item
+   stress failure; the 50 ms budget is not relaxed. Memory Pilot P1 candidate
+   measurements await owner ratification of its thresholds.
+5. Make the `test-runner-ci-tier` check required after ten green runs (branch
+   protection is an owner action).
+
+The withdrawn production-seed request is not a pending action. The delivered
+240-fragment pilot must first be evaluated and its optimized schema signed off;
+only then may the owner separately authorize the roughly 40k-fragment job.
+Pilot P6 remains a later release dependency.
 
 N0 closeout: the owner-run Linux leg completed and both tunnels are down.
 The guarded identity bootstrap (`up` -> `status` -> `down` with isolated
