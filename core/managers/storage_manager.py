@@ -173,7 +173,7 @@ class StorageManager:
         new_item["quantity"] = quantity
         equipment.append(new_item)
         
-    def _find_storage_at_location(self, location_id: str) -> List[Dict[str, Any]]:
+    def _find_storage_at_location(self, location_id: str, area_id: str = None) -> List[Dict[str, Any]]:
         """Find all storage containers at a specific location"""
         storage_data = safe_read_json(self.storage_file)
         if not storage_data:
@@ -181,6 +181,8 @@ class StorageManager:
         return [
             storage for storage in storage_data.get("playerStorage", [])
             if storage.get("locationId") == location_id
+            # TABLETOP MODE: Areas reuse room IDs; records without an area stay visible.
+            and (not area_id or storage.get("areaId") in (None, "", "UNKNOWN", area_id))
         ]
         
     def _get_location_info(self, location_description: str) -> Tuple[str, str, str, str]:
@@ -632,10 +634,10 @@ class StorageManager:
         except Exception as e:
             return {"success": False, "error": f"Failed to view storage: {str(e)}"}
             
-    def get_storage_at_location(self, location_id: str) -> List[Dict[str, Any]]:
+    def get_storage_at_location(self, location_id: str, area_id: str = None) -> List[Dict[str, Any]]:
         """Get all storage containers at a specific location"""
         try:
-            return self._find_storage_at_location(location_id)
+            return self._find_storage_at_location(location_id, area_id)
         except:
             return []
 

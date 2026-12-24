@@ -208,7 +208,8 @@ PROMPT_HELPER_TARGETS = {
 PROMPT_ASSEMBLY_BASELINES = {
     ("main.py", "generate_arrival_narration"): "9650ca4b181021a39070328def7e2d331e520b0fa465bca6908d38dd2f89fa7e",
     ("main.py", "generate_seamless_transition_narration"): "fc66061146a6be70d8c1e86d36254dd8417d50f5d87035c7e046e190598a459f",
-    ("main.py", "validate_ai_response"): "0cec84235d2b4d98572658a58a3fc3b46fa5ca7e1edfe7a08af81779d2a20549",
+    # v2-shared-place 2.2: the location block is omitted when the packet states it.
+    ("main.py", "validate_ai_response"): "8fc9edc6a3c705e64e44b16a403ef4e7c154d723e1bcf8ba0c5f2ddc6fc7df5b",
     ("main.py", "generate_module_summary"): "9e4430f0a45b79ed20270f874a18f2ab12998092498cabcd6c259eed10f3b139",
     # FR-23: Pin the owner handoff and the relocated outbound composer together.
     ("main.py", "get_ai_response"): "2d2f1b977f6d0fc81d05c01a6232ce65da1eadc8e2549e16f967f8811be3dc35",

@@ -8,16 +8,17 @@ This module examines a path between two locations and identifies:
 """
 
 import os
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Optional
 from pathlib import Path
 from utils.file_operations import safe_read_json
 from utils.enhanced_logger import debug, info, warning
 from utils.module_path_manager import ModulePathManager
+from utils.location_path_finder import LocationGraph, RoomRef
 
 
 def analyze_path_for_encounters(
-    path: List[str],
-    location_graph,
+    path: list[RoomRef],
+    location_graph: LocationGraph,
     module_name: str,
     world_conditions: Optional[Dict] = None
 ) -> Dict:
@@ -25,7 +26,7 @@ def analyze_path_for_encounters(
     Analyze a path for encounters, exploration status, and blocking conditions.
 
     Args:
-        path: List of location IDs representing the path (e.g., ["A01", "B02", "C01"])
+        path: Resolved rooms representing the path
         location_graph: LocationGraph instance with loaded module data
         module_name: Current module name
         world_conditions: Optional world state dict; may contain
@@ -64,7 +65,7 @@ def analyze_path_for_encounters(
             "stop_reason": str
         }
     """
-    debug(f"Analyzing path for encounters: {' -> '.join(path)}", category="path_analysis")
+    debug(f"Analyzing path for encounters: {' -> '.join(room.location_id for room in path)}", category="path_analysis")
 
     path_manager = ModulePathManager(module_name)
     result = {
@@ -77,16 +78,18 @@ def analyze_path_for_encounters(
         "stop_reason": ""
     }
 
-    for location_id in path:
+    # TABLETOP MODE: Read visits and encounters from each resolved area.
+    for room in path:
+        location_id = room.location_id
         # Get location info from graph
-        node_info = location_graph.nodes.get(location_id)
+        node_info = location_graph.nodes.get(room)
         if not node_info:
             warning(f"Location {location_id} not found in graph", category="path_analysis")
             continue
 
-        area_id = node_info.get('area_id')
-        location_name = node_info.get('location_name', 'Unknown')
-        area_name = location_graph.area_data.get(area_id, {}).get('areaName', 'Unknown')
+        area_id = room.area_id
+        location_name = node_info.get('name', 'Unknown')
+        area_name = location_graph.get_area_data(room).get('areaName', 'Unknown')
 
         # Load area file to check for monsters/encounters
         area_file = path_manager.get_area_path(area_id)

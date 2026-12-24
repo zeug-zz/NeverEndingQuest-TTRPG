@@ -9,7 +9,7 @@
 
 ## Goals / Non-Goals
 
-One authored source for local exits and landmarks, with a compact narrator view and validator evidence. No parallel navigation model, grid, discovery store, or changes to travel authority.
+One authored source for local exits and landmarks, with a compact narrator view and validator evidence. No parallel navigation model, grid, or discovery store. The duplicate-ID follow-up scopes travel authority to the tracker room and its authored exits without changing saved IDs.
 
 ## Decisions
 
@@ -17,6 +17,7 @@ One authored source for local exits and landmarks, with a compact narrator view 
 2. **PR1: One local place view.** Feed the same packet through a module-level formatter to both live DM-note layouts; keep `main.py` to call-site wiring. Replace the adjacency line while preserving unrelated note content, including transfer and hub hints separately from local exits. Mark unexplored destinations explicitly without inventing details. Capture the existing live-path note first, then update the goldens only for reviewed changes.
 3. **PR2: Check and trim in the existing path.** Use the shared place evidence inside `validate_ai_response`; flag only an unambiguous conflict, such as moving an authored landmark or asserting an unsupported destination as fact for an explicitly unknown authored exit. Speculation, colour, and mere mentions of unmapped places pass the place check. Return clear failures through existing correction handling; retain existing travel checks, deterministic authority, low-risk routing, provider failure behavior, and retry cap. No extra model call.
 4. **PR2: Send place evidence once.** Validator assembly MUST use the authoritative packet view for overlapping place facts and omit duplicate location detail/module context text, retaining facts needed by unrelated domains and the existing handoff. Verification SHOULD inspect emitted payloads and compare the affected context blocks before and after.
+5. **Duplicate-ID follow-up:** Use the same room resolver for travel and note aliases. Keep module and area on in-memory paths and through commit. A cross-area label narrows repeated room IDs; it does not override a unique ID. Use the linked room for an explicit area request before considering its default entry.
 
 The simplest alternative was to reformat existing adjacency strings and add a validator prompt instruction. It leaves two sources for exits, still loses unresolved exits and authored ways, and leaves load-time writes and duplicated evidence in place.
 
