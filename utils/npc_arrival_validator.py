@@ -21,10 +21,30 @@ import re
 from typing import Dict, List, Set, Tuple, Any, Optional, Literal
 
 
+# Single name words that must not count as an NPC mention on their own. Full
+# names are still matched by the full-name check in _extract_npc_mentions.
 _NPC_MENTION_STOPWORDS: Set[str] = {
     "the", "a", "an", "and", "or", "of", "to", "for", "from",
     "in", "on", "at", "by", "with", "without", "into", "over",
-    "under", "near", "around", "through"
+    "under", "near", "around", "through",
+    # Kinship and forms of address: "your sister Wren" is not "Sister Mara".
+    "sister", "brother", "mother", "father", "aunt", "uncle", "cousin",
+    "daughter", "son", "mrs", "sir", "lady", "lord", "king", "queen",
+    # Ranks, roles and occupations.
+    "captain", "sergeant", "lieutenant", "commander", "elder", "scout",
+    "ranger", "hermit", "widow", "keeper", "merchant", "trader", "acolyte",
+    "apprentice", "archivist", "baker", "bandit", "blacksmith", "caravan",
+    "constable", "deputy", "dock", "farmer", "farmhand", "gatewarden",
+    "groundskeeper", "guildmaster", "local", "magister", "mayor", "messenger",
+    "miller", "mistress", "priest", "quartermaster", "warden", "watcher",
+    "masquerade", "altar", "manifestation", "thornkin", "thornwraith", "noose",
+    "mind",
+    # Plain descriptors, ages and states.
+    "old", "young", "elderly", "little", "red", "shadow", "spirit", "ghost",
+    "ghostly", "spectral", "specter", "shade", "mournful", "masked", "wounded",
+    "lost", "trapped", "captured", "freed", "corrupted", "damaged", "desperate",
+    "fragmented", "bound", "petitioning", "rambling", "surviving", "traveling",
+    "wandering", "worried", "various", "any",
 }
 
 

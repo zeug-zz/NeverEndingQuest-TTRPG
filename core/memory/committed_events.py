@@ -20,6 +20,9 @@ from utils.character_state_hygiene import is_mechanically_dead
 from utils.enhanced_logger import warning
 
 
+ACCEPTED_UTTERANCE_KINDS = {"oath": "spoke an oath"}
+
+
 class CommittedEventResult(NamedTuple):
     status: Literal["recorded", "duplicate", "conflict", "unresolved", "rejected", "not_delivered"]
     event_id: str | None = None
@@ -72,7 +75,7 @@ def _valid_source(fields: dict[str, Any], payload: dict[str, Any], links: dict[s
     if kind == "accepted_utterance":
         return (
             fields["verification_class"] == "accepted_speech"
-            and fields["event_kind"] == "oath"
+            and fields["event_kind"] in ACCEPTED_UTTERANCE_KINDS
             and len(links["actor"]) == 1
             and _nonempty(payload.get("words"))
         )
@@ -182,9 +185,9 @@ def record_committed_event(
 
     Pass canonical campaign character IDs, not names or memory row IDs. For life
     transitions, payload is the persisted transition record; for oaths it includes
-    exact "words", actors holds the speaker, subjects holds about, and witnesses
-    holds actual hearers. The caller must verify the durable commit or accepted
-    transcript before calling; a verification class is not by itself proof.
+    exact "words", actors holds the speaker, subjects holds any resolved about
+    references, and witnesses holds actual hearers. The caller must verify the
+    durable commit or accepted transcript; a verification class is not proof.
 
     The hash covers canonical JSON of the immutable source payload, metadata, and
     attribution, excluding delivery-owned ID and recording time.
@@ -200,7 +203,7 @@ def record_committed_event(
              "witness": witnesses, "recipient": recipients}
     if not _nonempty(campaign_scope):
         return CommittedEventResult("unresolved", reason="missing_campaign_scope")
-    if not subjects or any(
+    if (source_kind != "accepted_utterance" and not subjects) or any(
         not isinstance(ids, tuple) or not all(_nonempty(value) for value in ids)
         for ids in links.values()
     ):
@@ -236,10 +239,11 @@ def record_committed_event(
 
     try:
         db_uri = Path(db_path).absolute().as_uri() + "?mode=rw"
-        # Life delivery runs after a gameplay write. Leave busy SQLite for recovery
-        # rather than making the caller wait on another database transaction.
-        timeout = 0.0 if source_kind == "life_transition" else 5.0
-        with closing(sqlite3.connect(db_uri, uri=True, timeout=timeout)) as conn, conn:
+        # Delivery runs after a gameplay write. Life transitions stay non-blocking
+        # because a missed death can be recovered from the sheet; a spoken oath
+        # cannot be recovered, so it gets a short busy wait before falling back.
+        busy_timeout = 1.0 if source_kind == "accepted_utterance" else 0.0
+        with closing(sqlite3.connect(db_uri, uri=True, timeout=busy_timeout)) as conn, conn:
             conn.execute("PRAGMA foreign_keys = ON")
             conn.execute("BEGIN IMMEDIATE")
             fields["recorded_at"] = _utc_timestamp(datetime.now(timezone.utc).isoformat())

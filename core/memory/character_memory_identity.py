@@ -38,6 +38,7 @@ class CharacterOwners:
         self.ids: Dict[Path, str] = {}
         self.id_counts: Counter[str] = Counter()
         self.display_names_by_id: Dict[str, str] = {}
+        self.sheet_roles: Dict[Path, str] = {}
         self.scope = get_campaign_instance_id()
         for path in sorted(Path("characters").glob("*.json")):
             if ".backup" in path.name or ".bak" in path.name or path.is_symlink() or not path.is_file():
@@ -49,6 +50,12 @@ class CharacterOwners:
             label = normalize_character_name(name) if isinstance(name, str) else ""
             if label:
                 self.names[label].append(path)
+                roles = (data.get(key) for key in ("character_role", "character_type", "type"))
+                markers = {value.strip().lower() for value in roles if isinstance(value, str)}
+                if markers & {"player", "pc"}:
+                    self.sheet_roles[path] = "player"
+                elif "npc" in markers:
+                    self.sheet_roles[path] = "npc"
             if isinstance(opaque_id, str) and opaque_id.strip():
                 self.ids[path] = opaque_id
                 self.id_counts[opaque_id] += 1
@@ -67,6 +74,18 @@ class CharacterOwners:
         if not self.scope or not opaque_id or self.id_counts[opaque_id] != 1:
             return None
         return self.scope, opaque_id
+
+    def resolve_named_reference(self, name: str) -> tuple[str, str | None] | None:
+        """Resolve a full display name or its normalized key to one existing owner."""
+        paths = self.names.get(normalize_character_name(name), [])
+        if len(paths) != 1:
+            return None
+        path = paths[0]
+        identity = self._identity(path, create=False)
+        if identity is None:
+            return None
+        opaque_id = identity[1]
+        return opaque_id, self.sheet_roles.get(path)
 
     def resolve(self, conn: sqlite3.Connection, name: str, *, create: bool = False) -> Optional[str]:
         """A label must identify exactly one sheet before its typed ID is used."""

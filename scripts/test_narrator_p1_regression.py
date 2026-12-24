@@ -5,24 +5,30 @@
 
 """Provider-free Narrator P1 regressions against disposable state."""
 
+import ast
+import io
 import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
+import types
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import UUID
 
-from core.memory import memory_db
+from core.memory import memory_db, story_moments
 from core.memory import party_transition_memory as transitions
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from core.memory.memory_portability import export_memory_db_package, import_memory_db_package
 from utils import pc_manager
+from utils.encoding_utils import safe_json_dump
 from utils.file_operations import safe_read_json, safe_write_json
 
 
@@ -37,6 +43,34 @@ def isolated_campaign():
             yield
         finally:
             os.chdir(root)
+
+
+def _import_main_owner():
+    """Import the real host with provider-facing startup dependencies stubbed."""
+    config_stub = types.ModuleType("config")
+    config_stub.OPENAI_API_KEY = ""
+    config_stub.OPENROUTER_API_KEY = ""
+    config_stub.DM_MAIN_MODEL = "fixture-main"
+    config_stub.DM_SUMMARIZATION_MODEL = "fixture-summary"
+    config_stub.DM_VALIDATION_MODEL = "fixture-validation"
+    config_stub.MULTIPLAYER_MODE = True
+    config_stub.__getattr__ = lambda name: "" if name.endswith("_API_KEY") else False
+    combat_stub = types.ModuleType("core.managers.combat_manager")
+    combat_stub.run_combat_simulation = lambda *_args, **_kwargs: None
+    web_stub = types.ModuleType("web.web_interface")
+    web_stub.__getattr__ = lambda _name: None
+    stubs = {
+        "config": config_stub,
+        "core.managers.combat_manager": combat_stub,
+        "core.ai.action_handler": types.ModuleType("core.ai.action_handler"),
+        "web.web_interface": web_stub,
+    }
+    with patch.dict(sys.modules, stubs):
+        import utils.ai_client_factory as ai_client_factory
+
+        with patch.object(ai_client_factory, "create_chat_client", return_value=None):
+            import main
+    return main
 
 
 class TestNarratorIdentity(unittest.TestCase):
@@ -1026,6 +1060,31 @@ class TestCommittedEvent(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone(), (0,))
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM entities").fetchone(), (0,))
 
+    def test_accepted_utterance_waits_briefly_for_busy_database(self):
+        with isolated_campaign():
+            self._campaign()
+            self.assertTrue(safe_write_json("characters/npc.json", {"name": "Priest", "character_id": "npc-1"}))
+            oath = {
+                **self._life_event(), "source_kind": "accepted_utterance", "source_key": "story-moment-1",
+                "event_kind": "oath", "verification_class": "accepted_speech",
+                "payload": {"words": "I will bring her back."}, "summary": "An oath was spoken.",
+                "actors": ("npc-1",), "witnesses": ("pc-0",), "attribution": "individual",
+                "source_order": 2,
+            }
+            with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self._record(oath).status, "recorded")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.kwargs["timeout"], 1.0)
+
+    def test_life_transition_does_not_wait_on_busy_database(self):
+        with isolated_campaign():
+            self._campaign()
+            event = self._life_event()
+            with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self._record(event).status, "recorded")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.kwargs["timeout"], 0.0)
+
     def test_life_edges_sort_by_occurrence_even_when_delivered_out_of_order(self):
         with isolated_campaign():
             self._campaign()
@@ -1048,6 +1107,100 @@ class TestCommittedEvent(unittest.TestCase):
                     " FROM committed_events c JOIN memory_events e USING(event_id)"
                     " ORDER BY c.source_ts, c.source_order"
                 ).fetchall(), [("died", died.event_id, 1, 1), ("resurrected", revived.event_id, 2, 1)])
+
+    def test_c04_death_witness_does_not_carry_over_to_resurrection(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                self._campaign(count)
+                self.assertTrue(safe_write_json("characters/priest.json", {
+                    "name": "Priest", "character_id": "npc-1", "type": "npc",
+                }))
+                index = count - 1
+                path = Path(f"characters/hero{index}.json")
+                death = self._life_event(index)
+                # Only the envelope API can take separately verified witness evidence.
+                recorded = self._record({**death, "witnesses": ("npc-1",), "attribution": "individual"})
+                self.assertEqual(recorded.status, "recorded")
+                self.assertEqual(safe_read_json(path)["status"], "dead")
+                self.assertTrue(safe_write_json(
+                    path, {**safe_read_json(path), "status": "alive"}, _life_transition_context="resurrection",
+                ))
+                before_delivery = safe_read_json(path)
+                revival = before_delivery["_life_transitions"][-1]
+                self.assertEqual(self._record({
+                    **death, "source_key": revival["transition_id"], "source_ts": revival["timestamp"],
+                    "source_order": revival["seq"], "event_kind": revival["transition"],
+                    "summary": f"Hero{index} returned.", "payload": revival,
+                }).status, "recorded")
+                self.assertEqual(safe_read_json(path), before_delivery)
+                with closing(sqlite3.connect("memory.db")) as conn:
+                    rows = conn.execute(
+                        "SELECT c.source_key, c.source_order, me.event_type, c.attribution,"
+                        " json_extract(me.detail_json, '$.before.status'),"
+                        " json_extract(me.detail_json, '$.after.status'), l.link_role, e.opaque_id"
+                        " FROM committed_events c JOIN memory_events me USING(event_id)"
+                        " JOIN memory_links l USING(event_id) JOIN entities e USING(entity_id)"
+                        " ORDER BY c.source_order, l.link_role"
+                    ).fetchall()
+                    self.assertEqual(rows, [
+                        (death["source_key"], 1, "died", "individual", "alive", "dead", "subject", f"pc-{index}"),
+                        (death["source_key"], 1, "died", "individual", "alive", "dead", "witness", "npc-1"),
+                        (revival["transition_id"], 2, "resurrected", "unresolved",
+                         "dead", "alive", "subject", f"pc-{index}"),
+                    ])
+
+    def test_c05_spoken_claim_and_correction_keep_separate_provenance(self):
+        # The envelope can preserve accepted words and a caller-supplied correction
+        # reference, not decide whether a rumour is true or who privately believes it.
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                self._campaign(count)
+                self.assertTrue(safe_write_json("characters/priest.json", {
+                    "name": "Priest", "character_id": "npc-1", "type": "npc",
+                }))
+                original = {
+                    "source_kind": "accepted_utterance", "source_key": "accepted_utterance:rumour:0",
+                    "campaign_scope": "scope", "source_ts": "2026-01-01T00:00:00Z",
+                    "source_order": 1, "event_kind": "oath", "verification_class": "accepted_speech",
+                    "payload": {"words": "I swear I heard the vault key was stolen. Tell no one."},
+                    "summary": "The priest spoke an oath.", "subjects": (),
+                    "actors": ("npc-1",), "recipients": (f"pc-{count - 1}",), "attribution": "individual",
+                }
+                first = self._record(original)
+                self.assertEqual(first.status, "recorded")
+                sql = (
+                    "SELECT c.source_key, c.source_order, c.source_kind, c.verification_class,"
+                    " c.attribution, c.supersedes_event_id, c.payload_hash, me.detail_json"
+                    " FROM committed_events c JOIN memory_events me USING(event_id)"
+                    " ORDER BY c.source_order"
+                )
+                with closing(sqlite3.connect("memory.db")) as conn:
+                    before = conn.execute(sql).fetchall()
+                    second = self._record({
+                        **original, "source_key": "accepted_utterance:correction:0", "source_order": 2,
+                        "source_ts": "2026-01-01T00:01:00Z", "supersedes_event_id": first.event_id,
+                        "payload": {"words": "I swear I was mistaken; the key was not stolen."},
+                        "recipients": (), "attribution": "group",
+                    })
+                    self.assertEqual(second.status, "recorded")
+                    after = conn.execute(sql).fetchall()
+                    self.assertEqual(after[:1], before)
+                    self.assertEqual([row[:6] for row in after], [
+                        ("accepted_utterance:rumour:0", 1, "accepted_utterance", "accepted_speech",
+                         "individual", None),
+                        ("accepted_utterance:correction:0", 2, "accepted_utterance", "accepted_speech",
+                         "group", first.event_id),
+                    ])
+                    self.assertNotEqual(after[0][6], after[1][6])
+                    self.assertEqual([json.loads(row[7]) for row in after], [
+                        original["payload"], {"words": "I swear I was mistaken; the key was not stolen."},
+                    ])
+                    self.assertEqual(conn.execute(
+                        "SELECT c.source_order, l.link_role, e.opaque_id FROM committed_events c"
+                        " JOIN memory_links l USING(event_id) JOIN entities e USING(entity_id)"
+                        " ORDER BY c.source_order, l.link_role"
+                    ).fetchall(), [(1, "actor", "npc-1"), (1, "recipient", f"pc-{count - 1}"),
+                                   (2, "actor", "npc-1")])
 
     def test_missing_db_and_mid_transaction_failure_do_not_claim_delivery(self):
         with isolated_campaign():
@@ -1086,6 +1239,490 @@ class TestCommittedEvent(unittest.TestCase):
                 self.assertEqual([row["event_id"] for row in memories], [result.event_id])
                 if count == 4:
                     self.assertEqual(get_context_memories("combat", ["hero0"], db_path="memory.db"), [])
+
+
+class TestStoryMoments(unittest.TestCase):
+    def _campaign(self, count=1):
+        self.assertTrue(safe_write_json("modules/campaign.json", {"campaign_instance_id": "scope"}))
+        self.assertTrue(memory_db.init_memory_db("memory.db"))
+        pcs = ["Thane", "Lyra", "Bryn", "Iona"]
+        for name in [*pcs, "Elder Mira"]:
+            role = "player" if name in pcs else "npc"
+            self.assertTrue(safe_write_json(f"characters/{name}.json", {
+                "name": name, "character_id": name.lower(), "type": role,
+            }))
+        return {"partyMembers": pcs[:count], "active_character": pcs[0]}
+
+    def _moment(self, **changes):
+        return {
+            "kind": "oath", "speaker": "Elder Mira", "words": "I'll hold the gate.",
+            "about": ["Thane"], "hearers": ["Thane"], **changes,
+        }
+
+    def _deliver(self, tracker, moments, *, typed="", narration="I'll hold the gate.", scope="scope"):
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        return deliver_story_moments(
+            {"narration": narration, "story_moments": moments}, typed, tracker,
+            UtteranceSource("turn-1", scope, "2026-01-01T00:00:00Z", 11), db_path="memory.db",
+        )
+
+    def _rows(self, sql):
+        with closing(sqlite3.connect("memory.db")) as conn:
+            return conn.execute(sql).fetchall()
+
+    def _host(self):
+        """Return the real host with its side-effecting globals patched for this test."""
+        main = _import_main_owner()
+        self.enterContext(patch.multiple(
+            main,
+            location_graph=None,
+            json_file="transcript.json",
+            needs_conversation_history_update=False,
+            safe_json_dump=safe_json_dump,  # not main's: an earlier subTest may mock it
+            colored=lambda text, _: text,
+            debug=Mock(), info=Mock(), warning=Mock(), error=Mock(),
+            is_creation_mode_active=Mock(return_value=False),
+            handle_character_creation_response=Mock(return_value="not_candidate"),
+            ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR=False,
+            IncrementalLocationCompressor=Mock(return_value=Mock(
+                should_compress=Mock(return_value=False))),
+            action_handler=SimpleNamespace(process_action=Mock(return_value=True)),
+            load_json_file=Mock(return_value={}),
+            extract_atomic_tracked_transfer_pairs=lambda actions, _: ([], actions),
+            get_ai_response=Mock(side_effect=AssertionError("unexpected provider call")),
+            trace_combat_exit_complete=Mock(),
+        ))
+        self.enterContext(patch.object(
+            main.process_ai_response, "_just_finished_combat", False, create=True,
+        ))
+        return main
+
+    def _assert_loop_passes_raw_tagged_input(self):
+        # Static check of the call site: the loop itself cannot run in a test.
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text())
+        loop = next(node for node in tree.body if getattr(node, "name", None) == "main_game_loop")
+        calls = [
+            node.value for node in ast.walk(loop)
+            if isinstance(node, ast.Assign)
+            and [ast.unparse(target) for target in node.targets] == ["final_result"]
+            and isinstance(node.value, ast.Call)
+            and ast.unparse(node.value.func) == "process_ai_response"
+        ]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([ast.unparse(arg) for arg in calls[0].args], [
+            "ai_response_content", "party_tracker_data", "location_data", "conversation_history",
+        ])
+        self.assertEqual(
+            {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords},
+            {"ordinary_player_input":
+             "user_input_text if not should_inject_creation_prompt else None"},
+        )
+
+    def test_ordinary_host_delivery_requires_confirmed_write(self):
+        from core.validation.dm_response_validator import DMResponseValidator
+
+        self._assert_loop_passes_raw_tagged_input()
+        for count, write_ok, delivery_error in (
+            (1, True, False), (4, True, False), (4, False, False), (1, True, True),
+        ):
+            with self.subTest(count=count, write_ok=write_ok,
+                              delivery_error=delivery_error), isolated_campaign():
+                tracker = self._campaign(count)
+                roster_before = tracker["partyMembers"][:]
+                typed = "[Thane]: I promise to stay."
+                moment = self._moment(
+                    speaker="Thane", words="I promise to stay.", hearers=["Thane", "Lyra"],
+                )
+                payload = {"narration": "Mira nods.", "story_moments": [moment]}
+                host = self._host()
+                if count == 4:
+                    payload["actions"] = [{"updateTime": {"timeEstimate": 5}}]
+                    host.action_handler.process_action.side_effect = (
+                        lambda *_: tracker["partyMembers"].remove("Lyra")
+                    )
+                valid, fixed, reason = host.validate_json_structure(json.dumps(payload))
+                self.assertTrue(valid, reason)
+                valid, errors, parsed = DMResponseValidator().validate_response(fixed)
+                self.assertTrue(valid, errors)
+                self.assertEqual(parsed["story_moments"], [moment])
+                if not write_ok:
+                    host.safe_json_dump = Mock(return_value=False)
+                original_delivery = story_moments.deliver_story_moments
+
+                def deliver(*args):
+                    self.assertTrue(Path("transcript.json").exists())
+                    if delivery_error:
+                        raise RuntimeError("delivery unavailable")
+                    return original_delivery(*args, db_path="memory.db")
+
+                history = [{"role": "user", "content": typed + "\nDM Note: extra"}]
+                with patch.object(story_moments, "deliver_story_moments", side_effect=deliver) as delivery:
+                    with redirect_stdout(io.StringIO()) as output:
+                        host.process_ai_response(
+                            fixed, tracker, {}, history, ordinary_player_input=typed,
+                        )
+                    self.assertIn("Dungeon Master: Mira nods.", output.getvalue())
+                    self.assertNotIn("I promise", output.getvalue())
+                    self.assertEqual(delivery.call_count, int(write_ok))
+                events = self._rows("SELECT source_key FROM committed_events")
+                if not write_ok:
+                    self.assertEqual(events, [])
+                    self.assertFalse(Path("transcript.json").exists())
+                    self.assertEqual(history[-1]["content"], fixed)
+                    continue
+                saved = safe_read_json("transcript.json")[-1]
+                self.assertEqual(saved, {"role": "assistant", "content": fixed})
+                parsed_arg, typed_arg, tracker_arg, source = delivery.call_args.args
+                self.assertEqual((parsed_arg, typed_arg), (parsed, typed))
+                self.assertEqual(tracker_arg["partyMembers"], roster_before)
+                self.assertEqual(source.source_key, sha256(
+                    json.dumps(["scope", saved["content"]]).encode("utf-8")
+                ).hexdigest())
+                self.assertEqual(events, [] if delivery_error else [
+                    (f"accepted_utterance:{source.source_key}:0",),
+                ])
+                if not delivery_error:
+                    replay = deliver(*delivery.call_args.args)
+                    self.assertEqual(replay.deliveries[0].status, "duplicate")
+                    later = deliver(parsed_arg, typed_arg, tracker_arg,
+                                    source._replace(source_order=source.source_order + 1))
+                    self.assertEqual(later.deliveries[0].status, "conflict")
+                    self.assertEqual(self._rows("SELECT source_key FROM committed_events"), events)
+
+    def test_location_change_and_encounter_host_turns_deliver_npc_oaths(self):
+        for count in (1, 4):
+            for action_name in ("transitionLocation", "createEncounter"):
+                with self.subTest(count=count, action=action_name), isolated_campaign():
+                    tracker = self._campaign(count)
+                    narration = "Elder Mira says, 'I'll hold the gate until you return.'"
+                    moment = self._moment(words="I'll hold the gate until you return.")
+                    payload = {
+                        "narration": narration,
+                        "story_moments": [moment],
+                        "actions": [{
+                            "action": action_name,
+                            "parameters": {"newLocation": "North Gate"},
+                        }],
+                    }
+                    host = self._host()
+                    original_delivery = story_moments.deliver_story_moments
+
+                    def deliver(*args):
+                        return original_delivery(*args, db_path="memory.db")
+
+                    with patch.object(
+                        story_moments, "deliver_story_moments", side_effect=deliver
+                    ) as delivery:
+                        with redirect_stdout(io.StringIO()):
+                            host.process_ai_response(
+                                json.dumps(payload), tracker, {}, [],
+                                ordinary_player_input="[Thane]: We leave now.",
+                            )
+
+                    delivery.assert_called_once()
+                    parsed_response = delivery.call_args.args[0]
+                    self.assertEqual(parsed_response["narration"], narration)
+                    self.assertEqual(
+                        self._rows("SELECT summary FROM memory_events"),
+                        [("Elder Mira spoke an oath.",)],
+                    )
+
+    def test_combat_followup_does_not_deliver_original_response_oath(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                host = self._host()
+                host.action_handler.process_action.return_value = {
+                    "status": "needs_post_combat_narration",
+                }
+                host.get_ai_response = Mock(return_value=json.dumps({
+                    "narration": "The clash is over.",
+                    "actions": [],
+                }))
+                payload = {
+                    "narration": "Elder Mira says, 'I'll hold the gate.'",
+                    "story_moments": [self._moment()],
+                    "actions": [{
+                        "action": "createEncounter",
+                        "parameters": {},
+                    }],
+                }
+
+                with patch.object(story_moments, "deliver_story_moments") as delivery:
+                    with redirect_stdout(io.StringIO()):
+                        host.process_ai_response(
+                            json.dumps(payload), tracker, {}, [],
+                            ordinary_player_input="[Thane]: Fight them.",
+                        )
+
+                delivery.assert_not_called()
+
+    def test_pending_module_archive_turn_delivers_npc_oath(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                pending_archive = {
+                    "from_module": "Old Module",
+                    "to_module": "New Module",
+                    "party_tracker_data": tracker,
+                }
+                host = self._host()
+
+                def process_action(action, *_):
+                    if action.get("action") == "transitionLocation":
+                        return {"response_data": {"pending_archive": pending_archive}}
+                    return True
+
+                host.action_handler.process_action.side_effect = process_action
+                narration = "Elder Mira says, 'I'll hold the gate until you return.'"
+                payload = {
+                    "narration": narration,
+                    "story_moments": [
+                        self._moment(words="I'll hold the gate until you return.")
+                    ],
+                    "actions": [{
+                        "action": "transitionLocation",
+                        "parameters": {"newLocation": "North Gate"},
+                    }],
+                }
+                original_delivery = story_moments.deliver_story_moments
+
+                def deliver(*args):
+                    return original_delivery(*args, db_path="memory.db")
+
+                with patch(
+                    "core.managers.campaign_manager.CampaignManager"
+                ) as campaign_manager_class:
+                    campaign_manager_class.return_value._archive_conversation_history.return_value = False
+                    with patch.object(
+                        story_moments, "deliver_story_moments", side_effect=deliver
+                    ) as delivery:
+                        with redirect_stdout(io.StringIO()):
+                            host.process_ai_response(
+                                json.dumps(payload), tracker, {}, [],
+                                ordinary_player_input="[Thane]: We leave now.",
+                            )
+
+                delivery.assert_called_once()
+                self.assertEqual(
+                    delivery.call_args.args[0]["narration"], narration
+                )
+                self.assertEqual(
+                    self._rows("SELECT summary FROM memory_events"),
+                    [("Elder Mira spoke an oath.",)],
+                )
+
+    def test_nonordinary_host_responses_do_not_deliver(self):
+        for count in (1, 4):
+            for kind in (
+                "startup_or_followup", "createNewModule", "levelUp",
+                "creation", "error", "invalid_json",
+            ):
+                with self.subTest(count=count, kind=kind), isolated_campaign():
+                    tracker = self._campaign(count)
+                    host = self._host()
+                    payload = {
+                        "narration": "I'll hold the gate.",
+                        "story_moments": [self._moment()],
+                        "actions": [],
+                    }
+                    kwargs = {"ordinary_player_input": "[Thane]: Go on."}
+                    if kind == "startup_or_followup":
+                        kwargs.clear()
+                    elif kind == "creation":
+                        host.is_creation_mode_active.return_value = True
+                    else:
+                        payload["actions"] = [{
+                            "action": kind if kind != "error" else "updateTime",
+                            "parameters": {},
+                        }]
+                    if kind == "error":
+                        host.action_handler.process_action.return_value = {
+                            "status": "error",
+                        }
+                    response = "not JSON" if kind == "invalid_json" else json.dumps(payload)
+                    with patch.object(story_moments, "deliver_story_moments") as delivery:
+                        with redirect_stdout(io.StringIO()):
+                            host.process_ai_response(response, tracker, {}, [], **kwargs)
+                        delivery.assert_not_called()
+
+    def test_transcript_writer_reports_actual_success_and_failure(self):
+        with isolated_campaign():
+            host = self._host()
+            self.assertIs(host.save_conversation_history([]), True)
+            host.safe_json_dump = Mock(return_value=False)
+            self.assertIs(host.save_conversation_history([]), False)
+            host.safe_json_dump = Mock(side_effect=OSError)
+            self.assertIs(host.save_conversation_history([]), False)
+
+    def test_npc_oath_preserves_spoken_fact_and_known_hearers_in_both_party_shapes(self):
+        for count, witnesses in ((1, ["thane"]), (4, ["lyra", "thane"])):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                moment = self._moment(hearers=["Thane", "Lyra"], about=["Unknown"])
+                first = self._deliver(tracker, [moment], narration="Mira says: \u201cI\u2019LL hold\n the gate.\u201d")
+                self.assertEqual(first.deliveries[0].status, "recorded")
+                second = self._deliver(tracker, [moment], narration="Mira says: \u201cI\u2019LL hold\n the gate.\u201d")
+                self.assertEqual(second.deliveries[0].status, "duplicate")
+                self.assertEqual(first.deliveries[0].event_id, second.deliveries[0].event_id)
+                self.assertEqual(self._rows(
+                    "SELECT source_kind, source_key, source_order, attribution FROM committed_events"
+                ), [("accepted_utterance", "accepted_utterance:turn-1:0", 11,
+                     "individual" if count == 4 else "unresolved")])
+                self.assertEqual(self._rows(
+                    "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+                    " ORDER BY link_role, opaque_id"
+                ), [("elder mira", "actor"), *((name, "witness") for name in witnesses)])
+                summary, detail = self._rows("SELECT summary, detail_json FROM memory_events")[0]
+                self.assertEqual(summary, "Elder Mira spoke an oath.")
+                self.assertEqual(json.loads(detail), {
+                    **moment, "unresolved_about": ["Unknown"],
+                    "unresolved_hearers": ["Lyra"] if count == 1 else [],
+                })
+
+    def test_c03_one_npc_keeps_pc_attribution_separate_from_legacy_fallback(self):
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                self.assertIsNotNone(pc_manager.replace_party_tracker_data(tracker))
+                self.assertTrue(safe_write_json("journal.json", [{
+                    "timestamp": "2026-01-01T00:00:00Z", "content": "The gate remains shut.",
+                }]))
+                legacy = backfill_memory_db_from_histories("memory.db", sources=["journal"])
+                self.assertEqual(legacy["status"], "success", legacy)
+                self.assertEqual(self._rows(
+                    "SELECT opaque_id, link_role, json_extract(memory_links.metadata_json, '$.inferred')"
+                    " FROM memory_links JOIN entities USING(entity_id)"
+                ), [("thane", "witness", 1)])
+                self.assertEqual(self._rows("SELECT event_id FROM committed_events"), [])
+
+                result = self._deliver(tracker, [
+                    self._moment(about=["Thane"], hearers=["Thane"]),
+                    self._moment(words="I'll return your favor.", about=["Lyra"], hearers=["Lyra"]),
+                    self._moment(words="I'll keep watch alone.", about=["Thane"], hearers=[]),
+                ], narration="I'll hold the gate. I'll return your favor. I'll keep watch alone.")
+                self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 3)
+                self.assertEqual(self._rows(
+                    "SELECT source_key, attribution, link_role, opaque_id FROM committed_events"
+                    " JOIN memory_links USING(event_id) JOIN entities USING(entity_id)"
+                    " ORDER BY source_key, link_role, opaque_id"
+                ), [
+                    ("accepted_utterance:turn-1:0", "individual", "actor", "elder mira"),
+                    ("accepted_utterance:turn-1:0", "individual", "subject", "thane"),
+                    ("accepted_utterance:turn-1:0", "individual", "witness", "thane"),
+                    ("accepted_utterance:turn-1:1", "individual" if count == 4 else "unresolved",
+                     "actor", "elder mira"),
+                    ("accepted_utterance:turn-1:1", "individual" if count == 4 else "unresolved",
+                     "subject", "lyra"),
+                    *([("accepted_utterance:turn-1:1", "individual", "witness", "lyra")] if count == 4 else []),
+                    ("accepted_utterance:turn-1:2", "unresolved", "actor", "elder mira"),
+                    ("accepted_utterance:turn-1:2", "unresolved", "subject", "thane"),
+                ])
+                self.assertEqual(self._rows(
+                    "SELECT COUNT(*) FROM memory_links WHERE event_id NOT IN (SELECT event_id FROM committed_events)"
+                ), [(1,)])
+
+    def test_pc_requires_own_input_even_if_narration_or_another_player_has_the_words(self):
+        with isolated_campaign():
+            tracker = self._campaign(4)
+            moment = self._moment(speaker="Thane", about=[], hearers=[])
+            for typed in ("[Thane]: I wait.", "[Lyra]: I'll hold the gate.",
+                          "[Lyra]: I wait.\n[Thane]: I'll hold the gate.", "I'll hold the gate."):
+                with self.subTest(typed=typed):
+                    self.assertEqual(self._deliver(tracker, [moment], typed=typed).drops,
+                                     {"words_not_in_player_input": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+            result = self._deliver(tracker, [moment], typed="[Thane]: \u2018I\u2019ll hold\n the gate.\u2019",
+                                   narration="Thane stays silent in the narration.")
+            self.assertEqual(result.deliveries[0].status, "recorded")
+            self.assertEqual(self._rows("SELECT attribution FROM committed_events"), [("unresolved",)])
+            self.assertEqual(self._rows(
+                "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+            ), [("thane", "actor")])
+
+    def test_typed_evidence_only_and_drop_counts(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            self.assertEqual(self._deliver(tracker, None).drops, {"malformed_story_moments": 1})
+            result = self._deliver(tracker, [
+                self._moment(kind="decision"), self._moment(speaker="Unsheeted NPC"),
+                self._moment(about="Thane"), self._moment(),
+            ])
+            self.assertEqual(result.drops, {
+                "unknown_kind": 1, "unresolved_speaker": 1, "malformed_entry": 1, "limit": 1,
+            })
+            self.assertEqual(self._deliver(tracker, [self._moment()], narration="Nothing said.").drops,
+                             {"words_not_in_narration": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+            result = self._deliver(tracker, [self._moment()] * 5)
+            self.assertEqual(result.drops, {"limit": 2})
+            self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 3)
+
+    def test_wrong_scope_and_generic_assistant_prose_create_no_events(self):
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        with isolated_campaign():
+            tracker = self._campaign()
+            result = deliver_story_moments(
+                {"narration": "Elder Mira says: I'll hold the gate."}, "", tracker,
+                UtteranceSource("turn-1", "scope", "2026-01-01T00:00:00Z", 11), db_path="memory.db",
+            )
+            self.assertEqual(result.deliveries, ())
+            result = deliver_story_moments(
+                {"narration": "I'll hold the gate.", "story_moments": [self._moment()]},
+                "", tracker, None, db_path="memory.db",
+            )
+            self.assertEqual(result.drops, {"invalid_source": 1})
+            self.assertEqual(self._deliver(tracker, [self._moment()], scope="wrong").drops,
+                             {"wrong_campaign_scope": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+
+    def test_normalized_roster_and_player_tag_match_full_display_name(self):
+        names = (("Thane Ironfist", "thane_ironfist"), ("Keira O'Neil", "keira_o_neil"))
+        for count in (1, 4):
+            for name, normalized in names:
+                with self.subTest(count=count, name=name), isolated_campaign():
+                    tracker = self._campaign(count)
+                    tracker["partyMembers"][0] = normalized
+                    self.assertTrue(safe_write_json(f"characters/{normalized}.json", {
+                        "name": name, "character_id": "speaker-pc", "type": "player",
+                    }))
+                    moment = self._moment(speaker=name, about=[], hearers=[name])
+                    result = self._deliver(tracker, [moment], typed=f"[{normalized}]: {moment['words']}",
+                                           narration="Silence.")
+                    self.assertEqual(result.drops, {})
+                    self.assertEqual(result.deliveries[0].status, "recorded")
+                    self.assertEqual(self._rows("SELECT attribution FROM committed_events"), [("individual",)])
+                    self.assertEqual(self._rows(
+                        "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+                        " ORDER BY link_role"
+                    ), [("speaker-pc", "actor"), ("speaker-pc", "witness")])
+
+    def test_ambiguous_names_are_not_guessed(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            self.assertTrue(safe_write_json("characters/other-thane.json", {
+                "name": "Thane", "character_id": "other-thane", "type": "player",
+            }))
+            result = self._deliver(tracker, [self._moment(speaker="Thane"), self._moment()])
+            self.assertEqual(result.drops, {"unresolved_speaker": 1})
+            self.assertEqual([event.status for event in result.deliveries], ["unresolved", "recorded"])
+            self.assertEqual(self._rows("SELECT link_role FROM memory_links"), [("actor",)])
+            detail = json.loads(self._rows("SELECT detail_json FROM memory_events")[0][0])
+            self.assertEqual(detail["unresolved_hearers"], ["Thane"])
+            self.assertEqual(detail["unresolved_about"], ["Thane"])
+
+    def test_busy_delivery_leaves_transcript_success_independent_of_memory(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            with closing(sqlite3.connect("memory.db")) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                result = self._deliver(tracker, [self._moment()])
+                self.assertEqual(result.deliveries[0].status, "not_delivered")
+                self.assertEqual(result.drops, {"storage_unavailable": 1})
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+            self.assertEqual(self._deliver(tracker, [self._moment()]).deliveries[0].status, "recorded")
 
 
 if __name__ == "__main__":
