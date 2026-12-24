@@ -102,6 +102,15 @@ class AuthoredExit(TypedDict):
     relation: Optional[str]
     way: Optional[str]
     way_description: Optional[str]
+    concealed: bool
+
+
+def is_authored_concealed(record: Dict) -> bool:
+    """Read visibility markers without introducing a discovery state."""
+    return (
+        _authored_text(record.get("type")).lower() in {"secret", "hidden", "concealed"}
+        or any(record.get(key) is True for key in ("secret", "hidden", "isSecret", "isHidden"))
+    )
 
 
 def _authored_entries(record: Dict, key: str) -> List:
@@ -122,8 +131,8 @@ def query_authored_exits(
     """
     if not module_name or not area_id:
         return []
-    by_id: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
-    by_name: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+    by_id: Dict[str, List[Tuple[str, str, str, bool]]] = defaultdict(list)
+    by_name: Dict[str, List[Tuple[str, str, str, bool]]] = defaultdict(list)
     for candidate_area, area in module_areas.items():
         for candidate in _authored_entries(area, "locations"):
             if not isinstance(candidate, dict):
@@ -131,11 +140,11 @@ def query_authored_exits(
             candidate_id = _authored_text(candidate.get("locationId"))
             name = _authored_text(candidate.get("name"))
             if candidate_id and name:
-                destination = (candidate_area, candidate_id, name)
+                destination = (candidate_area, candidate_id, name, is_authored_concealed(candidate))
                 by_id[candidate_id].append(destination)
                 by_name[name].append(destination)
 
-    def resolve(target_id: str, target_name: str, *, local: bool) -> Optional[Tuple[str, str, str]]:
+    def resolve(target_id: str, target_name: str, *, local: bool) -> Optional[Tuple[str, str, str, bool]]:
         matches = by_id.get(target_id, []) if target_id else by_name.get(target_name, [])
         if local:
             matches = [match for match in matches if match[0] == area_id]
@@ -160,6 +169,7 @@ def query_authored_exits(
             "relation": ("same_area" if destination[0] == area_id else "other_area") if destination else None,
             "way": way or None,
             "way_description": _authored_text(fields.get("description")) or None,
+            "concealed": is_authored_concealed(fields) or bool(destination and destination[3]),
         }
 
     exits = [
@@ -183,11 +193,14 @@ def query_authored_exits(
 
     # Collapse alternate encodings of the same resolved, undescribed edge,
     # but keep distinct ways and unresolved authored exits.
-    described_ids = {row["destination_id"] for row in exits if row["way"] or row["way_description"]}
+    described_ids = {
+        row["destination_id"] for row in exits
+        if row["way"] or row["way_description"] or row["concealed"]
+    }
     result: List[AuthoredExit] = []
     for row in exits:
         if (row["destination_known"] and row["destination_id"] in described_ids
-                and not (row["way"] or row["way_description"])):
+                and not (row["way"] or row["way_description"] or row["concealed"])):
             continue
         if not row["destination_known"] or row not in result:
             result.append(row)

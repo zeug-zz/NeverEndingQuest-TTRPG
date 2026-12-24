@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug
-from utils.location_path_finder import query_authored_exits
+from utils.location_path_finder import is_authored_concealed, query_authored_exits
 from utils.module_path_manager import ModulePathManager
 
 
@@ -192,6 +192,8 @@ def _extract_landmarks(location: Dict[str, Any]) -> List[Dict[str, str]]:
         if not isinstance(entries, list):
             continue
         for entry in entries:
+            if isinstance(entry, dict) and is_authored_concealed(entry):
+                continue
             if isinstance(entry, dict):
                 name = _safe_string(entry.get("name"))
                 description = _safe_string(entry.get("description"))

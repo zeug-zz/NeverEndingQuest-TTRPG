@@ -462,8 +462,7 @@ def _write_live_note_fixture(party_size: int) -> list[str]:
     area["locations"].append(
         dict(blue_room, locationId="LOC03", name="Chart Room")
     )
-    # At baseline the graph loader rewrites both files, flattening the legacy
-    # areaConnectivity entries to ["Salt Landing", "Unmapped Stair"].
+    # Keep the legacy connectivity encoding in both fixture files.
     _write_json(area_path, area)
     _write_json(backup_path, area)
     _write_json(module / "areas/AREA02.json", {
@@ -845,20 +844,17 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
     def test_live_dm_note_goldens(self):
         fixture = REPO_ROOT / "scripts/fixtures/prompt_assembly_goldens.json"
         expected = json.loads(fixture.read_text(encoding="utf-8"))["live_dm_notes"]
-        for party_size, label in (
-            (1, "Adjacent locations in this area: "), (4, "Adjacent locations: "),
-        ):
+        for party_size in (1, 4):
             with self.subTest(party_size=party_size):
                 note = _run_live_note_case(party_size, self)
-                self.assertIn("Quiet Gallery (LOC01) in the Fixture Harbor area", note)
+                self.assertIn("Place: Quiet Gallery in Fixture Harbor.", note)
                 self.assertIn(
-                    label + "Blue Room, Chart Room. Connects to other areas via: Salt Landing (in Salt Quay)",
+                    "Exits: Blue Room [LOC02]; Chart Room [LOC03]; Salt Landing [LOC04]; "
+                    "Unmapped Stair (unexplored); Copper Door (unexplored).",
                     note,
                 )
                 self.assertIn("Established hubs: Lantern House (inn, party).", note)
-                self.assertNotIn("Unmapped Stair", note)
                 self.assertNotIn("MISSING_EXIT", note)
-                self.assertNotIn("Copper Door", note)
                 self.assertEqual(
                     note.encode("utf-8"),
                     "\n".join(expected[f"{party_size}pc"]).encode("utf-8"),
