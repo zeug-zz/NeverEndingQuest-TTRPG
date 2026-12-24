@@ -339,7 +339,7 @@ class TestSessionDiaryRebuild(unittest.TestCase):
         self.assertEqual(progressed.get("status"), "success")
         self.assertEqual(confirm_diary_for_exit(db_path, WORLD)["action"], "created")
         self.assertEqual(
-            credits(db_path, "checkpoint_type = 'exit'"),
+            credits(db_path, status=None, checkpoint_type="exit"),
             [pending + [("introduction", "Thane", "The key is brass.")]],
         )
 
