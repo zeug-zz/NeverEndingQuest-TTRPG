@@ -28,11 +28,11 @@ Policy exceptions: none. Network-first booking priority remains binding.
 | Canonical identities | Owner records are the source of identity; `party_tracker.json`, encounter projections, memory rows, and aliases are references. See `plans/v2-narrator-p0/identity-contract.md:46-105`. | Reconfirm or amend the accepted shared `(kind, owner_scope, opaque_id)` contract before PR1. Mint/write once through the canonical owner; never derive identity from a name, filename, role, or local event ID. |
 | Memory schema and ingest | `core/memory/memory_db.py`, `core/memory/memory_ingest.py`, and `core/memory/memory_retrieval.py` use the existing SQLite migration chain. | Extend this chain; do not add a second schema history. Preserve current role-transition and backfill-source-selection specifications. |
 | Party lifecycle | `core/memory/party_transition_memory.py` persists retirement/return continuity; `scripts/test_party_retirement_memory.py` covers the current path. | Migrate resolvable links to canonical IDs without losing legacy links or temporal role history. Ambiguous owners remain unresolved for repair. |
-| Combat commit evidence | `build_turn_receipt` at `core/combat/turn_commit.py:374-403` stores schema version, turn/applied/encounter IDs, round, and commit time; it does not contain effects. The manifest built at `:291-343` stores staged resulting character payloads and is written to conversation history before character writes by `core/combat/combat_manager.py:3444-3451`; the receipt is appended to the encounter only after the character writes succeed. The optional observer at `turn_commit.py:852-866` is trace-gated, best-effort, and suppresses exceptions. | Treat the manifest as prepared source evidence, not proof of commit. Recover only by matching the durable manifest to the later canonical receipt and verifying immutable source/effect facts sufficient to reconstruct the transition. The current receipt alone and staged final payload alone do not prove a death/resurrection edge, witnesses, or event meaning. Do not infer from the latest character sheet. `scripts/test_combat_turn_commit.py` is a read-only source-contract suite. `core/combat/` edits remain SC-owned; coordinate an approved durable source/effect seam rather than patching combat core independently. |
-| Canonical death/resurrection | `updates/update_character_info.py:_sync_death_save_state` distinguishes explicit death/three failed saves from 0-HP unconsciousness. `core/combat/multi_pc/manager.py:1704-1800` persists death-save state and then records a bounded in-memory PC-phase ledger; `end_combat_session` clears that ledger. `core/ai/action_handler.py:3628-3791` checks mechanical-death eligibility and applies resurrection through `update_character_info`, then appends a generic system history note on success. Resurrection supernatural metadata is written separately and best-effort after the character update. | The canonical character file is authoritative for current life state, not a historical transition log. Do not emit death from 0 HP, prose, or a later dead snapshot; do not emit resurrection from a proposal or the history note. Require an owner-approved durable source record with typed subject, accepted transition/effect facts, source identity/hash, and commit outcome. Record only effects whose canonical writes are confirmed; do not infer resurrection mode/consequences from the action result if the corresponding write failed. If the current writer cannot provide durable transition evidence, obtain an explicitly owned narrow prerequisite before the event hook; do not presume FR-24 or SC owns new event-source semantics. |
-| Accepted narrative source | `main.main_game_loop` validates the response before `process_ai_response` (`main.py:8151-8209`); the response is narration/actions, not a typed NPC-utterance record. The normal path appends a generic assistant message at `main.py:4541-4543`. `save_conversation_history` calls `safe_json_dump` but catches failures and returns no success result (`main.py:4710-4744`, `utils/encoding_utils.py:166-217`); transition, retry/error, startup, and level-up paths also append assistant-role messages. | Generic assistant content or a successful transcript write is not by itself proof of an accepted NPC oath. Capture only an explicit accepted utterance record tied to the validated gameplay response, with speaker and actual hearers (or explicitly unresolved/group attribution). Require confirmed durable transcript/source persistence. If no typed accepted-source boundary exists, introduce only a narrowly owned, reviewed boundary or leave the prose unstructured; never parse ambiguous prose into an event. |
+| Combat commit evidence | Turn manifests and receipts in `core/combat/` carry turn identity, not life edges. | Not used as event evidence. Combat deaths are captured when the canonical sheet writer commits them. A death that exists only in an encounter file produces no event. |
+| Canonical death/resurrection | `utils/pc_manager.py:prepare_canonical_character_write`, run by `safe_write_json` under the file lock. | Append a `_life_transitions` record to the character sheet in the same atomic write as the death (`status=dead` or three failed saves; 0 HP alone is not death) or accepted resurrection. Callers and model output cannot write or drop it. |
+| Accepted narrative source | The ordinary accepted-response path in `main.process_ai_response`; `save_conversation_history` now returns True/False. | `core/memory/story_moments.py` reads the typed `story_moments` field and delivers once, only after the confirmed transcript write. |
 | Companion relationship projection | `core/memories/companion_memory.py` owns companion memory persistence; `core/ai/conversation_utils.py` projects a freshly loaded packet. | Refresh or mark stale through this existing owner before reuse. Do not create a parallel relationship authority or change prompt assembly before FR-23 Step 1. |
-| Actual next-request consumers | `main.py:6461-6469` and `:8524-8532` call `update_conversation_history` before the next response; `conversation_utils.py:665-724` removes stale companion blocks and loads `data/companion_memories/memories_compressed.json`. `main.get_ai_response` injects `build_campaign_milestones` into the outbound `messages_to_send` at `:5111-5123`; its current `_resolve_party_entity_ids` at `:4873-4902` normalizes names. | Map projection repair to the existing companion owner and test its actual pre-request caller. For local anchors, use canonical typed identities and verify the final assembled outbound message list, not only the retrieval/builder result. FR-23 Step 1's named ordered-block extraction and byte-identical seeded 1-PC/four-PC evidence must be verified before any prompt-consumer wiring; this change does not perform FR-23 or bypass its seam. |
+| Actual next-request consumers | `core/ai/prompt_assembly.py:compose_narrator_prompt` (FR-23 Step 1 seam) and `conversation_utils.update_conversation_history`. | The seam adds two system blocks, the story-moment instruction and the committed-continuity block (`core/memory/narrator_continuity.py`). Combat requests get neither. |
 | Persisted writer prerequisites | FR-24 is separately owned in the main checkout. Its owner changes classified persisted-state writers to canonical atomic writers and adds the allowlist guard. | PR2 depends only on targeted FR-24 canonical-writer/success-result prerequisites for existing P1 source records and the applicable allowlist guard. FR-24 does not define the Narrator event envelope or add a separate event outbox/source database. Any new source/effect record must be explicitly approved by its canonical source owner. Do not absorb FR-24's wider inventory. `core/combat/` remains SC-owned. |
 | Prompt-assembly seam | FR-23 Step 1 extracts named ordered blocks and proves byte-identical seeded 1-PC/four-PC output. | It is independent of P1. P1 does not alter prompt consumers or `conversation_utils.py` injection behavior before that seam lands. |
 
@@ -133,21 +133,24 @@ path to pass its mechanical-death check and persist through `update_character_in
 The event record must carry the transition evidence and remain recoverable after
 restart; current state alone cannot reconstruct the prior edge.
 
-A spoken oath is evidence only that an explicitly accepted NPC utterance was
-spoken and who actually heard it; it is not evidence of sincerity, private
-intent, fulfillment, or mechanical outcome. The current narration/actions JSON
-and generic assistant history message do not establish a typed speaker/hearer
-boundary. If an utterance is not explicitly identified by an accepted source
-record, preserve the transcript without manufacturing a structured event from
-ambiguous prose.
+A spoken oath is evidence only that the words were spoken and who is recorded
+as hearing them; it is not evidence of sincerity, private intent, fulfillment,
+or mechanical outcome. The only source is the response field
+`"story_moments": [{"kind":"oath","speaker","words","about":[],"hearers":[]}]`:
 
-The current ordinary gameplay response seam is the validated path from
-`main.main_game_loop` into `main.process_ai_response`, followed by the durable
-source/transcript write. Do not attach an oath hook to every `assistant` message
-or generic append: transition, retry/error, startup, and level-up branches also
-append assistant-role messages and do not all establish accepted gameplay
-speech. The narrow writer success result must distinguish a confirmed write from
-`save_conversation_history` currently swallowing a `safe_json_dump` failure.
+- Only `oath`; at most 3 per response.
+- NPC words must appear in the narration. PC words must appear in that player's
+  own typed input. Matching normalises whitespace, case and quotes.
+- `speaker` and `about` names resolve to exactly one character sheet or stay
+  unresolved. No event is recorded without a resolved speaker.
+- A hearer is recorded only if present on the turn's party roster; the list of
+  who heard is the response's claim, not inferred by Python.
+- A bad or dropped entry is logged and counted. It never fails or retries a turn.
+
+Delivery runs once, after the atomic transcript write of an ordinary accepted
+response (including one accepted on retry). Rejected attempts, failed writes,
+startup, character creation, level-up, new-module creation and combat
+follow-ups record nothing.
 
 The versioned envelope keeps separately resolvable:
 
@@ -162,57 +165,33 @@ The versioned envelope keeps separately resolvable:
 - historical facts separately from attributed beliefs, rumours, and interpretations.
 
 Do not conflate a combat `turn_id`, a receipt/applied identity, an engine
-`request_id`, or player-admission transport IDs. The source owner supplies the
-canonical durable commit identity; the Narrator event ID is stable but distinct.
-UTC is used for wall-clock timestamps; game-world occurrence time remains in its
-own domain. The exact serialization may follow the existing migration/API style,
-but it must preserve these distinctions and be co-reviewed by the source owner.
+`request_id`, or player-admission transport IDs with the source key or the event
+ID. UTC is used for wall-clock timestamps; game-world occurrence time remains in
+its own domain.
 
 ### Source/effect proof and recovery
 
-There is no transaction spanning canonical JSON state and SQLite. Recovery must
-therefore use an owner-owned durable source record containing the exact event
-facts/effect (or sufficient immutable before/after facts), its canonical source
-key and payload hash, and an unambiguous link to the later successful commit
-receipt. For normal combat, a persisted manifest without its encounter receipt
-is only prepared intent and MUST NOT create an event; a receipt without a
-matching, verifiable source/effect record is insufficient and remains unresolved.
-After restart, the event worker verifies the same source key/hash and commit
-outcome, then resumes delivery without re-running gameplay. The existing
-turn/applied/encounter IDs identify the commit only; they are not event IDs or
-event facts. The trace observer is not recovery evidence.
+There is no transaction spanning canonical JSON state and SQLite.
 
-Owner-approved durable source records must be discoverable after restart by a
-bounded cursor scan, including when a crash happened after source persistence but
-before enqueue. Each effect must have a stable per-effect subkey within its source
-so multiple effects from one commit cannot collapse into one delivery. Do not
-delete a source when it is merely enqueued or after only some effects are
-delivered; retain it while any effect is pending, unresolved, poisoned, or lacks
-a durable disposition, and never delete it before its owner-approved retention
-condition permits cleanup.
+**Death and resurrection.** The durable evidence is the `_life_transitions`
+record on the character sheet, written atomically with the state change: random
+transition ID, sequence, time and before/after facts. It is not a combat
+manifest. Delivery runs after the write releases its lock and again at web
+startup, without replaying gameplay, and never fails a gameplay write. The
+record follows the restored save cut: a full restore copies sheets as saved.
+Pruning is bounded: only delivered records older than the newest eight are
+removed.
 
-For a repeated source key with the same hash, delivery is idempotent. The same
-key with a different hash is a visible conflict/poison item and MUST NOT overwrite,
-merge, or silently retry as a new event. Missing canonical identity, denied or
-wrong campaign/timeline scope, and unresolved participant/witness identity remain
-unresolved for explicit repair; they do not fall back to names, active-party
-order, current state, or transport IDs. Corrections append a linked correcting
-event and preserve the original. When SQLite is unavailable, JSON gameplay
-remains usable, the source commit is not claimed as memory-delivered, and the
-durable JSON source remains recoverable after a JSON-only restart. Retries and
-processing are bounded; terminal/poison status, queue age, and facilitator
-replay/repair are observable. No numeric retry, worker, queue, or time threshold
-is invented before budget ratification.
+**Oaths.** There is no replayable source: the transcript alone cannot prove
+acceptance later. Delivery waits up to 1s for a busy memory database, then the
+oath is lost.
 
-The commit hook must run after the canonical commit succeeds and must not change
-mechanical results or block/reverse a successful game commit merely because memory
-delivery fails. Tests use the actual approved local commit boundary and fault
-injection around source persistence, each canonical state write, receipt persistence,
-and event delivery. They prove no event for rejection/denial, one effect for
-same-hash duplicates, conflict handling for same-key/different-hash input, and
-recovery after every source/delivery crash gap. Include a JSON-only restart with
-SQLite unavailable, missing identity, wrong scope, and a poisoned retry. No
-provider call or live run is needed for these deterministic checks.
+The same source key with the same hash is idempotent. A different hash is kept
+as a visible conflict and never overwrites or merges. Missing identity or wrong
+campaign scope stays unresolved; names, party order, current state and transport
+IDs are not fallbacks. Corrections append a linked event and keep the original.
+When SQLite is unavailable, JSON gameplay remains usable and the event is not
+claimed as delivered.
 
 ### PR3: historical backfill, local anchors, and projection repair
 
@@ -225,8 +204,10 @@ provider call or live run is needed for these deterministic checks.
 - Produce bounded local continuity from committed events before any later Hindsight
   delivery completes. Historical death/resurrection remains distinct from current
   alive/dead state, which is read from canonical character state.
-- Repair stale relationship projections through the existing companion-memory
-  owner before reuse. Preserve source event, confidence/attribution, and
+- Rebuild a companion packet older than its owner files through the existing
+  companion-memory owner before reuse, or omit it. Companion memory does not
+  ingest committed events: a newer death or oath reaches the Narrator only
+  through the continuity block. Preserve source event, confidence/attribution, and
   individual-versus-group relationship edges; do not add a second relationship
   store or general NPC-memory rewrite.
 
@@ -241,6 +222,30 @@ delivered when it was only staged or unresolved. A P1 anchor is not accepted as
 assembled next-request messages for both 1-PC and four-PC fixtures. This consumer
 wiring is gated on verified FR-23 Step 1 byte-identical prompt extraction; without
 that evidence, leave the consumer task unchecked and the P1 gate incomplete.
+
+## Stated limits (owner-approved)
+
+- An oath is lost if the memory database is unavailable after a 1s busy wait.
+- A turn whose fight actually runs saves no opening response, so an oath in it
+  is not recorded.
+- An NPC without a character sheet cannot swear a recorded oath.
+- A death that exists only in an encounter file produces no event.
+- The current character sheet wins on who is alive.
+- Companion memory does not ingest committed events (see PR3).
+- Combat requests get neither the story-moment instruction nor the continuity
+  block.
+
+## Open gaps (not approved as limits)
+
+- No production path records witnesses for a death or resurrection, so C04
+  perspective is exercised only through the event API.
+- Only the `character` identity kind is implemented; no timeline scope exists.
+- No production path emits a correction or supersession link.
+- Conflicts are stored and logged; queue age and a facilitator replay/repair
+  tool do not exist.
+- The continuity block (12 events, 4096 characters) drops the oldest overflow,
+  says the list is incomplete and lets the turn continue; its lines carry no
+  source reference.
 
 ## P1 scope against C01-C19
 
