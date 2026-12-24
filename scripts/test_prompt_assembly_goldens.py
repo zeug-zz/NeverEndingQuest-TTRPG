@@ -1084,7 +1084,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                         ("plot_status", 414),
                         ("current_location", 221 if kind == "location_transition" else 218),
                         ("character_sheets", 638 if party_size == 1 else 2548),
-                        ("story_moment_instruction", 485),
+                        ("story_moment_instruction", 709),
                         ("retained_turns", (30 if party_size == 1 else 244)
                          + (35 if kind == "location_transition" else 0)),
                         ("dm_note_and_player_input", 49),

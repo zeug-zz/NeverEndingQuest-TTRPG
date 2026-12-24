@@ -20,7 +20,9 @@ from utils.character_state_hygiene import is_mechanically_dead
 from utils.enhanced_logger import warning
 
 
-ACCEPTED_UTTERANCE_KINDS = {"oath": "spoke an oath"}
+# TABLETOP MODE: What a player character adds to the story, beside sworn oaths.
+PLAYER_CONTRIBUTION_KINDS = {"introduction": "introduced something", "decision": "made a decision"}
+ACCEPTED_UTTERANCE_KINDS = {"oath": "spoke an oath", **PLAYER_CONTRIBUTION_KINDS}
 
 
 class CommittedEventResult(NamedTuple):
@@ -121,6 +123,11 @@ def _project_event(
         ).fetchone() is None:
             raise _UnresolvedEvent(ref)
 
+    # A player's offer is not a milestone: rank it where it cannot displace one.
+    offer = fields["event_kind"] in PLAYER_CONTRIBUTION_KINDS
+    rank = {"importance": 0 if offer else 50,
+            "persistence_class": "ambient" if offer else "campaign_major"}
+
     owners = CharacterOwners()
     link_rows = []
     for role, opaque_ids in links.items():
@@ -133,11 +140,11 @@ def _project_event(
     conn.execute(
         """
         INSERT INTO memory_events (event_id, event_ts, event_type, summary, detail_json,
-                                   persistence_class, created_at)
+                                   importance, persistence_class, created_at)
         VALUES (:event_id, :source_ts, :event_kind, :summary, :detail_json,
-                'campaign_major', :recorded_at)
+                :importance, :persistence_class, :recorded_at)
         """,
-        fields,
+        {**fields, **rank},
     )
     conn.executemany("INSERT INTO memory_links (event_id, entity_id, link_role) VALUES (?, ?, ?)", link_rows)
     conn.execute(
