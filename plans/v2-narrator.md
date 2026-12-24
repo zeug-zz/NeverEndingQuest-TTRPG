@@ -568,6 +568,10 @@ Hindsight completes ingestion.
 
 ### P2 - Hindsight service and campaign/timeline portability
 
+> Deferred until after the release line, not cancelled (Overseer ruling, change
+> `v2-long-memory`): Hindsight, hybrid retrieval (P3) and bank fencing. Until
+> then recall uses local `memory.db`; Gate P2 and Gate P3 stay unclaimed.
+
 - [ ] Pin server/database/client/backend dependencies and pass security/resolution
   checks on declared server platforms.
 - [ ] Implement lifecycle/readiness, storage, auth/config injection, budgets,

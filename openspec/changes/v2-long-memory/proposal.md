@@ -7,12 +7,12 @@ The committed continuity block keeps events by kind and age, so in a long campai
 ## What Changes
 
 - PR1: when the current scene or the player's latest words name someone or something recorded earlier, or the party is back where it happened, the continuity block includes it ahead of newer unrelated events. Selection is Python text matching; no model call, embedding or service.
-- PR2: restore returns companion memories and module chronicles to the saved point and changes nothing if memory cannot be restored; reset removes campaign memory after backing it up.
+- PR2: restore returns companion memories (when the save carries them) and module chronicles to the saved point and changes nothing if memory cannot be restored; reset removes campaign memory after backing it up.
 - PR3: an explicit `lookupMemory` request also answers from this campaign's committed events, including invented names that have no character sheet.
 
 **Already on main, so not built here:** saves and archives already carry `data/memory.db` and restore replaces it; committed events carry campaign scope, hearers and correction links; the continuity block is already bounded, read-only and fail-open; ranked timeline retrieval exists.
 
-**Non-goals:** Hindsight service (P2b, Gate P2), hybrid gateway, P2a bank registry, ingestion marks and generation fencing (no background memory worker exists to fence), Archivist, agendas, new event kinds, recording NPC meetings, canon promotion (ADR-0035 is Proposed), and restoring other modules' live world files.
+**Non-goals:** Hindsight service (P2b, Gate P2), hybrid gateway, P2a bank registry, ingestion marks and generation fencing (deferred until after the release line, not cancelled; no background memory worker exists to fence), Archivist, agendas, new event kinds, recording NPC meetings, canon promotion (ADR-0035 is Proposed), and restoring other modules' live world files.
 
 ## Capabilities
 

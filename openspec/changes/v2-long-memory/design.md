@@ -19,7 +19,7 @@ Goals: relevant recall and no foreign or later memory. Non-goals are in the prop
 2. **Terms per event:** linked character display names, `about` (resolved or not), speaker, hearers, and `place`. A term matches as a whole phrase, case-folded, leading article dropped, at least three characters. Stored words are not fuzzy-matched.
 3. **Place is captured going forward:** add `place` to the accepted-utterance payload from the turn's tracker snapshot. Older events simply lack it; no migration or backfill.
 4. **One extra bounded read:** scan the newest 2000 committed events of the campaign in the same read-only snapshot, score in Python, and put up to 12 matches after the newest life events and before the existing order. With no match the existing path is unchanged, which gives the byte guarantee without a second renderer.
-5. **Restore:** import memory first (after preflight), then clean and copy. Add the companion memory directory to essential files, and add it, chronicles and archives to the cleaned directories. The existing pre-restore backup covers them.
+5. **Restore:** import memory first (after preflight), then clean and copy. Add the companion memory directory to essential files, and add chronicles and archives to the cleaned directories; the companion directory is cleaned only when the save carries companion memory (Overseer ruling). The existing pre-restore backup covers them, plus a SQLite-backup copy of the memory database; a later restore failure copies it back.
 6. **Reset:** back up with SQLite's backup call, then delete the database and `-wal`/`-shm`. Clear `_life_transitions` on surviving sheets through the canonical sheet writer, otherwise startup delivery would re-record old deaths under the new campaign. The world seed bootstrap already recreates a missing database at next start.
 7. **Lookup** reuses the PR1 matcher and line renderer.
 
@@ -30,7 +30,7 @@ Goals: relevant recall and no foreign or later memory. Non-goals are in the prop
 - Paraphrase ("the boat lady") will not match; lookup and recency still apply.
 - A title-like name can over-match; the effect is reordering within a bounded block only.
 - Events older than the newest 2000 are not considered; far above current history.
-- Restoring a save made before PR2 removes companion memories (kept in the restore backup).
+- A save that carries no companion memory (made before PR2, or before any companion had one) keeps the current ones, so later memories can survive such a restore.
 - The scan runs before the request is sent. PR1 measures it at 2000 events; it must stay under 50 ms locally or the scan limit is lowered.
 
 ## Rollback

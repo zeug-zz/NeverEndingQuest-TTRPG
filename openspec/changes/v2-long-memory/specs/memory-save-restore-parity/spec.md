@@ -3,15 +3,15 @@
 ## ADDED Requirements
 
 ### Requirement: Saves SHALL carry companion memories
-A save and its archive MUST include the campaign's companion memory files, and restore SHALL replace the live ones with the saved ones. A save without them MUST leave none behind.
+A save and its archive MUST include the campaign's companion memory files, and restore SHALL replace the live ones with the saved ones. A save that carries none MUST leave the live ones in place and log that it did.
 
 #### Scenario: Restore an earlier point
 - **WHEN** a companion gained a memory after the save and the save is restored
 - **THEN** that memory is absent from later Narrator requests
 
 #### Scenario: Older save without companion memories
-- **WHEN** a save that predates this is restored
-- **THEN** the live companion memories are backed up and removed
+- **WHEN** a save that carries no companion memory is restored
+- **THEN** the live companion memories are kept and the restore logs it
 
 ### Requirement: Restore SHALL remove later module chronicles
 Restore MUST leave only the campaign chronicles and archives contained in the save.

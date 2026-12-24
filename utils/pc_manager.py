@@ -363,6 +363,10 @@ def prepare_canonical_character_write(
             raise SafeWriteRejected("Life transition evidence requires an existing character sheet")
         return updated
 
+    # TABLETOP MODE: Campaign reset drops the records along with the memory they feed.
+    if transition_context == "reset":
+        return {key: value for key, value in current.items() if key != LIFE_TRANSITIONS_FIELD}
+
     history = current.get(LIFE_TRANSITIONS_FIELD, [])
     if delivered_transitions is not None:
         if not isinstance(history, list) or not all(
