@@ -2,7 +2,7 @@
 
 ## 1. PR1 - The Narrator remembers player offers
 
-- [ ] 1.1 After P1 story_moments, P1 PR3, and FR-23 named blocks land, implement both `narrator-player-contributions` requirements in the existing validator, event path, and prompt blocks. Verify both kinds, normalized input matching, rejection and logging of ambiguous speakers, rejection of wrong-speaker or invented words, the cap, and fail-open behavior. Required regression: record a contribution, save and reload, then assert that the next Narrator prompt recalls it with attribution in the bounded block. Check one-PC and multi-PC play.
+- [x] 1.1 After P1 story_moments, P1 PR3, and FR-23 named blocks land, implement both `narrator-player-contributions` requirements in the existing validator, event path, and prompt blocks. Verify both kinds, normalized input matching, rejection and logging of ambiguous speakers, rejection of wrong-speaker or invented words, the cap, and fail-open behavior. Required regression: record a contribution, save and reload, then assert that the next Narrator prompt recalls it with attribution in the bounded block. Check one-PC and multi-PC play.
 
 ## 2. PR2 - The Diary keeps who added what
 

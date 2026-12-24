@@ -15,7 +15,8 @@ from typing import Callable, NamedTuple
 
 from core.memory.character_memory_identity import CharacterOwners, party_character_names
 from core.memory.committed_events import (
-    ACCEPTED_UTTERANCE_KINDS, CommittedEventResult, record_committed_event,
+    ACCEPTED_UTTERANCE_KINDS, PLAYER_CONTRIBUTION_KINDS, CommittedEventResult,
+    record_committed_event,
 )
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from utils.campaign_identity import get_campaign_instance_id
@@ -149,7 +150,10 @@ def _deliver_moment(
     if owner is None:
         return CommittedEventResult("unresolved", reason="unresolved_speaker")
     speaker_id, sheet_role = owner
-    if sheet_role == "player" or roster.get(speaker_id) == "player":
+    is_player = sheet_role == "player" or roster.get(speaker_id) == "player"
+    if kind in PLAYER_CONTRIBUTION_KINDS and not is_player:
+        return CommittedEventResult("rejected", reason="speaker_not_player")
+    if is_player:
         if not _contains_words(_player_words(player_input, speaker_id, owners), words):
             return CommittedEventResult("rejected", reason="words_not_in_player_input")
     elif sheet_role != "npc" and roster.get(speaker_id) != "npc_companion":
