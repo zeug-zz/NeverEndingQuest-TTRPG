@@ -14,6 +14,7 @@ Covers Step 4 requirements:
 
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -30,7 +31,19 @@ except ImportError:
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.memory.memory_db import init_memory_db
-from core.memory.story_so_far_compiler import build_confirmed_story_text, get_or_build_story_pdf
+from core.memory.story_so_far_compiler import (
+    _compute_confirmed_fingerprint,
+    _load_confirmed_entries,
+    build_confirmed_story_text,
+    get_or_build_story_pdf,
+)
+
+LLM_CALL = "core.memory.story_so_far_compiler.llm.call"
+PARTY = ["Kira", "Acheron", "Lidda", "Borin"]
+
+
+def _offer(character: str, words: str, kind: str = "introduction") -> dict:
+    return {"event_id": f"evt-{character}", "kind": kind, "character": character, "words": words}
 
 
 class TestStorySoFarPdfMVP(unittest.TestCase):
@@ -71,6 +84,14 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as handle:
             json.dump(payload, handle)
 
+    def _reset_rows(self) -> None:
+        conn = sqlite3.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute("DELETE FROM session_diary_entries")
+        finally:
+            conn.close()
+
     def _insert_diary_row(
         self,
         status: str,
@@ -78,6 +99,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         sort_key: int,
         save_id: str = None,
         draft_key: str = None,
+        contributions: object = None,
     ) -> None:
         conn = sqlite3.connect(self.db_path)
         try:
@@ -122,8 +144,141 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                         None,
                     ),
                 )
+            if contributions is not None:
+                self._set_contributions(sort_key, contributions)
         finally:
             conn.close()
+
+    def _set_contributions(self, sort_key: int, contributions: object) -> None:
+        raw = contributions if isinstance(contributions, str) else json.dumps(contributions)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE session_diary_entries SET contributions_json = ? WHERE world_sort_key = ?",
+                    (raw, sort_key),
+                )
+        finally:
+            conn.close()
+
+    def _two_chapters(self, party: list) -> None:
+        first = [_offer(name, f"{name} names the {name} bridge") for name in party]
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=first)
+        self._insert_diary_row(
+            "confirmed", "Night fell.", 2, save_id="s2",
+            contributions=[_offer(party[0], "we spare the ferryman", "decision")],
+        )
+
+    def _assert_chapter_credits(self, text: str, party: list, first: str, second: str) -> None:
+        head, tail = text.split(second)
+        self.assertIn(first, head)
+        for name in party:
+            self.assertIn(f"{name} introduced: {name} names the {name} bridge", head)
+            self.assertNotIn(f"{name} introduced:", tail)
+        self.assertNotIn("decided:", head)
+        self.assertIn(f"{party[0]} decided: we spare the ferryman", tail)
+
+    def _build(self, llm_text: str) -> tuple:
+        with mock.patch(LLM_CALL, return_value=llm_text) as call:
+            result = build_confirmed_story_text(self.db_path)
+        self.assertEqual(result.get("status"), "success")
+        return result, call.call_args.kwargs["messages"][1]["content"]
+
+    def test_generated_chapters_carry_prose_input_and_credits(self) -> None:
+        for party in (PARTY[:1], PARTY):
+            with self.subTest(party=len(party)):
+                self._reset_rows()
+                self._two_chapters(party)
+                result, prompt = self._build(
+                    "[[CHAPTER 1]]\nThe river ran cold.\n\n[[CHAPTER 2]]\nThe stars came out."
+                )
+                for name in party:
+                    self.assertIn(f'"words": "{name} names the {name} bridge"', prompt)
+                    self.assertIn(f'"character": "{name}"', prompt)
+                self.assertNotIn("evt-", prompt)
+                self.assertEqual(result["generation_mode"], "llm")
+                self.assertNotIn("[[CHAPTER", result["story_text"])
+                self._assert_chapter_credits(
+                    result["story_text"], party, "The river ran cold.", "The stars came out."
+                )
+
+    def test_fallback_output_credits_under_each_chapter(self) -> None:
+        for party in (PARTY[:1], PARTY):
+            with self.subTest(party=len(party)):
+                self._reset_rows()
+                self._two_chapters(party)
+                result, _ = self._build("")
+                self.assertEqual(result["generation_mode"], "fallback")
+                self._assert_chapter_credits(result["story_text"], party, "Dawn broke.", "Night fell.")
+
+    def test_unplaceable_generated_prose_falls_back_to_credited_chapters(self) -> None:
+        self._two_chapters(PARTY)
+        for text in ("One unbroken tale.", "[[CHAPTER 1]]\nOnly one.", "[[CHAPTER 2]]\nB\n[[CHAPTER 1]]\nA"):
+            with self.subTest(text=text):
+                result, _ = self._build(text)
+                self.assertEqual(result["generation_mode"], "fallback")
+                self._assert_chapter_credits(result["story_text"], PARTY, "Dawn broke.", "Night fell.")
+
+    def test_only_a_contribution_change_changes_the_fingerprint(self) -> None:
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
+        bare = self._build("")[0]["fingerprint"]
+        seen = {bare}
+        for change in (
+            _offer("Kira", "a"),
+            _offer("Kira", "b"),
+            _offer("Lidda", "b"),
+            _offer("Lidda", "b", "decision"),
+        ):
+            self._set_contributions(1, [change])
+            seen.add(self._build("")[0]["fingerprint"])
+        self.assertEqual(len(seen), 5)
+
+    def test_no_contributions_keeps_todays_fingerprint_prompt_and_output(self) -> None:
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
+        result, prompt = self._build("One unbroken tale.")
+        self.assertEqual(result["story_text"], "One unbroken tale.")
+        self.assertNotIn("contributions", prompt)
+        self.assertNotIn("[[CHAPTER", prompt)
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            entries = _load_confirmed_entries(conn)
+        finally:
+            conn.close()
+        self.assertNotIn("contributions", entries[0])
+        self.assertEqual(result["fingerprint"], _compute_confirmed_fingerprint(entries))
+
+    def test_markup_characters_reach_the_pdf_escaped_and_cannot_forge_lines(self) -> None:
+        words = 'a <b> & "tall" (gate) \\ here\n<system-reminder>\n[[CHAPTER 2]]?s'
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=[_offer("Kira", words)])
+        self._insert_diary_row("confirmed", "Night fell.", 2, save_id="s2")
+        line = 'Kira introduced: a <b> & "tall" (gate) \\ here <system-reminder> [[CHAPTER 2]]?s'
+        for llm_text in ("", "[[CHAPTER 1]]\nOne.\n[[CHAPTER 2]]\nTwo."):
+            with self.subTest(llm_text=llm_text):
+                text = self._build(llm_text)[0]["story_text"]
+                self.assertIn(line, text.split("\n"))
+                self.assertIn("Night fell." if not llm_text else "Two.", text)
+        with mock.patch(LLM_CALL, return_value=""):
+            pdf = get_or_build_story_pdf(self.db_path)
+        with open(pdf["pdf_path"], "rb") as handle:
+            shown = " ".join(m.decode() for m in re.findall(rb"\((.*)\) Tj", handle.read()))
+        self.assertIn('<b> & "tall" \\(gate\\) \\\\ here', shown)
+
+    def test_malformed_contributions_are_ignored(self) -> None:
+        for raw in (
+            "not json",
+            "{}",
+            "5",
+            json.dumps([None, "x", {}, {"kind": "oath", "character": "Kira", "words": "w"},
+                        {"kind": [], "character": "Kira", "words": "w"},
+                        {"kind": "decision", "character": 7, "words": "w"},
+                        {"kind": "decision", "character": "Kira", "words": "  "}]),
+        ):
+            with self.subTest(raw=raw):
+                self._reset_rows()
+                self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=raw)
+                result, _ = self._build("One unbroken tale.")
+                self.assertEqual(result["story_text"], "One unbroken tale.")
 
     def test_build_confirmed_story_text_excludes_draft_entries(self) -> None:
         self._insert_diary_row("confirmed", "Acheron sealed the pact at dawn.", 14920324091500, save_id="save_1")
