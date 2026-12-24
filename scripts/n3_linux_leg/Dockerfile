@@ -9,7 +9,7 @@ ARG RUNNER_GID=10001
 
 LABEL org.opencontainers.image.title="NeverEndingQuest N3 Linux runner"
 LABEL org.opencontainers.image.description="Owner-run N3 Linux arm64 lifecycle gate runner"
-LABEL neq.n3.linux-runner.requirements-lock-sha256="88b5fa6a3614f4c78b8a802ba5c981d6287622793aa70c84f03b9d83a397c126"
+LABEL neq.n3.linux-runner.requirements-lock-sha256="83a8521c69727b4208287002acb2c6e3bf2c7755a99c9deecd0b6e9cec4a21ac"
 
 RUN set -eu; \
     apt-get update; \
@@ -27,7 +27,7 @@ COPY requirements-lock.txt /opt/n3/requirements-lock.txt
 
 RUN set -eu; \
     mkdir -p /opt/n3-build; \
-    printf '%s  %s\n' "88b5fa6a3614f4c78b8a802ba5c981d6287622793aa70c84f03b9d83a397c126" /opt/n3/requirements-lock.txt \
+    printf '%s  %s\n' "83a8521c69727b4208287002acb2c6e3bf2c7755a99c9deecd0b6e9cec4a21ac" /opt/n3/requirements-lock.txt \
         | sha256sum --check --status; \
     python3 -m venv /opt/neq-venv; \
     /opt/neq-venv/bin/python -m pip install --no-cache-dir -r /opt/n3/requirements-lock.txt; \
@@ -35,7 +35,7 @@ RUN set -eu; \
     freeze_sha256="$(sha256sum /opt/n3-build/pip-freeze.txt | cut -d ' ' -f 1)"; \
     dpkg-query -W -f='${binary:Package}=${Version}\n' | LC_ALL=C sort > /opt/n3-build/dpkg-packages.txt; \
     python3 -c 'import json, pathlib, sys; json.dump({"requirements_lock_sha256": sys.argv[1], "pip_freeze_sha256": sys.argv[2], "dpkg_packages": pathlib.Path(sys.argv[3]).read_text(encoding="utf-8").splitlines()}, sys.stdout, sort_keys=True, separators=(",", ":")); sys.stdout.write("\n")' \
-        "88b5fa6a3614f4c78b8a802ba5c981d6287622793aa70c84f03b9d83a397c126" "${freeze_sha256}" /opt/n3-build/dpkg-packages.txt \
+        "83a8521c69727b4208287002acb2c6e3bf2c7755a99c9deecd0b6e9cec4a21ac" "${freeze_sha256}" /opt/n3-build/dpkg-packages.txt \
         > /opt/image-manifest.json; \
     chmod 0644 /opt/image-manifest.json; \
     rm -rf /opt/n3-build
