@@ -27,17 +27,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from utils.path_encounter_analyzer import analyze_path_for_encounters
+from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai.transition_atlas_builder import build_transition_atlas
 from utils.multi_pc_dm_note import build_standard_dm_note
 
 
-class MockLocationGraph:
-    """Mock location graph for testing."""
-
-    def __init__(self, area_data=None, nodes=None, edges=None):
-        self.area_data = area_data or {}
-        self.nodes = nodes or {}
-        self.edges = edges or {}
+def _fixture_graph(module, area, area_name, location_id, location_name):
+    graph = LocationGraph()
+    graph.add_module(module, {area: {"areaName": area_name, "locations": [
+        {"locationId": location_id, "name": location_name, "type": "outdoor"},
+    ]}})
+    return graph
 
 
 class TestParlayTravelUnblock(unittest.TestCase):
@@ -52,19 +52,7 @@ class TestParlayTravelUnblock(unittest.TestCase):
         self.area_name = "Fields of Supplication"
 
     def _create_mock_graph(self, has_monsters=True):
-        """Create a mock location graph."""
-        nodes = {
-            self.location_id: {
-                "area_id": self.area_id,
-                "location_name": self.location_name
-            }
-        }
-        area_data = {
-            self.area_id: {
-                "areaName": self.area_name
-            }
-        }
-        return MockLocationGraph(area_data=area_data, nodes=nodes)
+        return _fixture_graph(self.module_name, self.area_id, self.area_name, self.location_id, self.location_name)
 
     def _create_area_data(self, monsters=None, encounters=None):
         """Create area JSON data with monsters and encounters."""
@@ -94,7 +82,7 @@ class TestParlayTravelUnblock(unittest.TestCase):
         mock_path_manager_cls.return_value = mock_path_manager
 
         graph = self._create_mock_graph(has_monsters=True)
-        path = [self.location_id]
+        path = [RoomRef(self.module_name, self.area_id, self.location_id)]
 
         # No world_conditions = baseline behavior
         result = analyze_path_for_encounters(path, graph, self.module_name)
@@ -129,7 +117,7 @@ class TestParlayTravelUnblock(unittest.TestCase):
         mock_path_manager_cls.return_value = mock_path_manager
 
         graph = self._create_mock_graph(has_monsters=True)
-        path = [self.location_id]
+        path = [RoomRef(self.module_name, self.area_id, self.location_id)]
 
         # Pass world_conditions with resolved marker
         world_conditions = {
@@ -172,7 +160,7 @@ class TestParlayTravelUnblock(unittest.TestCase):
         mock_path_manager_cls.return_value = mock_path_manager
 
         graph = self._create_mock_graph(has_monsters=True)
-        path = [self.location_id]
+        path = [RoomRef(self.module_name, self.area_id, self.location_id)]
 
         # No resolution marker, but has encounter entries
         result = analyze_path_for_encounters(path, graph, self.module_name)
@@ -207,7 +195,7 @@ class TestParlayTravelUnblock(unittest.TestCase):
         mock_path_manager_cls.return_value = mock_path_manager
 
         graph = self._create_mock_graph(has_monsters=True)
-        path = [self.location_id]
+        path = [RoomRef(self.module_name, self.area_id, self.location_id)]
 
         # Pass empty world_conditions (no resolvedHostilesByLocation)
         world_conditions = {}
@@ -240,7 +228,7 @@ class TestParlayTravelUnblock(unittest.TestCase):
         mock_path_manager_cls.return_value = mock_path_manager
 
         graph = self._create_mock_graph(has_monsters=True)
-        path = [self.location_id]
+        path = [RoomRef(self.module_name, self.area_id, self.location_id)]
 
         # Pass None explicitly
         result = analyze_path_for_encounters(path, graph, self.module_name, None)
@@ -263,20 +251,7 @@ class TestTransitionAtlasParity(unittest.TestCase):
         self.area_name = "Fields of Supplication"
 
     def _create_mock_graph(self):
-        """Create a mock location graph with edges for atlas compatibility."""
-        nodes = {
-            self.location_id: {
-                "area_id": self.area_id,
-                "location_name": self.location_name,
-                "data": {"type": "outdoor"}
-            }
-        }
-        area_data = {
-            self.area_id: {
-                "areaName": self.area_name
-            }
-        }
-        return MockLocationGraph(area_data=area_data, nodes=nodes, edges={})
+        return _fixture_graph(self.module_name, self.area_id, self.area_name, self.location_id, self.location_name)
 
     @patch("core.ai.transition_atlas_builder.safe_read_json")
     @patch("core.ai.transition_atlas_builder.os.path.exists")
@@ -368,14 +343,7 @@ class TestTransitionAtlasParity(unittest.TestCase):
         mock_atlas_pm_instance.get_area_path.return_value = "/mock/path/BOO001.json"
         mock_atlas_pm.return_value = mock_atlas_pm_instance
 
-        graph_nodes = {
-            self.location_id: {
-                "area_id": self.area_id,
-                "location_name": self.location_name
-            }
-        }
-        graph_area_data = {self.area_id: {"areaName": self.area_name}}
-        graph = MockLocationGraph(area_data=graph_area_data, nodes=graph_nodes)
+        graph = self._create_mock_graph()
 
         world_conditions = {
             "resolvedHostilesByLocation": {self.location_id: True}
@@ -383,11 +351,9 @@ class TestTransitionAtlasParity(unittest.TestCase):
 
         # Run both
         analyzer_result = analyze_path_for_encounters(
-            [self.location_id], graph, self.module_name, world_conditions
+            [RoomRef(self.module_name, self.area_id, self.location_id)], graph, self.module_name, world_conditions
         )
 
-        # Atlas needs nodes with data key for loc_type
-        graph.nodes[self.location_id]["data"] = {"type": "outdoor"}
         atlas = build_transition_atlas(graph, self.module_name, world_conditions)
 
         # Assertions: Both should agree this location does not block
@@ -843,20 +809,7 @@ class TestFunctionalEndToEndResolution(unittest.TestCase):
         self.area_name = "Fields of Supplication"
 
     def _create_mock_graph_with_monsters(self):
-        """Create a mock location graph with monsters at V04."""
-        nodes = {
-            self.location_id: {
-                "area_id": self.area_id,
-                "location_name": self.location_name,
-                "data": {"type": "outdoor"}
-            }
-        }
-        area_data = {
-            self.area_id: {
-                "areaName": self.area_name
-            }
-        }
-        return MockLocationGraph(area_data=area_data, nodes=nodes, edges={})
+        return _fixture_graph(self.module_name, self.area_id, self.area_name, self.location_id, self.location_name)
 
     def _get_location_data_with_monsters(self):
         """Get location data dict with monsters."""
@@ -890,7 +843,7 @@ class TestFunctionalEndToEndResolution(unittest.TestCase):
 
         # Execute analyzer
         result = analyze_path_for_encounters(
-            [self.location_id], graph, self.module_name, world_conditions
+            [RoomRef(self.module_name, self.area_id, self.location_id)], graph, self.module_name, world_conditions
         )
 
         # Assertions: travel should NOT be blocked
@@ -966,7 +919,7 @@ class TestFunctionalEndToEndResolution(unittest.TestCase):
 
         # Execute analyzer
         result = analyze_path_for_encounters(
-            [self.location_id], graph, self.module_name, world_conditions
+            [RoomRef(self.module_name, self.area_id, self.location_id)], graph, self.module_name, world_conditions
         )
 
         # Assertions: travel SHOULD be blocked

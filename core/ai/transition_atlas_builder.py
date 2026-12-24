@@ -53,13 +53,14 @@ def build_transition_atlas(
 
     # Group locations by area
     areas_data = {}
-    for loc_id, node_info in location_graph.nodes.items():
-        area_id = node_info.get('area_id')
-        if not area_id:
+    # TABLETOP MODE: Scope the travel atlas to the module and retain every room.
+    for ref, location_data in location_graph.nodes.items():
+        if ref.module != module_name:
             continue
+        loc_id, area_id = ref.location_id, ref.area_id
 
         if area_id not in areas_data:
-            area_data = location_graph.area_data.get(area_id, {})
+            area_data = location_graph.get_area_data(ref)
             areas_data[area_id] = {
                 'name': area_data.get('areaName', 'Unknown'),
                 'type': area_data.get('areaType', 'unknown'),
@@ -117,8 +118,8 @@ def build_transition_atlas(
                 status_marker = "[UNEXPLORED - SAFE]"
 
         # Build location line
-        location_name = node_info.get('location_name', 'Unknown')
-        loc_type = node_info.get('data', {}).get('type', 'unknown')
+        location_name = location_data.get('name', 'Unknown')
+        loc_type = location_data.get('type', 'unknown')
 
         loc_line = f"{loc_id}: {location_name} ({loc_type}) {status_marker}"
 
@@ -127,23 +128,21 @@ def build_transition_atlas(
             loc_line += f" [Monsters: {', '.join(monster_names)}]"
 
         # Add internal connections
-        connectivity = location_graph.edges.get(loc_id, [])
+        connectivity = location_graph.edges.get(ref, [])
         if connectivity:
             # Filter to only same-area connections for clarity
             same_area_connections = [
-                conn_id for conn_id in connectivity
-                if location_graph.nodes.get(conn_id, {}).get('area_id') == area_id
+                neighbor.location_id for neighbor in connectivity if neighbor.area_id == area_id
             ]
             if same_area_connections:
                 loc_line += f" -> [{', '.join(same_area_connections)}]"
 
         # Add area connections
-        location_data = node_info.get('data', {})
-        area_connectivity = location_data.get('areaConnectivity', [])
-        area_connectivity_ids = location_data.get('areaConnectivityId', [])
-        if area_connectivity and area_connectivity_ids:
-            for area_name, loc_id_target in zip(area_connectivity, area_connectivity_ids):
-                loc_line += f"\n      +--> To {area_name} ({loc_id_target})"
+        for link in location_graph.authored_links[ref]:
+            if not link.local and link.destination:
+                target = link.destination
+                target_area = location_graph.get_area_data(target).get("areaName", target.area_id)
+                loc_line += f"\n      +--> To {target_area} ({target.location_id})"
 
         areas_data[area_id]['locations'].append(loc_line)
 

@@ -156,7 +156,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 
 # Import new manager modules
 from core.managers import location_manager
-from utils.location_path_finder import LocationGraph
+from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai import action_handler
 from core.ai.cumulative_summary import (
     generate_enhanced_adventure_summary,
@@ -186,6 +186,7 @@ from core.managers.status_manager import (
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.module_path_manager import ModulePathManager
 from utils.authoritative_state_packet import build_authoritative_state_packet
+from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
@@ -842,13 +843,17 @@ def create_module_validation_context(
             areas_included = set()
 
             # Get all locations from the location graph
-            for loc_id, node_info in location_graph.nodes.items():
-                area_id = node_info.get("area_id", "")
-                location_name = node_info.get("location_name", "")
+            # TABLETOP MODE: Keep the module scene's room IDs scoped to their areas.
+            module = RoomRef.from_tracker(party_tracker_data).module
+            for room, node_info in location_graph.nodes.items():
+                if room.module != module:
+                    continue
+                area_id = room.area_id
+                location_name = node_info.get("name", "")
                 if area_id and location_name:
                     areas_included.add(area_id)
                     all_accessible_locations.append(
-                        f"{loc_id} ({location_name}) in area {area_id}"
+                        f"{room.location_id} ({location_name}) in area {area_id}"
                     )
 
             validation_context += (
@@ -1005,11 +1010,11 @@ def create_module_validation_context(
             validation_context += "\n"
 
         validation_context += """ENHANCED VALIDATION RULES:
-1. For interactions happening AT the current location, ONLY use NPCs from the "PRESENT at current location" list
+1. Known NPCs interact AT the current location only if in the "PRESENT at current location" list
 2. Hidden or revealable authored NPC identities from current-location investigation hooks count as PRESENT at the current location for validation purposes
-3. For references to NPCs at OTHER locations, they must exist in the "NPCs at OTHER locations" or module character lists
-4. NEVER create new NPCs - all names must exist in the provided lists
-5. If an NPC is referenced incorrectly, suggest the CORRECT NPC from the current location list
+3. Mentioning a known NPC who is elsewhere is fine
+4. Invention comes first: unlisted or player-introduced people are allowed; when in doubt, accept
+5. If a known NPC is used incorrectly, suggest the CORRECT NPC from the current location list
 6. NPCs cannot be in multiple locations simultaneously - verify location consistency
 
 CHARACTER NAME RULES FOR updateCharacterInfo:
@@ -2537,15 +2542,13 @@ def validate_ai_response(
                     print(
                         f"DEBUG: [LocationGraph] Path validation - From: {current_origin}, To: {destination}"
                     )
-                    print(
-                        f"DEBUG: [LocationGraph] Current graph state - Nodes: {len(location_graph.nodes)}, Has origin: {current_origin in location_graph.nodes}"
-                    )
-                    success, path, message = location_graph.find_path(
-                        current_origin, destination
+                    # TABLETOP MODE: Resolve the path from the exact tracker room.
+                    success, path, message = location_graph.find_travel_path(
+                        RoomRef.from_tracker(party_tracker_data), destination
                     )
 
                     if success:
-                        path_info = f"The party is currently at {current_origin} and desires to travel to {destination}. VALID PATH FOUND. The path of travel is: {' -> '.join(path)}."
+                        path_info = f"The party is currently at {current_origin} and desires to travel to {destination}. VALID PATH FOUND. The path of travel is: {' -> '.join(room.location_id for room in path)}."
                     else:
                         path_info = f"The party is currently at {current_origin} and desires to travel to {destination}. INVALID PATH: {message}"
 
@@ -2634,7 +2637,11 @@ def validate_ai_response(
     # TABLETOP MODE: Step 3.1 - Add deterministic result metadata to validation context
     # This ensures LLM validator knows deterministic pass/fail and does not re-litigate
     deterministic_metadata_msg = json.dumps(deterministic_handoff)
-    state_packet_msg = json.dumps(authoritative_state_packet, ensure_ascii=True)
+    # TABLETOP MODE: Send place facts once, through the packet view.
+    validator_packet, location_details, module_data_context = trim_validator_place_context(
+        authoritative_state_packet, location_details, module_data_context
+    )
+    state_packet_msg = json.dumps(validator_packet, ensure_ascii=True)
 
     validation_conversation = [
         {"role": "system", "content": validation_prompt_text},
@@ -2655,7 +2662,7 @@ def validate_ai_response(
             "role": "system",
             "content": npc_validation_context,
         },  # Always include, even if empty
-        {"role": "system", "content": location_details},
+        {"role": "system", "content": location_details} if location_details else None,
         {"role": "system", "content": user_input_context},
         {"role": "system", "content": module_data_context},
         {"role": "system", "content": character_truth_pack_context}
@@ -4199,18 +4206,15 @@ def process_ai_response(
                 target_location = transition_action.get("parameters", {}).get(
                     "newLocation", ""
                 )
-                current_area_id = party_tracker_data.get("worldConditions", {}).get(
-                    "currentAreaId", ""
-                )
-
                 # Determine if cross-area transition using location graph
                 is_cross_area = False
                 try:
-                    if location_graph and target_location in location_graph.nodes:
-                        target_area_id = location_graph.nodes[target_location].get(
-                            "area_id", ""
-                        )
-                        is_cross_area = target_area_id != current_area_id
+                    # TABLETOP MODE: Time follows the resolved room, not its bare ID.
+                    if location_graph:
+                        origin = RoomRef.from_tracker(party_tracker_data)
+                        target = location_graph.resolve(origin, target_location)
+                        if target is not None:
+                            is_cross_area = target.area_id != origin.area_id
                 except Exception as e:
                     debug(
                         f"STATE_SYNC: Could not determine area for location {target_location}: {e}",

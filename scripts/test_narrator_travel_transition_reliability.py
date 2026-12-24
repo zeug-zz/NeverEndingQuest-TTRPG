@@ -285,15 +285,15 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
         transition_action = decision["inferred_actions"][0]
         self.assertEqual(transition_action["action"], "transitionLocation")
 
-        with mock.patch.dict(
+        self.enterContext(mock.patch.dict(
             sys.modules,
             {
                 "config": _make_config_stub(),
                 "utils.enhanced_logger": _LOGGER_STUB,
             },
-        ):
-            from core.ai import action_handler
-            from core.managers import location_manager
+        ))
+        from core.ai import action_handler
+        from core.managers import location_manager
 
         for party_size in (1, 4):
             with self.subTest(party_size=party_size):
@@ -303,6 +303,74 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                     transition_action,
                     party_size,
                 )
+                self._apply_transition(
+                    action_handler, location_manager,
+                    {"action": "transitionLocation", "parameters": {"newLocation": "L001"}},
+                    party_size, linked_area=True,
+                )
+
+    def test_ambiguous_exit_rejects_without_moving_one_or_four_pcs(self):
+        self.enterContext(mock.patch.dict(
+            sys.modules, {"config": _make_config_stub(), "utils.enhanced_logger": _LOGGER_STUB},
+        ))
+        from core.ai import action_handler
+        from core.managers import location_manager
+
+        self.enterContext(mock.patch.dict(sys.modules, {"main": types.SimpleNamespace(
+            location_graph=types.SimpleNamespace(
+                nodes={"CA01": {}, "CA02": {}},
+                validate_location_id_format=lambda _location_id: True,
+            ),
+        )}))
+        TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        for party_size in (1, 4):
+            with (
+                self.subTest(party_size=party_size),
+                tempfile.TemporaryDirectory(prefix="ambiguous_", dir=TMP_ROOT) as scratch,
+            ):
+                self._assert_ambiguous_dispatch(
+                    scratch, action_handler, location_manager, party_size,
+                )
+
+    def _assert_ambiguous_dispatch(self, scratch, action_handler, location_manager, party_size):
+        tracker = _make_party_tracker(party_size)
+        area_dir = Path(scratch) / "modules" / tracker["module"] / "areas"
+        area_dir.mkdir(parents=True)
+        world = tracker["worldConditions"]
+        target_id = "CA01" if world["currentLocationId"] != "CA01" else "CA02"
+        safe_write_json(str(area_dir / f'{world["currentAreaId"]}.json'), {
+            "areaName": world["currentArea"],
+            "locations": [
+                {"locationId": world["currentLocationId"], "name": world["currentLocation"],
+                 "connectivity": [target_id], "areaConnectivity": ["Landing"], "areaConnectivityId": [target_id]},
+                {"locationId": target_id, "name": "Gallery"},
+            ],
+        }, create_backup=False)
+        safe_write_json(str(area_dir / "L001.json"), {
+            "areaName": "Landing", "locations": [{"locationId": target_id, "name": "Bridge"}],
+        }, create_backup=False)
+        party_path = Path(scratch) / "party_tracker.json"
+        safe_write_json(str(party_path), tracker, create_backup=False)
+        before = party_path.read_bytes()
+        original_directory = Path.cwd()
+        try:
+            os.chdir(scratch)
+            with (
+                mock.patch.object(location_manager, "handle_location_transition") as move,
+                mock.patch.object(action_handler, "status_transitioning_location"),
+                mock.patch.object(action_handler.llm, "call", side_effect=AssertionError("Unexpected provider call")),
+            ):
+                result = action_handler.process_action(
+                    {"action": "transitionLocation", "parameters": {"newLocation": target_id}}, tracker, {}, [],
+                )
+            move.assert_not_called()
+        finally:
+            os.chdir(original_directory)
+        self.assertFalse(result["needs_update"])
+        correction = result["response_data"]["error_message"]
+        self.assertIn("Gallery", correction)
+        self.assertIn("Bridge (Landing, L001)", correction)
+        self.assertEqual(party_path.read_bytes(), before)
 
     def _apply_transition(
         self,
@@ -310,6 +378,8 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
         location_manager,
         transition_action,
         party_size,
+        *,
+        linked_area=False,
     ):
         TMP_ROOT.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="case_", dir=str(TMP_ROOT)) as scratch:
@@ -322,6 +392,7 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                         "name": location["name"],
                         "source_room_title": location["name"],
                         "weatherConditions": "clear",
+                        "connectivity": location["connectivity"],
                     }
                     for location in _KNOWN_LOCATIONS
                 ],
@@ -334,55 +405,41 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                 / "CTR001.json"
             )
             area_path.parent.mkdir(parents=True, exist_ok=True)
+            if linked_area:
+                start = next(room for room in area_data["locations"] if room["locationId"] == "CA02")
+                start.update({"areaConnectivity": ["Landing"], "areaConnectivityId": ["CA01"]})
+                safe_write_json(str(area_path.with_name("L001.json")), {
+                    "areaName": "Landing",
+                    "locations": [
+                        {"locationId": "LA01", "name": "Default entry"},
+                        {"locationId": "CA01", "name": "Linked balcony", "weatherConditions": "windy"},
+                    ],
+                }, create_backup=False)
+                safe_write_json(str(area_path.parent.parent.parent / "world_registry.json"), {
+                    "modules": {"Synthetic_Travel_Fixture": {}, "Foreign": {}},
+                }, create_backup=False)
+                foreign = area_path.parent.parent.parent / "Foreign" / "areas" / "L001.json"
+                foreign.parent.mkdir(parents=True)
+                safe_write_json(str(foreign), {
+                    "areaName": "Foreign area",
+                    "locations": [{"locationId": "CA01", "name": "Foreign balcony"}],
+                }, create_backup=False)
             safe_write_json(str(area_path), area_data, create_backup=False)
             tracker = _make_party_tracker(party_size)
+            tracker["worldConditions"]["currentLocation"] = "South Court\u2019s Yard"
             party_path = scratch_path / "party_tracker.json"
             safe_write_json(str(party_path), tracker, create_backup=False)
 
-            class _LocationGraph:
-                def __init__(self):
-                    self.nodes = {"CA01": {}, "CA02": {}}
-                    self.area_data = {"CTR001": area_data}
-
-                def load_module_data(self):
-                    return None
-
-                def get_location_info(self, location_id):
-                    location = next(
-                        item
-                        for item in _KNOWN_LOCATIONS
-                        if item["id"] == location_id
-                    )
-                    return {
-                        "location_id": location_id,
-                        "location_name": location["name"],
-                        "name": location["name"],
-                        "area_id": location["area_id"],
-                    }
-
-                def validate_location_id_format(self, location_id):
-                    return location_id in self.nodes
-
-                def get_entry_location_for_area(self, _area_id):
-                    return None
-
-            class _CampaignManager:
-                def detect_module_transition(self, _current_id, _new_id):
-                    return (False, "", "")
-
             main_stub = types.ModuleType("main")
-            main_stub.location_graph = _LocationGraph()
+            main_stub.location_graph = action_handler.LocationGraph()
+            main_stub.location_graph.add_module(tracker["module"], {"CTR001": area_data})
             main_stub.save_conversation_history = lambda _history: None
             campaign_stub = types.ModuleType("core.managers.campaign_manager")
-            campaign_stub.CampaignManager = _CampaignManager
+            campaign_stub.CampaignManager = mock.Mock(side_effect=AssertionError("Unexpected module lookup"))
             follower_stub = types.ModuleType("utils.scene_follower_state")
             follower_stub.sync_traveling_followers_to_location = (
                 lambda **_kwargs: {"moved": [], "skipped": [], "errors": []}
             )
-            location_path_finder_stub = types.ModuleType(
-                "utils.location_path_finder"
-            )
-            location_path_finder_stub.LocationGraph = _LocationGraph
             original_directory = Path.cwd()
             try:
                 os.chdir(scratch_path)
@@ -393,16 +450,6 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                             "main": main_stub,
                             "core.managers.campaign_manager": campaign_stub,
                             "utils.scene_follower_state": follower_stub,
-                            "utils.location_path_finder": location_path_finder_stub,
-                        },
-                    ),
-                    mock.patch.object(
-                        action_handler,
-                        "validate_same_module_transition_authority",
-                        return_value={
-                            "applies": True,
-                            "valid": True,
-                            "area_connectivity_id": None,
                         },
                     ),
                     mock.patch.object(
@@ -447,6 +494,10 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
             self.assertEqual(
                 persisted["worldConditions"]["currentLocationId"], "CA01"
             )
+            self.assertEqual(persisted["module"], "Synthetic_Travel_Fixture")
+            self.assertEqual(persisted["worldConditions"]["currentAreaId"], "L001" if linked_area else "CTR001")
+            self.assertEqual(persisted["worldConditions"]["currentLocation"], "Linked balcony" if linked_area else "North Gate")
+            self.assertEqual(persisted["worldConditions"]["weather"], "windy" if linked_area else "clear")
             self.assertEqual(len(persisted["partyMembers"]), party_size)
 
     def test_main_calls_the_pure_classifier(self):
