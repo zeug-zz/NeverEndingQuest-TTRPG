@@ -12,6 +12,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -537,6 +538,121 @@ class TestLifeTransitionSource(unittest.TestCase):
         self.assertEqual(response["data"]["name"], "Hero")
         self.assertNotIn("_life_transitions", response["data"])
         self.assertEqual(safe_read_json(self.path), sheet)
+
+    def test_combat_npc_template_prompts_hide_raw_evidence(self):
+        from core.combat import combat_manager
+        from core.combat.session import CombatSession
+        from core.combat.turn import CombatTurnIterationInputs, begin_combat_turn_iteration
+
+        self.assertTrue(safe_write_json(self.path, self.dead))
+        npc = safe_read_json(self.path)
+        record_id = npc["_life_transitions"][0]["transition_id"]
+        encounter = {"creatures": [{"name": "Hero", "type": "npc"}]}
+        session = CombatSession(encounter)
+        party = {"worldConditions": {}}
+
+        def load_state(path):
+            return {
+                "party_tracker.json": party,
+                "modules/encounters/encounter_test.json": encounter,
+                "player.json": {"name": "Player"},
+            }[path]
+
+        dependencies = replace(
+            combat_manager._build_turn_iteration_dependencies(load_state),
+            trace_enabled=lambda: False,
+            trace_stage=lambda *args: None,
+            trace_file_operation=lambda *args: None,
+            emit=lambda message: None,
+            update_status=lambda *args: None,
+            sync_active_encounter=lambda *args: None,
+            format_character=lambda *args, **kwargs: "Current player",
+            load_npc_with_fuzzy_match=lambda name, path: (npc, "hero.json"),
+            read_input=lambda prompt: "",
+            save_json=lambda path, history: None,
+        )
+
+        initial = session.history_payloads(
+            head_context="", monster_templates={}, location={},
+            npc_templates={"hero.json": npc},
+            filter_dynamic_fields=combat_manager.filter_dynamic_fields,
+        )["npc_templates"]
+        history = [{"role": "system", "content": "NPC Templates: stale"}]
+        session.bind_history(history)
+        for party_size in (1, 4):
+            names = ["Player"] if party_size == 1 else ["Player", "Two", "Three", "Four"]
+            party.update(partyMembers=names, active_character=names[-1])
+            manager = None if party_size == 1 else SimpleNamespace(
+                combat_phase="PC_PHASE", set_current_pc=lambda name: None,
+                format_multi_pc_head_context=lambda: "Current party",
+                get_next_pending_death_save_pc=lambda: None,
+            )
+            history[0]["content"] = "NPC Templates: stale"
+            inputs = CombatTurnIterationInputs(
+                session=session, encounter_id="test", encounter_data=encounter,
+                multi_pc_manager=manager, party_tracker_data=party,
+                path_manager=SimpleNamespace(get_character_path=lambda name: "player.json"),
+                json_file_path="modules/encounters/encounter_test.json",
+                conversation_history=history, conversation_history_file="history.json",
+                npc_templates={}, player_info={"name": names[-1]}, player_file="player.json",
+                fresh_player_data=None, current_hp=10, max_hp=10,
+            )
+            result = begin_combat_turn_iteration(inputs, dependencies)
+            self.assertTrue(result.continue_loop)
+            for path, content in (("session", initial), ("turn", history[0]["content"])):
+                with self.subTest(path=path, party_size=party_size):
+                    self.assertTrue(content.startswith("NPC Templates:\n"))
+                    template = json.loads(content.split("\n", 1)[1])["hero.json"]
+                    self.assertEqual(template["name"], "Hero")
+                    self.assertNotIn("_life_transitions", template)
+                    self.assertNotIn(record_id, content)
+                    self.assertNotIn("hitPoints", template)
+        self.assertIn("_life_transitions", npc)
+        self.assertEqual(safe_read_json(self.path), npc)
+
+    def test_narrator_party_and_npc_context_hides_raw_evidence(self):
+        from core.ai.conversation_utils import update_character_data
+
+        sheet = dict(
+            self.alive, character_type="player", level=1, race="Human", alignment="Neutral",
+            background="Guide", armorClass=12, speed=30, condition="normal", condition_affected=[],
+            abilities=dict.fromkeys(("strength", "dexterity", "constitution", "intelligence",
+                                     "wisdom", "charisma"), 10),
+            skills={}, savingThrows=[], proficiencyBonus=2, senses={}, languages=[],
+            proficiencies={}, damageVulnerabilities=[], damageResistances=[], damageImmunities=[],
+            conditionImmunities=[], classFeatures=[], racialTraits=[], equipment=[],
+            attacksAndSpellcasting=[], currency={"gold": 0, "silver": 0, "copper": 0},
+            experience_points=0, personality_traits="", ideals="", bonds="", flaws="",
+        )
+        sheet["class"] = "Fighter"
+        self.assertTrue(safe_write_json(self.path, sheet))
+        self.assertTrue(safe_write_json(self.path, dict(sheet, status="dead", hitPoints=0)))
+        scout_path = "characters/scout.json"
+        scout = dict(sheet, name="Scout", character_type="npc", character_id="scout-id")
+        self.assertTrue(safe_write_json(scout_path, scout))
+        self.assertTrue(safe_write_json(scout_path, dict(scout, status="dead", hitPoints=0)))
+        record_ids = [safe_read_json(path)["_life_transitions"][0]["transition_id"]
+                      for path in (self.path, scout_path)]
+        extra_names = ["Two", "Three", "Four"]
+        for name in extra_names:
+            extra = dict(sheet, name=name, character_id=f"{name.lower()}-id")
+            self.assertTrue(safe_write_json(f"characters/{name.lower()}.json", extra))
+        for names in (["Hero"], ["Hero", *extra_names]):
+            with self.subTest(party_size=len(names)):
+                history = update_character_data([], {
+                    "module": "Test", "partyMembers": names,
+                    "partyNPCs": [{"name": "Scout", "role": "Guide"}],
+                })
+                self.assertEqual(len(history), len(names) + 1)
+                self.assertIn("CHAR: Hero", history[0]["content"])
+                self.assertIn("NPC: Scout", history[-1]["content"])
+                self.assertIn("STATUS: dead", history[0]["content"])
+                self.assertIn("STATUS: dead", history[-1]["content"])
+                for message in history:
+                    self.assertEqual(message["role"], "system")
+                    self.assertNotIn("_life_transitions", message["content"])
+                    for record_id in record_ids:
+                        self.assertNotIn(record_id, message["content"])
 
     def test_single_sheet_backup_restores_state_not_history(self):
         from updates import update_character_info as character_updates
