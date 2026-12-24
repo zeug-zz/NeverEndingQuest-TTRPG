@@ -17,6 +17,7 @@ import types
 import unittest
 from dataclasses import replace
 from datetime import datetime as DateTime
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List
 from unittest import mock
@@ -107,7 +108,22 @@ def _import_main_owner():
     return main
 
 
-main = _import_main_owner()
+def _temporary_fixture_directory():
+    scratch_root = REPO_ROOT / "tmp"
+    scratch_root.mkdir(exist_ok=True)
+    return tempfile.TemporaryDirectory(dir=scratch_root)
+
+
+# Owner imports initialize relative log directories even with inert log sinks.
+original_cwd = Path.cwd()
+with _temporary_fixture_directory() as import_dir:
+    os.chdir(import_dir)
+    try:
+        import utils.enhanced_logger  # Keep one shared logger across the stubbed import.
+
+        main = _import_main_owner()
+    finally:
+        os.chdir(original_cwd)
 
 import model_config
 import utils.ai_client_factory as ai_client_factory
@@ -408,6 +424,124 @@ def _fixture_campaign_manager():
             )
 
     return FixtureCampaignManager
+
+
+_LIVE_PLAYER_LINE = "I pause and look around."
+
+
+class _LiveNoteCaptured(BaseException):
+    """Stop the game loop before it can process a response or accept a second turn."""
+
+
+def _write_live_note_fixture(party_size: int) -> list[str]:
+    tracker, _, _, system_prompt, _ = _write_narrator_fixture(party_size, False)
+    tracker["worldConditions"].update(
+        currentLocation="Quiet Gallery", year=1492, month=3, day=12,
+        time="09:30:00", season="Spring",
+    )
+    _write_json(Path("party_tracker.json"), tracker)
+    _write_json(Path(main.json_file), [
+        {"role": "system", "content": system_prompt},
+        {"role": "assistant", "content": "The party is in Quiet Gallery."},
+    ])
+    Path("modules/logs").mkdir()
+
+    module = Path("modules/Prompt_Assembly_Golden")
+    paths = main.ModulePathManager(module.name)
+    _write_json(Path(paths.get_module_file_path()), {"name": tracker["module"]})
+    (Path("prompts") / "validation").mkdir()
+    Path("prompts/validation/validation_prompt_compressed.txt").write_text(
+        "FIXTURE VALIDATION PROMPT", encoding="utf-8"
+    )
+    _write_json(Path("modules/world_registry.json"), {"modules": {module.name: {}}})
+    _write_json(Path("modules/campaign.json"), {
+        "availableModules": [module.name],
+        "hubs": {"Lantern House": {"hubType": "inn", "ownership": "party"}},
+    })
+
+    area_path = module / "areas/AREA01.json"
+    backup_path = area_path.with_name("AREA01_BU.json")
+    area = json.loads(area_path.read_text(encoding="utf-8"))
+    gallery, blue_room = area["locations"]
+    gallery.update(
+        connectivity=["LOC02", "LOC03"],
+        areaConnectivity=[{"name": "Salt Landing"}, {"name": "Unmapped Stair"}],
+        areaConnectivityId=["LOC04", "MISSING_EXIT"],
+        doors=[{
+            "name": "Copper Door", "description": "The door into Blue Room.",
+            "type": "metal", "locked": False, "lockDC": 12, "breakDC": 16,
+            "keyname": "", "trapped": False, "trap": "",
+        }],
+    )
+    blue_room["connectivity"] = ["LOC01"]
+    area["locations"].append(
+        dict(blue_room, locationId="LOC03", name="Chart Room")
+    )
+    # At baseline the graph loader rewrites both files, flattening the legacy
+    # areaConnectivity entries to ["Salt Landing", "Unmapped Stair"].
+    _write_json(area_path, area)
+    _write_json(backup_path, area)
+    _write_json(module / "areas/AREA02.json", {
+        "areaId": "AREA02", "areaName": "Salt Quay",
+        "locations": [dict(blue_room, locationId="LOC04", name="Salt Landing", connectivity=[])],
+    })
+    for name in tracker["partyMembers"]:
+        _write_json(
+            Path(paths.get_character_path(name)),
+            dict(_character_fixture(name), hitPoints=10, maxHitPoints=12),
+        )
+    return tracker["partyMembers"]
+
+
+def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
+    original_cwd = Path.cwd()
+    with _temporary_fixture_directory() as fixture_dir:
+        os.chdir(fixture_dir)
+        try:
+            names = _write_live_note_fixture(party_size)
+            captured = []
+            fixed_time_sync = partial(main.apply_turn_time_sync, now_ts=DateTime(2025, 1, 1))
+
+            def get_response(history, **kwargs):
+                if not kwargs:  # Startup narration, before the CLI accepts input.
+                    return '{"narration":"The party waits.","actions":[]}'
+                test.assertEqual(kwargs["validation_retry_count"], 0)
+                captured.append(history[-1].copy())
+                raise _LiveNoteCaptured
+
+            with mock.patch.dict(sys.modules, {"config": _make_config_stub()}):
+                from core.managers.campaign_manager import CampaignManager
+                from core.memories import initialize_memories
+                from utils import location_path_finder
+
+                with (
+                    mock.patch.object(CampaignManager, "_module_scan_attempted", True),
+                    mock.patch.object(initialize_memories, "check_and_initialize_on_startup"),
+                    mock.patch.object(location_path_finder, "write_debug"),
+                    mock.patch.object(main, "recover_poisoned_creation_session_on_startup", return_value={}),
+                    mock.patch.object(main, "apply_turn_time_sync", new=fixed_time_sync),
+                    mock.patch.object(main, "process_ai_response", new=lambda *_args: None),
+                    mock.patch.object(main, "get_ai_response", side_effect=get_response) as response,
+                    mock.patch.object(main, "location_graph", None),
+                    mock.patch.object(main, "needs_conversation_history_update", False),
+                    mock.patch.object(main, "should_inject_creation_prompt", False),
+                    mock.patch.object(sys.stdin, "isatty", return_value=True),
+                    mock.patch("builtins.input", side_effect=[_LIVE_PLAYER_LINE]) as player_input,
+                    mock.patch("builtins.print"),
+                    test.assertRaises(_LiveNoteCaptured),
+                ):
+                    main.main_game_loop()
+
+            player_input.assert_called_once()
+            test.assertEqual(response.call_count, 2)
+            (message,) = captured
+            test.assertEqual(message["role"], "user")
+            test.assertEqual(message["active_pc"], names[-1])
+            note, separator, player_line = message["content"].rpartition(" Player: ")
+            test.assertEqual((separator, player_line), (" Player: ", _LIVE_PLAYER_LINE))
+            return note
+        finally:
+            os.chdir(original_cwd)
 
 
 def _run_narrator_case(party_size: int, kind: str) -> Dict[str, Any]:
@@ -722,6 +856,28 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
 
     def tearDown(self):
         _TRIPWIRES.assert_untouched(self)
+
+    def test_live_dm_note_goldens(self):
+        fixture = REPO_ROOT / "scripts/fixtures/prompt_assembly_goldens.json"
+        expected = json.loads(fixture.read_text(encoding="utf-8"))["live_dm_notes"]
+        for party_size, label in (
+            (1, "Adjacent locations in this area: "), (4, "Adjacent locations: "),
+        ):
+            with self.subTest(party_size=party_size):
+                note = _run_live_note_case(party_size, self)
+                self.assertIn("Quiet Gallery (LOC01) in the Fixture Harbor area", note)
+                self.assertIn(
+                    label + "Blue Room, Chart Room. Connects to other areas via: Salt Landing (in Salt Quay)",
+                    note,
+                )
+                self.assertIn("Established hubs: Lantern House (inn, party).", note)
+                self.assertNotIn("Unmapped Stair", note)
+                self.assertNotIn("MISSING_EXIT", note)
+                self.assertNotIn("Copper Door", note)
+                self.assertEqual(
+                    note.encode("utf-8"),
+                    "\n".join(expected[f"{party_size}pc"]).encode("utf-8"),
+                )
 
     def test_eight_router_bound_goldens(self):
         actual = {}
