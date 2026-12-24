@@ -154,7 +154,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 
 # Import new manager modules
 from core.managers import location_manager
-from utils.location_path_finder import LocationGraph
+from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai import action_handler
 from core.ai.cumulative_summary import (
     generate_enhanced_adventure_summary,
@@ -840,13 +840,17 @@ def create_module_validation_context(
             areas_included = set()
 
             # Get all locations from the location graph
-            for loc_id, node_info in location_graph.nodes.items():
-                area_id = node_info.get("area_id", "")
-                location_name = node_info.get("location_name", "")
+            # TABLETOP MODE: Keep the module scene's room IDs scoped to their areas.
+            module = RoomRef.from_tracker(party_tracker_data).module
+            for room, node_info in location_graph.nodes.items():
+                if room.module != module:
+                    continue
+                area_id = room.area_id
+                location_name = node_info.get("name", "")
                 if area_id and location_name:
                     areas_included.add(area_id)
                     all_accessible_locations.append(
-                        f"{loc_id} ({location_name}) in area {area_id}"
+                        f"{room.location_id} ({location_name}) in area {area_id}"
                     )
 
             validation_context += (
@@ -2535,15 +2539,13 @@ def validate_ai_response(
                     print(
                         f"DEBUG: [LocationGraph] Path validation - From: {current_origin}, To: {destination}"
                     )
-                    print(
-                        f"DEBUG: [LocationGraph] Current graph state - Nodes: {len(location_graph.nodes)}, Has origin: {current_origin in location_graph.nodes}"
-                    )
-                    success, path, message = location_graph.find_path(
-                        current_origin, destination
+                    # TABLETOP MODE: Resolve the path from the exact tracker room.
+                    success, path, message = location_graph.find_travel_path(
+                        RoomRef.from_tracker(party_tracker_data), destination
                     )
 
                     if success:
-                        path_info = f"The party is currently at {current_origin} and desires to travel to {destination}. VALID PATH FOUND. The path of travel is: {' -> '.join(path)}."
+                        path_info = f"The party is currently at {current_origin} and desires to travel to {destination}. VALID PATH FOUND. The path of travel is: {' -> '.join(room.location_id for room in path)}."
                     else:
                         path_info = f"The party is currently at {current_origin} and desires to travel to {destination}. INVALID PATH: {message}"
 
@@ -4190,18 +4192,15 @@ def process_ai_response(
                 target_location = transition_action.get("parameters", {}).get(
                     "newLocation", ""
                 )
-                current_area_id = party_tracker_data.get("worldConditions", {}).get(
-                    "currentAreaId", ""
-                )
-
                 # Determine if cross-area transition using location graph
                 is_cross_area = False
                 try:
-                    if location_graph and target_location in location_graph.nodes:
-                        target_area_id = location_graph.nodes[target_location].get(
-                            "area_id", ""
-                        )
-                        is_cross_area = target_area_id != current_area_id
+                    # TABLETOP MODE: Time follows the resolved room, not its bare ID.
+                    if location_graph:
+                        origin = RoomRef.from_tracker(party_tracker_data)
+                        target = location_graph.resolve(origin, target_location)
+                        if target is not None:
+                            is_cross_area = target.area_id != origin.area_id
                 except Exception as e:
                     debug(
                         f"STATE_SYNC: Could not determine area for location {target_location}: {e}",

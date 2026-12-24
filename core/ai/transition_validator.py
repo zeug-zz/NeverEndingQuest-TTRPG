@@ -88,12 +88,10 @@ def validate_transition_request(
             "plot_guidance": None
         }
 
-    # Get target location details from path analysis
-    target_segment = None
-    for segment in path_analysis.get("path_segments", []):
-        if segment["location_id"] == target_location_id:
-            target_segment = segment
-            break
+    # TABLETOP MODE: The final resolved room is the destination even if its
+    # bare ID appeared earlier in a different area.
+    segments = path_analysis.get("path_segments", [])
+    target_segment = segments[-1] if segments and segments[-1]["location_id"] == target_location_id else None
 
     target_location_name = target_segment["location_name"] if target_segment else "Unknown"
     target_area_name = target_segment["area_name"] if target_segment else "Unknown"

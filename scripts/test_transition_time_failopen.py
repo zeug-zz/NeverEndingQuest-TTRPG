@@ -6,20 +6,32 @@ Tests deterministic auto-time injection when transitionLocation lacks updateTime
 
 import sys
 import os
-import json
+import ast
 import unittest
-from unittest.mock import Mock, patch, MagicMock
+from pathlib import Path
+from unittest.mock import patch
 
 # Add parent directory to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from utils.location_path_finder import LocationGraph, RoomRef
 
 
 class TestTransitionTimeFailOpen(unittest.TestCase):
     """Test suite for transition-time auto-fallback logic."""
 
+    @classmethod
+    def setUpClass(cls):
+        source = Path(__file__).resolve().parents[1] / "main.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        branch = next(node for node in ast.walk(tree) if isinstance(node, ast.If)
+                      and ast.unparse(node.test) == "has_transition and (not has_update_time)")
+        cls.fallback = compile(ast.Module(body=[branch], type_ignores=[]), str(source), "exec")
+
     def setUp(self):
         """Set up common test fixtures."""
         self.party_tracker_data = {
+            "module": "Fixture",
             "worldConditions": {
                 "currentAreaId": "BOO001",
                 "currentLocationId": "V04",
@@ -27,66 +39,35 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
             }
         }
 
-        # Mock location graph with area mappings
-        self.location_graph = Mock()
-        self.location_graph.nodes = {
-            "V04": {"area_id": "BOO001"},
-            "V05": {"area_id": "BOO001"},  # Same area
-            "HFG001": {"area_id": "HFG001"},  # Cross area
-            "CMS001": {"area_id": "CMS001"},  # Cross area
-        }
+        self.location_graph = LocationGraph()
+        self.location_graph.add_module("Fixture", {
+            "BOO001": {"areaName": "Hall", "locations": [
+                {"locationId": "V04", "name": "Origin", "connectivity": ["V05"],
+                 "areaConnectivity": ["Landing"], "areaConnectivityId": ["V06"]},
+                {"locationId": "V05", "name": "Local room"},
+                {"locationId": "V06", "name": "Unlinked room"},
+            ]},
+            "HFG001": {"areaName": "Landing", "locations": [
+                {"locationId": "V01", "name": "Default entry"},
+                {"locationId": "V06", "name": "Linked room"},
+            ]},
+        })
 
     def _simulate_fallback_logic(self, actions, party_tracker_data, location_graph):
         """
-        Simulate the fallback logic from main.py for testing.
+        Execute the isolated time fallback block from main.py.
         Returns: (modified_actions, injected_update_time, fallback_minutes, log_message)
         """
-        has_transition = any(action.get("action") == "transitionLocation" for action in actions)
-        has_update_time = any(action.get("action") == "updateTime" for action in actions)
-
-        injected_update_time = None
-        fallback_minutes = None
-        log_message = None
-
-        if has_transition and not has_update_time:
-            # Find transition action
-            transition_action = next((a for a in actions if a.get("action") == "transitionLocation"), None)
-            if transition_action:
-                target_location = transition_action.get("parameters", {}).get("newLocation", "")
-                current_area_id = party_tracker_data.get("worldConditions", {}).get("currentAreaId", "")
-
-                # Determine if cross-area
-                is_cross_area = False
-                try:
-                    if location_graph and target_location in location_graph.nodes:
-                        target_area_id = location_graph.nodes[target_location].get("area_id", "")
-                        is_cross_area = (target_area_id != current_area_id)
-                    else:
-                        is_cross_area = True  # Default to cross-area on lookup failure
-                except Exception:
-                    is_cross_area = True
-
-                # Deterministic fallback minutes
-                fallback_minutes = 20 if is_cross_area else 10
-
-                # Create synthetic action
-                injected_update_time = {
-                    "action": "updateTime",
-                    "parameters": {
-                        "timeEstimate": fallback_minutes
-                    }
-                }
-
-                log_message = f"STATE_SYNC: Auto-applied updateTime={fallback_minutes} due to transitionLocation without updateTime (cross_area={is_cross_area})"
-
-                # Simulate insertion at beginning of other_actions
-                modified_actions = [injected_update_time] + actions
-            else:
-                modified_actions = actions
-        else:
-            modified_actions = actions
-
-        return modified_actions, injected_update_time, fallback_minutes, log_message
+        logs = []
+        env = {
+            "has_transition": any(action.get("action") == "transitionLocation" for action in actions),
+            "has_update_time": any(action.get("action") == "updateTime" for action in actions),
+            "other_actions": list(actions), "party_tracker_data": party_tracker_data,
+            "location_graph": location_graph, "RoomRef": RoomRef,
+            "debug": lambda *args, **kwargs: None, "info": lambda message, **_: logs.append(message),
+        }
+        exec(self.fallback, env)
+        return env["other_actions"], env.get("synthetic_update_time"), env.get("fallback_minutes"), next(iter(logs), None)
 
     def test_injects_update_time_when_transition_missing_time_same_area(self):
         """Test: Same-area transition without updateTime gets 10-minute fallback."""
@@ -157,17 +138,24 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
         self.assertEqual(len(modified), 2, "Actions should remain unchanged")
 
     def test_graph_lookup_failure_defaults_cross_area_minutes(self):
-        """Test: Unknown location defaults to cross-area (20 minutes) for safety."""
+        """An exception during lookup retains the cross-area fallback."""
         actions = [
             {"action": "transitionLocation", "parameters": {"newLocation": "UNKNOWN_LOCATION"}}
         ]
 
-        modified, injected, minutes, log = self._simulate_fallback_logic(
-            actions, self.party_tracker_data, self.location_graph
-        )
+        with patch.object(self.location_graph, "resolve", side_effect=ValueError("test lookup failure")):
+            modified, injected, minutes, log = self._simulate_fallback_logic(
+                actions, self.party_tracker_data, self.location_graph
+            )
 
         self.assertIsNotNone(injected, "Should inject fallback for unknown location")
-        self.assertEqual(minutes, 20, "Unknown location should default to 20 minutes (cross-area)")
+        self.assertEqual(minutes, 20, "Lookup exceptions should default to 20 minutes (cross-area)")
+        self.assertIn("cross_area=True", log)
+
+    def test_duplicate_id_uses_the_cross_area_exit_for_time(self):
+        actions = [{"action": "transitionLocation", "parameters": {"newLocation": "V06"}}]
+        _, _, minutes, log = self._simulate_fallback_logic(actions, self.party_tracker_data, self.location_graph)
+        self.assertEqual(minutes, 20)
         self.assertIn("cross_area=True", log)
 
     def test_multiple_transitions_same_response(self):

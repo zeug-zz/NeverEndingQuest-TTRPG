@@ -73,7 +73,7 @@ from core.managers.status_manager import (
     status_advancing_time,
     status_processing_levelup,
 )
-from utils.location_path_finder import LocationGraph
+from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai.conversation_utils import handle_module_conversation_segmentation
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.save_roll_contract import (
@@ -199,20 +199,14 @@ def pre_validate_transition(
             # No location specified, let normal validator handle it
             return True, ""
 
-        if not location_graph.validate_location_id_format(new_location_id):
-            error_msg = f"[TRAVEL AGENT] Travel Blocked: Destination location '{new_location_id}' does not exist in module. Use a valid in-module location ID."
-            return False, error_msg
-
-        # Get current location from party tracker
-        current_location_id = party_tracker_data["worldConditions"]["currentLocationId"]
+        # TABLETOP MODE: Resolve travel from the tracker's exact room.
+        origin = RoomRef.from_tracker(party_tracker_data)
+        current_location_id = origin.location_id
         current_location_name = party_tracker_data["worldConditions"]["currentLocation"]
-        current_area_id = party_tracker_data["worldConditions"]["currentAreaId"]
+        current_area_id = origin.area_id
         current_area_name = party_tracker_data["worldConditions"]["currentArea"]
 
-        # Get path from location graph
-        success, path, path_message = location_graph.find_path(
-            current_location_id, new_location_id
-        )
+        success, path, path_message = location_graph.find_travel_path(origin, new_location_id)
 
         if not success:
             error_msg = (
@@ -220,9 +214,10 @@ def pre_validate_transition(
                 f"and {new_location_id}. {path_message}"
             )
             return False, error_msg
+        new_location_id = path[-1].location_id
 
         # Analyze path for encounters and blocking
-        current_module = party_tracker_data.get("module", "").replace(" ", "_")
+        current_module = origin.module
         world_conditions = party_tracker_data.get("worldConditions", {})
         path_analysis = analyze_path_for_encounters(
             path, location_graph, current_module, world_conditions
@@ -230,9 +225,8 @@ def pre_validate_transition(
 
         # RETREAT DETECTION: Check if this is a legitimate retreat vs fast-travel exploit
         future_segments = [
-            seg
-            for seg in path_analysis["path_segments"]
-            if seg["location_id"] != current_location_id
+            seg for seg in path_analysis["path_segments"]
+            if (seg["area_id"], seg["location_id"]) != (origin.area_id, origin.location_id)
         ]
 
         # Check if ALL future locations are visited (retreat to safety)
@@ -311,7 +305,7 @@ def pre_validate_transition(
             current_area_id=current_area_id,
             current_area_name=current_area_name,
             target_location_id=new_location_id,
-            path=path,
+            path=[room.location_id for room in path],
             path_analysis=path_analysis,
             transition_atlas=transition_atlas,
             plot_data=plot_data,
@@ -337,8 +331,16 @@ def pre_validate_transition(
             narrative_guidance = transition_result.get("narrative_guidance", "")
             requires_encounter = transition_result.get("requires_encounter", False)
 
+            # TABLETOP MODE: The agent's stop ID is only an alias within this path.
+            stops = [room for room in path if room.location_id == stop_location]
+            if len(stops) > 1:
+                stops = [room for room in stops if location_graph.get_location_name(room) == stop_location_name]
+                if len(stops) != 1:
+                    return False, f"[TRAVEL AGENT] Travel Blocked: {reason}\nThe stop '{stop_location}' is ambiguous. Do not move."
+            stop_room = stops[0] if stops else None
+
             # Check if stop location is the current location
-            if stop_location == current_location_id:
+            if stop_room == origin:
                 # Already at the blocking location - don't use transitionLocation
                 error_msg = f"[TRAVEL AGENT] Travel Blocked: {reason}\n\n"
                 error_msg += f"REQUIRED ACTION: You must revise your response to:\n"
@@ -352,6 +354,10 @@ def pre_validate_transition(
             else:
                 # Need to stop at a different location
                 error_msg = f"[TRAVEL AGENT] Travel Blocked: {reason}\n\n"
+                if stop_room:
+                    stop_location = location_graph.travel_choice(origin, stop_room)
+                    if not stop_location:
+                        return False, error_msg + "The stop cannot be selected unambiguously. Do not move."
                 error_msg += f"REQUIRED ACTION: You must revise your response to:\n"
                 error_msg += (
                     f"1. Stop the party at {stop_location} ({stop_location_name})\n"
@@ -380,80 +386,14 @@ def pre_validate_transition(
 
 
 def validate_location_transition(
-    location_graph, current_location_id, destination_location_id
-):
-    """
-    Validate that a location transition is possible using the location graph.
-
-    Args:
-        location_graph (LocationGraph): Initialized location graph
-        current_location_id (str): Current location ID (e.g., "E02")
-        destination_location_id (str): Destination location ID (e.g., "B01")
-
-    Returns:
-        tuple: (bool, str, str) - (is_valid, error_message, area_connectivity_id)
-    """
-    try:
-        # Validate destination location exists
-        if not location_graph.validate_location_id_format(destination_location_id):
-            return (
-                False,
-                f"Destination location '{destination_location_id}' does not exist in module",
-                None,
-            )
-
-        # Use pathfinding to validate that a connected path exists
-        success, path, path_message = location_graph.find_path(
-            current_location_id, destination_location_id
-        )
-        if not success:
-            return (
-                False,
-                f"No valid path exists between '{current_location_id}' and '{destination_location_id}': {path_message}",
-                None,
-            )
-
-        # Check if this is a cross-area transition
-        is_cross_area = location_graph.is_cross_area_transition(
-            current_location_id, destination_location_id
-        )
-        if is_cross_area is None:
-            return (
-                False,
-                f"Invalid location ID format: current='{current_location_id}', destination='{destination_location_id}'",
-                None,
-            )
-
-        # Generate area connectivity ID if needed (for backward compatibility with location_manager)
-        area_connectivity_id = None
-        if is_cross_area:
-            dest_area_id = location_graph.get_area_id_from_location_id(
-                destination_location_id
-            )
-            area_connectivity_id = f"{dest_area_id}-{destination_location_id}"
-
-        debug(
-            "VALIDATION: Location transition validation passed",
-            category="location_transitions",
-        )
-        debug(
-            f"VALIDATION: Path found: {' -> '.join(path) if path else 'Direct connection'}",
-            category="location_transitions",
-        )
-        debug(
-            f"VALIDATION: Cross-area transition: {is_cross_area}",
-            category="location_transitions",
-        )
-        if area_connectivity_id:
-            debug(
-                f"VALIDATION: Generated area connectivity ID: {area_connectivity_id}",
-                category="location_transitions",
-            )
-
-        return True, "", area_connectivity_id
-
-    except Exception as e:
-        return False, f"Location validation failed with exception: {str(e)}", None
+    location_graph: LocationGraph, origin: RoomRef, selection: str,
+) -> tuple[bool, str, RoomRef | None]:
+    """Check the cached graph without dropping the resolved room's scope."""
+    destination = location_graph.resolve(origin, selection)
+    if destination is None:
+        return False, location_graph.correction(origin, selection), None
+    success, _, message = location_graph.find_path(origin, destination)
+    return success, "" if success else message, destination
 
 
 def update_party_npcs(party_tracker_data, operation, npc):
@@ -2093,9 +2033,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         current_location_name = sanitize_text(
             party_tracker_data["worldConditions"]["currentLocation"]
         )
-        current_location_id = party_tracker_data["worldConditions"]["currentLocationId"]
-        current_area_name = party_tracker_data["worldConditions"]["currentArea"]
-        current_area_id = party_tracker_data["worldConditions"]["currentAreaId"]
+        origin = RoomRef.from_tracker(party_tracker_data)
+        current_location_id = origin.location_id
+        current_area_id = origin.area_id
 
         # Use the global location graph for validation fallbacks.
         from main import location_graph
@@ -2115,56 +2055,35 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             f"DEBUG: [LocationGraph] Using global graph with {len(location_graph.nodes)} nodes"
         )
 
-        # MAP: Convert area ID to entry location ID if needed (TW001 -> TW01)
-        if not location_graph.validate_location_id_format(new_location_name_or_id):
-            # Try to find entry location for this area ID
-            entry_location = location_graph.get_entry_location_for_area(
-                new_location_name_or_id
-            )
-            if entry_location:
-                debug(
-                    f"VALIDATION: Mapped area ID '{new_location_name_or_id}' to entry location '{entry_location}'",
-                    category="location_transitions",
-                )
-                new_location_name_or_id = entry_location
-
         # TABLETOP MODE: Authoritative same-module transition validation.
         # Validate against fresh module topology first to avoid stale graph drift.
-        module_name = str(party_tracker_data.get("module", "") or "").replace(" ", "_")
         authoritative_result = validate_same_module_transition_authority(
-            module_name=module_name,
+            module_name=origin.module,
             current_location_id=current_location_id,
             destination_location_id=new_location_name_or_id,
             current_area_id=current_area_id,
         )
 
-        # TABLETOP MODE: A local ambiguity is not a cross-module travel prompt.
-        if authoritative_result.get("ambiguous"):
-            return create_return(
-                status="error",
-                needs_update=False,
-                response_data={"error_message": f"Path Validation: {authoritative_result['error_message']}"},
-            )
-
         if authoritative_result.get("applies"):
             is_valid = bool(authoritative_result.get("valid", False))
             error_message = str(authoritative_result.get("error_message", "") or "")
-            auto_area_connectivity_id = authoritative_result.get("area_connectivity_id")
+            destination = authoritative_result.get("destination")
             debug(
                 f"TABLETOP MODE: Authoritative same-module transition check applies=True valid={is_valid} "
                 f"path={authoritative_result.get('path', [])}",
                 category="location_transitions",
             )
         else:
-            # Fallback for cross-module/global graph checks.
-            is_valid, error_message, auto_area_connectivity_id = (
-                validate_location_transition(
-                    location_graph, current_location_id, new_location_name_or_id
-                )
+            is_valid, error_message, destination = validate_location_transition(
+                location_graph, origin, new_location_name_or_id
             )
 
-        if not is_valid:
-            # Check if this is a cross-module transition attempt
+        # Only an absent in-module target can warrant a module-transfer hint.
+        # A locally ambiguous target must never be reinterpreted in another module.
+        if (
+            not authoritative_result.get("applies") and destination is None
+            and not location_graph.knows_selection(origin, new_location_name_or_id)
+        ):
             from core.managers.campaign_manager import CampaignManager
 
             campaign_manager = CampaignManager()
@@ -2173,7 +2092,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             target_module = campaign_manager.get_module_from_location(
                 new_location_name_or_id
             )
-            current_module = party_tracker_data.get("module", "")
+            current_module = origin.module
 
             if target_module and target_module != current_module:
                 # This is a cross-module transition attempt!
@@ -2181,16 +2100,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     f"INFO: Cross-module transition detected: {current_module} -> {target_module}"
                 )
 
-                # Get target location details for better error message
-                target_location_name = "Unknown"
-                if location_graph.nodes.get(new_location_name_or_id):
-                    target_location_name = location_graph.nodes[
-                        new_location_name_or_id
-                    ].get("location_name", "Unknown")
-
                 # Create helpful error message that guides the AI
                 error_msg = (
-                    f"Module Transition Required: The location '{new_location_name_or_id}' ({target_location_name}) "
+                    f"Module Transition Required: The location '{new_location_name_or_id}' "
                     f"is in the '{target_module}' module, but you are currently in the '{current_module}' module. "
                     f"If the player intends to travel to a different module (e.g., 'take me back to my keep', "
                     f"'let's return to {target_module}'), use the updatePartyTracker action with module parameter. "
@@ -2206,7 +2118,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     response_data={"error_message": error_msg},
                 )
 
-            # Original error for non-module path issues
+        if not is_valid or destination is None:
             print(f"ERROR: {error_message}")
             return create_return(
                 status="error",
@@ -2218,6 +2130,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         # before this action handler is called. If we reach here, the transition
         # was already approved by the agent.
 
+        new_location_name_or_id = destination.location_id
         # Debug the exact string values for easier troubleshooting
         info(
             f"STATE_CHANGE: Transitioning from '{current_location_name}' to '{new_location_name_or_id}'",
@@ -2232,14 +2145,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             category="location_transitions",
         )
 
-        # Use enhanced location manager with auto-generated area connectivity ID
-        transition_prompt = location_manager.handle_location_transition(
-            current_location_name,
-            new_location_name_or_id,
-            current_area_name,
-            current_area_id,
-            auto_area_connectivity_id,
-        )
+        transition_prompt = location_manager.handle_location_transition(origin, destination)
 
         if transition_prompt:
             # Get the new location ID from party tracker after transition
@@ -2372,51 +2278,8 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                 )
                 save_conversation_history(conversation_history)
 
-            # CAMPAIGN INTEGRATION: Check for cross-module transitions
-            try:
-                from core.managers.campaign_manager import CampaignManager
-
-                campaign_manager = CampaignManager()
-
-                # Detect if this is a cross-module transition
-                is_cross_module, from_module, to_module = (
-                    campaign_manager.detect_module_transition(
-                        current_location_id, new_location_id
-                    )
-                )
-
-                if is_cross_module:
-                    info(
-                        f"STATE_CHANGE: Cross-module transition detected during location change: {from_module} -> {to_module}",
-                        category="module_management",
-                    )
-
-                    # DON'T generate summary here - it will be handled by updatePartyTracker
-                    # This prevents duplicate summaries for the same module transition
-                    debug(
-                        "STATE_CHANGE: Deferring module summary generation to updatePartyTracker action",
-                        category="module_management",
-                    )
-
-                    # Just update the module field in party tracker
-                    updated_party_tracker["module"] = to_module
-                    safe_json_dump(updated_party_tracker, "party_tracker.json")
-                    debug(
-                        f"STATE_CHANGE: Updated party tracker module to {to_module}",
-                        category="module_management",
-                    )
-
-                    # Note: Campaign context injection will happen when updatePartyTracker is called
-                    # This ensures summaries are generated only once per transition
-                else:
-                    debug(
-                        f"STATE_CHANGE: Within-module transition: {current_location_id} -> {new_location_id}",
-                        category="location_transitions",
-                    )
-
-            except Exception as e:
-                print(f"Warning: Campaign transition check failed: {e}")
-                # Don't let campaign system errors break location transitions
+            # TABLETOP MODE: transitionLocation commits in-module only.
+            # Module changes belong to the explicit updatePartyTracker path.
 
             info(
                 "SUCCESS: Location transition complete", category="location_transitions"

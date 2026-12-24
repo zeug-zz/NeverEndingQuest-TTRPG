@@ -128,11 +128,11 @@ class TestPreValidateTransitionBehavior(unittest.TestCase):
             content = f.read()
 
         self.assertIn(
-            "if not location_graph.validate_location_id_format(new_location_id):",
+            "location_graph.find_travel_path(origin, new_location_id)",
             content,
         )
         self.assertIn(
-            "Travel Blocked: Destination location '",
+            "return False, error_msg",
             content,
         )
         self.assertIn(

@@ -6,6 +6,7 @@
 - [x] 1.2 Implement the one read-only exits query in `utils/location_path_finder.py` and expose it via `utils/authoritative_state_packet.py` for both consumers. Test same-area and cross-area exits, colliding bare IDs across modules, authored ways, and explicit unknown destinations. Test load/reload with legacy repair-triggering data and verify map/area and `_BU.json` bytes stay unchanged while topology still resolves.
 - [x] 1.3 Wire both DM-note layouts and validator packet assembly to the shared facts, with host changes limited to call sites. Replace names-only adjacency with the current place, landmarks/doors, and known or unexplored exits. Review 1-PC and 4-PC DM-note diffs before updating goldens deliberately; rerun the existing prompt goldens and packet checks. Verify unrelated note content and narrator atlas filtering stay intact.
 - [x] 1.4 Block ambiguous same-area and cross-area exits sharing a room ID, naming both choices. Verify the party does not move for either party size.
+- [x] 1.5 Carry area-qualified room identity through travel, use linked rooms for area-ID requests, and derive note aliases from the resolver without scanning other modules. Verify authored and unique-ID routes for 1-PC and 4-PC parties.
 
 ## 2. PR2 - Check and trim existing validation
 
