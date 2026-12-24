@@ -1655,7 +1655,7 @@ class TestStoryMoments(unittest.TestCase):
             tracker = self._campaign()
             self.assertEqual(self._deliver(tracker, None).drops, {"malformed_story_moments": 1})
             result = self._deliver(tracker, [
-                self._moment(kind="decision"), self._moment(speaker="Unsheeted NPC"),
+                self._moment(kind="rumour"), self._moment(speaker="Unsheeted NPC"),
                 self._moment(about="Thane"), self._moment(),
             ])
             self.assertEqual(result.drops, {
@@ -1666,6 +1666,85 @@ class TestStoryMoments(unittest.TestCase):
             self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
             result = self._deliver(tracker, [self._moment()] * 5)
             self.assertEqual(result.drops, {"limit": 2})
+            self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 3)
+
+    def _offer(self, kind, words, speaker="Thane"):
+        return {"kind": kind, "speaker": speaker, "words": words}
+
+    def test_player_offers_are_recorded_from_the_players_own_words(self):
+        typed = "[Thane]: My uncle Tobin runs the mill.  We go \u201cNorth\u201d first."
+        for count in (1, 4):
+            with self.subTest(count=count), isolated_campaign():
+                tracker = self._campaign(count)
+                offers = [
+                    self._offer("introduction", "my uncle tobin runs the mill."),
+                    self._offer("decision", 'We go "north" first.'),
+                ]
+                result = self._deliver(tracker, offers, typed=typed, narration="Thane speaks.")
+                self.assertEqual(result.drops, {})
+                self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 2)
+                self.assertEqual(self._rows(
+                    "SELECT event_type, summary, persistence_class, importance FROM memory_events"
+                    " ORDER BY event_type"
+                ), [
+                    ("decision", "Thane made a decision.", "ambient", 0),
+                    ("introduction", "Thane introduced something.", "ambient", 0),
+                ])
+                self.assertEqual(self._rows(
+                    "SELECT opaque_id, link_role FROM memory_links JOIN entities USING(entity_id)"
+                ), [("thane", "actor")] * 2)
+                replay = self._deliver(tracker, offers, typed=typed, narration="Thane speaks.")
+                self.assertEqual([event.status for event in replay.deliveries], ["duplicate"] * 2)
+
+    def test_player_offer_needs_one_known_player_and_their_own_words(self):
+        words = "The bridge is rotten."
+        cases = (
+            ("Lyra", f"[Thane]: {words}", "words_not_in_player_input"),
+            ("Thane", "[Thane]: The bridge is fine.", "words_not_in_player_input"),
+            ("Thane", words, "words_not_in_player_input"),
+            ("Thane", "", "words_not_in_player_input"),
+            ("Elder Mira", f"[Elder Mira]: {words}", "speaker_not_player"),
+            ("Thane and Lyra", f"[Thane]: {words}", "unresolved_speaker"),
+            ("Narrator", f"[Thane]: {words}", "unresolved_speaker"),
+        )
+        for kind in ("introduction", "decision"):
+            for speaker, typed, reason in cases:
+                with self.subTest(kind=kind, speaker=speaker, typed=typed), isolated_campaign():
+                    tracker = self._campaign(4)
+                    with patch.object(story_moments, "warning") as logged:
+                        result = self._deliver(
+                            tracker, [self._offer(kind, words, speaker)], typed=typed, narration=words,
+                        )
+                    self.assertEqual(result.drops, {reason: 1})
+                    self.assertIn(reason, logged.call_args.args[0])
+                    self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+
+    def test_two_sheets_with_one_name_are_ambiguous_for_offers(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            self.assertTrue(safe_write_json("characters/other-thane.json", {
+                "name": "Thane", "character_id": "other-thane", "type": "player",
+            }))
+            with patch.object(story_moments, "warning") as logged:
+                result = self._deliver(
+                    tracker, [self._offer("decision", "We wait.")], typed="[Thane]: We wait.",
+                )
+            self.assertEqual(result.drops, {"unresolved_speaker": 1})
+            logged.assert_called_once()
+            self.assertEqual(self._rows("SELECT event_id FROM memory_events"), [])
+
+    def test_player_offers_are_capped_and_never_fail_the_turn(self):
+        with isolated_campaign():
+            tracker = self._campaign()
+            words = ["One gate.", "Two gates.", "Three gates.", "Four gates."]
+            offers = [self._offer("introduction", item) for item in words]
+            typed = f"[Thane]: {' '.join(words)}"
+            with closing(sqlite3.connect("memory.db")) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                busy = self._deliver(tracker, offers[:1], typed=typed)
+                self.assertEqual(busy.drops, {"storage_unavailable": 1})
+            result = self._deliver(tracker, offers, typed=typed)
+            self.assertEqual(result.drops, {"limit": 1})
             self.assertEqual([event.status for event in result.deliveries], ["recorded"] * 3)
 
     def test_wrong_scope_and_generic_assistant_prose_create_no_events(self):
@@ -1766,7 +1845,7 @@ class TestNextNarratorRequest(unittest.TestCase):
                 "type": "npc" if name == "Mira" else "player",
             }))
 
-    def _life(self, seq, kind, witnesses=(), supersedes=None, stamp=None):
+    def _life(self, seq, kind, witnesses=(), supersedes=None, stamp=None, subject="Acheron"):
         from core.memory.committed_events import record_committed_event
 
         before, after = ("alive", "dead") if kind == "died" else ("dead", "alive")
@@ -1774,7 +1853,7 @@ class TestNextNarratorRequest(unittest.TestCase):
         result = record_committed_event(
             memory_db.DEFAULT_MEMORY_DB_PATH, source_kind="life_transition",
             source_key=f"life-{seq}", campaign_scope="scope", source_ts=stamp, source_order=seq,
-            event_kind=kind, verification_class="canonical_commit", subjects=("Acheron",),
+            event_kind=kind, verification_class="canonical_commit", subjects=(subject,),
             witnesses=witnesses, attribution="individual" if witnesses else "unresolved",
             supersedes_event_id=supersedes, summary=kind, payload={"transition_id": f"life-{seq}", "transition": kind,
                                    "seq": seq, "timestamp": stamp,
@@ -1866,16 +1945,209 @@ class TestNextNarratorRequest(unittest.TestCase):
     def test_overflow_is_bounded_and_said_out_loud(self):
         def setup(tracker):
             self._prepare(tracker)
-            for seq in range(1, 14):
+            for seq in range(1, 27):
                 stamp = f"2026-01-01T00:00:{seq:02d}Z"
                 self._life(seq, "died" if seq % 2 else "resurrected", stamp=stamp)
 
         messages = self._request(4, setup)
         block, = [msg["content"] for msg in messages
                   if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
-        self.assertEqual(len(self._lines(messages)), 12)
+        self.assertEqual(len(self._lines(messages)), 24)
         self.assertIn("This list is incomplete", block)
         self.assertLessEqual(len(block), 4096)
+
+    def _offer(self, tracker, kind, words, order=1, speaker="Acheron"):
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        result = deliver_story_moments(
+            {"narration": "So be it.",
+             "story_moments": [{"kind": kind, "speaker": speaker, "words": words}]},
+            f"[{speaker}]: {words}", tracker,
+            UtteranceSource(f"offer-{order}", "scope", f"2026-01-02T00:00:{order:02d}Z", order),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded")
+
+    def test_player_offer_returns_after_save_and_reload_with_credit(self):
+        from updates.save_game_manager import SaveGameManager
+
+        def setup(tracker):
+            self._prepare(tracker)
+            typed = "[Acheron]: My sister Ilse keeps the ferry, and we go there first."
+            response = {"narration": "The ferry it is.", "story_moments": [
+                {"kind": "introduction", "speaker": "Acheron", "words": "My sister Ilse keeps the ferry"},
+                {"kind": "decision", "speaker": "Acheron", "words": "we go there first"},
+            ]}
+            turn = story_moments.capture_story_moment_turn(response, typed, tracker)
+            entry = {"role": "assistant", "content": json.dumps(response)}
+            story_moments.save_accepted_story_moment_turn(
+                lambda history: safe_write_json("transcript.json", history),
+                [entry], entry, response, turn,
+            )
+            save = SaveGameManager()
+            with (
+                patch.object(save, "get_save_directory", return_value="modules/saved_games"),
+                patch.object(save, "_confirm_session_diary_checkpoint", return_value={}),
+            ):
+                ok, message = save.create_save_game()
+                self.assertTrue(ok, message)
+                saved = next(Path("modules/saved_games").iterdir())
+                os.remove(memory_db.DEFAULT_MEMORY_DB_PATH)
+                ok, message = save.restore_save_game(saved.name)
+                self.assertTrue(ok, message)
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                messages = self._request(size, setup)
+                self.assertEqual(self._lines(messages), [
+                    '- Acheron\'s player introduced: "My sister Ilse keeps the ferry"',
+                    '- Acheron\'s player decided: "we go there first"',
+                ])
+                block, = [msg["content"] for msg in messages
+                          if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
+                self.assertIn("not settled fact", block)
+
+    def test_offers_never_crowd_out_deaths_returns_or_oaths(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died")
+            self._oath(tracker, [])
+            for order in range(1, 31):
+                self._offer(tracker, "introduction", f"Stone {order} is here.", order)
+
+        for size in (1, 4):
+            with self.subTest(size=size), patch(
+                "core.memory.narrator_continuity.warning"
+            ) as logged:
+                lines = self._lines(self._request(size, setup))
+                self.assertEqual(len(lines), 24)
+                self.assertIn("Acheron died earlier", lines[0])
+                self.assertTrue(lines[1].startswith("- Mira swore"), lines)
+                # Newest offers fill what is left, still oldest first.
+                self.assertEqual(lines[2:], [
+                    f'- Acheron\'s player introduced: "Stone {order} is here."'
+                    for order in range(9, 31)
+                ])
+                logged.assert_not_called()
+
+    def _moment(self, tracker, order, kind, speaker, words, hearers=None):
+        """One story moment per utterance: oaths are narrated NPC words, the rest typed PC words."""
+        from core.memory.story_moments import UtteranceSource, deliver_story_moments
+
+        moment = {"kind": kind, "speaker": speaker, "words": words}
+        if hearers is not None:
+            moment.update(about=["Acheron"], hearers=hearers)
+        narration, typed = (words, "") if kind == "oath" else ("So be it.", f"[{speaker}]: {words}")
+        result = deliver_story_moments(
+            {"narration": narration, "story_moments": [moment]}, typed, tracker,
+            UtteranceSource(f"moment-{order}", "scope", f"2026-01-02T00:00:{order:02d}Z", order),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded")
+
+    def test_old_death_survives_newer_oaths_and_player_lines(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died", stamp="2026-01-01T00:00:01Z")
+            for order in range(1, 31):
+                self._moment(tracker, order, "oath", "Mira", f"Oath {order} holds.", hearers=[])
+            for order in range(31, 51):
+                self._moment(tracker, order, "introduction", "Acheron", f"Stone {order} is here.")
+            path = Path("characters/acheron.json")
+            path.write_text(json.dumps({**safe_read_json(path), "status": "dead"}))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                messages = self._request(size, setup)
+                self.assertEqual(self._lines(messages), [
+                    "- Acheron died earlier and is dead now.",
+                    *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(8, 31)],
+                ])
+                block, = [msg["content"] for msg in messages
+                          if msg["content"].startswith("=== COMMITTED CONTINUITY ===")]
+                self.assertIn("This list is incomplete", block)
+
+    def test_newest_life_event_per_character_survives_newer_life_events_of_another(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died", stamp="2026-01-01T00:00:01Z")
+            for seq in range(2, 32):
+                kind = "died" if seq % 2 == 0 else "resurrected"
+                self._life(seq, kind, subject="Mira", stamp=f"2026-01-01T00:00:{seq:02d}Z")
+            path = Path("characters/acheron.json")
+            path.write_text(json.dumps({**safe_read_json(path), "status": "dead"}))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup))
+                self.assertEqual(len(lines), 24)
+                self.assertEqual(lines[0], "- Acheron died earlier and is dead now.")
+                self.assertEqual(
+                    lines[-1], "- Mira was brought back from death earlier and is alive now.")
+
+    def test_oaths_outrank_newer_player_lines(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            for order in range(1, 6):
+                self._moment(tracker, order, "oath", "Mira", f"Oath {order} holds.", hearers=[])
+            for order in range(6, 36):
+                self._moment(tracker, order, "introduction", "Acheron", f"Stone {order} is here.")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lines(self._request(size, setup)), [
+                    *[f'- Mira swore to Acheron: "Oath {order} holds."' for order in range(1, 6)],
+                    *[f'- Acheron\'s player introduced: "Stone {order} is here."'
+                      for order in range(17, 36)],
+                ])
+
+    def test_early_introduction_survives_thirty_newer_decisions(self):
+        intro = '- Acheron\'s player introduced: "My sister Ilse keeps the ferry."'
+
+        def setup(tracker):
+            self._prepare(tracker)
+            self._moment(tracker, 1, "introduction", "Acheron", "My sister Ilse keeps the ferry.")
+            for order in range(2, 32):
+                self._moment(tracker, order, "decision", "Acheron", f"Gate {order} is ours.")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup))
+                self.assertEqual(lines[0], intro)
+                self.assertIn('- Acheron\'s player decided: "Gate 31 is ours."', lines)
+
+    def test_overflow_is_debug_only_while_real_failures_still_warn(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            for seq in range(1, 27):
+                self._life(seq, "died" if seq % 2 else "resurrected",
+                           stamp=f"2026-01-01T00:00:{seq:02d}Z")
+
+        def unreadable(tracker):
+            self._prepare(tracker)
+            Path(memory_db.DEFAULT_MEMORY_DB_PATH).write_text("not a database")
+
+        for size in (1, 4):
+            with self.subTest(size=size, case="overflow"), patch(
+                "core.memory.narrator_continuity.warning"
+            ) as warned, patch("core.memory.narrator_continuity.debug") as debugged:
+                self.assertEqual(len(self._lines(self._request(size, setup))), 24)
+                warned.assert_not_called()
+                debugged.assert_called()
+            with self.subTest(size=size, case="unreadable"), patch(
+                "core.memory.narrator_continuity.warning"
+            ) as warned:
+                self._request(size, unreadable)
+                warned.assert_called_once()
+
+    def test_offers_stay_out_of_campaign_milestones(self):
+        from core.memory.memory_retrieval import build_campaign_milestones
+
+        with isolated_campaign():
+            tracker = {"partyMembers": ["Acheron"]}
+            self._prepare(tracker)
+            self._offer(tracker, "decision", "We hold.")
+            with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn:
+                entity, = conn.execute("SELECT entity_id FROM entities").fetchone()
+            self.assertEqual(build_campaign_milestones([entity]), "")
 
     def test_json_only_restart_keeps_the_game_going(self):
         def setup(tracker):
