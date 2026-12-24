@@ -16,10 +16,12 @@ Builds a narrow, machine-readable packet for narrator and validator truth
 surfaces used by the gametest foundation slice.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug
+from utils.file_operations import safe_read_json
+from utils.location_path_finder import is_authored_concealed, query_authored_exits
 from utils.module_path_manager import ModulePathManager
 
 
@@ -100,11 +102,14 @@ def _extract_known_locations(
     return {"ids": known_ids, "names": known_names}
 
 
-def _extract_module_locations(module_name: str) -> List[Dict[str, Any]]:
-    """Extract module-wide location catalog for cross-area reconciliation."""
+def _extract_module_locations(
+    module_name: str,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    """Extract the legacy catalog and retain its authored area payloads."""
     module_locations: List[Dict[str, Any]] = []
+    module_areas: Dict[str, Dict[str, Any]] = {}
     if not module_name:
-        return module_locations
+        return module_locations, module_areas
 
     try:
         path_manager = ModulePathManager(module_name.replace(" ", "_"))
@@ -113,6 +118,7 @@ def _extract_module_locations(module_name: str) -> List[Dict[str, Any]]:
             area_payload = safe_json_load(area_path)
             if not isinstance(area_payload, dict):
                 continue
+            module_areas[area_id] = area_payload
 
             area_name = _safe_string(area_payload.get("areaName", "")) or _safe_string(area_payload.get("name", ""))
             for location in area_payload.get("locations", []):
@@ -138,7 +144,7 @@ def _extract_module_locations(module_name: str) -> List[Dict[str, Any]]:
             category="ai_validation",
         )
 
-    return module_locations
+    return module_locations, module_areas
 
 
 def _extract_adjacent_location_ids(location_data: Optional[Dict[str, Any]]) -> List[str]:
@@ -176,6 +182,53 @@ def _extract_adjacent_location_ids(location_data: Optional[Dict[str, Any]]) -> L
             seen.add(item)
             deduped.append(item)
     return deduped
+
+
+# TABLETOP MODE: Check legacy action aliases without using foreign rooms as
+# evidence for authored destinations. Other registered modules load later.
+def _travel_conflicts(module_name: str, module_areas: Dict[str, Dict[str, Any]]) -> frozenset[str]:
+    registry = safe_read_json("modules/world_registry.json")
+    modules = registry.get("modules") if isinstance(registry, dict) else None
+    if not isinstance(modules, (dict, list)):
+        return frozenset()
+
+    def area_ids_and_rooms(area_id: str, area: Dict[str, Any]) -> set[str]:
+        return {area_id, *_extract_known_locations(area)["ids"]}
+
+    conflicts: set[str] = set()
+    if module_name not in modules:
+        # The graph won't load the current module when it is not registered.
+        for area_id, area in module_areas.items():
+            conflicts.update(area_ids_and_rooms(area_id, area))
+        return frozenset(conflicts)
+
+    for other in modules:
+        if not isinstance(other, str) or not other or other == module_name:
+            continue
+        paths = ModulePathManager(other)
+        for area_id in paths.get_area_ids():
+            area = safe_read_json(paths.get_area_path(area_id))
+            if isinstance(area, dict):
+                conflicts.update(area_ids_and_rooms(area_id, area))
+    return frozenset(conflicts)
+
+
+def _extract_landmarks(location: Dict[str, Any]) -> List[Dict[str, Any]]:
+    landmarks: List[Dict[str, Any]] = []
+    for key in ("landmarks", "features"):
+        entries = location.get(key)
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if isinstance(entry, dict):
+                name = _safe_string(entry.get("name"))
+                description = _safe_string(entry.get("description"))
+                concealed = is_authored_concealed(entry)
+            else:
+                name, description, concealed = _safe_string(entry), "", False
+            if name or description:
+                landmarks.append({"name": name, "description": description, "concealed": concealed})
+    return landmarks
 
 
 def build_authoritative_state_packet(
@@ -217,7 +270,23 @@ def build_authoritative_state_packet(
         current_location_name = location_name_from_area
 
     known_locations = _extract_known_locations(resolved_area_data)
-    module_locations = _extract_module_locations(module_name)
+    module_locations, module_areas = _extract_module_locations(module_name)
+    if current_area_id and resolved_area_data is not None:
+        module_areas[current_area_id] = resolved_area_data
+    module_slug = module_name.replace(" ", "_")
+    place_location = resolved_location_data or {}
+    place = {
+        "id": f"{module_slug}:{current_area_id}:{current_location_id}"
+        if module_slug and current_area_id and current_location_id else None,
+        "name": current_location_name,
+        "area_id": current_area_id,
+        "area_name": _safe_string((resolved_area_data or {}).get("areaName")) or current_area_name,
+        "landmarks": _extract_landmarks(place_location),
+        "exits": query_authored_exits(
+            module_slug, current_area_id, place_location, module_areas,
+            travel_conflicts=_travel_conflicts(module_slug, module_areas),
+        ),
+    }
     adjacent_location_ids = _extract_adjacent_location_ids(resolved_location_data)
     if not adjacent_location_ids and current_location_id:
         for location in module_locations:
@@ -323,6 +392,7 @@ def build_authoritative_state_packet(
             "adjacent_location_ids": adjacent_location_ids,
             "adjacent_location_names": adjacent_location_names,
         },
+        "place": place,
         "topology": {
             "known_location_ids": known_locations.get("ids", []),
             "known_location_names": known_locations.get("names", []),

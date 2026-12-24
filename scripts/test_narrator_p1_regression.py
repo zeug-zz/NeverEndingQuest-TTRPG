@@ -9,10 +9,11 @@ import ast
 import io
 import json
 import os
-import re
 import shutil
 import sqlite3
+import sys
 import tempfile
+import types
 import unittest
 from contextlib import closing, contextmanager, redirect_stdout
 from dataclasses import replace
@@ -22,12 +23,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID
 
-from core.memory import memory_db
+from core.memory import memory_db, story_moments
 from core.memory import party_transition_memory as transitions
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from core.memory.memory_portability import export_memory_db_package, import_memory_db_package
 from core.memory.narrator_continuity import STORY_MOMENT_INSTRUCTION
 from utils import pc_manager
+from utils.encoding_utils import safe_json_dump
 from utils.file_operations import safe_read_json, safe_write_json
 
 
@@ -42,6 +44,34 @@ def isolated_campaign():
             yield
         finally:
             os.chdir(root)
+
+
+def _import_main_owner():
+    """Import the real host with provider-facing startup dependencies stubbed."""
+    config_stub = types.ModuleType("config")
+    config_stub.OPENAI_API_KEY = ""
+    config_stub.OPENROUTER_API_KEY = ""
+    config_stub.DM_MAIN_MODEL = "fixture-main"
+    config_stub.DM_SUMMARIZATION_MODEL = "fixture-summary"
+    config_stub.DM_VALIDATION_MODEL = "fixture-validation"
+    config_stub.MULTIPLAYER_MODE = True
+    config_stub.__getattr__ = lambda name: "" if name.endswith("_API_KEY") else False
+    combat_stub = types.ModuleType("core.managers.combat_manager")
+    combat_stub.run_combat_simulation = lambda *_args, **_kwargs: None
+    web_stub = types.ModuleType("web.web_interface")
+    web_stub.__getattr__ = lambda _name: None
+    stubs = {
+        "config": config_stub,
+        "core.managers.combat_manager": combat_stub,
+        "core.ai.action_handler": types.ModuleType("core.ai.action_handler"),
+        "web.web_interface": web_stub,
+    }
+    with patch.dict(sys.modules, stubs):
+        import utils.ai_client_factory as ai_client_factory
+
+        with patch.object(ai_client_factory, "create_chat_client", return_value=None):
+            import main
+    return main
 
 
 class TestNarratorIdentity(unittest.TestCase):
@@ -1031,6 +1061,31 @@ class TestCommittedEvent(unittest.TestCase):
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM memory_events").fetchone(), (0,))
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM entities").fetchone(), (0,))
 
+    def test_accepted_utterance_waits_briefly_for_busy_database(self):
+        with isolated_campaign():
+            self._campaign()
+            self.assertTrue(safe_write_json("characters/npc.json", {"name": "Priest", "character_id": "npc-1"}))
+            oath = {
+                **self._life_event(), "source_kind": "accepted_utterance", "source_key": "story-moment-1",
+                "event_kind": "oath", "verification_class": "accepted_speech",
+                "payload": {"words": "I will bring her back."}, "summary": "An oath was spoken.",
+                "actors": ("npc-1",), "witnesses": ("pc-0",), "attribution": "individual",
+                "source_order": 2,
+            }
+            with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self._record(oath).status, "recorded")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.kwargs["timeout"], 1.0)
+
+    def test_life_transition_does_not_wait_on_busy_database(self):
+        with isolated_campaign():
+            self._campaign()
+            event = self._life_event()
+            with patch("core.memory.committed_events.sqlite3.connect", wraps=sqlite3.connect) as connect:
+                self.assertEqual(self._record(event).status, "recorded")
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(connect.call_args.kwargs["timeout"], 0.0)
+
     def test_life_edges_sort_by_occurrence_even_when_delivered_out_of_order(self):
         with isolated_campaign():
             self._campaign()
@@ -1218,49 +1273,57 @@ class TestStoryMoments(unittest.TestCase):
             return conn.execute(sql).fetchall()
 
     def _host(self):
-        # Execute the actual host functions without importing startup/provider clients.
-        from core.memory import story_moments
-        from utils.encoding_utils import safe_json_dump, sanitize_text
+        """Return the real host with its side-effecting globals patched for this test."""
+        main = _import_main_owner()
+        self.enterContext(patch.multiple(
+            main,
+            location_graph=None,
+            json_file="transcript.json",
+            needs_conversation_history_update=False,
+            safe_json_dump=safe_json_dump,  # not main's: an earlier subTest may mock it
+            colored=lambda text, _: text,
+            debug=Mock(), info=Mock(), warning=Mock(), error=Mock(),
+            is_creation_mode_active=Mock(return_value=False),
+            handle_character_creation_response=Mock(return_value="not_candidate"),
+            ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR=False,
+            IncrementalLocationCompressor=Mock(return_value=Mock(
+                should_compress=Mock(return_value=False))),
+            action_handler=SimpleNamespace(process_action=Mock(return_value=True)),
+            load_json_file=Mock(return_value={}),
+            extract_atomic_tracked_transfer_pairs=lambda actions, _: ([], actions),
+            get_ai_response=Mock(side_effect=AssertionError("unexpected provider call")),
+            trace_combat_exit_complete=Mock(),
+        ))
+        self.enterContext(patch.object(
+            main.process_ai_response, "_just_finished_combat", False, create=True,
+        ))
+        return main
 
-        names = {
-            "extract_json_from_codeblock", "process_ai_response",
-            "save_conversation_history", "validate_json_structure",
-        }
+    def _assert_loop_passes_raw_tagged_input(self):
+        # Static check of the call site: the loop itself cannot run in a test.
         tree = ast.parse((Path(__file__).resolve().parents[1] / "main.py").read_text())
         loop = next(node for node in tree.body if getattr(node, "name", None) == "main_game_loop")
-        accepted_call = next(
-            node for node in ast.walk(loop)
+        calls = [
+            node.value for node in ast.walk(loop)
             if isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "final_result"
-                    for target in node.targets)
+            and [ast.unparse(target) for target in node.targets] == ["final_result"]
             and isinstance(node.value, ast.Call)
-            and isinstance(node.value.func, ast.Name)
-            and node.value.func.id == "process_ai_response"
+            and ast.unparse(node.value.func) == "process_ai_response"
+        ]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([ast.unparse(arg) for arg in calls[0].args], [
+            "ai_response_content", "party_tracker_data", "location_data", "conversation_history",
+        ])
+        self.assertEqual(
+            {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords},
+            {"ordinary_player_input":
+             "user_input_text if not should_inject_creation_prompt else None"},
         )
-        tree.body = [node for node in tree.body if getattr(node, "name", None) in names]
-        namespace = {
-            "json": json, "re": re, "story_moments": story_moments, "location_graph": None,
-            "json_file": "transcript.json", "safe_json_dump": safe_json_dump,
-            "sanitize_text": sanitize_text, "colored": lambda text, _: text,
-            "debug": Mock(), "info": Mock(), "warning": Mock(), "error": Mock(),
-            "is_creation_mode_active": Mock(return_value=False),
-            "ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR": False,
-            "IncrementalLocationCompressor": Mock(return_value=Mock(
-                should_compress=Mock(return_value=False))),
-            "action_handler": SimpleNamespace(process_action=Mock(return_value=True)),
-            "load_json_file": Mock(return_value={}),
-            "extract_atomic_tracked_transfer_pairs": lambda actions, _: ([], actions),
-        }
-        exec(compile(tree, "main.py", "exec"), namespace)
-        namespace["accept_from_loop"] = compile(
-            ast.Module(body=[accepted_call], type_ignores=[]), "main.py", "exec",
-        )
-        return namespace
 
     def test_ordinary_host_delivery_requires_confirmed_write(self):
-        from core.memory import story_moments
         from core.validation.dm_response_validator import DMResponseValidator
 
+        self._assert_loop_passes_raw_tagged_input()
         for count, write_ok, delivery_error in (
             (1, True, False), (4, True, False), (4, False, False), (1, True, True),
         ):
@@ -1276,16 +1339,16 @@ class TestStoryMoments(unittest.TestCase):
                 host = self._host()
                 if count == 4:
                     payload["actions"] = [{"updateTime": {"timeEstimate": 5}}]
-                    host["action_handler"].process_action.side_effect = (
+                    host.action_handler.process_action.side_effect = (
                         lambda *_: tracker["partyMembers"].remove("Lyra")
                     )
-                valid, fixed, reason = host["validate_json_structure"](json.dumps(payload))
+                valid, fixed, reason = host.validate_json_structure(json.dumps(payload))
                 self.assertTrue(valid, reason)
                 valid, errors, parsed = DMResponseValidator().validate_response(fixed)
                 self.assertTrue(valid, errors)
                 self.assertEqual(parsed["story_moments"], [moment])
                 if not write_ok:
-                    host["safe_json_dump"] = Mock(return_value=False)
+                    host.safe_json_dump = Mock(return_value=False)
                 original_delivery = story_moments.deliver_story_moments
 
                 def deliver(*args):
@@ -1297,12 +1360,9 @@ class TestStoryMoments(unittest.TestCase):
                 history = [{"role": "user", "content": typed + "\nDM Note: extra"}]
                 with patch.object(story_moments, "deliver_story_moments", side_effect=deliver) as delivery:
                     with redirect_stdout(io.StringIO()) as output:
-                        exec(host["accept_from_loop"], host, {
-                            "ai_response_content": fixed, "party_tracker_data": tracker,
-                            "location_data": {}, "conversation_history": history,
-                            "user_input_text": typed, "retry_count": int(count == 4),
-                            "should_inject_creation_prompt": False,
-                        })
+                        host.process_ai_response(
+                            fixed, tracker, {}, history, ordinary_player_input=typed,
+                        )
                     self.assertIn("Dungeon Master: Mira nods.", output.getvalue())
                     self.assertNotIn("I promise", output.getvalue())
                     self.assertEqual(delivery.call_count, int(write_ok))
@@ -1332,8 +1392,6 @@ class TestStoryMoments(unittest.TestCase):
                     self.assertEqual(self._rows("SELECT source_key FROM committed_events"), events)
 
     def test_location_change_and_encounter_host_turns_deliver_npc_oaths(self):
-        from core.memory import story_moments
-
         for count in (1, 4):
             for action_name in ("transitionLocation", "createEncounter"):
                 with self.subTest(count=count, action=action_name), isolated_campaign():
@@ -1358,7 +1416,7 @@ class TestStoryMoments(unittest.TestCase):
                         story_moments, "deliver_story_moments", side_effect=deliver
                     ) as delivery:
                         with redirect_stdout(io.StringIO()):
-                            host["process_ai_response"](
+                            host.process_ai_response(
                                 json.dumps(payload), tracker, {}, [],
                                 ordinary_player_input="[Thane]: We leave now.",
                             )
@@ -1372,20 +1430,17 @@ class TestStoryMoments(unittest.TestCase):
                     )
 
     def test_combat_followup_does_not_deliver_original_response_oath(self):
-        from core.memory import story_moments
-
         for count in (1, 4):
             with self.subTest(count=count), isolated_campaign():
                 tracker = self._campaign(count)
                 host = self._host()
-                host["action_handler"].process_action.return_value = {
+                host.action_handler.process_action.return_value = {
                     "status": "needs_post_combat_narration",
                 }
-                host["get_ai_response"] = Mock(return_value=json.dumps({
+                host.get_ai_response = Mock(return_value=json.dumps({
                     "narration": "The clash is over.",
                     "actions": [],
                 }))
-                host["trace_combat_exit_complete"] = Mock()
                 payload = {
                     "narration": "Elder Mira says, 'I'll hold the gate.'",
                     "story_moments": [self._moment()],
@@ -1397,7 +1452,7 @@ class TestStoryMoments(unittest.TestCase):
 
                 with patch.object(story_moments, "deliver_story_moments") as delivery:
                     with redirect_stdout(io.StringIO()):
-                        host["process_ai_response"](
+                        host.process_ai_response(
                             json.dumps(payload), tracker, {}, [],
                             ordinary_player_input="[Thane]: Fight them.",
                         )
@@ -1405,8 +1460,6 @@ class TestStoryMoments(unittest.TestCase):
                 delivery.assert_not_called()
 
     def test_pending_module_archive_turn_delivers_npc_oath(self):
-        from core.memory import story_moments
-
         for count in (1, 4):
             with self.subTest(count=count), isolated_campaign():
                 tracker = self._campaign(count)
@@ -1422,7 +1475,7 @@ class TestStoryMoments(unittest.TestCase):
                         return {"response_data": {"pending_archive": pending_archive}}
                     return True
 
-                host["action_handler"].process_action.side_effect = process_action
+                host.action_handler.process_action.side_effect = process_action
                 narration = "Elder Mira says, 'I'll hold the gate until you return.'"
                 payload = {
                     "narration": narration,
@@ -1447,7 +1500,7 @@ class TestStoryMoments(unittest.TestCase):
                         story_moments, "deliver_story_moments", side_effect=deliver
                     ) as delivery:
                         with redirect_stdout(io.StringIO()):
-                            host["process_ai_response"](
+                            host.process_ai_response(
                                 json.dumps(payload), tracker, {}, [],
                                 ordinary_player_input="[Thane]: We leave now.",
                             )
@@ -1462,8 +1515,6 @@ class TestStoryMoments(unittest.TestCase):
                 )
 
     def test_nonordinary_host_responses_do_not_deliver(self):
-        from core.memory import story_moments
-
         for count in (1, 4):
             for kind in (
                 "startup_or_followup", "createNewModule", "levelUp",
@@ -1481,33 +1532,30 @@ class TestStoryMoments(unittest.TestCase):
                     if kind == "startup_or_followup":
                         kwargs.clear()
                     elif kind == "creation":
-                        host["is_creation_mode_active"].return_value = True
-                        host["handle_character_creation_response"] = Mock(
-                            return_value="not_candidate"
-                        )
+                        host.is_creation_mode_active.return_value = True
                     else:
                         payload["actions"] = [{
                             "action": kind if kind != "error" else "updateTime",
                             "parameters": {},
                         }]
                     if kind == "error":
-                        host["action_handler"].process_action.return_value = {
+                        host.action_handler.process_action.return_value = {
                             "status": "error",
                         }
                     response = "not JSON" if kind == "invalid_json" else json.dumps(payload)
                     with patch.object(story_moments, "deliver_story_moments") as delivery:
                         with redirect_stdout(io.StringIO()):
-                            host["process_ai_response"](response, tracker, {}, [], **kwargs)
+                            host.process_ai_response(response, tracker, {}, [], **kwargs)
                         delivery.assert_not_called()
 
     def test_transcript_writer_reports_actual_success_and_failure(self):
         with isolated_campaign():
             host = self._host()
-            self.assertIs(host["save_conversation_history"]([]), True)
-            host["safe_json_dump"] = Mock(return_value=False)
-            self.assertIs(host["save_conversation_history"]([]), False)
-            host["safe_json_dump"] = Mock(side_effect=OSError)
-            self.assertIs(host["save_conversation_history"]([]), False)
+            self.assertIs(host.save_conversation_history([]), True)
+            host.safe_json_dump = Mock(return_value=False)
+            self.assertIs(host.save_conversation_history([]), False)
+            host.safe_json_dump = Mock(side_effect=OSError)
+            self.assertIs(host.save_conversation_history([]), False)
 
     def test_npc_oath_preserves_spoken_fact_and_known_hearers_in_both_party_shapes(self):
         for count, witnesses in ((1, ["thane"]), (4, ["lyra", "thane"])):

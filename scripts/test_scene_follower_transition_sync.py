@@ -265,14 +265,12 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
             date_time_str="1492 Ches 20 08:00",
             current_season="Spring",
             current_module_name="Nexus",
-            current_location_name="North Chapel",
             current_location_id="NC05",
-            current_area_name="Nexus Chapel",
             plot_points_str="None",
             side_quests_str="None",
             monsters_str="None",
             traps_str="None",
-            connected_locations_str="NC04, NC06",
+            travel_hints="",
         )
 
         self.assertIn("--- SCENE FOLLOWERS PRESENT HERE ---", dm_note)
@@ -302,14 +300,12 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
             date_time_str="1492 Ches 20 08:00",
             current_season="Spring",
             current_module_name="Nexus",
-            current_location_name="North Chapel",
             current_location_id="NC05",
-            current_area_name="Nexus Chapel",
             plot_points_str="None",
             side_quests_str="None",
             monsters_str="None",
             traps_str="None",
-            connected_locations_str="NC04, NC06",
+            travel_hints="",
         )
 
         self.assertNotIn("--- SCENE FOLLOWERS PRESENT HERE ---", dm_note)
@@ -340,14 +336,12 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
             date_time_str="1492 Ches 20 08:00",
             current_season="Spring",
             current_module_name="Nexus",
-            current_location_name="North Chapel",
             current_location_id="NC05",
-            current_area_name="Nexus Chapel",
             plot_points_str="None",
             side_quests_str="None",
             monsters_str="None",
             traps_str="None",
-            connected_locations_str="NC04, NC06",
+            travel_hints="",
         )
 
         self.assertIn("--- SCENE FOLLOWERS PRESENT HERE ---", dm_note)
@@ -378,14 +372,12 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
             date_time_str="1492 Ches 20 08:00",
             current_season="Spring",
             current_module_name="Nexus",
-            current_location_name="North Chapel",
             current_location_id="NC05",
-            current_area_name="Nexus Chapel",
             plot_points_str="None",
             side_quests_str="None",
             monsters_str="None",
             traps_str="None",
-            connected_locations_str="NC04, NC06",
+            travel_hints="",
         )
 
         self.assertNotIn("--- SCENE FOLLOWERS PRESENT HERE ---", dm_note)
@@ -418,14 +410,12 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
                 date_time_str="1492 Ches 20 08:00",
                 current_season="Spring",
                 current_module_name="Nexus",
-                current_location_name="North Chapel",
                 current_location_id="NC05",
-                current_area_name="Nexus Chapel",
                 plot_points_str="None",
                 side_quests_str="None",
                 monsters_str="None",
                 traps_str="None",
-                connected_locations_str="NC04, NC06",
+                travel_hints="",
             )
             projected_lines.append(
                 [

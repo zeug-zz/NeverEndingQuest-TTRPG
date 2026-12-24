@@ -26,6 +26,7 @@ from utils.module_path_manager import ModulePathManager
 from utils.pc_manager import should_use_abstraction_layer
 from utils.authoritative_state_packet import build_authoritative_state_packet
 from utils.character_state_hygiene import get_supernatural_state_summary
+from utils.dm_note_place import format_dm_note_place
 from utils.scene_follower_state import (
     get_follower_records,
     load_followers,
@@ -33,13 +34,6 @@ from utils.scene_follower_state import (
     normalize_scene_follower_record,
     follower_is_scene_present,
 )
-
-
-def _normalize_display_location_name(location_name: str) -> str:
-    """Strip legacy room-number prefixes from user-facing location names."""
-    if not isinstance(location_name, str):
-        return ""
-    return location_name.split(": ", 1)[1] if location_name.lower().startswith("room ") and ": " in location_name else location_name
 
 
 def should_use_multi_pc_dm_note(party_tracker_data: Optional[Dict[str, Any]]) -> bool:
@@ -521,14 +515,12 @@ def build_multi_pc_dm_note(
     date_time_str: str,
     current_season: str,
     current_module_name: str,
-    current_location_name: str,
     current_location_id: str,
-    current_area_name: str,
     plot_points_str: str,
     side_quests_str: str,
     monsters_str: str,
     traps_str: str,
-    connected_locations_str: str,
+    travel_hints: str,
     module_creation_prompt: str = "",
     should_inject_creation_prompt: bool = False
 ) -> str:
@@ -549,14 +541,12 @@ def build_multi_pc_dm_note(
         date_time_str: Current date/time string
         current_season: Current season
         current_module_name: Current module name
-        current_location_name: Current location name
         current_location_id: Current location ID
-        current_area_name: Current area name
         plot_points_str: Formatted plot points
         side_quests_str: Formatted side quests
         monsters_str: Formatted monster list
         traps_str: Formatted trap list
-        connected_locations_str: Connected locations display string
+        travel_hints: Separate transfer and hub hints, including leading newlines
         module_creation_prompt: Module creation prompt text (if active)
         should_inject_creation_prompt: Whether module creation mode is active
         
@@ -591,9 +581,7 @@ def build_multi_pc_dm_note(
     party_npcs_str = format_party_npcs(party_npcs)
 
     effective_module_name = packet_module.get("name") or current_module_name
-    effective_location_name = _normalize_display_location_name(packet_world.get("current_location_name") or current_location_name)
     effective_location_id = packet_world.get("current_location_id") or current_location_id
-    effective_area_name = packet_world.get("current_area_name") or current_area_name
     
     # Start building DM Note
     dm_note_parts = []
@@ -602,8 +590,7 @@ def build_multi_pc_dm_note(
     dm_note_parts.append("--- WORLD STATE ---")
     dm_note_parts.append(f"Current date and time: {date_time_str}, {current_season} season")
     dm_note_parts.append(f"Current module: {effective_module_name}")
-    dm_note_parts.append(f"Current location: {effective_location_name} ({effective_location_id}) in the {effective_area_name} area")
-    dm_note_parts.append(f"Adjacent locations: {connected_locations_str}")
+    dm_note_parts.append(format_dm_note_place(authoritative_state_packet["place"]) + travel_hints)
     dm_note_parts.append("")  # Blank line
     
     # --- MECHANICAL STATE SECTION ---
