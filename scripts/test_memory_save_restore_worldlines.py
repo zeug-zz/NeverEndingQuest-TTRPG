@@ -35,6 +35,9 @@ try:
         validate_memory_package,
     )
     from updates.save_game_manager import SaveGameManager, RESTORE_CONTEXT_FILE
+    from core.memory.life_transition_delivery import deliver_life_transitions
+    from utils import reset_campaign
+    from utils.campaign_identity import get_or_create_campaign_instance_id
     MEMORY_AVAILABLE = True
 except ImportError as e:
     MEMORY_AVAILABLE = False
@@ -370,6 +373,208 @@ class TestPackageDirectoryExclusion(unittest.TestCase):
         """Helper to check none of the items are in container."""
         for item in items:
             self.assertNotIn(item, container, f"'{item}' should not be in copied files")
+
+
+def _write_json(path: str, value: Any) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(value, handle)
+
+
+def _event_ids(db_path: str = "data/memory.db") -> list:
+    conn = sqlite3.connect(db_path)
+    try:
+        return [row[0] for row in conn.execute("SELECT event_id FROM memory_events ORDER BY event_id")]
+    finally:
+        conn.close()
+
+
+def _add_event(event_id: str, db_path: str = "data/memory.db") -> None:
+    conn = sqlite3.connect(db_path)
+    try:
+        _create_test_entity(conn, "test_char")
+        _create_test_event(conn, event_id, "test_char", event_id)
+    finally:
+        conn.close()
+
+
+class _IsolatedCampaign(unittest.TestCase):
+    """A small campaign in a temporary working directory."""
+
+    PARTY = ["hero"]
+    COMPANION = "data/companion_memories/ally_memories.json"
+    CHRONICLE = "modules/campaign_summaries/Test_Module_summary_001.json"
+    ARCHIVE = "modules/campaign_archives/Test_Module_conversation_001.json"
+
+    def setUp(self) -> None:
+        self.old_cwd = os.getcwd()
+        self.temp_dir = tempfile.mkdtemp(prefix="neq_isolated_campaign_")
+        os.chdir(self.temp_dir)
+        os.makedirs("modules/Test_Module")
+        _write_json("party_tracker.json", {"module": "Test_Module", "partyMembers": self.PARTY,
+                                           "partyNPCs": [], "worldConditions": {}})
+        _write_json("characters/hero.json", {"name": "Hero"})
+        init_memory_db("data/memory.db")
+        _add_event("before_save")
+
+    def tearDown(self) -> None:
+        os.chdir(self.old_cwd)
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _save(self) -> str:
+        ok, message = SaveGameManager().create_save_game("test")
+        self.assertTrue(ok, message)
+        return SaveGameManager().list_save_games()[0]["save_folder"]
+
+    def _restore_backup(self) -> str:
+        names = [n for n in os.listdir("modules/backups") if n.startswith("restore_backup_")]
+        self.assertEqual(len(names), 1)
+        return os.path.join("modules/backups", names[0])
+
+
+@unittest.skipIf(not MEMORY_AVAILABLE, "Memory modules not available")
+class TestRestoreLeavesNoLaterMemory(_IsolatedCampaign):
+    """Restore returns memory files to the saved point, recoverably."""
+
+    def test_later_chronicles_and_companion_memory_removed(self) -> None:
+        for party in (["hero"], ["hero", "two", "three", "four"]):
+            with self.subTest(party=len(party)):
+                shutil.rmtree("modules/backups", ignore_errors=True)
+                shutil.rmtree("modules/Test_Module/saved_games", ignore_errors=True)
+                _write_json("party_tracker.json", {"module": "Test_Module", "partyMembers": party})
+                _write_json(self.COMPANION, {"memory": "old"})
+                folder = self._save()
+                _write_json(self.COMPANION, {"memory": "later"})
+                _write_json("data/companion_memories/new_memories.json", {})
+                _write_json(self.CHRONICLE, {"summary": "later"})
+                _write_json(self.ARCHIVE, {"later": True})
+                _add_event("after_save")
+
+                ok, message = SaveGameManager().restore_save_game(folder)
+
+                self.assertTrue(ok, message)
+                with open(self.COMPANION, encoding="utf-8") as handle:
+                    self.assertEqual(json.load(handle), {"memory": "old"})
+                self.assertFalse(os.path.exists("data/companion_memories/new_memories.json"))
+                self.assertFalse(os.path.exists(self.CHRONICLE))
+                self.assertFalse(os.path.exists(self.ARCHIVE))
+                self.assertEqual(_event_ids(), ["before_save"])
+                backup = self._restore_backup()
+                for path in (self.COMPANION, self.CHRONICLE, self.ARCHIVE,
+                             "data/companion_memories/new_memories.json"):
+                    self.assertTrue(os.path.exists(os.path.join(backup, path)), path)
+                self.assertIn("after_save", _event_ids(os.path.join(backup, "data/memory.db")))
+
+    def test_save_without_companion_memory_keeps_current(self) -> None:
+        folder = self._save()
+        _write_json(self.COMPANION, {"memory": "later"})
+
+        ok, message = SaveGameManager().restore_save_game(folder)
+
+        self.assertTrue(ok, message)
+        self.assertTrue(os.path.exists(self.COMPANION))
+
+    def test_busy_memory_database_changes_nothing(self) -> None:
+        _write_json(self.COMPANION, {"memory": "old"})
+        folder = self._save()
+        _write_json("characters/hero.json", {"name": "Hero", "later": True})
+        _write_json(self.CHRONICLE, {"summary": "later"})
+        _add_event("after_save")
+        writer = sqlite3.connect("data/memory.db")
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            ok, _message = SaveGameManager().restore_save_game(folder)
+        finally:
+            writer.close()
+
+        self.assertFalse(ok)
+        with open("characters/hero.json", encoding="utf-8") as handle:
+            self.assertTrue(json.load(handle)["later"])
+        self.assertTrue(os.path.exists(self.CHRONICLE))
+        self.assertEqual(_event_ids(), ["after_save", "before_save"])
+
+    def test_later_restore_failure_puts_memory_back(self) -> None:
+        _write_json("modules/campaign.json", {"campaignName": "test"})
+        folder = self._save()
+        _add_event("after_save")
+        with patch("updates.save_game_manager.restore_campaign_state", return_value=False):
+            ok, _message = SaveGameManager().restore_save_game(folder)
+
+        self.assertFalse(ok)
+        self.assertEqual(_event_ids(), ["after_save", "before_save"])
+
+    def test_older_save_without_memory_package_keeps_backup(self) -> None:
+        folder = self._save()
+        shutil.rmtree(f"modules/Test_Module/saved_games/{folder}/memory_db_package")
+
+        ok, message = SaveGameManager().restore_save_game(folder)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(_event_ids(), [])
+        self.assertEqual(_event_ids(os.path.join(self._restore_backup(), "data/memory.db")), ["before_save"])
+
+
+@unittest.skipIf(not MEMORY_AVAILABLE, "Memory modules not available")
+class TestResetLeavesNoOldMemory(_IsolatedCampaign):
+    """Reset backs up campaign memory and then removes it."""
+
+    def _sheet_with_death(self) -> None:
+        _write_json("characters/hero.json", {
+            "name": "Hero", "character_id": "hero-id",
+            "_life_transitions": [{"transition_id": "t1", "seq": 1, "transition": "died",
+                                   "timestamp": "2026-01-01T00:00:00Z"}],
+        })
+
+    def _backup_dir(self) -> str:
+        names = [n for n in os.listdir("modules/backups") if n.startswith("campaign_backup_")]
+        self.assertEqual(len(names), 1)
+        return os.path.join("modules/backups", names[0])
+
+    def test_reset_backs_up_then_removes_memory(self) -> None:
+        self._sheet_with_death()
+        _write_json(self.COMPANION, {"memory": "old"})
+        _write_json("modules/Test_Module/module_plot.json", {"state": "played"})
+        _write_json("modules/Test_Module/module_plot_BU.json", {"state": "clean"})
+        holder = sqlite3.connect("data/memory.db")
+        holder.execute("PRAGMA journal_mode = WAL")
+        holder.execute("PRAGMA wal_autocheckpoint = 0")
+        _create_test_event(holder, "only_in_wal", "test_char", "recent")
+        try:
+            reset_campaign.perform_reset_logic()
+        finally:
+            holder.close()
+
+        backup = self._backup_dir()
+        self.assertIn("only_in_wal", _event_ids(os.path.join(backup, "data/memory.db")))
+        for suffix in ("", "-wal", "-shm"):
+            self.assertFalse(os.path.exists("data/memory.db" + suffix), suffix)
+        self.assertTrue(os.path.exists(os.path.join(backup, self.COMPANION)))
+        self.assertTrue(os.path.exists(os.path.join(backup, "characters/hero.json")))
+        with open(os.path.join(backup, "modules/Test_Module/module_plot.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"state": "played"})
+        with open("characters/hero.json", encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"name": "Hero", "character_id": "hero-id"})
+
+        init_memory_db("data/memory.db")
+        _write_json("modules/campaign.json", {"campaignName": "new"})
+        get_or_create_campaign_instance_id()
+        deliver_life_transitions("data/memory.db")
+        conn = sqlite3.connect("data/memory.db")
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM committed_events").fetchone()[0], 0)
+        finally:
+            conn.close()
+
+    def test_failed_backup_keeps_memory(self) -> None:
+        self._sheet_with_death()
+        with patch("utils.reset_campaign.snapshot_memory_db",
+                   side_effect=sqlite3.OperationalError("busy")):
+            with self.assertRaises(sqlite3.OperationalError):
+                reset_campaign.perform_reset_logic()
+
+        self.assertEqual(_event_ids(), ["before_save"])
+        with open("characters/hero.json", encoding="utf-8") as handle:
+            self.assertIn("_life_transitions", json.load(handle))
 
 
 if __name__ == "__main__":
