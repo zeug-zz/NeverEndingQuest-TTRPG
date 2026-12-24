@@ -18,6 +18,8 @@ import sys
 import tempfile
 import sqlite3
 import json
+import unittest
+from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -28,6 +30,32 @@ from core.memory.party_transition_memory import (
     DEFAULT_MEMORY_DB_PATH,
 )
 from core.memory.memory_db import init_memory_db
+from core.memory.character_memory_identity import link_legacy_character_entities
+from utils.character_identity import normalize_character_name
+from utils.file_operations import safe_write_json
+
+
+_check = unittest.TestCase()
+
+
+@contextmanager
+def _character_sandbox(*names):
+    root = os.getcwd()
+    with tempfile.TemporaryDirectory(dir="tmp") as temp_dir:
+        sandbox = os.path.abspath(temp_dir)
+        try:
+            os.chdir(sandbox)
+            os.mkdir("characters")
+            os.mkdir("modules")
+            _check.assertTrue(safe_write_json(
+                "modules/campaign.json", {"campaign_instance_id": "retirement-test"},
+            ))
+            for name in names:
+                path = f"characters/{normalize_character_name(name)}.json"
+                _check.assertTrue(safe_write_json(path, {"name": name}))
+            yield sandbox
+        finally:
+            os.chdir(root)
 
 
 def _utc_now_iso() -> str:
@@ -40,7 +68,7 @@ def test_retirement_and_return_persistence():
     """Test 5.3.1: Retirement and return events persist correctly with role_transition type."""
     print("Test 5.3.1: Retirement and return persistence...")
     
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with _character_sandbox("TestCharacter", "Witness1", "Witness2", "Scout Kira") as tmpdir:
         db_path = os.path.join(tmpdir, "test.db")
         init_memory_db(db_path)
         
@@ -60,6 +88,7 @@ def test_retirement_and_return_persistence():
                 """, (witness_name, witness_name.replace("_", " ").title(), now_ts, now_ts))
             conn.commit()
             conn.close()
+            _check.assertEqual(link_legacy_character_entities(db_path)["linked"], 3)
             
             party_tracker = {
                 "partyMembers": ["Witness1", "Witness2"],
@@ -77,7 +106,9 @@ def test_retirement_and_return_persistence():
             assert retirement_result["status"] == "success", f"Retirement failed: {retirement_result}"
             assert retirement_result["event_id"] is not None, "Retirement missing event_id"
             assert retirement_result["entity_id"] == "testcharacter", f"Wrong entity_id: {retirement_result['entity_id']}"
-            assert retirement_result["links_created"] > 0, "No witness links created"
+            _check.assertEqual(
+                retirement_result["links_created"], 4, "Missing actor or witness links",
+            )
             print(f"  [OK] Retirement persisted: {retirement_result['event_id']}")
             
             # Verify in DB
@@ -134,7 +165,7 @@ def test_no_purge_existing_links():
     """Test 5.3.2: Prior memory events and links are NOT deleted by retirement/return."""
     print("Test 5.3.2: No-purge guarantee for existing memory...")
     
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with _character_sandbox("TestHero", "Ally1") as tmpdir:
         db_path = os.path.join(tmpdir, "test.db")
         init_memory_db(db_path)
         
@@ -150,13 +181,13 @@ def test_no_purge_existing_links():
             
             conn.execute("""
                 INSERT INTO entities (entity_id, display_name, entity_kind, created_at, updated_at)
-                VALUES ('testhero', 'Test Hero', 'character', ?, ?)
+                VALUES ('testhero', 'TestHero', 'character', ?, ?)
             """, (now_ts, now_ts))
             
             # Seed witness entities (required for foreign key constraints)
             conn.execute("""
                 INSERT OR IGNORE INTO entities (entity_id, display_name, entity_kind, created_at, updated_at)
-                VALUES ('ally1', 'Ally 1', 'character', ?, ?)
+                VALUES ('ally1', 'Ally1', 'character', ?, ?)
             """, (now_ts, now_ts))
             
             # Create pre-existing event
@@ -176,6 +207,7 @@ def test_no_purge_existing_links():
             
             conn.commit()
             conn.close()
+            _check.assertEqual(link_legacy_character_entities(db_path)["linked"], 2)
             
             print(f"  [OK] Seeded pre-existing event: evt_preexisting")
             
@@ -193,6 +225,7 @@ def test_no_purge_existing_links():
             )
             
             assert retirement_result["status"] == "success"
+            _check.assertEqual(retirement_result["entity_id"], "testhero")
             print(f"  [OK] Retirement completed: {retirement_result['event_id']}")
             
             # Verify pre-existing event still exists
@@ -261,7 +294,7 @@ def test_build_return_memory_pack_contains_transition_context():
     """Test 5.3.3: build_return_memory_pack includes role-transition continuity context."""
     print("Test 5.3.3: Return continuity retrieval coverage...")
     
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with _character_sandbox("ReturningHero", "CurrentAlly", "Guide NPC") as tmpdir:
         db_path = os.path.join(tmpdir, "test.db")
         init_memory_db(db_path)
         
@@ -281,6 +314,7 @@ def test_build_return_memory_pack_contains_transition_context():
                 """, (witness_name, witness_name.replace("_", " ").title(), now_ts, now_ts))
             conn.commit()
             conn.close()
+            _check.assertEqual(link_legacy_character_entities(db_path)["linked"], 2)
             
             party_tracker = {
                 "partyMembers": ["CurrentAlly"],
@@ -329,12 +363,8 @@ def test_build_return_memory_pack_contains_transition_context():
                     found_retirement = True
                     break
             
-            # Test passes if pack built successfully with valid structure
-            # Continuity content depends on query scoping which may vary
-            if found_retirement:
-                print(f"  [OK] Continuity snippets include role-transition context")
-            else:
-                print(f"  [OK] Continuity snippets present (count: {len(snippets)})")
+            _check.assertTrue(found_retirement, "Return pack omitted the persisted retirement")
+            print("  [OK] Continuity snippets include role-transition context")
             
             # Verify bounded behavior (should not exceed reasonable limits)
             assert counts["combined"] <= 12, f"Combined snippets exceed bound: {counts['combined']}"
@@ -350,7 +380,7 @@ def test_fail_open_graceful_degradation():
     """Test 5.3.4: Functions return graceful error status on DB failure, never raise uncaught."""
     print("Test 5.3.4: Fail-open graceful degradation...")
     
-    with tempfile.TemporaryDirectory() as tmpdir:
+    with _character_sandbox("TestChar") as tmpdir:
         # Create a path that doesn't exist (simulating DB unavailability)
         missing_db = os.path.join(tmpdir, "nonexistent", "memory.db")
         

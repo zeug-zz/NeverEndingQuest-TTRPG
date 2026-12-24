@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 # Import our existing utilities
 from utils.file_operations import safe_write_json, safe_read_json
+from utils.campaign_identity import CAMPAIGN_FILE, get_or_create_campaign_instance_id, restore_campaign_state
 from utils.pc_manager import (
     is_canonical_party_tracker_path,
     replace_party_tracker_data,
@@ -916,6 +917,9 @@ class SaveGameManager:
             Tuple of (success: bool, message: str)
         """
         try:
+            # TABLETOP MODE: Capture an existing legacy campaign's minted scope in the save.
+            if os.path.exists(CAMPAIGN_FILE) and get_or_create_campaign_instance_id() is None:
+                return False, "Failed to persist campaign instance identity"
             # Generate timestamp for save directory
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             save_dir = self.get_save_directory()
@@ -1709,6 +1713,13 @@ class SaveGameManager:
                                 raise ValueError("Restored party tracker must be a JSON object")
                             if replace_party_tracker_data(restored_party) is None:
                                 raise OSError("Canonical party tracker restore failed")
+                        elif dest_file == CAMPAIGN_FILE:
+                            # TABLETOP MODE: Restore the saved scope, not the running scope.
+                            restored_campaign = safe_read_json(source_file)
+                            if not isinstance(restored_campaign, dict):
+                                raise ValueError("Restored campaign must be a JSON object")
+                            if not restore_campaign_state(dest_file, restored_campaign):
+                                raise OSError("Canonical campaign restore failed")
                         else:
                             shutil.copy2(source_file, dest_file)
                         restored_files.append(dest_file)
@@ -1716,6 +1727,9 @@ class SaveGameManager:
                     except Exception as e:
                         error(f"FAILURE: Failed to restore {dest_file}", exception=e, category="save_game")
                         failed_files.append(dest_file)
+
+            if CAMPAIGN_FILE in failed_files:
+                return False, "Campaign state restore failed"
 
             # TABLETOP MODE: Import memory package for Many Worlds support
             memory_result = self._import_memory_package(save_path, metadata)

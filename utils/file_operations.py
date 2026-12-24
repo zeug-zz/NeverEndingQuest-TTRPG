@@ -162,13 +162,13 @@ class AtomicFileWriter:
         self.retry_delay = retry_delay
         self.lock_files = {}
     
-    def acquire_lock(self, filepath: str, timeout: float = 5.0) -> Optional[int]:
+    def acquire_lock(self, filepath: str, timeout: float = 5.0, *, try_once: bool = False) -> Optional[int]:
         """Acquire exclusive lock on file for writing using lock files"""
         _ensure_legacy_logging()
         lock_path = f"{filepath}.lock"
         start_time = time.time()
         
-        while time.time() - start_time < timeout:
+        while try_once or time.time() - start_time < timeout:
             try:
                 # Try to create lock file exclusively
                 # Using low-level os.open for cross-platform exclusive creation
@@ -180,6 +180,8 @@ class AtomicFileWriter:
                 _file_operation_log(logging.DEBUG, "Acquired lock for <path>", "lock_acquired")
                 return 1  # Return non-None to indicate success
             except FileExistsError:
+                if try_once:
+                    return None
                 # Lock file exists, check if it's stale
                 if os.path.exists(lock_path):
                     try:
@@ -273,6 +275,7 @@ class AtomicFileWriter:
                    json_kwargs: Optional[Dict[str, Any]] = None,
                    data_transformer: Optional[Callable[[str, Any, Any, bool], Any]] = None,
                    data_commit_callback: Optional[Callable[[str, Any, Any], None]] = None,
+                   try_lock_once: bool = False,
                    ) -> bool:
         """
         Atomically write JSON data to file with optional backup and locking.
@@ -309,7 +312,11 @@ class AtomicFileWriter:
                 _file_operation_log(
                     logging.DEBUG, "Attempting to acquire lock for <path>", "lock_acquire_started"
                 )
-                self.acquire_lock(filepath)
+                if try_lock_once:
+                    if self.acquire_lock(filepath, try_once=True) is None:
+                        return False
+                else:
+                    self.acquire_lock(filepath)
                 lock_acquired = True
                 _file_operation_log(
                     logging.DEBUG, "Lock acquired successfully", "lock_acquire_succeeded"
@@ -463,12 +470,16 @@ def safe_write_json(filepath: str, data: Any,
                    create_backup: bool = True, acquire_lock: bool = True,
                    json_kwargs: Optional[Dict[str, Any]] = None,
                    _party_tracker_snapshot_targets: Optional[tuple[Any, ...]] = None,
+                   _mint_character_id: bool = False,
+                   _life_transition_context: str = "gameplay",
+                   _delivered_life_transitions: Optional[frozenset[str]] = None,
                    ) -> bool:
     """Atomically write JSON data after entering any registered write guards."""
     # TABLETOP MODE: Load the domain guard even when a legacy standalone writer
     # reaches this common persistence boundary before the host runtime imports it.
     data_transformer = None
     data_commit_callback = None
+    appended_transition = False
     canonical_party_tracker = False
     try:
         is_party_tracker_path = (
@@ -508,12 +519,41 @@ def safe_write_json(filepath: str, data: Any,
 
             data_commit_callback = refresh_party_snapshots
 
+    # TABLETOP MODE: Protect live sheet identity under the same lock as the write.
+    # Authored sources, backups and save snapshots are not live owner records.
+    is_character_path = (
+        _is_valid_filepath(filepath)
+        and Path(filepath).suffix == ".json"
+        and Path(os.path.abspath(filepath)).parent == Path.cwd() / "characters"
+    )
+    if is_character_path:
+        from utils.character_state_hygiene import LIFE_TRANSITIONS_FIELD
+        from utils.pc_manager import prepare_canonical_character_write
+
+        def data_transformer(path: str, submitted: Any, current: Any, exists: bool) -> Any:
+            nonlocal appended_transition
+            updated = prepare_canonical_character_write(
+                submitted, current, exists, _mint_character_id,
+                _life_transition_context, _delivered_life_transitions,
+            )
+            if (
+                isinstance(current, dict) and not _mint_character_id
+                and _delivered_life_transitions is None
+            ):
+                # Only a newly appended record replaces the history object.
+                appended_transition = updated.get(LIFE_TRANSITIONS_FIELD) is not current.get(LIFE_TRANSITIONS_FIELD)
+            return updated
+
+        acquire_lock = True
+    elif _mint_character_id or _delivered_life_transitions is not None:
+        return False
+
     with _safe_write_json_guards_lock:
         guards = tuple(_safe_write_json_guards)
     with ExitStack() as guard_stack:
         for guard in guards:
             guard_stack.enter_context(guard(filepath, data))
-        return atomic_writer.write_json(
+        written = atomic_writer.write_json(
             filepath,
             data,
             create_backup,
@@ -521,7 +561,21 @@ def safe_write_json(filepath: str, data: Any,
             json_kwargs,
             data_transformer=data_transformer,
             data_commit_callback=data_commit_callback,
+            try_lock_once=_delivered_life_transitions is not None,
         )
+    # TABLETOP MODE: Deliver only after successful replacement and guard/lock
+    # release. An interrupted post-commit hook leaves the durable sheet for startup.
+    if written and appended_transition:
+        try:
+            from core.memory.life_transition_delivery import deliver_life_transitions
+
+            deliver_life_transitions(sheet_path=Path(os.path.abspath(filepath)))
+        except Exception as exc:
+            _file_operation_log(
+                logging.WARNING, f"Life transition delivery deferred ({type(exc).__name__})",
+                "life_transition_delivery",
+            )
+    return written
 
 
 def register_safe_write_json_guard(guard: Callable[[str, Any], Any]) -> None:

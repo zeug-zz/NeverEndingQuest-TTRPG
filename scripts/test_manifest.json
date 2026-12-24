@@ -2274,6 +2274,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_narrator_p1_regression.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_memory_regression_coverage.py",
       "kind": "script",
       "tier": "core",

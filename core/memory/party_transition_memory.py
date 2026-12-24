@@ -13,13 +13,16 @@ transitions using canonical entity identity and role_transition memory events.
 """
 
 import json
+import os
 import sqlite3
 import uuid
+from contextlib import closing
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from utils.enhanced_logger import error, info
+from utils.enhanced_logger import error, info, warning
 
+from core.memory.character_memory_identity import CharacterOwners, party_character_names
 from core.memory.memory_db import (
     DEFAULT_MEMORY_DB_PATH,
     create_memory_event,
@@ -32,19 +35,6 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _normalize_name(value: str) -> str:
-    """Normalize a character/entity name for IDs and matching."""
-    try:
-        from updates.update_character_info import normalize_character_name
-
-        return normalize_character_name(value)
-    except Exception:
-        import re
-
-        lowered = str(value).strip().lower()
-        return re.sub(r"[^a-z0-9_]+", "_", lowered).strip("_")
-
-
 def _connect(db_path: str) -> sqlite3.Connection:
     """Create SQLite connection with sane defaults."""
     conn = sqlite3.connect(db_path)
@@ -54,102 +44,43 @@ def _connect(db_path: str) -> sqlite3.Connection:
 
 def _resolve_or_create_entity(
     conn: sqlite3.Connection,
+    owners: CharacterOwners,
     character_name: str,
-    entity_kind: str = "character",
 ) -> Optional[str]:
-    """Resolve canonical entity ID for a character, creating if necessary.
-
-    Uses normalized name as entity_id (canonical identity). Does not create
-duplicate entities for the same character name.
-
-    Args:
-        conn: SQLite connection
-        character_name: Display name of the character
-        entity_kind: Entity kind (default "character")
-
-    Returns:
-        entity_id string if successful, None on failure
-    """
-    try:
-        normalized_id = _normalize_name(character_name)
-        if not normalized_id:
-            error(
-                f"MEMORY_TRANSITION: Cannot resolve entity for empty character name",
-                category="memory_ingest",
-            )
-            return None
-
-        now_ts = _utc_now_iso()
-
-        # Upsert entity (ON CONFLICT UPDATE preserves existing, updates timestamp)
-        conn.execute(
-            """
-            INSERT INTO entities (entity_id, display_name, entity_kind, is_retired, created_at, updated_at, metadata_json)
-            VALUES (?, ?, ?, 0, ?, ?, ?)
-            ON CONFLICT(entity_id) DO UPDATE SET
-                display_name = excluded.display_name,
-                updated_at = excluded.updated_at
-            """,
-            (normalized_id, character_name, entity_kind, now_ts, now_ts, json.dumps({"source": "party_transition"})),
-        )
-
-        # Ensure alias exists for display name
-        conn.execute(
-            """
-            INSERT OR IGNORE INTO entity_aliases (entity_id, alias_name, alias_type, source, created_at)
-            VALUES (?, ?, 'name', 'party_transition', ?)
-            """,
-            (normalized_id, character_name, now_ts),
-        )
-
-        return normalized_id
-    except Exception as entity_error:
-        error(
-            f"MEMORY_TRANSITION: Entity resolution failed for '{character_name}': {entity_error}",
-            exception=entity_error,
-            category="memory_ingest",
-        )
+    """Resolve via the sheet and record the current label as an alias."""
+    entity_id = owners.resolve(conn, character_name, create=True)
+    if entity_id is None:
         return None
+    now_ts = _utc_now_iso()
+    conn.execute(
+        "UPDATE entities SET display_name=?, updated_at=? WHERE entity_id=?",
+        (character_name, now_ts, entity_id),
+    )
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO entity_aliases (entity_id, alias_name, alias_type, source, created_at)
+        VALUES (?, ?, 'name', 'party_transition', ?)
+        """,
+        (entity_id, character_name, now_ts),
+    )
+    return entity_id
 
 
 def _get_remaining_party_entity_ids(
+    conn: sqlite3.Connection,
+    owners: CharacterOwners,
     party_tracker: Dict[str, Any],
-    exclude_character: str,
+    actor_id: str,
+    *,
+    create: bool = False,
 ) -> List[str]:
-    """Extract entity IDs of remaining party members for witness linking.
-
-    Args:
-        party_tracker: Party tracker data structure
-        exclude_character: Character name to exclude (the transitioning PC)
-
-    Returns:
-        List of normalized entity IDs for remaining party participants
-    """
-    remaining: List[str] = []
-    seen_ids = set()
-    exclude_normalized = _normalize_name(exclude_character)
-
-    # Party members (players)
-    for member_name in party_tracker.get("partyMembers", []) or []:
-        normalized = _normalize_name(str(member_name))
-        if normalized and normalized != exclude_normalized and normalized not in seen_ids:
-            remaining.append(normalized)
-            seen_ids.add(normalized)
-
-    # Party NPC companions
-    for npc_entry in party_tracker.get("partyNPCs", []) or []:
-        npc_name = ""
-        if isinstance(npc_entry, dict):
-            npc_name = str(npc_entry.get("name", "")).strip()
-        else:
-            npc_name = str(npc_entry).strip()
-
-        normalized = _normalize_name(npc_name)
-        if normalized and normalized != exclude_normalized and normalized not in seen_ids:
-            remaining.append(normalized)
-            seen_ids.add(normalized)
-
-    return remaining
+    """Resolve current roster references without guessing unresolved witnesses."""
+    remaining: Dict[str, None] = {}
+    for name, _role in party_character_names(party_tracker):
+        entity_id = owners.resolve(conn, name, create=create)
+        if entity_id and entity_id != actor_id:
+            remaining[entity_id] = None
+    return list(remaining)
 
 
 def _build_retirement_summary(character_name: str, departure_text: str) -> str:
@@ -344,7 +275,9 @@ the transitioning PC as actor and remaining party members as witnesses.
         conn = _connect(db_path)
 
         # Resolve or create canonical entity for the retiring PC
-        entity_id = _resolve_or_create_entity(conn, character_name)
+        # TABLETOP MODE: Resolve both actor and witnesses through live sheet IDs.
+        owners = CharacterOwners()
+        entity_id = _resolve_or_create_entity(conn, owners, character_name)
         if not entity_id:
             return {
                 "status": "error",
@@ -371,6 +304,7 @@ the transitioning PC as actor and remaining party members as witnesses.
             (now_ts, entity_id),
         )
 
+        witness_ids = _get_remaining_party_entity_ids(conn, owners, party_tracker, entity_id, create=True)
         # Commit entity updates before creating event
         conn.commit()
 
@@ -386,9 +320,6 @@ the transitioning PC as actor and remaining party members as witnesses.
                 "entity_id": entity_id,
                 "links_created": 0,
             }
-
-        # Get remaining party members for witness links
-        witness_ids = _get_remaining_party_entity_ids(party_tracker, character_name)
 
         # Create actor and witness links
         links_created = _link_transition_entities(event_id, entity_id, witness_ids, db_path)
@@ -473,7 +404,8 @@ the returning PC as actor and current party members as witnesses.
         conn = _connect(db_path)
 
         # Resolve or create canonical entity for the returning PC
-        entity_id = _resolve_or_create_entity(conn, character_name)
+        owners = CharacterOwners()
+        entity_id = _resolve_or_create_entity(conn, owners, character_name)
         if not entity_id:
             return {
                 "status": "error",
@@ -490,6 +422,11 @@ the returning PC as actor and current party members as witnesses.
             (now_ts, entity_id),
         )
 
+        # End any current companion role before the new player interval.
+        conn.execute(
+            "UPDATE entity_roles SET end_ts=? WHERE entity_id=? AND end_ts IS NULL",
+            (now_ts, entity_id),
+        )
         # Create new active role entry (returning party member)
         conn.execute(
             """
@@ -499,6 +436,7 @@ the returning PC as actor and current party members as witnesses.
             (entity_id, now_ts),
         )
 
+        witness_ids = _get_remaining_party_entity_ids(conn, owners, party_tracker, entity_id, create=True)
         # Commit entity updates before creating event
         conn.commit()
 
@@ -514,9 +452,6 @@ the returning PC as actor and current party members as witnesses.
                 "entity_id": entity_id,
                 "links_created": 0,
             }
-
-        # Get current party members for witness links (including any newly added)
-        witness_ids = _get_remaining_party_entity_ids(party_tracker, character_name)
 
         # Create actor and witness links
         links_created = _link_transition_entities(event_id, entity_id, witness_ids, db_path)
@@ -588,28 +523,39 @@ def build_return_memory_pack(
             "counts": {"transition": 0, "social": 0, "combined": 0},
         }
 
-    entity_id = _normalize_name(character_name)
+    db_path = DEFAULT_MEMORY_DB_PATH
+    entity_id = None
+    active_entities: List[str] = []
+    # TABLETOP MODE: Return narration may degrade, but cannot retrieve by a bare name key.
+    if os.path.isfile(db_path):
+        try:
+            with closing(_connect(db_path)) as conn:
+                owners = CharacterOwners()
+                entity_id = owners.resolve(conn, character_name)
+                if entity_id:
+                    active_entities = _get_remaining_party_entity_ids(conn, owners, party_tracker, entity_id)
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            warning(f"MEMORY_TRANSITION: Return identity unavailable: {exc}", category="memory_retrieval")
+            entity_id = None
+
     if not entity_id:
         return {
-            "status": "error",
-            "message": f"Cannot normalize character name '{character_name}'",
+            "status": "success",
             "entity_id": None,
             "transition_memories": [],
             "social_memories": [],
             "continuity_snippets": [],
             "counts": {"transition": 0, "social": 0, "combined": 0},
         }
-
     try:
         # Bounded transition memory retrieval (retirement/return history)
         transition_memories = get_retirement_return_memories(
             entity_id=entity_id,
             limit=8,
+            db_path=db_path,
             enable_audit=False,
         )
 
-        # Derive active entity scope from party_tracker for social context
-        active_entities = _get_remaining_party_entity_ids(party_tracker, character_name)
         # Include the returning character for their own context
         if entity_id not in active_entities:
             active_entities.append(entity_id)
@@ -621,6 +567,7 @@ def build_return_memory_pack(
                 scene_type="social",
                 active_entities=active_entities,
                 limit=8,
+                db_path=db_path,
                 enable_audit=False,
             )
 

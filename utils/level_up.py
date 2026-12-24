@@ -8,6 +8,7 @@
 import json
 from .file_operations import safe_read_json
 from .xp_progression_utils import get_next_level_threshold
+from utils.character_state_hygiene import public_character_sheet
 from utils.llm_router import llm
 
 def load_leveling_info():
@@ -50,7 +51,7 @@ def get_npc_level_up_changes(character_name, character_data, current_level, new_
     prompt = f"""You are leveling up an NPC named {character_name} from level {current_level} to {new_level}.
 
 Current character data:
-{json.dumps(character_data, indent=2)}
+{json.dumps(public_character_sheet(character_data), indent=2)}
 
 Leveling information:
 {leveling_info}
