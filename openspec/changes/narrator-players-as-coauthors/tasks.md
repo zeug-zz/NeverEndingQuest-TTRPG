@@ -10,6 +10,6 @@
 
 ## 3. PR3 - Story so far gives character credit
 
-- [ ] 3.1 Implement the `campaign-storyteller-chronicle-generation` delta in the existing compiler. Verify in `scripts/test_story_so_far_pdf_mvp.py` that confirmed contributions reach the prose input, Python renders them under the right chapters in generated and fallback output, and changing only a contribution changes the fingerprint.
+- [x] 3.1 Implement the `campaign-storyteller-chronicle-generation` delta in the existing compiler. Verify in `scripts/test_story_so_far_pdf_mvp.py` that confirmed contributions reach the prose input, Python renders them under the right chapters in generated and fallback output, and changing only a contribution changes the fingerprint.
 
 Run focused suites with `.venv/bin/python` and finish with `OPENSPEC_TELEMETRY=0 DO_NOT_TRACK=1 openspec validate narrator-players-as-coauthors --strict`.
