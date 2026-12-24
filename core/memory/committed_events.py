@@ -187,6 +187,7 @@ def record_committed_event(
     world_time: str | None = None,
     supersedes_event_id: str | None = None,
     caused_by_event_id: str | None = None,
+    journal_position: int | None = None,
 ) -> CommittedEventResult:
     """Project verified evidence into an initialized memory DB without changing gameplay.
 
@@ -197,7 +198,8 @@ def record_committed_event(
     durable commit or accepted transcript; a verification class is not proof.
 
     The hash covers canonical JSON of the immutable source payload, metadata, and
-    attribution, excluding delivery-owned ID and recording time.
+    attribution, excluding delivery-owned ID, recording time, and journal_position
+    (the 1-based journal.json entry that will cover the turn, for Diary rebuilds).
     """
     fields = {
         "source_kind": source_kind, "source_key": source_key, "campaign_scope": campaign_scope,
@@ -240,7 +242,9 @@ def record_committed_event(
         fields["payload_hash"] = hashlib.sha256(
             _canonical_json({"fields": fields, "links": links, "payload": payload}).encode("utf-8")
         ).hexdigest()
-        fields["detail_json"] = _canonical_json(payload)
+        fields["detail_json"] = _canonical_json(
+            payload if journal_position is None else {**payload, "journal_position": journal_position}
+        )
     except (TypeError, ValueError, OverflowError, RecursionError):
         return CommittedEventResult("rejected", reason="invalid_source_payload")
 

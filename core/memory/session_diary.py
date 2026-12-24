@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.memory.character_memory_identity import CharacterOwners
+from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from model_config import DM_SUMMARIZATION_MODEL
@@ -1595,6 +1597,74 @@ def _get_confirmed_checkpoint_row(
     ).fetchone()
 
 
+# TABLETOP MODE: Confirmed entries keep who added what. This is what the character
+# said, not canon. Missing evidence must never fail a save, exit or rebuild.
+def _load_player_contributions(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
+    """Load this campaign's recorded introductions and decisions, oldest first."""
+    try:
+        owners = CharacterOwners()
+        if not owners.scope:
+            return []
+        rows = conn.execute(
+            """
+            SELECT ce.event_id, me.event_type, me.detail_json, e.opaque_id, e.display_name
+            FROM committed_events AS ce
+            JOIN memory_events AS me ON me.event_id = ce.event_id
+            JOIN memory_links AS ml ON ml.event_id = ce.event_id AND ml.link_role = 'actor'
+            JOIN entities AS e ON e.entity_id = ml.entity_id
+            WHERE ce.campaign_scope = ? AND ce.source_kind = 'accepted_utterance'
+              AND me.event_type IN (?, ?)
+            ORDER BY ce.source_ts, ce.source_order, ce.rowid
+            """,
+            (owners.scope, *PLAYER_CONTRIBUTION_KINDS),
+        ).fetchall()
+        contributions = []
+        for row in rows:
+            detail = json.loads(row["detail_json"])
+            contributions.append({
+                "event_id": row["event_id"],
+                "kind": row["event_type"],
+                "character": owners.display_names_by_id.get(row["opaque_id"], row["display_name"]),
+                "words": detail["words"],
+                "journal_position": detail.get("journal_position"),
+            })
+        return contributions
+    except (sqlite3.Error, OSError, ValueError, LookupError, TypeError) as load_error:
+        warning(
+            f"SESSION_DIARY: Player contributions unavailable ({type(load_error).__name__})",
+            category="memory_db",
+        )
+        return []
+
+
+def _contributions_json(contributions: List[Dict[str, Any]]) -> str:
+    """Serialize the diary column; chapter placement stays on the source event."""
+    keys = ("event_id", "kind", "character", "words")
+    return json.dumps([{key: item[key] for key in keys} for item in contributions])
+
+
+def _uncredited_contributions_json(conn: sqlite3.Connection) -> str:
+    """Return contributions that no confirmed entry carries yet."""
+    contributions = _load_player_contributions(conn)
+    if not contributions:
+        return "[]"
+    try:
+        carried = {
+            item["event_id"]
+            for row in conn.execute(
+                "SELECT contributions_json FROM session_diary_entries WHERE status = 'confirmed'"
+            )
+            for item in json.loads(row["contributions_json"])
+        }
+    except (sqlite3.Error, ValueError, LookupError, TypeError) as carried_error:
+        warning(
+            f"SESSION_DIARY: Carried contributions unreadable ({type(carried_error).__name__})",
+            category="memory_db",
+        )
+        return "[]"
+    return _contributions_json([item for item in contributions if item["event_id"] not in carried])
+
+
 def refresh_draft_if_stale(db_path: str, world_conditions: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Refresh one active draft entry when source history has advanced."""
     if not init_memory_db(db_path):
@@ -1984,6 +2054,7 @@ def confirm_diary_for_save(
                     checkpoint_area_id,
                     generation_mode,
                     llm_model,
+                    contributions_json,
                     created_at,
                     updated_at
                 ) VALUES (
@@ -1994,6 +2065,7 @@ def confirm_diary_for_save(
                         NULL,
                         ?,
                         ?,
+                    ?,
                     ?,
                     ?,
                     ?,
@@ -2040,6 +2112,7 @@ def confirm_diary_for_save(
                     checkpoint_context["checkpoint_area_id"],
                     generation_mode,
                     llm_model,
+                    _uncredited_contributions_json(conn),
                     now_iso,
                     now_iso,
                 ),
@@ -2228,6 +2301,7 @@ def confirm_diary_for_exit(
                     checkpoint_area_id,
                     generation_mode,
                     llm_model,
+                    contributions_json,
                     created_at,
                     updated_at
                 ) VALUES (
@@ -2236,6 +2310,7 @@ def confirm_diary_for_exit(
                     ?,
                     ?,
                     NULL,
+                    ?,
                     ?,
                     ?,
                     ?,
@@ -2283,6 +2358,7 @@ def confirm_diary_for_exit(
                     checkpoint_context["checkpoint_area_id"],
                     generation_mode,
                     llm_model,
+                    _uncredited_contributions_json(conn),
                     now_iso,
                     now_iso,
                 ),
@@ -2631,6 +2707,7 @@ def rebuild_diary_from_journal(
                     "checkpoint_area_id": "",
                     "generation_mode": generation_mode,
                     "llm_model": llm_model,
+                    "contributions": [],
                     "created_at": now_iso,
                     "updated_at": now_iso,
                 }
@@ -2646,6 +2723,16 @@ def rebuild_diary_from_journal(
                 "replaced": 0,
                 "dry_run": dry_run,
             }
+
+        # Turns newer than the last journal entry have no chapter yet; they stay
+        # uncredited so the next save or exit carries them.
+        for item in _load_player_contributions(conn):
+            position = item["journal_position"]
+            if not isinstance(position, int):
+                continue
+            chapter = next((row for row in rebuilt_rows if row["source_end_event_id"] >= position), None)
+            if chapter is not None:
+                chapter["contributions"].append(item)
 
         earliest_meta = {
             "world_month": rebuilt_rows[0]["world_month"],
@@ -2708,6 +2795,7 @@ def rebuild_diary_from_journal(
                             checkpoint_area_id,
                             generation_mode,
                             llm_model,
+                            contributions_json,
                             created_at,
                             updated_at
                         ) VALUES (
@@ -2716,6 +2804,7 @@ def rebuild_diary_from_journal(
                             ?,
                             ?,
                             NULL,
+                            ?,
                             ?,
                             ?,
                             ?,
@@ -2757,6 +2846,7 @@ def rebuild_diary_from_journal(
                             row["checkpoint_area_id"],
                             row["generation_mode"],
                             row["llm_model"],
+                            _contributions_json(row["contributions"]),
                             row["created_at"],
                             row["updated_at"],
                         ),

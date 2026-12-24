@@ -19,10 +19,12 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import core.memory.session_diary as session_diary
+from core.memory import story_moments
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import ingest_journal_entry
 from core.memory.session_diary import (
@@ -36,6 +38,130 @@ from core.memory.session_diary import (
 def _utc_now_iso() -> str:
     """Return UTC timestamp in ISO-8601 format."""
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+PARTY = ["Thane", "Lyra", "Bryn", "Iona"]
+WORLD = {"year": 1492, "month": "Ches", "day": 26, "time": "10:00:00"}
+
+
+def seed_party(count: int) -> dict:
+    """Write campaign identity and sheets into the current (temporary) directory."""
+    os.makedirs("characters", exist_ok=True)
+    os.makedirs("modules", exist_ok=True)
+    with open("modules/campaign.json", "w", encoding="utf-8") as handle:
+        json.dump({"campaign_instance_id": "scope"}, handle)
+    for name in PARTY:
+        with open(f"characters/{name}.json", "w", encoding="utf-8") as handle:
+            json.dump({"name": name, "character_id": name.lower(), "type": "player"}, handle)
+    return {"partyMembers": PARTY[:count]}
+
+
+def record_turn(tracker: dict, speaker: str, kind: str, words: str) -> None:
+    """Deliver one player offer through the real accepted-turn path."""
+    typed = f"[{speaker}]: {words}"
+    response = {"narration": "So be it.", "story_moments": [{"kind": kind, "speaker": speaker, "words": words}]}
+    turn = story_moments.capture_story_moment_turn(response, typed, tracker)
+    entry = {"role": "assistant", "content": json.dumps(response)}
+    story_moments.save_accepted_story_moment_turn(lambda _: True, [entry], entry, response, turn)
+
+
+def credits(db_path: str, where: str = "status = 'confirmed'") -> list:
+    """Return (kind, character, words) lists for diary rows in timeline order."""
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = conn.execute(
+            f"SELECT contributions_json FROM session_diary_entries WHERE {where} "
+            "ORDER BY world_sort_key, diary_id"
+        ).fetchall()
+    finally:
+        conn.close()
+    return [[(c["kind"], c["character"], c["words"]) for c in json.loads(row[0])] for row in rows]
+
+
+class TestSessionDiaryContributions(unittest.TestCase):
+    """Confirmed entries keep who added what."""
+
+    def setUp(self) -> None:
+        self.original_session_diary_llm = session_diary.ENABLE_SESSION_DIARY_LLM
+        session_diary.ENABLE_SESSION_DIARY_LLM = False
+        self.prev_cwd = os.getcwd()
+        self.db_path = "data/memory.db"
+
+    def tearDown(self) -> None:
+        session_diary.ENABLE_SESSION_DIARY_LLM = self.original_session_diary_llm
+        os.chdir(self.prev_cwd)
+
+    def _campaign(self, count: int) -> dict:
+        os.chdir(self.prev_cwd)
+        sandbox = tempfile.TemporaryDirectory(prefix="neq_diary_credit_")
+        self.addCleanup(sandbox.cleanup)
+        os.chdir(sandbox.name)
+        self.addCleanup(os.chdir, self.prev_cwd)
+        self.assertTrue(init_memory_db(self.db_path))
+        with open("journal.json", "w", encoding="utf-8") as handle:
+            json.dump({"entries": []}, handle)
+        return seed_party(count)
+
+    def _progress(self, content: str) -> None:
+        result = ingest_journal_entry(
+            {"entry_ts": _utc_now_iso(), "title": content, "content": content, "source_type": "journal",
+             "source_ref": content, "created_at": _utc_now_iso()},
+            db_path=self.db_path,
+        )
+        self.assertEqual(result.get("status"), "success")
+
+    def test_save_and_exit_carry_each_contribution_once(self) -> None:
+        for count in (1, 4):
+            with self.subTest(party=count):
+                tracker = self._campaign(count)
+                last = PARTY[count - 1]
+                record_turn(tracker, "Thane", "introduction", "My aunt runs the mill.")
+                record_turn(tracker, last, "decision", "We take the north road.")
+                record_turn(tracker, "Thane", "oath", "I will return.")
+                expected = [
+                    ("introduction", "Thane", "My aunt runs the mill."),
+                    ("decision", last, "We take the north road."),
+                ]
+                self._progress("The party left the mill.")
+
+                self.assertEqual(confirm_diary_for_save(self.db_path, "save_1", WORLD)["action"], "created")
+                self.assertEqual(credits(self.db_path), [expected])
+
+                record_turn(tracker, "Thane", "decision", "I keep the key.")
+                self.assertEqual(confirm_diary_for_save(self.db_path, "save_1", WORLD)["action"], "reused")
+                self.assertEqual(credits(self.db_path), [expected])
+
+                self._progress("The party walked north.")
+                later = {**WORLD, "time": "11:00:00"}
+                added = [("decision", "Thane", "I keep the key.")]
+                self.assertEqual(confirm_diary_for_exit(self.db_path, later)["action"], "created")
+                self.assertEqual(confirm_diary_for_exit(self.db_path, later)["action"], "reused")
+                self.assertEqual(credits(self.db_path), [expected, added])
+
+    def test_unavailable_contribution_evidence_never_fails_a_save(self) -> None:
+        tracker = self._campaign(1)
+        record_turn(tracker, "Thane", "decision", "I keep the key.")
+        self._progress("The party walked north.")
+        with patch.object(session_diary, "CharacterOwners", side_effect=OSError("unreadable")):
+            self.assertEqual(confirm_diary_for_save(self.db_path, "save_1", WORLD)["action"], "created")
+        self.assertEqual(credits(self.db_path), [[]])
+
+    def test_rows_written_before_the_column_read_as_empty(self) -> None:
+        self._campaign(1)
+        self._progress("The party walked north.")
+        confirm_diary_for_save(self.db_path, "save_1", WORLD)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute("ALTER TABLE session_diary_entries DROP COLUMN contributions_json")
+                conn.execute(
+                    "DELETE FROM schema_migrations WHERE migration_id = ?",
+                    ("009_session_diary_contributions",),
+                )
+        finally:
+            conn.close()
+        self.assertTrue(init_memory_db(self.db_path))
+        self.assertEqual(credits(self.db_path), [[]])
 
 
 class TestSessionDiaryMVP(unittest.TestCase):

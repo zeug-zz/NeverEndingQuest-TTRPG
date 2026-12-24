@@ -6,7 +6,7 @@
 
 ## 2. PR2 - The Diary keeps who added what
 
-- [ ] 2.1 Implement `Confirmed Diary preserves player contribution attribution` using one column and the existing save/exit and rebuild paths. Verify save/exit and checkpoint reuse in `scripts/test_session_diary_mvp.py`. Required regression in `scripts/test_session_diary_rebuild.py`: replace Diary rows from the journal and verify each contribution's kind, character name, words, and chapter placement survive.
+- [x] 2.1 Implement `Confirmed Diary preserves player contribution attribution` using one column and the existing save/exit and rebuild paths. Verify save/exit and checkpoint reuse in `scripts/test_session_diary_mvp.py`. Required regression in `scripts/test_session_diary_rebuild.py`: replace Diary rows from the journal and verify each contribution's kind, character name, words, and chapter placement survive.
 
 ## 3. PR3 - Story so far gives character credit
 
