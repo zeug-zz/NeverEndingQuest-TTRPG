@@ -1322,6 +1322,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         """
         try:
             from core.memory.memory_retrieval import get_entity_timeline, MAX_LOOKUP_CHARS
+            from core.memory.narrator_continuity import lookup_committed_events
             from updates.update_character_info import normalize_character_name
 
             entities = parameters.get("entities", [])
@@ -1340,13 +1341,13 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                         seen_ids.add(eid)
                         all_events.append(event)
 
-            if not all_events:
+            all_events.sort(key=lambda e: e.get("retrieval_score", 0), reverse=True)
+            committed, all_events = lookup_committed_events(entities, all_events, limit=8)
+            top_events = all_events[:8 - len(committed)]
+            if not committed and not top_events:
                 return create_return(needs_update=False)
 
-            all_events.sort(key=lambda e: e.get("retrieval_score", 0), reverse=True)
-            top_events = all_events[:8]
-
-            lines = ["[SYSTEM] Campaign memory -- Python-authoritative record:"]
+            lines = ["[SYSTEM] Campaign memory -- Python-authoritative record:", *committed]
             for event in top_events:
                 ts = str(event.get("event_ts", ""))[:10]
                 summary = str(event.get("summary", ""))[:MAX_LOOKUP_CHARS]
@@ -1354,7 +1355,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
 
             memory_context = "\n".join(lines)
 
-            info(f"MEMORY_LOOKUP: Retrieved {len(top_events)} events for {entities}", category="narrator_memory")
+            info(f"MEMORY_LOOKUP: Retrieved {len(committed) + len(top_events)} events for {entities}", category="narrator_memory")
             return create_return(
                 needs_update=False,
                 response_data={"memory_context": memory_context}

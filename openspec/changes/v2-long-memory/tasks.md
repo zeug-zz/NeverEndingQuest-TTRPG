@@ -14,7 +14,8 @@ Scope ruled by the owner: Hindsight, hybrid retrieval and bank fencing are defer
 
 ## 3. PR3 - Explicit lookup agrees with recall
 
-- [ ] 3.1 After 1.1, implement the `narrator-memory-lookup-retrieval` delta. Verify: invented name found with attribution, other campaign excluded, duplicates merged, existing lookup tests still pass.
+- [x] 3.1 After 1.1, implement the `narrator-memory-lookup-retrieval` delta. Verify: invented name found with attribution, other campaign excluded, duplicates merged, existing lookup tests still pass.
+  - Evidence: `TestLookupRecall` (one-PC and four-PC) 4 OK, failed before the change; `test_narrator_memory_milestones.py` 63 OK; `test_narrator_p1_regression.py` 89 OK.
 
 ## Every PR
 

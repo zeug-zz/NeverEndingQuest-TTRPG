@@ -11,7 +11,7 @@ import sqlite3
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
-from typing import NamedTuple
+from typing import Iterator, NamedTuple
 
 from core.memory.character_memory_identity import CharacterOwners, party_character_names
 from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
@@ -294,11 +294,10 @@ def _match_strength(
     return 2 if cues.place and place == cues.place else None
 
 
-def _scene_matches(
-    conn: sqlite3.Connection, scope: str, cues: SceneCues, owners: CharacterOwners,
-    excluded: set[str],
-) -> list[sqlite3.Row]:
-    """The strongest, then newest, events among the newest committed ones."""
+def _scanned_events(
+    conn: sqlite3.Connection, scope: str, owners: CharacterOwners,
+) -> Iterator[tuple[sqlite3.Row, list[object], object]]:
+    """Each of the campaign's newest events with the names and place it can be matched by."""
     events = conn.execute(_SCAN, {
         "scope": scope, "detail_cap": _MAX_DETAIL_CHARS, "scan": _SCAN_LIMIT,
     }).fetchall()
@@ -307,16 +306,25 @@ def _scene_matches(
     for event_id, opaque_id, past_label in conn.execute(_SCAN_LINKS, (ids, scope)):
         linked.setdefault(event_id, []).append(owners.display_names_by_id.get(opaque_id, past_label))
 
-    matches = []
     for event in events:
-        if event["event_id"] in excluded:
-            continue
         detail = json.loads(event["detail_json"] or "{}")
         place = detail.get("place")
         names = [*linked.get(event["event_id"], []), detail.get("speaker"),
                  *detail.get("about", []), *detail.get("hearers", [])]
         if isinstance(place, dict):
             names.append(place.get("name"))
+        yield event, names, place
+
+
+def _scene_matches(
+    conn: sqlite3.Connection, scope: str, cues: SceneCues, owners: CharacterOwners,
+    excluded: set[str],
+) -> list[sqlite3.Row]:
+    """The strongest, then newest, events among the newest committed ones."""
+    matches = []
+    for event, names, place in _scanned_events(conn, scope, owners):
+        if event["event_id"] in excluded:
+            continue
         strength = _match_strength(names, _place_key(place), cues)
         if strength is not None:
             matches.append((strength, event))
@@ -342,6 +350,17 @@ def _prefer_scene(
     return life + matches + [event for event in candidates if event["event_id"] not in taken]
 
 
+def _event_line(
+    conn: sqlite3.Connection, scope: str, event: sqlite3.Row, owners: CharacterOwners,
+) -> str | None:
+    """The attributed line; None when the stored evidence is too large to show whole."""
+    links = conn.execute(_LINKS, (event["event_id"], scope, _MAX_LINKS + 1)).fetchall()
+    spoken = event["event_type"] == "oath" or event["event_type"] in PLAYER_CONTRIBUTION_KINDS
+    if len(links) > _MAX_LINKS or (spoken and event["detail_json"] is None):
+        return None
+    return _render_line(event, links, owners)
+
+
 def _build_block(conn: sqlite3.Connection, scope: str, cues: SceneCues | None) -> str:
     candidates = conn.execute(_EVENTS, {
         "scope": scope, "detail_cap": _MAX_DETAIL_CHARS, "limit": MAX_ANCHORS + 1,
@@ -357,12 +376,10 @@ def _build_block(conn: sqlite3.Connection, scope: str, cues: SceneCues | None) -
     for event in candidates:
         if len(lines) == MAX_ANCHORS:
             break
-        links = conn.execute(_LINKS, (event["event_id"], scope, _MAX_LINKS + 1)).fetchall()
-        spoken = event["event_type"] == "oath" or event["event_type"] in PLAYER_CONTRIBUTION_KINDS
-        if len(links) > _MAX_LINKS or (spoken and event["detail_json"] is None):
+        line = _event_line(conn, scope, event, owners)
+        if line is None:
             unrenderable += 1
             continue
-        line = _render_line(event, links, owners)
         if len(line) + 1 > remaining:
             # Strict keeping order: nothing ranked below this candidate may take its place.
             break
@@ -381,6 +398,57 @@ def _build_block(conn: sqlite3.Connection, scope: str, cues: SceneCues | None) -
     return "\n".join((header, *(line for *_, line in sorted(lines))))
 
 
+def _open_snapshot(db_path: str) -> sqlite3.Connection:
+    """Read-only, with one committed snapshot for events and their typed links."""
+    uri = Path(db_path).absolute().as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=0.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("BEGIN")
+    return conn
+
+
+def lookup_committed_events(
+    names: list[object], timeline: list[dict], limit: int,
+    db_path: str = DEFAULT_MEMORY_DB_PATH,
+) -> tuple[list[str], list[dict]]:
+    """Attributed lines for an explicit lookup, and the timeline rows still to summarize.
+
+    Lines cover this campaign's events that match a name or are already in the timeline.
+    Rows shown as lines, or committed by another campaign, are removed from the timeline.
+    """
+    try:
+        scope = get_campaign_instance_id() or ""
+        asked = [SceneCues(_phrase(str(name)), (), frozenset(), None) for name in names]
+        found = {row.get("event_id") for row in timeline}
+        lines = []
+        with closing(_open_snapshot(db_path)) as conn:
+            hidden = {event_id for event_id, in conn.execute(
+                "SELECT event_id FROM committed_events WHERE campaign_scope != ? "
+                "AND event_id IN (SELECT value FROM json_each(?))",
+                (scope, json.dumps(list(found))),
+            )}
+            owners = CharacterOwners()
+            for event, terms, _ in _scanned_events(conn, scope, owners):
+                if len(lines) == limit:
+                    break
+                if event["event_id"] not in found and not any(
+                    _match_strength(terms, None, cues) == 0 for cues in asked
+                ):
+                    continue
+                line = _event_line(conn, scope, event, owners)
+                if line is None:
+                    continue
+                lines.append((event["source_ts"], event["source_order"], event["source_key"], line))
+                hidden.add(event["event_id"])
+        return ([line for *_, line in sorted(lines)],
+                [row for row in timeline if row.get("event_id") not in hidden])
+    except (sqlite3.Error, OSError, ValueError, LookupError, TypeError, AttributeError,
+            StopIteration) as exc:
+        warning(f"NARRATOR_CONTINUITY: Lookup evidence unavailable ({type(exc).__name__})",
+                category="narrator_memory")
+        return [], timeline
+
+
 def build_continuity_block(
     db_path: str = DEFAULT_MEMORY_DB_PATH, cues: SceneCues | None = None,
 ) -> str:
@@ -389,10 +457,7 @@ def build_continuity_block(
         scope = get_campaign_instance_id()
         if not scope:
             return ""
-        uri = Path(db_path).absolute().as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=0.0)) as conn:
-            conn.row_factory = sqlite3.Row
-            conn.execute("BEGIN")  # One committed snapshot for events and their typed links.
+        with closing(_open_snapshot(db_path)) as conn:
             return _build_block(conn, scope, cues)
     except (sqlite3.Error, OSError, ValueError, LookupError, TypeError, StopIteration) as exc:
         warning(f"NARRATOR_CONTINUITY: Evidence unavailable ({type(exc).__name__})",
