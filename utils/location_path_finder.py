@@ -64,13 +64,135 @@ Examples:
     python location_path_finder.py "Harrow's Hollow General Store" "Secret Passage"
 """
 
-import json
 import os
 import sys
 from collections import deque, defaultdict
-from typing import Dict, List, Tuple, Optional
+from itertools import zip_longest
+from typing import Dict, List, Tuple, Optional, TypedDict
 from utils.module_path_manager import ModulePathManager
 from utils.file_operations import safe_read_json
+
+
+# TABLETOP MODE: Interpret legacy area links without rewriting authored files.
+def _authored_text(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _legacy_connection_name(entry: object, areas: Dict[str, Dict]) -> str:
+    if not isinstance(entry, dict):
+        return _authored_text(entry)
+    name = _authored_text(entry.get("name")) or _authored_text(entry.get("areaName"))
+    if name:
+        return name
+    description = _authored_text(entry.get("description"))
+    for marker in ("toward the", "to the"):
+        if marker in description:
+            return description.split(marker, 1)[1].split(",", 1)[0].strip()
+    area_id = _authored_text(entry.get("areaId"))
+    if area_id in areas:
+        return _authored_text(areas[area_id].get("areaName")) or f"Area {area_id}"
+    return ""
+
+
+# TABLETOP MODE: Shared authored exit facts, separate from legacy travel authority.
+class AuthoredExit(TypedDict):
+    destination_known: bool
+    destination_id: Optional[str]
+    destination_name: Optional[str]
+    relation: Optional[str]
+    way: Optional[str]
+    way_description: Optional[str]
+
+
+def _authored_entries(record: Dict, key: str) -> List:
+    entries = record.get(key)
+    return entries if isinstance(entries, list) else []
+
+
+def query_authored_exits(
+    module_name: str,
+    area_id: str,
+    location: Dict,
+    module_areas: Dict[str, Dict],
+) -> List[AuthoredExit]:
+    """Read exit facts in the source module, never consulting global bare aliases.
+
+    External IDs and labels pair by index. An explicit unknown ID does not
+    fall back to a name; a door's prose never establishes a destination.
+    """
+    if not module_name or not area_id:
+        return []
+    by_id: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+    by_name: Dict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+    for candidate_area, area in module_areas.items():
+        for candidate in _authored_entries(area, "locations"):
+            if not isinstance(candidate, dict):
+                continue
+            candidate_id = _authored_text(candidate.get("locationId"))
+            name = _authored_text(candidate.get("name"))
+            if candidate_id and name:
+                destination = (candidate_area, candidate_id, name)
+                by_id[candidate_id].append(destination)
+                by_name[name].append(destination)
+
+    def resolve(target_id: str, target_name: str, *, local: bool) -> Optional[Tuple[str, str, str]]:
+        matches = by_id.get(target_id, []) if target_id else by_name.get(target_name, [])
+        if local:
+            matches = [match for match in matches if match[0] == area_id]
+        if len(matches) != 1 or len(by_id[matches[0][1]]) != 1:
+            return None
+        return matches[0]
+
+    def fact(entry: object, target_id: str = "", *, local: bool = False, door: bool = False) -> AuthoredExit:
+        fields = entry if isinstance(entry, dict) else {}
+        label = _legacy_connection_name(entry, module_areas)
+        target_id = target_id or _authored_text(fields.get("locationId"))
+        if local:
+            target_id = target_id or _authored_text(entry)
+        destination = resolve(target_id, "" if local or door else label, local=local)
+        way = _authored_text(fields.get("way")) or _authored_text(fields.get("door"))
+        if not way and (door or (not local and destination is None)):
+            way = label
+        return {
+            "destination_known": destination is not None,
+            "destination_id": f"{module_name}:{destination[1]}" if destination else None,
+            "destination_name": destination[2] if destination else None,
+            "relation": ("same_area" if destination[0] == area_id else "other_area") if destination else None,
+            "way": way or None,
+            "way_description": _authored_text(fields.get("description")) or None,
+        }
+
+    exits = [
+        fact(entry, local=True)
+        for entry in _authored_entries(location, "connectivity") + _authored_entries(location, "connectedLocations")
+        if isinstance(entry, dict) or _authored_text(entry)
+    ]
+    exits.extend(
+        fact(entry, _authored_text(target_id))
+        for entry, target_id in zip_longest(
+            _authored_entries(location, "areaConnectivity"),
+            _authored_entries(location, "areaConnectivityId"),
+        )
+        if isinstance(entry, dict) or _authored_text(entry) or _authored_text(target_id)
+    )
+    exits.extend(
+        fact(entry, door=True)
+        for entry in _authored_entries(location, "doors")
+        if isinstance(entry, dict) or _authored_text(entry)
+    )
+
+    # Collapse alternate encodings of the same resolved, undescribed edge,
+    # but keep distinct ways and unresolved authored exits.
+    described_ids = {row["destination_id"] for row in exits if row["way"] or row["way_description"]}
+    result: List[AuthoredExit] = []
+    for row in exits:
+        if (row["destination_known"] and row["destination_id"] in described_ids
+                and not (row["way"] or row["way_description"])):
+            continue
+        if not row["destination_known"] or row not in result:
+            result.append(row)
+    return result
+
 
 def write_debug(message: str):
     """Write debug message to debug.txt file"""
@@ -173,7 +295,7 @@ class LocationGraph:
                         area_data = safe_read_json(area_file)
                         if area_data:
                             self.area_data[area_id] = area_data
-                            self._process_area_locations(area_id, area_data, area_file)
+                            self._process_area_locations(area_id, area_data)
                             write_debug(f"  [OK] Loaded {area_id}: {area_data.get('areaName', 'Unknown')} [{current_module}]")
                         else:
                             write_debug(f"  [ERROR] Failed to load {area_file}")
@@ -190,7 +312,7 @@ class LocationGraph:
                             area_data = safe_read_json(area_file)
                             if area_data:
                                 self.area_data[area_id] = area_data
-                                self._process_area_locations(area_id, area_data, area_file)
+                                self._process_area_locations(area_id, area_data)
                                 write_debug(f"  [OK] Loaded {area_id}: {area_data.get('areaName', 'Unknown')} [{module_name}]")
                             else:
                                 write_debug(f"  [ERROR] Failed to load {area_file}")
@@ -203,7 +325,7 @@ class LocationGraph:
         write_debug(f"Graph built: {len(self.nodes)} locations, {sum(len(v) for v in self.edges.values())} connections")
         print(f"DEBUG: [LocationGraph.load_module_data] Load complete. Total nodes: {len(self.nodes)}, Total edges: {sum(len(v) for v in self.edges.values())}")
     
-    def _process_area_locations(self, area_id: str, area_data: Dict, area_file: str = None):
+    def _process_area_locations(self, area_id: str, area_data: Dict) -> None:
         """Process all locations in an area and add them to the graph"""
         locations = area_data.get('locations', [])
         
@@ -219,7 +341,6 @@ class LocationGraph:
                 'area_id': area_id,
                 'location_name': location_name,
                 'data': location,
-                'area_file': area_file  # Track the source file for auto-fixing
             }
             
             # Build ID <-> name mappings
@@ -232,59 +353,25 @@ class LocationGraph:
                 # connected_id should be a location ID like "B02"
                 self.edges[location_id].append(connected_id)
     
-    def _process_external_connections(self):
+    def _process_external_connections(self) -> None:
         """Process external connections between areas after all locations are loaded"""
         for location_id, node_info in self.nodes.items():
             location_data = node_info['data']
             area_connectivity = location_data.get('areaConnectivity', [])
             area_connectivity_ids = location_data.get('areaConnectivityId', [])
             
-            # Process areaConnectivity (location names)
-            fixed_connectivity = []
-            needs_fixing = False
-            
-            for i, connected_location_name in enumerate(area_connectivity):
-                # Auto-fix dict objects in areaConnectivity
-                if isinstance(connected_location_name, dict):
-                    print(f"WARNING: Dict found in areaConnectivity for location {location_id} in {node_info.get('area_file', 'Unknown')}")
-                    print(f"         Auto-fixing by extracting area name...")
-                    
-                    # Try to extract a useful name from the dict
-                    # Look for 'name', 'areaName', 'description' fields
-                    area_name = None
-                    if 'name' in connected_location_name:
-                        area_name = connected_location_name['name']
-                    elif 'areaName' in connected_location_name:
-                        area_name = connected_location_name['areaName']
-                    elif 'description' in connected_location_name:
-                        # Extract area name from description if possible
-                        desc = connected_location_name['description']
-                        if 'toward the' in desc:
-                            # e.g., "toward the Goblin Warren Depths"
-                            area_name = desc.split('toward the')[1].split(',')[0].strip()
-                        elif 'to the' in desc:
-                            area_name = desc.split('to the')[1].split(',')[0].strip()
-                    
-                    # If we found a name, use it; otherwise try to construct from areaId
-                    if not area_name and 'areaId' in connected_location_name:
-                        # Try to find the area name from the areaId
-                        area_id = connected_location_name['areaId']
-                        for aid, adata in self.area_data.items():
-                            if aid == area_id:
-                                area_name = adata.get('areaName', f"Area {area_id}")
-                                break
-                    
-                    if area_name:
-                        fixed_connectivity.append(area_name)
-                        connected_location_name = area_name
-                        needs_fixing = True
-                        print(f"         Extracted area name: {area_name}")
-                    else:
-                        print(f"         Could not extract area name, skipping entry")
-                        continue
-                else:
-                    fixed_connectivity.append(connected_location_name)
-                
+            # TABLETOP MODE: Keep the legacy graph's names in memory only,
+            # keeping entries aligned with areaConnectivityId.
+            if isinstance(area_connectivity, list) and any(
+                isinstance(entry, dict) for entry in area_connectivity
+            ):
+                area_connectivity = [
+                    _legacy_connection_name(entry, self.area_data)
+                    for entry in area_connectivity
+                ]
+                location_data['areaConnectivity'] = area_connectivity
+
+            for connected_location_name in area_connectivity:
                 if connected_location_name in self.name_to_id:
                     connected_location_id = self.name_to_id[connected_location_name]
                     # Add bidirectional connection using IDs
@@ -292,40 +379,6 @@ class LocationGraph:
                         self.edges[location_id].append(connected_location_id)
                     if location_id not in self.edges[connected_location_id]:
                         self.edges[connected_location_id].append(location_id)
-            
-            # If we fixed any dict objects, update the file
-            if needs_fixing and 'area_file' in node_info:
-                try:
-                    print(f"         Updating file {node_info['area_file']} with fixed areaConnectivity...")
-                    
-                    # Update the location data in memory
-                    location_data['areaConnectivity'] = fixed_connectivity
-                    
-                    # Load the full area file
-                    import json
-                    with open(node_info['area_file'], 'r') as f:
-                        area_json = json.load(f)
-                    
-                    # Find and update the location in the file
-                    for loc in area_json.get('locations', []):
-                        if loc.get('locationId') == location_id:
-                            loc['areaConnectivity'] = fixed_connectivity
-                            break
-                    
-                    # Write back to file
-                    with open(node_info['area_file'], 'w') as f:
-                        json.dump(area_json, f, indent=2)
-                    
-                    # Also update backup file if it exists
-                    backup_file = node_info['area_file'].replace('.json', '_BU.json')
-                    if os.path.exists(backup_file):
-                        with open(backup_file, 'w') as f:
-                            json.dump(area_json, f, indent=2)
-                    
-                    print(f"         File updated successfully!")
-                    
-                except Exception as e:
-                    print(f"         Error updating file: {e}")
             
             # Process areaConnectivityId (now containing direct location IDs)
             for connected_location_id in area_connectivity_ids:
