@@ -503,7 +503,8 @@ def _project_companion_memory_packet(npc, npc_role='', active_pc_identity=None):
             if edge_key and edge_key in (active_key, normalized_key):
                 active_edge = edge
                 break
-    if not active_edge and len(relationship_edges) == 1:
+    # TABLETOP MODE: Never present another PC's edge as the active PC's.
+    if not active_pc_identity and len(relationship_edges) == 1:
         active_edge = relationship_edges[0]
 
     if active_edge:
@@ -605,8 +606,11 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
     # ALWAYS inject fresh compressed companion memories from file
     # This prevents stale data from being perpetuated in conversation history
     try:
-        compressed_path = os.path.join("data", "companion_memories", "memories_compressed.json")
-        if os.path.exists(compressed_path):
+        # TABLETOP MODE: The memory owner rebuilds a stale packet, or returns none.
+        from core.memories.companion_memory import fresh_compressed_packet_path
+
+        compressed_path = fresh_compressed_packet_path()
+        if compressed_path:
             with open(compressed_path, 'r', encoding='utf-8') as f:
                 memories = json.load(f)
 

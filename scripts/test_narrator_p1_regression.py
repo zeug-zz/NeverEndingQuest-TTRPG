@@ -1904,5 +1904,74 @@ class TestNextNarratorRequest(unittest.TestCase):
                 self.assertEqual(baseline, self._request(size, self._prepare))
 
 
+class TestNextRequestCompanions(unittest.TestCase):
+    """The companion block the next Narrator request is built from."""
+
+    HEADER = "=== COMPANION MEMORIES (Compressed) ==="
+    DATA = Path("data/companion_memories")
+
+    def _remember(self, tracker, text):
+        """Save owner state through the real companion-memory owner."""
+        from core.memories.companion_memory import CompanionMemoryManager
+
+        manager = CompanionMemoryManager(mode="refresh", data_dir=str(self.DATA))
+        manager.process_journal_entry(
+            {"date": "1492 Springmonth 1", "time": "10:00:00", "location": "Gate", "summary": text},
+            ["Blarg"], party_members=[{"display_name": name} for name in tracker["partyMembers"]],
+        )
+        manager.save_all_memories()
+
+    def _stale_packet(self):
+        packet = self.DATA / "memories_compressed.json"
+        self.DATA.mkdir(parents=True, exist_ok=True)
+        self.assertTrue(safe_write_json(packet, {"npcs": [{
+            "n": "Blarg", "ti": 1, "es": [0.9, 0, 0, 0, 0], "bm": [0, 0, 0, 0, 0],
+            "mem": [], "rm": ["STALE"],
+        }]}))
+        os.utime(packet, (1, 1))
+
+    def _companions(self, size, setup):
+        from scripts.test_prompt_assembly_goldens import _run_narrator_case
+
+        messages = _run_narrator_case(size, "ordinary", setup=setup)["messages"]
+        blocks = [msg["content"] for msg in messages if msg["content"].startswith(self.HEADER)]
+        self.assertLessEqual(len(blocks), 1)
+        return json.loads(blocks[0].splitlines()[1]) if blocks else []
+
+    def test_stale_packet_is_rebuilt_before_the_next_request(self):
+        def setup(tracker):
+            self._remember(tracker, "Acheron comforted Blarg and offered reassurance.")
+            self._stale_packet()
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                npc, = self._companions(size, setup)
+                self.assertNotIn("STALE", json.dumps(npc))
+                # Acheron is the active PC only in the 1-PC party.
+                self.assertIn("Acheron", npc["ap" if size == 1 else "sp"])
+                self.assertEqual("ap" in npc, size == 1)
+
+    def test_unrefreshable_packet_is_unavailable_and_the_turn_continues(self):
+        def setup(tracker):
+            self._stale_packet()
+            (self.DATA / "blarg_memories.json").write_text("not json")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._companions(size, setup), [])
+
+    def test_another_sentences_actions_stay_with_the_group(self):
+        def setup(tracker):
+            self._remember(tracker, "Acheron scouted the ridge alone. "
+                           "A stranger comforted Blarg and offered reassurance.")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                npc, = self._companions(size, setup)
+                self.assertNotIn("ap", npc)
+                self.assertNotIn("sp", npc)
+                self.assertGreater(max(npc["gs"]), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

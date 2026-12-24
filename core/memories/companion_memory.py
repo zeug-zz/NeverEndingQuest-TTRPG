@@ -7,6 +7,8 @@ Manages memory creation, retrieval, and persistence for companion NPCs.
 import json
 import os
 import re
+import subprocess
+import sys
 from typing import Dict, List, Optional, Any, Tuple
 from pathlib import Path
 from collections import defaultdict
@@ -157,6 +159,32 @@ def _build_party_member_identity(character_name: str) -> Optional[Dict[str, Any]
         'normalized_name': _canonicalize_pc_name(display_name),
         'aliases': _build_party_member_aliases(display_name),
     }
+
+
+def fresh_compressed_packet_path() -> Optional[Path]:
+    """Return the prompt packet only if it reflects the owner files, rebuilding a stale one."""
+    data_dir = Path('data/companion_memories')
+    packet = data_dir / 'memories_compressed.json'
+    script = Path(__file__).resolve().parents[2] / 'scripts/memory_management/compress_memories.py'
+
+    def is_stale() -> bool:
+        return not packet.exists() or any(
+            owner.stat().st_mtime_ns > packet.stat().st_mtime_ns
+            for owner in data_dir.glob('*_memories.json')
+        )
+
+    try:
+        if not any(data_dir.glob('*_memories.json')):
+            return None
+        if is_stale():
+            subprocess.run([sys.executable, str(script)], capture_output=True, timeout=5, check=True)
+        if not is_stale():
+            return packet
+        reason = 'still stale after rebuild'
+    except (OSError, subprocess.SubprocessError) as exc:
+        reason = type(exc).__name__
+    warning(f"Companion memory packet unavailable: {reason}", category="memory")
+    return None
 
 
 def build_companion_memory_participants(party_tracker_data: Dict[str, Any]) -> Tuple[List[str], List[Dict[str, Any]]]:
@@ -616,8 +644,6 @@ class CompanionMemoryManager:
 
         sentence_candidates = re.split(r'(?<=[.!?])\s+', summary)
         candidate_fragments = [fragment.strip() for fragment in sentence_candidates if fragment.strip()]
-        candidate_fragments.append(summary)
-
         for identity in party_member_identities:
             best_actions = []
             best_score = 0
