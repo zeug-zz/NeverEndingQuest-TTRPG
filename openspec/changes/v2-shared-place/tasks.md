@@ -10,7 +10,7 @@
 
 ## 2. PR2 - Check and trim existing validation
 
-- [ ] 2.1 Add the conservative place check inside the existing validation path. Verify clear authored landmark relocation and exit contradictions are flagged through existing correction handling; verify ambiguous colour and an unmapped place mentioned by a player or narrator pass the place check. Assert that narration creates no route and travel without a legal route cannot commit; exercise 1-PC and 4-PC and verify existing call and retry limits.
+- [x] 2.1 Add the conservative place check inside the existing validation path. Verify clear authored landmark relocation and exit contradictions are flagged through existing correction handling; verify ambiguous colour and an unmapped place mentioned by a player or narrator pass the place check. Assert that narration creates no route and travel without a legal route cannot commit; exercise 1-PC and 4-PC and verify existing call and retry limits.
 - [ ] 2.2 Trim duplicate place facts from the existing validator context using the packet view. Compare before/after emitted validator blocks to verify overlapping facts appear once, distinct evidence and deterministic handoff remain available, and the provider call shape and outage behavior are preserved. Rerun focused validator and prompt golden checks.
 
 ## Workflow follow-up

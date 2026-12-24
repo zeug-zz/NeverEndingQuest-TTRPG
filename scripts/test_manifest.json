@@ -3907,6 +3907,17 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_shared_place_validation.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_single_runtime_party_size_gates.py",
       "kind": "unittest",
       "tier": "core",
