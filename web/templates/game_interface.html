@@ -10570,7 +10570,16 @@
                 button.textContent = 'Generating...';
                 button.disabled = true;
 
-                const response = await fetch('/api/journal/story-so-far/pdf');
+                const storyUrl = '/api/journal/story-so-far/pdf';
+                let response = await fetch(storyUrl);
+                // TABLETOP MODE: JSON with status 200 asks before many model calls.
+                if (response.ok && (response.headers.get('content-type') || '').includes('application/json')) {
+                    const ask = await response.json();
+                    if (!confirm(`Writing the story so far needs ${ask.model_calls} model calls and may take several minutes. Start?`)) {
+                        return;
+                    }
+                    response = await fetch(storyUrl + '?confirmed=1');
+                }
                 if (!response.ok) {
                     const error = await response.json();
                     throw new Error(error.message || 'Failed to generate story PDF');
