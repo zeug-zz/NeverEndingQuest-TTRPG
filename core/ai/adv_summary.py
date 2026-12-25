@@ -289,6 +289,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
 
             validate_location_json(updated_location, loca_single_item_schema)
             _restore_omitted_person_fields(location_info.get("npcs"), updated_location.get("npcs"))
+            _restore_omitted_person_fields(location_info.get("monsters"), updated_location.get("monsters"))
 
             debug_print(f"Getting area path for ID: {current_area_id_from_main}")
             # Get current module from party tracker for consistent path resolution

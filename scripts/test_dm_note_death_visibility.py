@@ -107,5 +107,36 @@ class TestDmNoteDeathVisibilityCondensed(unittest.TestCase):
         self.assertNotIn("DS:", result)
 
 
+class TestDmNoteXpFields(unittest.TestCase):
+    """XP reads the character sheet fields; legacy xp/nextLevelXP stays a fallback."""
+
+    def _xp_line(self, pc):
+        result = format_pc_full_stats(pc, "Test PC", is_active=True)
+        for line in result.splitlines():
+            if line.strip().startswith("XP:"):
+                return line.strip()
+        raise AssertionError("XP line missing from full stats")
+
+    def test_sheet_fields_render_experience(self):
+        pc = _make_pc()
+        del pc["xp"]
+        del pc["nextLevelXP"]
+        pc["experience_points"] = 1769
+        pc["exp_required_for_next_level"] = 2700
+        self.assertEqual(self._xp_line(pc), "XP: 1769/2700")
+
+    def test_sheet_fields_win_over_legacy_fields(self):
+        pc = _make_pc()
+        pc["experience_points"] = 415
+        pc["exp_required_for_next_level"] = 900
+        self.assertEqual(self._xp_line(pc), "XP: 415/900")
+
+    def test_legacy_fields_remain_fallback(self):
+        pc = _make_pc()
+        pc["xp"] = 250
+        pc["nextLevelXP"] = 900
+        self.assertEqual(self._xp_line(pc), "XP: 250/900")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

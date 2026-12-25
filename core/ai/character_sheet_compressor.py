@@ -98,6 +98,18 @@ def get_dict(d: Dict[str, Any], *keys) -> Dict[str, Any]:
             return d[k]
     return {}
 
+def _format_skill_entry(entry: Any) -> Optional[str]:
+    """Render one list-form skill as a full name, with ':value' when a value is present."""
+    if isinstance(entry, str):
+        name, value = compact(entry), None
+    elif isinstance(entry, dict):
+        name, value = compact(str(entry.get('name') or '')), entry.get('value', entry.get('bonus'))
+    else:
+        return None
+    if not name:
+        return None
+    return name if value is None else f"{name}:{value}"
+
 def format_flatlist(character: Dict[str, Any], keep_paren_info: bool=False) -> str:
     # Basic header
     name = character.get('name') or 'Unknown'
@@ -134,9 +146,13 @@ def format_flatlist(character: Dict[str, Any], keep_paren_info: bool=False) -> s
          'intelligence':'int','wisdom':'wis','charisma':'cha'}
     saves_out = ','.join(m.get(x.lower(), x[:3].lower()) for x in saves)
 
-    # Skills
-    skills = get_dict(character, 'skills', 'SKILLS')
-    skills_out = ','.join(f"{k[:3]}:{v}" for k,v in skills.items())
+    # Skills: sheets store a list of proficient names; legacy sheets map name -> bonus
+    skills_list = get_list(character, 'skills', 'SKILLS')
+    if skills_list:
+        skills_out = ','.join(s for s in (_format_skill_entry(e) for e in skills_list) if s)
+    else:
+        skills = get_dict(character, 'skills', 'SKILLS')
+        skills_out = ','.join(f"{k[:3]}:{v}" for k,v in skills.items())
 
     # Proficiency bonus / Senses
     prof_bonus = character.get('proficiencyBonus') or 3

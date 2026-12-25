@@ -2550,6 +2550,27 @@ class TestPeopleHereHeard(unittest.TestCase):
                     for order in (4, 3, 2)
                 ])
 
+    def test_oaths_come_first_within_the_same_three_per_person(self):
+        def setup(tracker):
+            earlier = self._cast(tracker)
+            self._said(earlier, 1, "I swear I will return.", speaker="Acheron",
+                       about=["Ferryman"], hearers=["Ferryman", "Mira"])
+            for order in range(2, 6):
+                self._decision(earlier, order, f"Plan {order}.", ["Ferryman"])
+            # Sworn to by name, but not reported as hearing it.
+            self._said(earlier, 6, "On my life, the boat is yours.", about=["Late Guard"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                blocks = self._blocks(self._request(size, setup))
+                self.assertEqual(len(blocks), 1)
+                self.assertEqual(blocks[0].splitlines()[1:], [
+                    '- Acheron swore: "I swear I will return." (heard by: Ferryman)',
+                    '- Acheron swore: "I swear I will return." (heard by: Mira)',
+                    '- Acheron said: "Plan 5." (heard by: Ferryman)',
+                    '- Acheron said: "Plan 4." (heard by: Ferryman)',
+                ])
+
     def test_missing_or_bad_evidence_does_not_stop_the_request(self):
         for size in (1, 4):
             for failure in ("missing DB", "bad DB", "bad event", "missing area", "bad area"):
