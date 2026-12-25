@@ -634,6 +634,9 @@ _AREA_NOTE_FILLER = frozenset({
     "Customize this area to fit your module's needs.",
 })
 
+# TABLETOP MODE: Area prose is written before play and never changes; rooms do.
+_AREA_PROSE_ABOUT = "Written before play; what has happened since takes precedence."
+
 
 def _authored_area_context(area_data: Any) -> dict[str, Any]:
     """Return only authored area prose for the current location message."""
@@ -666,7 +669,9 @@ def _authored_area_context(area_data: Any) -> dict[str, Any]:
     ):
         area_context["notes"] = notes
 
-    return area_context
+    if not area_context:
+        return {}
+    return {"about": _AREA_PROSE_ABOUT, **area_context}
 
 
 def _narrator_plot_points(points: list[dict], here: tuple) -> list[dict]:

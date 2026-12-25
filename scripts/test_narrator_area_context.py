@@ -53,6 +53,10 @@ EMPTY_LOCATION_BYTES = (
     b'Current Location:\n{"locationId":"LOC001","name":"West Gallery"}\n'
 )
 
+AREA_PROSE_ABOUT = (
+    "Written before play; what has happened since takes precedence."
+)
+
 
 def _write_json(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,6 +147,7 @@ class TestNarratorAreaContext(unittest.TestCase):
                     {"AREA001": area}, party_size=party_size
                 )
                 self.assertEqual(message.encode("utf-8"), EMPTY_LOCATION_BYTES)
+                self.assertNotIn("area", self._location_payload(message))
 
     def test_only_generator_filler_keeps_location_message_bytes_unchanged(self):
         for note in NOTE_FILLER:
@@ -153,6 +158,7 @@ class TestNarratorAreaContext(unittest.TestCase):
                         {"AREA001": area}, party_size=party_size
                     )
                     self.assertEqual(message.encode("utf-8"), EMPTY_LOCATION_BYTES)
+                    self.assertNotIn("area", self._location_payload(message))
 
     def test_area_detail_is_filtered_and_limited_to_current_area_for_one_and_four_pc(self):
         area = self._area(
@@ -178,7 +184,9 @@ class TestNarratorAreaContext(unittest.TestCase):
                 )
                 payload = self._location_payload(message)
                 self.assertEqual(list(payload)[-1], "area")
+                self.assertEqual(list(payload["area"])[0], "about")
                 self.assertEqual(payload["area"], {
+                    "about": AREA_PROSE_ABOUT,
                     "areaDescription": "AUTHORED_AREA_DESCRIPTION",
                     "areaFeatures": ["AUTHORED_FEATURE"],
                     "notes": "AUTHORED_AREA_NOTE",
@@ -195,6 +203,7 @@ class TestNarratorAreaContext(unittest.TestCase):
         message = self._location_message({"AREA001": area})
         payload = self._location_payload(message)
         self.assertEqual(payload["area"], {
+            "about": AREA_PROSE_ABOUT,
             "areaFeatures": ["ancient murals "],
             "notes": NOTE_FILLER[0] + " Add spare torches.",
         })
@@ -226,6 +235,8 @@ class TestNarratorAreaContext(unittest.TestCase):
         payload = self._location_payload(message)
         self.assertEqual(list(payload)[-1], "area")
         area_context = payload["area"]
+        self.assertEqual(list(area_context)[0], "about")
+        self.assertEqual(area_context["about"], AREA_PROSE_ABOUT)
         self.assertEqual(area_context["areaDescription"], area["areaDescription"])
         self.assertNotIn("areaFeatures", area_context)
         self.assertNotIn("notes", area_context)
