@@ -32,6 +32,7 @@ from core.memory.session_diary import (
     build_fallback_summary,
     confirm_diary_for_exit,
     confirm_diary_for_save,
+    list_diary_entries,
     refresh_draft_if_stale,
 )
 
@@ -129,6 +130,7 @@ class TestSessionDiaryContributions(unittest.TestCase):
                 expected = [
                     ("introduction", "Thane", "My aunt runs the mill."),
                     ("decision", last, "We take the north road."),
+                    ("oath", "Thane", "I will return."),
                 ]
                 self._progress("The party left the mill.")
 
@@ -145,6 +147,43 @@ class TestSessionDiaryContributions(unittest.TestCase):
                 self.assertEqual(confirm_diary_for_exit(self.db_path, later)["action"], "created")
                 self.assertEqual(confirm_diary_for_exit(self.db_path, later)["action"], "reused")
                 self.assertEqual(credits(self.db_path), [expected, added])
+
+    def test_an_oath_is_credited_to_the_pc_who_swore_it(self) -> None:
+        for count in (1, 4):
+            with self.subTest(party=count):
+                tracker = self._campaign(count)
+                swearer = PARTY[count - 1]
+                words = "I will hold the gate."
+                record_turn(tracker, swearer, "oath", words)
+                self._progress("The party held the gate.")
+
+                self.assertEqual(confirm_diary_for_save(self.db_path, "save_1", WORLD)["action"], "created")
+                self.assertEqual(credits(self.db_path), [[("oath", swearer, words)]])
+                entries = list_diary_entries(self.db_path)["entries"]
+                self.assertEqual(
+                    entries[0]["contributions"],
+                    [{"kind": "oath", "character": swearer, "words": words,
+                      "credit": f"{swearer} swore: {words}"}],
+                )
+                # Diary rebuilds place each credit by its journal position.
+                conn = sqlite3.connect(self.db_path)
+                try:
+                    detail = conn.execute("SELECT detail_json FROM memory_events WHERE event_type = 'oath'").fetchone()
+                finally:
+                    conn.close()
+                self.assertIn("journal_position", json.loads(detail[0]))
+
+    def test_a_decision_is_still_credited_in_the_diary_payload(self) -> None:
+        tracker = self._campaign(4)
+        record_turn(tracker, "Iona", "decision", "We take the north road.")
+        self._progress("The party chose a road.")
+        self.assertEqual(confirm_diary_for_save(self.db_path, "save_1", WORLD)["action"], "created")
+        entries = list_diary_entries(self.db_path)["entries"]
+        self.assertEqual(
+            entries[0]["contributions"],
+            [{"kind": "decision", "character": "Iona", "words": "We take the north road.",
+              "credit": "Iona decided: We take the north road."}],
+        )
 
     def test_unavailable_contribution_evidence_never_fails_a_save(self) -> None:
         tracker = self._campaign(1)

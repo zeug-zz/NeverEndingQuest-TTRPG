@@ -223,7 +223,7 @@ class TestNarratorIdentity(unittest.TestCase):
             shutil.copy2("legacy.db", "copy.db")
             result = memory_db.run_memory_migrations("copy.db")
             self.assertEqual(result["status"], "success", result)
-            self.assertEqual(result["migrations_applied"], 3)
+            self.assertEqual(result["migrations_applied"], 4)
             self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 0)
             with closing(sqlite3.connect("copy.db")) as conn:
                 self.assertEqual(conn.execute(
@@ -975,7 +975,7 @@ class TestCommittedEvent(unittest.TestCase):
                 )
                 conn.execute("UPDATE memory_events SET entry_id=1 WHERE event_id='old-event'")
             shutil.copy2("legacy.db", "copy.db")
-            self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 2)
+            self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 3)
             self.assertEqual(memory_db.run_memory_migrations("copy.db")["migrations_applied"], 0)
             with closing(sqlite3.connect("copy.db")) as conn:
                 self.assertEqual(conn.execute(

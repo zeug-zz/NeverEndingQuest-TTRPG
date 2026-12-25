@@ -18,7 +18,7 @@ from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from core.memory.memory_retrieval import get_entity_timeline
 from core.memory.players_diary import get_or_update_players_diary
 from core.memory.session_diary import list_diary_entries
-from core.memory.story_so_far_compiler import get_or_build_story_pdf
+from core.memory.story_so_far_compiler import MAX_UNCONFIRMED_CALLS, get_or_build_story_pdf
 from utils.enhanced_logger import error
 
 
@@ -144,12 +144,25 @@ def register_memory_routes(app: Flask) -> None:
     def download_story_so_far_pdf() -> Any:
         """Build or reuse confirmed-only story PDF and return it as an attachment."""
         try:
-            result = get_or_build_story_pdf(DEFAULT_MEMORY_DB_PATH)
+            # TABLETOP MODE: A long first export asks before it calls the model.
+            confirmed = request.args.get('confirmed') == '1'
+            result = get_or_build_story_pdf(
+                DEFAULT_MEMORY_DB_PATH,
+                call_limit=None if confirmed else MAX_UNCONFIRMED_CALLS,
+            )
+            if result.get('status') == 'confirm_required':
+                return jsonify({'status': 'confirm_required', 'model_calls': int(result['model_calls'])}), 200
             if result.get('status') != 'success':
-                return jsonify({
-                    'status': 'error',
-                    'message': result.get('message', 'Story PDF unavailable'),
-                }), 500
+                # TABLETOP MODE: Internal messages can hold exception text; log only.
+                error(
+                    f"MEMORY_ROUTE: Story PDF build returned an error: {result.get('message')}",
+                    category="web_interface",
+                )
+                # TABLETOP MODE: Reply with route literals only, never the result text.
+                message = 'Story PDF unavailable'
+                if result.get('message') == 'No confirmed diary entries available':
+                    message = 'No confirmed diary entries available'
+                return jsonify({'status': 'error', 'message': message}), 500
 
             pdf_path = result.get('pdf_path')
             if not pdf_path:
