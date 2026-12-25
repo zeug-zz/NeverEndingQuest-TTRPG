@@ -1095,7 +1095,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                         ("current_location", 359 if kind == "location_transition" else 356),
                         ("character_sheets", 638 if party_size == 1 else 2548),
                         ("derived_location_history", PAST_RECORD_BYTES),
-                        ("story_moment_instruction", 824),
+                        ("story_moment_instruction", 1192),
                         ("retained_turns", (30 if party_size == 1 else 244)
                          + (35 if kind == "location_transition" else 0)),
                         ("dm_note_and_player_input", 49),
