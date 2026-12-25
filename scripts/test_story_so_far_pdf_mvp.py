@@ -129,7 +129,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                         llm_model,
                         created_at,
                         updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime(946684800 + (? % 3650) * 86400, 'unixepoch'), datetime('now'))
                     """,
                     (
                         status,
@@ -147,6 +147,8 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                         json.dumps({"journal_entries": 1}),
                         "fallback",
                         None,
+                        # A day apart, so each row is its own sitting.
+                        sort_key,
                     ),
                 )
             if contributions is not None:

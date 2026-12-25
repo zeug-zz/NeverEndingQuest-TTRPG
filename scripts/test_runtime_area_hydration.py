@@ -120,6 +120,115 @@ class TestRuntimeAreaHydration(unittest.TestCase):
         self.assertEqual(restored, expected)
 
 
+class TestPeopleFieldHydration(unittest.TestCase):
+    """A campaign in progress gains only the person fields its live rooms lack."""
+
+    FIELDS = {"wants": "W", "secret": "S", "revealedWhen": "R"}
+    PARTY = ["Aldra", "brom_stone", "Cassia", "Dorn"]
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="people_hydration_")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.bu_file = self.root / "modules" / "Keep" / "areas" / "A001_BU.json"
+        self.live_file = self.bu_file.with_name("A001.json")
+
+    def _write(self, path, data):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def _person(self, name, **extra):
+        return {"name": name, **self.FIELDS, **extra}
+
+    def _area(self, *rooms):
+        return {"locations": [
+            {"locationId": f"L{number}", "npcs": npcs, "monsters": monsters}
+            for number, (npcs, monsters) in enumerate(rooms)
+        ]}
+
+    def _hydrate(self):
+        return hydrate_missing_live_area_files_from_bu(str(self.root / "modules"))
+
+    def _live(self):
+        return json.loads(self.live_file.read_text(encoding="utf-8"))["locations"]
+
+    def _party(self, size):
+        self._write(self.root / "party_tracker.json", {
+            "partyMembers": self.PARTY[:size], "partyNPCs": [{"name": "Scout Kira"}],
+        })
+
+    def test_only_missing_fields_are_copied_and_a_second_start_writes_nothing(self):
+        for size in (1, 4):
+            with self.subTest(party=size):
+                self._party(size)
+                self._write(self.bu_file, self._area(
+                    ([self._person("Elder"), self._person("Newcomer"), self._person("Mover")],
+                     [self._person("Wight")]),
+                    ([], []),
+                ))
+                self._write(self.live_file, self._area(
+                    ([{"name": "elder", "wants": "", "attitude": "wary"}, {"name": "Stranger"}],
+                     [{"name": "Wight", "secret": "told"}, "Rat"]),
+                    ([{"name": "Mover"}], []),
+                ))
+                result = self._hydrate()
+                first, second = self._live()
+                self.assertEqual(first["npcs"], [
+                    {"name": "elder", "wants": "", "attitude": "wary", "secret": "S", "revealedWhen": "R"},
+                    {"name": "Stranger"},
+                ])
+                self.assertEqual(first["monsters"], [
+                    {"name": "Wight", "secret": "told", "wants": "W", "revealedWhen": "R"}, "Rat",
+                ])
+                self.assertEqual(second["npcs"], [{"name": "Mover"}])
+                self.assertEqual(result["failed"], 0)
+                before = (self.live_file.read_bytes(), self.live_file.stat().st_mtime_ns)
+                self._hydrate()
+                self.assertEqual(
+                    (self.live_file.read_bytes(), self.live_file.stat().st_mtime_ns), before
+                )
+
+    def test_party_dead_and_gone_people_are_left_alone(self):
+        marks = [
+            {"attitude": "Dead"}, {"status": "slain"}, {"condition": "deceased"},
+            {"disposition": "escaped"}, {"sceneEntity": {"lifecycle_state": "departed"}},
+        ]
+        for size in (1, 4):
+            with self.subTest(party=size):
+                self._party(size)
+                names = ["ALDRA", "Scout Kira"] + (["Brom Stone", "Cassia", "Dorn"] if size == 4 else [])
+                live = [{"name": name} for name in names]
+                live += [{"name": f"Fallen {number}", **mark} for number, mark in enumerate(marks)]
+                self._write(self.bu_file, self._area(([self._person(p["name"]) for p in live], [])))
+                self._write(self.live_file, self._area((live, [])))
+                before = self.live_file.read_bytes()
+                self._hydrate()
+                self.assertEqual(self.live_file.read_bytes(), before)
+
+    def test_ambiguous_names_are_skipped_and_npc_plus_monster_is_one_person(self):
+        self._write(self.bu_file, self._area((
+            [self._person("Twin"), self._person("Twin"), self._person("Pair"), self._person("Echo")],
+            [{"name": "Pair"}],
+        )))
+        self._write(self.live_file, self._area((
+            [{"name": "Twin"}, {"name": "Pair"}, {"name": "Echo"}, {"name": "Echo"}],
+            [{"name": "Pair"}],
+        )))
+        self._hydrate()
+        room = self._live()[0]
+        self.assertEqual(room["npcs"], [
+            {"name": "Twin"}, self._person("Pair"), {"name": "Echo"}, {"name": "Echo"},
+        ])
+        self.assertEqual(room["monsters"], [{"name": "Pair"}])
+
+    def test_unreadable_party_tracker_copies_nothing(self):
+        (self.root / "party_tracker.json").write_text("{", encoding="utf-8")
+        self._write(self.bu_file, self._area(([self._person("Elder")], [])))
+        self._write(self.live_file, self._area(([{"name": "Elder"}], [])))
+        self._hydrate()
+        self.assertEqual(self._live()[0]["npcs"], [{"name": "Elder"}])
+
+
 class TestRuntimePlotHydration(unittest.TestCase):
     """Behavioral tests for deterministic missing module_plot hydration."""
 
