@@ -151,12 +151,18 @@ def register_memory_routes(app: Flask) -> None:
                 call_limit=None if confirmed else MAX_UNCONFIRMED_CALLS,
             )
             if result.get('status') == 'confirm_required':
-                return jsonify(result), 200
+                return jsonify({'status': 'confirm_required', 'model_calls': int(result['model_calls'])}), 200
             if result.get('status') != 'success':
-                return jsonify({
-                    'status': 'error',
-                    'message': result.get('message', 'Story PDF unavailable'),
-                }), 500
+                # TABLETOP MODE: Internal messages can hold exception text; log only.
+                error(
+                    f"MEMORY_ROUTE: Story PDF build returned an error: {result.get('message')}",
+                    category="web_interface",
+                )
+                # TABLETOP MODE: Reply with route literals only, never the result text.
+                message = 'Story PDF unavailable'
+                if result.get('message') == 'No confirmed diary entries available':
+                    message = 'No confirmed diary entries available'
+                return jsonify({'status': 'error', 'message': message}), 500
 
             pdf_path = result.get('pdf_path')
             if not pdf_path:

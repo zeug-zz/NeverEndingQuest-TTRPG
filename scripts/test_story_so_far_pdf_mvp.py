@@ -461,7 +461,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         payload = response.get_json()
         self.assertEqual(payload["status"], "error")
-        self.assertIn("forced route failure", payload["message"])
+        self.assertEqual(payload["message"], "Story PDF unavailable")
 
 
 if __name__ == "__main__":

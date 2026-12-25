@@ -196,6 +196,27 @@ class TestStoryChapters(unittest.TestCase):
             done.close()
             self.assertEqual(len(self.requests), 11)
 
+    def test_route_reply_carries_no_exception_text(self) -> None:
+        from flask import Flask
+        from web.routes.memory_routes import register_memory_routes
+
+        app = Flask(__name__)
+        register_memory_routes(app)
+        leak = "LEAK-MARK /private/path"
+        build = "web.routes.memory_routes.get_or_build_story_pdf"
+        with app.test_client() as client:
+            asking = {"status": "confirm_required", "model_calls": 11, "message": leak}
+            with patch(build, return_value=asking):
+                asked = client.get("/api/journal/story-so-far/pdf")
+            self.assertEqual(asked.get_json(), {"status": "confirm_required", "model_calls": 11})
+            with patch(build, return_value={"status": "error", "message": leak}):
+                failed = client.get("/api/journal/story-so-far/pdf")
+            self.assertEqual(failed.status_code, 500)
+            self.assertEqual(failed.get_json(), {"status": "error", "message": "Story PDF unavailable"})
+            empty = "No confirmed diary entries available"
+            with patch(build, return_value={"status": "error", "message": empty}):
+                self.assertEqual(client.get("/api/journal/story-so-far/pdf").get_json()["message"], empty)
+
     def test_chapters_travel_with_the_memory_package(self) -> None:
         for size in (1, 4):
             with self.subTest(party=size):
