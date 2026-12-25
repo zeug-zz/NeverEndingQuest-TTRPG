@@ -4,13 +4,14 @@
 # This software is subject to the terms of the Fair Source License.
 
 """
-"Story so far" is written one stored chapter per confirmed session.
+"Story so far" is written one stored chapter per sitting.
 
 Fake provider, temporary databases. One PC and four.
 """
 
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -98,6 +99,26 @@ class TestStoryChapters(unittest.TestCase):
                         f"Hall {number:02d}",
                     ),
                 )
+
+    def _save_times(self, *stamps: str, modules: tuple = (), rebuilt: tuple = ()) -> None:
+        with closing(sqlite3.connect(DB)) as conn, conn:
+            for number, stamp in enumerate(stamps):
+                conn.execute(
+                    "UPDATE session_diary_entries SET created_at = ?, checkpoint_module = ?"
+                    " WHERE save_id = ?",
+                    (stamp, modules[number] if modules else "Keep", f"save-{number}"),
+                )
+            for number in rebuilt:
+                conn.execute(
+                    "UPDATE session_diary_entries SET source_counts_json = ? WHERE save_id = ?",
+                    (json.dumps({"source_mode": "journal_chapter_rebuild"}), f"save-{number}"),
+                )
+
+    def _sent(self) -> list:
+        return [
+            [int(number) for number in sorted(set(re.findall(r"SESSION-(\d\d)", request)))]
+            for request in self.requests
+        ]
 
     def _build(self, **kwargs: object) -> dict:
         result = compiler.build_confirmed_story_text(DB, **kwargs)
@@ -248,6 +269,118 @@ class TestStoryChapters(unittest.TestCase):
                 self.assertEqual(restored["status"], "success", restored)
                 self._build()
                 self.assertEqual(len(self.requests), 3)
+
+    def test_entries_saved_within_six_hours_share_a_chapter(self) -> None:
+        day = "2026-01-01T{}Z"
+        for size in (1, 4):
+            with self.subTest(party=size):
+                self._campaign(size, 8)
+                # Each gap counts from the entry before; exactly six hours is a new sitting.
+                self._save_times(
+                    day.format("00:00:00"), day.format("05:00:00"), day.format("10:59:59"),
+                    day.format("16:59:59"), day.format("17:00:00"), "not a time",
+                    day.format("17:01:00"), "",
+                    modules=("Keep",) * 4 + ("Fen",) * 4,
+                )
+                story = self._build()["story_text"]
+                self.assertEqual(self._sent(), [[0, 1, 2], [3], [4], [5], [6], [7]])
+                self.assertIn("Chapter 1: Hall 00", story)
+                self.assertIn("Chapter 2: Hall 03", story)
+                self.assertNotIn("Chapter 7:", story)
+                for later in ("Hall 03", *CURRENT_ONLY):
+                    self.assertNotIn(later, self.requests[0])
+
+    def test_module_change_and_rebuild_start_new_chapters(self) -> None:
+        stamp = "2026-01-01T00:00:00Z"
+        for size in (1, 4):
+            with self.subTest(party=size):
+                self._campaign(size, 2)
+                self._save_times(stamp, stamp, modules=("Keep", "Fen"))
+                self._build()
+                self.assertEqual(self._sent(), [[0], [1]])
+                self._campaign(size, 4)
+                self._save_times(stamp, stamp, stamp, stamp, rebuilt=(0, 1))
+                self._build()
+                self.assertEqual(self._sent(), [[0], [1], [2, 3]])
+
+    def test_a_new_save_rewrites_only_its_own_sitting(self) -> None:
+        for size in (1, 4):
+            with self.subTest(party=size):
+                self._campaign(size, 4)
+                times = ("2026-01-01T00:00:00Z", "2026-01-01T01:00:00Z", "2026-01-02T00:00:00Z")
+                # The fourth entry is not saved yet: hold it outside the confirmed set.
+                self._save_times(*times, "2026-01-02T01:00:00Z")
+                self._set_status(3, "draft")
+                first = self._build()["story_text"]
+                self.assertEqual(self._sent(), [[0, 1], [2]])
+                self.requests.clear()
+                self._set_status(3, "confirmed")
+                story = self._build()["story_text"]
+                self.assertEqual(self._sent(), [[2, 3]])
+                self.assertEqual(story.split("Chapter 2:")[0], first.split("Chapter 2:")[0])
+                self.assertNotIn("Prose of call 2.", story)
+                self.assertNotIn("Chapter 3:", story)
+                self.requests.clear()
+                self._change(1)
+                self._build()
+                self.assertEqual(self._sent(), [[0, 1]])
+
+    def test_chapters_stored_per_entry_are_not_shown_twice(self) -> None:
+        for size in (1, 4):
+            with self.subTest(party=size):
+                self._campaign(size, 3)
+                self._build()
+                self._save_times(*("2026-01-01T00:00:00Z",) * 3)
+                self.requests.clear()
+                story = self._build()["story_text"]
+                self.assertEqual(self._sent(), [[0, 1, 2]])
+                self.assertEqual(story.count("Prose of call"), 1)
+                self.assertEqual(self._build()["story_text"], story)
+                self.assertEqual(len(self.requests), 1)
+
+    def test_a_sitting_is_one_call_and_credits_all_its_entries(self) -> None:
+        self._campaign(4, 22)
+        self._save_times(*(f"2026-01-{n // 2 + 1:02d}T00:00:00Z" for n in range(22)))
+        asked = compiler.build_confirmed_story_text(DB, call_limit=10)
+        self.assertEqual(asked, {"status": "confirm_required", "model_calls": 11})
+        self._save_times(*("2026-01-01T00:00:00Z",) * 22)
+        with closing(sqlite3.connect(DB)) as conn, conn:
+            for number in range(10):
+                said = [{"character": PARTY[number % 4], "kind": "introduction", "words": f"SAID-{number}"}]
+                conn.execute(
+                    "UPDATE session_diary_entries SET contributions_json = ? WHERE save_id = ?",
+                    (json.dumps(said), f"save-{number}"),
+                )
+        story = self._build(call_limit=10)["story_text"]
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(story.count("SAID-"), compiler.MAX_CREDIT_LINES)
+        self.failing = "SESSION-21"
+        self._change(21)
+        notes = self._build()["story_text"]
+        for number in (0, 20):
+            self.assertIn(f"SESSION-{number:02d} happened.", notes)
+
+    def test_heading_covers_the_sitting_places_and_dates(self) -> None:
+        self._campaign(4, 3)
+        self._save_times(*("2026-01-01T00:00:00Z",) * 3)
+        story = self._build()["story_text"]
+        self.assertTrue(story.startswith("Chapter 1: Hall 00 to Hall 02, Ches 1, 1492\n"), story)
+        with closing(sqlite3.connect(DB)) as conn, conn:
+            conn.execute(
+                "UPDATE session_diary_entries SET world_day = 4, checkpoint_location = 'Hall 00'"
+                " WHERE save_id != 'save-0'"
+            )
+        story = self._build()["story_text"]
+        self.assertTrue(
+            story.startswith("Chapter 1: Hall 00, Ches 1, 1492 to Ches 4, 1492\n"), story
+        )
+
+    def _set_status(self, number: int, status: str) -> None:
+        with closing(sqlite3.connect(DB)) as conn, conn:
+            conn.execute(
+                "UPDATE session_diary_entries SET status = ? WHERE save_id = ?",
+                (status, f"save-{number}"),
+            )
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ import json
 import os
 import sqlite3
 import unicodedata
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -73,12 +73,14 @@ CREDIT_RENDERING_VERSION = 2
 # Bump when PDF layout or encoding changes, so cached PDFs are not served stale.
 PDF_LAYOUT_VERSION = 2
 DEFAULT_PDF_TITLE = "Story So Far"
-# TABLETOP MODE: One request writes one session's chapter.
+# TABLETOP MODE: Saves closer together than this are one sitting, so one chapter.
+SITTING_GAP = timedelta(hours=6)
+# TABLETOP MODE: One request writes one sitting's chapter.
 CHAPTER_INSTRUCTIONS = """
 
 ## This Chapter
 
-Write one chapter, for the single confirmed diary entry above. It is read on its own:
+Write one chapter, for the confirmed diary entries above (one sitting of play). It is read on its own:
 write no heading, and never point to another chapter ("as we saw above"). If
 "previous_chapter_ending" is given, it is only there for continuity; do not retell it.
 """
@@ -224,6 +226,51 @@ def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
     return entries
 
 
+def _load_save_times(conn: sqlite3.Connection) -> Dict[int, Optional[datetime]]:
+    """TABLETOP MODE: When each entry was really saved; None means it stands alone."""
+    rows = conn.execute(
+        "SELECT diary_id, created_at, source_counts_json FROM session_diary_entries"
+        " WHERE status = 'confirmed'"
+    ).fetchall()
+    times: Dict[int, Optional[datetime]] = {}
+    for row in rows:
+        times[row["diary_id"]] = None
+        try:
+            # A journal rebuild stamps all its entries at once; that is not a sitting.
+            counts = json.loads(row["source_counts_json"] or "{}")
+            if counts.get("source_mode") == "journal_chapter_rebuild":
+                continue
+            saved = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+        except (ValueError, TypeError, AttributeError):
+            continue
+        times[row["diary_id"]] = saved if saved.tzinfo else saved.replace(tzinfo=timezone.utc)
+    return times
+
+
+def _group_sittings(
+    conn: sqlite3.Connection, entries: List[Dict[str, Any]]
+) -> List[List[Dict[str, Any]]]:
+    """TABLETOP MODE: Consecutive entries of one module, each saved soon after the last."""
+    times = _load_save_times(conn)
+    sittings: List[List[Dict[str, Any]]] = []
+    previous: Optional[Dict[str, Any]] = None
+    for entry in entries:
+        saved = times.get(entry["diary_id"])
+        before = times.get(previous["diary_id"]) if previous else None
+        if (
+            saved
+            and before
+            and entry["checkpoint"]["module"] == previous["checkpoint"]["module"]
+            # Story order can differ from save order, so the gap counts either way.
+            and abs(saved - before) < SITTING_GAP
+        ):
+            sittings[-1].append(entry)
+        else:
+            sittings.append([entry])
+        previous = entry
+    return sittings
+
+
 def _compute_confirmed_fingerprint(entries: List[Dict[str, Any]]) -> str:
     """Compute deterministic fingerprint for confirmed diary entries."""
     source: Any = entries
@@ -308,10 +355,11 @@ def _pick_credits(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
     return [items[index] for index in chosen]
 
 
-def _credit_chapter(prose: str, entry: Dict[str, Any]) -> str:
+def _credit_chapter(prose: str, entries: List[Dict[str, Any]]) -> str:
     """Append Python-written credit lines, by character name, under one chapter."""
     lines = [prose] if prose else []
-    lines.extend(map(format_credit_line, _pick_credits(entry.get("contributions", []))))
+    said = [item for entry in entries for item in entry.get("contributions", [])]
+    lines.extend(map(format_credit_line, _pick_credits(said)))
     return "\n".join(lines)
 
 
@@ -324,7 +372,7 @@ def _render_story_prompt(entries: List[Dict[str, Any]], context: Dict[str, Any])
     replacements = {
         "{campaign_name}": str(context.get("campaign_name", "Unknown Campaign")),
         "{module_name}": str(context.get("module_name", "Unknown Module")),
-        "{narrative_scope}": "One session from the confirmed diary",
+        "{narrative_scope}": "One sitting from the confirmed diary",
         "{target_length}": "Short chapter",
         "{chat_log}": "Confirmed diary entries already distilled the relevant source scenes.",
         "{party_tracker_json}": json.dumps(
@@ -475,12 +523,18 @@ def _chapter_context(
     return {**current, "previous_ending": previous[-PREVIOUS_ENDING_CHARS:]}
 
 
-def _chapter_heading(number: int, entry: Dict[str, Any]) -> str:
-    world = entry["world"]
-    date = f"{world.get('month', '')} {world.get('day', 0)}, {world.get('year', 0)}"
-    location = str(entry["checkpoint"].get("location") or "").strip()
-    if location and location != "Unknown Location":
-        date = f"{location}, {date}"
+def _chapter_heading(number: int, entries: List[Dict[str, Any]]) -> str:
+    """TABLETOP MODE: The first and last places and in-game dates of one sitting."""
+    dates = [
+        f"{world.get('month', '')} {world.get('day', 0)}, {world.get('year', 0)}"
+        for world in (entry["world"] for entry in entries)
+    ]
+    date = dates[0] if dates[0] == dates[-1] else f"{dates[0]} to {dates[-1]}"
+    named = (str(entry["checkpoint"].get("location") or "").strip() for entry in entries)
+    places = list(dict.fromkeys(p for p in named if p and p != "Unknown Location"))
+    if places:
+        place = places[0] if len(places) == 1 else f"{places[0]} to {places[-1]}"
+        date = f"{place}, {date}"
     return _plain_text(f"Chapter {number}: {date}")
 
 
@@ -501,7 +555,7 @@ def _diary_notes(entry: Dict[str, Any]) -> str:
 def _load_stored_chapters(
     conn: sqlite3.Connection, fingerprints: Dict[int, str]
 ) -> Dict[int, str]:
-    """Stored chapters whose session is unchanged since they were written."""
+    """Stored chapters whose sitting is unchanged since they were written."""
     rows = conn.execute(
         "SELECT diary_id, story_chapter, story_fingerprint FROM session_diary_entries"
         " WHERE status = 'confirmed' AND story_chapter IS NOT NULL"
@@ -673,7 +727,7 @@ def _build_pdf_bytes(story_text: str, title: str) -> bytes:
 def build_confirmed_story_text(
     db_path: str = DEFAULT_MEMORY_DB_PATH, call_limit: Optional[int] = None
 ) -> Dict[str, Any]:
-    """Join one chapter per confirmed session, writing only new or changed ones.
+    """Join one chapter per sitting, writing only new or changed ones.
 
     With a call_limit, needing more model calls than that returns
     "confirm_required" and the count before any call is made.
@@ -697,12 +751,15 @@ def build_confirmed_story_text(
                 "confirmed_count": 0,
             }
 
-        # TABLETOP MODE: One entry per fingerprint, so one change costs one call.
+        # TABLETOP MODE: A sitting's chapter is stored on its first entry only, so
+        # anything stored on a later entry of the sitting is never read.
+        sittings = _group_sittings(conn, entries)
         fingerprints = {
-            entry["diary_id"]: _compute_confirmed_fingerprint([entry]) for entry in entries
+            sitting[0]["diary_id"]: _compute_confirmed_fingerprint(sitting)
+            for sitting in sittings
         }
         stored = _load_stored_chapters(conn, fingerprints)
-        pending = len(entries) - len(stored)
+        pending = len(sittings) - len(stored)
         if call_limit is not None and pending > call_limit:
             return {"status": "confirm_required", "model_calls": pending}
 
@@ -713,13 +770,13 @@ def build_confirmed_story_text(
         previous = ""
         failed = 0
         llm_model = None
-        for number, entry in enumerate(entries, 1):
-            diary_id = entry["diary_id"]
+        for number, sitting in enumerate(sittings, 1):
+            diary_id = sitting[0]["diary_id"]
             prose = stored.get(diary_id, "")
             if not prose:
-                latest = number == len(entries)
+                latest = number == len(sittings)
                 result = _generate_story_text_with_llm(
-                    [entry], _chapter_context(entry, context, latest, previous)
+                    sitting, _chapter_context(sitting[0], context, latest, previous)
                 )
                 if result.get("status") == "success":
                     prose = _sanitize_story_text(result.get("story_text", ""))
@@ -735,16 +792,17 @@ def build_confirmed_story_text(
             previous = prose
             if not prose:
                 failed += 1
-                prose = f"{FAILED_CHAPTER_NOTICE}\n\n{_diary_notes(entry)}"
+                notes = "\n\n".join(map(_diary_notes, sitting))
+                prose = f"{FAILED_CHAPTER_NOTICE}\n\n{notes}"
             sections.append(
-                f"{_chapter_heading(number, entry)}\n\n{_credit_chapter(prose, entry)}"
+                f"{_chapter_heading(number, sitting)}\n\n{_credit_chapter(prose, sitting)}"
             )
 
         generation_mode = "llm"
         if failed:
-            generation_mode = "fallback" if failed == len(entries) else "partial"
+            generation_mode = "fallback" if failed == len(sittings) else "partial"
             warning(
-                f"STORY_SO_FAR: {failed} of {len(entries)} chapters could not be written; "
+                f"STORY_SO_FAR: {failed} of {len(sittings)} chapters could not be written; "
                 "verify interpreter and AI dependencies if LLM output was expected.",
                 category="memory_db",
             )
