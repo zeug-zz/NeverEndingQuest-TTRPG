@@ -603,6 +603,77 @@ def _plot_refs(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(ref, str) for ref in value)
 
 
+# The location-level "A {feature} that adds character to this {room_type}."
+# template is outside these area fields and stays in the existing location record.
+# These sets cover only the exact legacy areaFeatures and notes generator outputs.
+_AREA_FEATURE_FILLER = frozenset({
+    "ancient murals",
+    "mysterious mechanisms",
+    "forgotten shrines",
+    "hidden passages",
+    "ancient trees",
+    "rock formations",
+    "water sources",
+    "animal dens",
+    "market square",
+    "local tavern",
+    "guard posts",
+    "merchant quarter",
+    "ruins",
+    "bridges",
+    "crossroads",
+    "landmarks",
+    "interesting locations",
+})
+
+_AREA_NOTE_FILLER = frozenset({
+    "Consider lighting sources and trap placement. Underground areas may have limited resources.",
+    "Weather and terrain should affect travel times. Random encounters keep exploration tense.",
+    "NPCs should have daily routines. Political factions create roleplay opportunities.",
+    "Balance combat, exploration, and social encounters. Transitions between areas should feel natural.",
+    "Customize this area to fit your module's needs.",
+})
+
+# TABLETOP MODE: Area prose is written before play and never changes; rooms do.
+_AREA_PROSE_ABOUT = "Written before play; what has happened since takes precedence."
+
+
+def _authored_area_context(area_data: Any) -> dict[str, Any]:
+    """Return only authored area prose for the current location message."""
+    if not isinstance(area_data, dict):
+        return {}
+
+    # TABLETOP MODE: Whitelist area detail; never forward area people or secrets.
+    area_context = {}
+    description = area_data.get("areaDescription")
+    if isinstance(description, str) and description.strip():
+        area_context["areaDescription"] = description
+
+    features = area_data.get("areaFeatures")
+    if isinstance(features, list):
+        authored_features = [
+            feature
+            for feature in features
+            if isinstance(feature, str)
+            and feature.strip()
+            and feature not in _AREA_FEATURE_FILLER
+        ]
+        if authored_features:
+            area_context["areaFeatures"] = authored_features
+
+    notes = area_data.get("notes")
+    if (
+        isinstance(notes, str)
+        and notes.strip()
+        and notes not in _AREA_NOTE_FILLER
+    ):
+        area_context["notes"] = notes
+
+    if not area_context:
+        return {}
+    return {"about": _AREA_PROSE_ABOUT, **area_context}
+
+
 def _narrator_plot_points(points: list[dict], here: tuple) -> list[dict]:
     """Keep active beats, the immediate frontier, and local jump-ahead beats."""
     progress = [p for p in points if p.get("status") in ("completed", "in progress")]
@@ -1018,6 +1089,10 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
         left_here = str(current_location.get("name", "")).strip().casefold() in departed
         if left_here and location_for_conversation.get("plotHooks"):
             location_for_conversation["offeredOnEarlierVisit"] = _OFFERED_MARK
+
+        area_context = _authored_area_context(location_data)
+        if area_context:
+            location_for_conversation["area"] = area_context
 
         new_history.append({
             "role": "system",

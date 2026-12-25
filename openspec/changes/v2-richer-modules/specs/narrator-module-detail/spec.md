@@ -4,7 +4,7 @@ Authored module places and people reach the Narrator as material to use rather t
 ## ADDED Requirements
 
 ### Requirement: Current room carries its area
-The current location message MUST include the current area's non-empty authored `areaDescription`, `areaFeatures` and `notes`, for that area only. It MUST NOT include known template or random filler for `areaFeatures` or `notes`. The message MUST be byte-identical to today's when no eligible text remains.
+The current location message MUST include the current area's non-empty authored `areaDescription`, `areaFeatures` and `notes`, for that area only. It MUST NOT include known template or random filler for `areaFeatures` or `notes`. When any such text remains, the `area` object MUST begin with a fixed `about` line saying the prose was written before play and that what has happened since takes precedence. The message MUST be byte-identical to today's when no eligible text remains.
 
 #### Scenario: Area with authored text
 - **WHEN** the party is in an area with a description

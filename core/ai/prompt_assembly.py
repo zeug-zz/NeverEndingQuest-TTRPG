@@ -12,7 +12,7 @@ from typing import Any
 
 from core.managers import world_weaver
 from core.memory.narrator_continuity import (
-    STORY_MOMENT_INSTRUCTION, build_continuity_block, build_scene_cues,
+    STORY_MOMENT_INSTRUCTION, build_continuity_block, build_people_heard_block, build_scene_cues,
 )
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, warning
@@ -62,6 +62,7 @@ def compose_narrator_prompt(
         ("committed_continuity", partial(
             _insert_continuity, party_tracker_data=party_tracker_data,
         )),
+        ("people_heard", partial(_insert_people_heard, party_tracker_data=party_tracker_data)),
         ("milestones", partial(
             _append_milestones, party_tracker_data=party_tracker_data,
             validation_retry_count=validation_retry_count,
@@ -138,6 +139,13 @@ def _insert_continuity(
     # TABLETOP MODE: Local committed context is separate from the exchange and retry note.
     cues = build_scene_cues(messages, party_tracker_data)
     return _insert_system_block(messages, text=build_continuity_block(cues=cues))
+
+
+def _insert_people_heard(
+    messages: Messages, *, party_tracker_data: dict[str, Any],
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Current people's reported hearing is outbound-only context.
+    return _insert_system_block(messages, text=build_people_heard_block(party_tracker_data))
 
 
 def _append_milestones(
