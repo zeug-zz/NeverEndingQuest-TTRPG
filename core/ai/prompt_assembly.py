@@ -345,19 +345,18 @@ def _compact_plot_status_for_narrator(plot_content: str) -> str:
             continue
         if stripped.startswith("[ACTIVE]:"):
             current_bucket = active_lines
-            if len(current_bucket) < 40:
-                current_bucket.append(line)
+            current_bucket.append(line)
             continue
-        if stripped.startswith("[UPCOMING]:"):
+        # TABLETOP MODE: match the formatter's header; later beats are not a route.
+        if stripped == "UPCOMING OBJECTIVES:":
             current_bucket = upcoming_lines
-            if len(current_bucket) < 40:
-                current_bucket.append(line)
+            current_bucket.append("[UPCOMING]: Possible later beats, not a route:")
             continue
         if stripped.startswith("[") and "]:" in stripped:
             current_bucket = None
             continue
 
-        if current_bucket is not None and len(current_bucket) < 40:
+        if current_bucket is not None:
             current_bucket.append(line)
 
     compact_lines = ["=== ADVENTURE PLOT STATUS (NARRATOR COMPACT) ===", ""]
@@ -368,6 +367,10 @@ def _compact_plot_status_for_narrator(plot_content: str) -> str:
 
     compact_lines.append("")
     compact_lines.append("STORY PRESSURE:")
+    compact_lines.append(
+        "Hooks are offers: never raise a declined or passed-by hook again; "
+        "follow what the players chose."
+    )
     compact_lines.append(
         f"[COMPLETED]: {completed_count} prior plot beat(s) recorded. Details omitted for live narration."
     )

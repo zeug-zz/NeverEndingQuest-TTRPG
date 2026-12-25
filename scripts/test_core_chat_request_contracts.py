@@ -214,7 +214,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     # FR-23: Pin the owner handoff and the relocated outbound composer together.
     # Merge of v2-world-weaver and v2-long-memory 1.1: both compose-step changes;
     # continuity receives the party tracker for scene cues.
-    ("main.py", "get_ai_response"): "a5630cdff16069d6c564c93ae5009303cb405544ebeba8e459de627219b2155f",
+    ("main.py", "get_ai_response"): "f4978915326102a3deca46f96a5e27180dd772c955b44dffdcd4efc802881a39",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
