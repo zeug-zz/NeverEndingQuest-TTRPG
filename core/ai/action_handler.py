@@ -396,6 +396,16 @@ def validate_location_transition(
     return success, "" if success else message, destination
 
 
+def _find_companion(party_tracker_data, name):
+    """True when a party companion has this name, ignoring letter case."""
+    wanted = str(name or "").strip().casefold()
+    return bool(wanted) and any(
+        str(entry.get("name") or "").strip().casefold() == wanted
+        for entry in party_tracker_data.get("partyNPCs", [])
+        if isinstance(entry, dict)
+    )
+
+
 def update_party_npcs(party_tracker_data, operation, npc):
     """Update NPC party members (add or remove)"""
     if operation == "add":
@@ -413,6 +423,9 @@ def update_party_npcs(party_tracker_data, operation, npc):
                 )
 
         requested_name = str(npc.get("name") or "").strip()
+        # TABLETOP MODE: A companion already here in any letter case is not added again.
+        if _find_companion(party_tracker_data, requested_name):
+            return None
         identity = _resolve_party_npc_recruitment_identity(
             party_tracker_data,
             requested_name,
@@ -425,6 +438,8 @@ def update_party_npcs(party_tracker_data, operation, npc):
             )
 
         resolved_display_name = str(identity.get("display_name") or requested_name).strip()
+        if _find_companion(party_tracker_data, resolved_display_name):
+            return None
         source_metadata = identity.get("metadata", {}) if isinstance(identity.get("metadata"), dict) else {}
 
         candidate_ref = str(source_metadata.get("character_file_ref") or "").strip()

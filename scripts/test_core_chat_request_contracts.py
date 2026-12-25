@@ -216,7 +216,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     # continuity receives the party tracker for scene cues.
     # v2-long-memory 1.1: the continuity step now receives the party tracker for scene cues.
     # v2-people-aims 1.1: the composer adds an optional hearing block.
-    ("main.py", "get_ai_response"): "71b1cf89cb02edc2f1dddbd2eb21317c39cb64e428535cdf04c7f74a16cd4fbd",
+    ("main.py", "get_ai_response"): "b827a025acfb0de662be38fa8f1702daf4ed2b1195ee0b61b746d475b0ce5a2f",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -253,6 +253,8 @@ NARRATOR_OUTBOUND_FUNCTIONS = (
     "_build_past_record",
     "_trim_older_roster_notes",
     "_is_full_module_world_atlas_message",
+    "_drop_stale_failure_notices",
+    "_finished_outcome_lines",
     "_compact_plot_status_for_narrator",
     "_apply_singularity",
     "_insert_system_block",
