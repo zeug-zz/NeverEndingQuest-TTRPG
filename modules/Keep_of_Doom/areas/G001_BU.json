@@ -186,7 +186,8 @@
         {
           "name": "The Keeper",
           "description": "A reclusive hermit rumored to possess vital information about the keep's curse. Not yet encountered but expected to be met along the trail.",
-          "attitude": "Unknown"
+          "attitude": "Unknown",
+          "wants": "Wants the Lost Ward Circle whole against the keep's influence, and means to take the measure of any visitor before sharing what he knows."
         },
         {
           "name": "Harrow's Hollow East Gate Guards",
@@ -561,7 +562,8 @@
             "combatValidity": "scene_only",
             "manifestation": "incorporeal",
             "violencePolicy": "incorporeal_no_effect"
-          }
+          },
+          "wants": "Wants the wards kept whole so the escaping shadows stay bound, and seeks someone who treats the shrine with respect to carry that out."
         }
       ],
       "monsters": [],
@@ -775,7 +777,8 @@
             "combatValidity": "scene_only",
             "manifestation": "incorporeal",
             "violencePolicy": "incorporeal_no_effect"
-          }
+          },
+          "wants": "Wants someone to follow where Elen went and learn what she feared, and answers best when asked about her journey."
         },
         {
           "name": "Mournful Ghost",
@@ -785,7 +788,8 @@
             "combatValidity": "scene_only",
             "manifestation": "incorporeal",
             "violencePolicy": "incorporeal_no_effect"
-          }
+          },
+          "wants": "Wants a broken oath put right and a lost relic recovered, and opens up to those who offer healing rather than demands."
         }
       ],
       "monsters": [],
@@ -867,7 +871,10 @@
         {
           "name": "Keeper Morvath",
           "description": "An ancient, wizened figure with skin like bark and eyes that reflect the forest's depths. Morvath appears simultaneously grandfatherly and predatory, speaking in riddles and archaic language. The Keeper has watched over the forest for centuries, neither fully alive nor undead, bound to the land through old magic. He welcomed the party warily but respectfully and shared knowledge about Scout Elen and the cursed keep. He also provided healing and cautioned about the dangers of Shadowfall Keep, suggesting that entry might require an old key or the forest's blessing.",
-          "attitude": "Ambiguously neutral, testing worthiness while offering cryptic guidance"
+          "attitude": "Ambiguously neutral, testing worthiness while offering cryptic guidance",
+          "wants": "Wants the Lost Ward Circle whole against the keep's influence and Scout Elen, whom he guided onward, brought back, but helps those who show respect and offer something in return.",
+          "secret": "The signs about his cottage tie Morvath to the ancient order that first bound the shadow relic.",
+          "revealedWhen": "A character recognizes those symbols and asks him about them after earning his favor."
         }
       ],
       "monsters": [

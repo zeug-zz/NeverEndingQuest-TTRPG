@@ -180,7 +180,8 @@
         {
           "name": "Thorn-Touched Dryad Sylara",
           "description": "Once the guardian spirit of this sacred grove, Sylara has been corrupted by the spreading taint. Her bark-like skin now bears veins of pulsing darkness, and her once-beautiful features have become gaunt and terrible. She still possesses fragments of her former memories and struggles against the corruption consuming her.",
-          "attitude": "Conflicted and tormented, sometimes lucid and desperate for help, other times consumed by corrupted rage. May fight or aid the party depending on their approach."
+          "attitude": "Conflicted and tormented, sometimes lucid and desperate for help, other times consumed by corrupted rage. May fight or aid the party depending on their approach.",
+          "wants": "Wants to be herself again and her grove cleansed, and in lucid moments asks for help from anyone who does not harm it."
         }
       ],
       "monsters": [
@@ -280,7 +281,8 @@
         {
           "name": "The Withered Hart",
           "description": "A magnificent white stag whose antlers once bore leaves of every season, now stands as the forest's last guardian against corruption. Though withered and bearing wounds that weep silver light, the Hart retains fragments of ancient wisdom and the power to cleanse corruption. Its eyes hold the sadness of watching an entire forest fall to darkness.",
-          "attitude": "Noble but weary, initially suspicious of mortals but grateful for genuine aid. Will test the party's intentions before offering assistance or knowledge."
+          "attitude": "Noble but weary, initially suspicious of mortals but grateful for genuine aid. Will test the party's intentions before offering assistance or knowledge.",
+          "wants": "Wants the corruption held inside the northern woods and ended at its source, and looks to learn whether mortals mean to heal the forest or take from it."
         }
       ],
       "monsters": [
@@ -385,7 +387,10 @@
         {
           "name": "Corrupted Ranger Thane",
           "description": "Once a proud ranger sent to investigate the corruption, Thane has been partially consumed by the taint but retains enough of his humanity to feel the horror of his transformation. His armor bears the marks of desperate battles against creatures that were once his woodland allies, and his eyes flicker between awareness and malevolent hunger.",
-          "attitude": "Tortured and conflicted, desperately fighting against the corruption within him. May beg for death or warn the party before succumbing to violent episodes."
+          "attitude": "Tortured and conflicted, desperately fighting against the corruption within him. May beg for death or warn the party before succumbing to violent episodes.",
+          "wants": "In lucid moments, wants to warn someone how fast the corruption spreads and to die as a ranger before it takes the rest of him.",
+          "secret": "The wolf at his camp was his own animal companion, and he can bring himself neither to harm it nor to ask someone else to.",
+          "revealedWhen": "The party asks him about the wolf while he is lucid, or the wolf is badly hurt in front of him."
         }
       ],
       "monsters": [
@@ -476,7 +481,8 @@
         {
           "name": "Malarok the Corruptor",
           "description": "A powerful human sorcerer consumed by his lust for power, Malarok has bound himself to the Voidstone Shard to amplify his dark magic. Clad in robes that seem to absorb light, he conducts terrible rituals to corrupt the land and bend it to his will. His eyes burn with the same dark energy as the Voidstone, and his voice carries the authority of one who has tasted ultimate power.",
-          "attitude": "Arrogant and megalomaniacal, convinced of his superiority. He will monologue about his plans for power and mock the party before engaging in deadly combat to protect his Voidstone."
+          "attitude": "Arrogant and megalomaniacal, convinced of his superiority. He will monologue about his plans for power and mock the party before engaging in deadly combat to protect his Voidstone.",
+          "wants": "Wants to finish drawing the Voidstone's power into himself and rule the whole frontier with it, and wants intruders to understand his superiority before they die."
         }
       ],
       "monsters": [
