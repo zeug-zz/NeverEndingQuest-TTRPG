@@ -536,16 +536,16 @@ def _room_people(place: dict[str, str]) -> list[str]:
     return people
 
 
-def _decision_hearing(
+def _spoken_hearing(
     conn: sqlite3.Connection, scope: str, module: str, event: sqlite3.Row,
     locals_by_name: dict[str, str], companions: dict[str, str],
 ) -> tuple[str, str, dict[str, str]] | None:
-    """Who heard one decision in this module; ValueError marks damaged evidence."""
+    """Who heard one oath or decision in this module; ValueError marks damaged evidence."""
     detail = json.loads(event["detail_json"] or "{}")
     speaker, words, hearers = detail["speaker"], detail["words"], detail.get("hearers", [])
     if not (_exact_name(speaker) and _exact_name(words)
             and isinstance(hearers, list) and all(map(_exact_name, hearers))):
-        raise ValueError("invalid decision evidence")
+        raise ValueError("invalid spoken evidence")
     place = detail.get("place", {})
     if place.get("module") != module:  # No room or area match required.
         return None
@@ -554,7 +554,7 @@ def _decision_hearing(
     if companions and event["attribution"] != "group":
         links = conn.execute(_LINKS, (event["event_id"], scope, _MAX_LINKS + 1)).fetchall()
         if len(links) > _MAX_LINKS:
-            raise ValueError("too many decision links")
+            raise ValueError("too many hearing links")
         recipients.update((_exact_name(companions[opaque_id]), companions[opaque_id])
                           for role, opaque_id, _ in links
                           if role == "witness" and opaque_id in companions)
@@ -569,20 +569,24 @@ def _heard_lines(
     lines = [_HEARD_HEADER]
     remaining = MAX_BLOCK_CHARS - len(_HEARD_HEADER)
     skipped = 0
-    for event in conn.execute(_SCAN, {"scope": scope, "detail_cap": _MAX_DETAIL_CHARS,
-                                      "scan": _SCAN_LIMIT}):
-        if event["event_type"] != "decision" or event["superseded"]:
+    events = conn.execute(_SCAN, {"scope": scope, "detail_cap": _MAX_DETAIL_CHARS,
+                                  "scan": _SCAN_LIMIT})
+    # Stable sort: oaths take each person's places first, newest first within each kind.
+    for event in sorted(events, key=lambda row: row["event_type"] != "oath"):
+        if event["event_type"] not in ("oath", "decision") or event["superseded"]:
             continue
         try:
-            heard = _decision_hearing(conn, scope, module, event, locals_by_name, companions)
+            heard = _spoken_hearing(conn, scope, module, event, locals_by_name, companions)
         except (ValueError, LookupError, TypeError, AttributeError):
             skipped += 1  # One damaged row must not hide the rest of the hearing record.
             continue
         if heard is None:
             continue
         speaker, words, recipients = heard
+        verb = "swore" if event["event_type"] == "oath" else "said"
         for key, name in sorted(recipients.items()):
-            line = f"- {speaker.strip()} said: {json.dumps(words, ensure_ascii=False)} (heard by: {name})"
+            quoted = json.dumps(words, ensure_ascii=False)
+            line = f"- {speaker.strip()} {verb}: {quoted} (heard by: {name})"
             if (counts[key] < _HEARD_PER_PERSON
                     and len(line) <= min(_MAX_LINE_CHARS, remaining - 1)):
                 lines.append(line)

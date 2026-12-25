@@ -70,6 +70,9 @@ def _plot(with_active=True):
     }, {
         "id": "PP007", "title": "Area", "description": "AREA_BEAT",
         "status": "not started", "location": "AREA001",
+    }, {
+        "id": "PP008", "title": "Room", "description": "ROOM_BEAT",
+        "status": "not started", "location": "LOC01",
     }]
     return {"plotTitle": "Fixture", "mainObjective": "Goal", "plotPoints": points}
 
@@ -105,14 +108,14 @@ class TestHooksFollowThePlayers(unittest.TestCase):
         _write(MODULE_DIR / "module_plot.json", _plot())
         Path("modules/conversation_history").mkdir(parents=True)
 
-    def _outbound(self, party_size, plot, location_id="LOC01"):
+    def _outbound(self, party_size, plot, location_id="LOC01", area_id="AREA001"):
         names = ["Acheron", "Merisiel", "Kira", "Vitreol"][:party_size]
         tracker = {
             "module": "Hook Module",
             "partyMembers": names,
             "partyNPCs": [],
             "worldConditions": {
-                "currentArea": "Fixture", "currentAreaId": "AREA001",
+                "currentArea": "Fixture", "currentAreaId": area_id,
                 "currentLocationId": location_id,
             },
         }
@@ -266,9 +269,11 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                     self.assertEqual(block.count(LATER_LABEL), 1)
                     self.assertEqual(block.count("LATER_BEAT"), 1)
                     self.assertGreater(block.index("LATER_BEAT"), block.index(LATER_LABEL))
-                    for visible in ("NEXT_BRANCH", "LOCAL_BEAT", "AREA_BEAT"):
+                    for visible in ("NEXT_BRANCH", "ROOM_BEAT"):
                         self.assertIn(visible, block)
-                    self.assertNotIn("FAR_BEAT", block)
+                    # An area id is not a place match, and unmet prerequisites stay hidden.
+                    for hidden in ("AREA_BEAT", "LOCAL_BEAT", "FAR_BEAT"):
+                        self.assertNotIn(hidden, block)
                     self.assertNotIn("BLOCKED_BRANCH", block)
                     self.assertIn(OFFERS_LINE, block)
                     self.assertNotIn(NO_UPCOMING, block)
@@ -290,6 +295,32 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                 self.assertIn("ACTIVE_BEAT", block)
                 self.assertNotIn("LATER_BEAT", block)
                 self.assertNotIn("NEXT_BRANCH", block)
+
+    def _shown_beats(self, party_size, module, area_id, location_id, status):
+        """Beat ids the Narrator is shown for a real module's authored plot."""
+        source = Path(PROJECT_ROOT) / "modules" / module
+        plot = json.loads((source / "module_plot_BU.json").read_text(encoding="utf-8"))
+        for point in plot["plotPoints"]:
+            point["status"] = status.get(point["id"], point["status"])
+        block = self._only(
+            self._outbound(party_size, plot, location_id, area_id),
+            "=== ADVENTURE PLOT STATUS",
+        )
+        return [p["id"] for p in plot["plotPoints"] if f"({p['id']})" in block]
+
+    def test_real_modules_do_not_show_the_ending_in_the_opening_town(self):
+        for module, area_id in (("The_Thornwood_Watch", "RO001"), ("Keep_of_Doom", "HH001")):
+            source = Path(PROJECT_ROOT) / "modules" / module / "areas" / f"{area_id}_BU.json"
+            rooms = json.loads(source.read_text(encoding="utf-8"))["locations"]
+            early = {f"PP00{i}": "completed" for i in range(1, 4)}
+            for party_size in (1, 4):
+                for room in (rooms[0]["locationId"], rooms[-1]["locationId"]):
+                    with self.subTest(module=module, party_size=party_size, room=room):
+                        place = (party_size, module, area_id, room)
+                        self.assertEqual(self._shown_beats(*place, {}), ["PP001"])
+                        self.assertNotIn("PP005", self._shown_beats(*place, early))
+                        self.assertIn("PP005", self._shown_beats(
+                            *place, {**early, "PP004": "completed"}))
 
     def test_completed_prerequisite_opens_a_branch(self):
         plot = _plot()

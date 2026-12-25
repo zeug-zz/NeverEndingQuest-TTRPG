@@ -368,7 +368,8 @@
             "combatValidity": "scene_only",
             "manifestation": "incorporeal",
             "violencePolicy": "incorporeal_no_effect"
-          }
+          },
+          "wants": "Wants living visitors to honor the fallen and find what lies hidden beneath the altar, though the curse keeps him from saying it plainly."
         }
       ],
       "monsters": [
@@ -570,7 +571,8 @@
             "combatValidity": "scene_only",
             "manifestation": "incorporeal",
             "violencePolicy": "incorporeal_no_effect"
-          }
+          },
+          "wants": "Wants a complete and accurate record, and asks for his missing journal pages back before he gives up the whole history."
         }
       ],
       "monsters": [
@@ -774,7 +776,8 @@
             "max": 1
           },
           "disposition": "guardian",
-          "strategy": "This is not Sir Garran himself but a powerful shadow aspect that defends his private sanctum. It uses the knight's fighting techniques and can manipulate objects in the room to its advantage."
+          "strategy": "This is not Sir Garran himself but a powerful shadow aspect that defends his private sanctum. It uses the knight's fighting techniques and can manipulate objects in the room to its advantage.",
+          "wants": "Wants no hand laid on the journal or the dungeon key, yet something of Sir Garran in it still pauses for anyone who shows they understand his fall."
         }
       ],
       "lootTable": [

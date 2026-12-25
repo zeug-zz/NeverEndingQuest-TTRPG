@@ -1297,6 +1297,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_character_sheet_compressor_skills.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_dm_note_death_visibility.py",
       "kind": "unittest",
       "tier": "core",

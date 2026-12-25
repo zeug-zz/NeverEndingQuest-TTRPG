@@ -311,7 +311,8 @@
         {
           "name": "Spirit-Touched Hermit Maelo",
           "description": "An elderly human druid with eyes that reflect otherworldly knowledge and hands that glow faintly with natural magic. Maelo has sensed the supernatural corruption spreading from the northern reaches and understands the connection between the bandits and the dark forces backing them.",
-          "attitude": "Mystical and cryptic but ultimately helpful. Concerned about the spreading corruption and willing to aid those who would fight against unnatural influences."
+          "attitude": "Mystical and cryptic but ultimately helpful. Concerned about the spreading corruption and willing to aid those who would fight against unnatural influences.",
+          "wants": "Wants his spring free of the taint and its corrupted guardian saved, not slain, and looks for proof of care before he spends his strength for strangers."
         }
       ],
       "monsters": [
@@ -382,7 +383,10 @@
         {
           "name": "Bandit Captain Gorvek",
           "description": "A scarred half-orc warrior who leads the bandit gang with brutal efficiency. His armor bears strange symbols that match those found on the corrupted supplies, and his eyes occasionally flash with an unnatural green light that hints at supernatural influence.",
-          "attitude": "Aggressive and paranoid, suspicious of anyone approaching the stronghold. Will fight to defend the base but may attempt to flee if severely outmatched."
+          "attitude": "Aggressive and paranoid, suspicious of anyone approaching the stronghold. Will fight to defend the base but may attempt to flee if severely outmatched.",
+          "wants": "Wants to hold the stronghold and keep his backer's gold coming, and trusts no one who approaches.",
+          "secret": "He is afraid of what the northern power is doing to him, and would be rid of it if he thought he could survive that.",
+          "revealedWhen": "He is clearly losing and is offered a way out alive, or someone who has noticed the corruption in him names it to his face."
         }
       ],
       "monsters": [
@@ -493,12 +497,14 @@
         {
           "name": "Wounded Ranger Gareth",
           "description": "A grizzled ranger who was scouting bandit movements when he and Kael were cornered by corrupted wolves. He has a bleeding shoulder wound but fights with grim determination. He carries a partially completed map of the bandit camp's defenses and patrol routes.",
-          "attitude": "Stoic and battle-hardened, but grateful for rescue. Eager to share intelligence to stop the bandit threat."
+          "attitude": "Stoic and battle-hardened, but grateful for rescue. Eager to share intelligence to stop the bandit threat.",
+          "wants": "Wants his patrol map put to use before the bandits change their routes, even though his shoulder says he should go back to the outpost."
         },
         {
           "name": "Merchant Kael",
           "description": "A traveling spice trader who was captured during a bandit raid but escaped with Gareth's help. Though shaken, he's surprisingly observant and overheard the bandits discussing their master's ritual plans at an ancient altar site.",
-          "attitude": "Nervous but determined to help. Will provide valuable information about bandit operations and ritual preparations."
+          "attitude": "Nervous but determined to help. Will provide valuable information about bandit operations and ritual preparations.",
+          "wants": "Wants to get back to safety, preferably with an escort he can pay, but also wants someone to act on what he overheard about the altar."
         }
       ],
       "monsters": [

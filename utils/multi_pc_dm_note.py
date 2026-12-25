@@ -262,9 +262,9 @@ def format_pc_full_stats(pc_data: Dict[str, Any], pc_name: str, is_active: bool 
         if 'concentrating' in conditions:
             parts.append("  [CONCENTRATING]")
     
-    # XP
-    xp = pc_data.get('xp', 0)
-    next_level_xp = pc_data.get('nextLevelXP', '-')
+    # XP: character sheet fields; legacy xp/nextLevelXP kept as fallback
+    xp = pc_data.get('experience_points', pc_data.get('xp', 0))
+    next_level_xp = pc_data.get('exp_required_for_next_level', pc_data.get('nextLevelXP', '-'))
     parts.append(f"  XP: {xp}/{next_level_xp}")
     
     # Full inventory for Active PC
