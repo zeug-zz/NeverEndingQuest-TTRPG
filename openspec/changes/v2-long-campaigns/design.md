@@ -6,8 +6,8 @@ Read at main d74ff896. Line numbers below are for that commit.
 
 1. Every save runs incremental compression (`main.py:4732-4761`). At 15
    exchanges since the last location transition it summarises all but the last
-   5 (`core/ai/incremental_compression.py:34-35,101`). The saved file is what
-   the next turn uses (`main.py:7936`). The summary is tagged
+   5 (`core/ai/incremental_compression.py:34-35,101`; PR1 makes this 60 and 40).
+   The saved file is what the next turn uses (`main.py:7936`). The summary is tagged
    `[SUMMARY OF EVENTS AT THIS LOCATION]` (`incremental_compression.py:200-222`).
 2. On leaving a location the whole visit is replaced by a
    `=== LOCATION SUMMARY ===` message (`main.py:6696-6707,3264-3270`,
@@ -46,98 +46,84 @@ Pending rolls have no record: `requestRoll` is only shape-checked
 
 ## Goals / Non-Goals
 
-Goals: the three PRs in the proposal. Non-goals: as listed there.
+Goals: the two PRs in the proposal. Non-goals: as listed there.
 
 ## Decisions
 
-### D1. Remove in-room compression
+### D1. Keep in-room compression, much later
 
-Delete the call in `save_conversation_history`, the module and its tests. The
-exchange with a pending roll, an open choice or a scene fact then survives
-because Python never removes it, with no record to maintain and no model asked
-to remember.
+Trigger at 60 exchanges and keep the last 40; only the two constants change.
+`main.py` is untouched. Its comment at the save call still says 15+; it is a
+measured file, so the comment is left.
 
-Rejected: letting the existing summary through (it is model memory); keeping
-exchanges from the oldest unanswered roll (needs new state, and open choices
-have no structured form).
+### D2. One past record
 
-### D2. One past record for earlier visits
+In the hygiene step, derived summaries and chronicles are collected in history
+order into one system message,
+`=== PAST RECORD (already happened, oldest first; not the present scene) ===`,
+with provenance lines and headers that claim present truth removed. The in-room
+summary of the active location is labelled as this same place, earlier in the
+current visit; everything else as earlier in the story. It is inserted before
+the first non-system message, on normal turns and retries. Stored history is
+unchanged. Reconciliation keeps excluding these blocks.
 
-In the hygiene step, instead of discarding derived summaries and chronicles,
-collect them in history order into one system message:
-`=== EARLIER VISITS (past record, oldest first; not the present scene) ===`,
-with provenance lines and headers that claim present truth removed. It is
-inserted before the first non-system message, on normal turns and retries.
-Stored history is unchanged. Reconciliation keeps excluding these blocks.
+This deliberately reverses commit 6c72ef07 (2026-03-20), which hid them because
+stale summaries were read as the current scene. The risk was their presentation
+as assistant turns; one labelled system record is the smallest answer.
 
-This partly reverses commit 6c72ef07 (2026-03-20), which hid them because stale
-summaries were read as the current scene. The risk was their presentation as
-assistant turns; one labelled system record is the smallest answer. History is
-already per module (cleared on module transition), so no module filter.
+### D3. Older Dungeon Master notes carry the players' words only
 
-At-location summaries in existing saves are included the same way.
+`main.py` already trims the single-PC note (`truncate_dm_notes`,
+`main.py:3133-3147`, run at `main.py:6670` and `3083`). It matches only content
+starting `Dungeon Master Note:`. The roster note used by groups starts
+`--- WORLD STATE ---` (`utils/multi_pc_dm_note.py:590`, chosen at
+`main.py:7453-7463`), so every older four-PC note was sent in full. The
+outbound compressors skip notes. The hygiene step now rewrites every roster
+note but the latest to the same short form, outbound only.
 
-### D3. Hooks fade by place, decided in Python
+### D4. Hooks are marked, not removed (PR2)
 
 "The party has left this place" means `journal.json` holds a transition
 checkpoint for this module and location name
-(`cumulative_summary.py:140-197`). It is already written on departure and saved
-with the game. `adventureSummary` is not usable: 118 of 207 authored locations
-ship with one.
+(`cumulative_summary.py:140-197`). `adventureSummary` is not usable: 118 of 207
+authored locations ship with one.
 
 In the current location packet only:
 
-- left before: omit `plotHooks`;
-- first visit: add `sideQuests`, the unstarted side quests whose
-  `involvedLocations` include this location (title and description).
+- left before: keep `plotHooks`, marked by Python as already offered on an
+  earlier visit (use only if the players ask or act on it);
+- this place's unstarted side quests (`involvedLocations`, title and
+  description) are listed, with the same mark on a return.
 
-In the compact plot block: recognise `UPCOMING OBJECTIVES:` and label it
-"later beats in the module, not a route", and add one line: hooks are offers;
-do not raise a declined or passed-by hook again; follow what the players chose.
+In the compact plot block: recognise `UPCOMING OBJECTIVES:`, label it later
+beats and not a route, and add one line that hooks are offers. Module files and
+plot status never change. A journal that failed to write leaves hooks unmarked.
 
-A journal that failed to write leaves hooks as today. Module files and plot
-status are never changed.
+### D5. Changing hooks is the weaver's job
 
-### D4. Changing hooks is the weaver's job
-
-The weaver (#282/#284) reads the departed visit, including the offer and the
-players' answer, and develops, pays off or drops threads. That covers "changes"
-with no edit here. It does not cover D1-D3: its threads are possibilities about
-a departed place, not a record of the session, and it cannot stop Python from
-re-sending a hook. No new background agent.
+The weaver (#282/#284) reads the departed visit and develops, pays off or drops
+threads. No edit here and no new background agent.
 
 ## Risks / Trade-offs
 
-- [A very long stay in one room makes large requests] -> accepted; no budget is
-  invented. The live session records payload size.
+- [A long stay in one room makes larger requests] -> accepted; bounded by 60.
 - [A past record is read as the present] -> label, separate system message, and
   the current location packet stays authoritative; live check.
-- [Refusal during the same visit] -> Python cannot detect it; the players' own
-  words now stay in the transcript and the plot line tells the Narrator what to
-  do. No guarantee beyond that.
-- [Two rooms share a name] -> both fade together; fails toward fewer hooks.
+- [Refusal during the same visit] -> instruction only until the live session.
+- [Two rooms share a name] -> both are marked; fails toward fewer pushes.
 - [After 12 visits, 6 become one short chronicle] -> detail is lost there.
-  Unchanged; measured in the live session before anyone adds machinery.
-- [PR1 before PR2] -> leaving a room still drops its talk until PR2.
+  Unchanged.
+- [Summary calls read more text] -> the in-room and departure summaries see up
+  to 60 stored exchanges, with full roster notes.
 
 ## Migration Plan
 
-No data migration. PR1 then PR2; PR3 is independent. Rollback is a revert.
-
-PR1 edits `main.py`, so pinned preflight call-site lines and hashes need
-re-characterising before the next booked run. PR2 and PR3 touch no measured
-file but change outbound bytes, so goldens are regenerated deliberately. None
-of the three touches `combat_manager.py`, `action_handler.py`,
-`module_stitcher.py` or `action_predictor.py`.
-
-Stream A: #282 adds a compose step and block names in `prompt_assembly.py` and
-an import and call in `main.py`. Rebase on it. `world_weaver.py` is not edited.
+No data migration. PR1 then PR2. Rollback is a revert. Neither PR edits a
+measured preflight file. Outbound bytes change, so goldens are regenerated
+deliberately.
 
 ## Open Questions
 
-For the owner; recommendation in brackets.
-
-1. Reverse the March rule for earlier visits (D2)? [Yes, as labelled record.]
-2. Accept larger requests in long single-room stays (D1)? [Yes.]
-3. Is an instruction enough for refusal within one visit, or should refusals be
-   recorded as a new fact? [Instruction; revisit after the live session.]
+Answered by the owner: earlier visits reach the Narrator (yes); larger requests
+are bounded by 60/40 instead of removing compression; an instruction is enough
+for same-visit refusal until the live session.

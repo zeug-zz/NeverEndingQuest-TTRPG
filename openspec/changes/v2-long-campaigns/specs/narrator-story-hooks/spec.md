@@ -1,18 +1,20 @@
 ## ADDED Requirements
 
-### Requirement: Hooks of a place the party left SHALL not be sent again
+### Requirement: Hooks of a place the party left SHALL be marked as offered
 When the journal records that the party has departed a location of the current
-module, the Narrator's location packet MUST omit that location's plot hooks.
-Module files and plot status MUST NOT change.
+module, the Narrator's location packet MUST keep that location's plot hooks and
+unstarted side quests and mark them as already offered on an earlier visit, to
+be used only if the players ask or act on them. Module files and plot status
+MUST NOT change.
 
 #### Scenario: The party returns having ignored a hook
 - **GIVEN** the party left a location without taking up its hook
 - **WHEN** they return
-- **THEN** the location packet carries no plot hooks
+- **THEN** the location packet carries the hook with the already-offered mark
 
 #### Scenario: No departure record
 - **WHEN** the journal has no departure record for the location
-- **THEN** its plot hooks are sent as before
+- **THEN** its plot hooks are sent unmarked
 
 ### Requirement: A first visit SHALL offer that place's module side quests
 On a location the party has not departed, the location packet SHALL list the

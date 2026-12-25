@@ -6,6 +6,7 @@
 """Narrator history ordering and outbound composition, not state ownership."""
 
 import os
+import re
 from functools import partial
 from typing import Any
 
@@ -25,6 +26,23 @@ Boundary = tuple[int, int]  # Message index and appended character count.
 Boundaries = dict[str, Boundary]
 
 _FALLBACK_CANONICAL_START = "You are the Dungeon Master for the world's most popular roleplaying game, 5th Edition."
+_PAST_RECORD_HEADER = "=== PAST RECORD (already happened, oldest first; not the present scene) ==="
+_IN_ROOM_MARKER = "[SUMMARY OF EVENTS AT THIS LOCATION]"
+_CHRONICLE_PLACE = re.compile(r"^=== LOCATION CHRONICLE: (.*?) ===.*$", re.MULTILINE)
+# Headings and provenance that would present a stored summary as present truth.
+_SUMMARY_WRAPPER = re.compile(
+    r"^(?:\[SUMMARY OF EVENTS AT THIS LOCATION\]"
+    r"|=== LOCATION (?:SUMMARY|CHRONICLE).*"
+    r"|\[LOCATION_PROVENANCE [^\]]*\]"
+    r"|\[IMPORTANT: This is the canonical record[^\]]*\]"
+    r"|\[AI-Generated Chronicle Summary\]"
+    r"|The following is a summary of your party's activities at the current location"
+    r" \(.*\) up to this point:)$\n?",
+    re.MULTILINE,
+)
+# The roster-layout Dungeon Master note; main.py already trims the other layout.
+_ROSTER_NOTE_START = "--- WORLD STATE ---"
+_NOTE_DATE = re.compile(r"Current date and time: ([^.\n]+)")
 
 
 def compose_narrator_prompt(
@@ -194,7 +212,7 @@ def narrator_named_block_bytes(
         else:
             counts[name] = counts.get(name, 0) + size
     counts["full_world_atlas"] = 0
-    counts["derived_location_history"] = 0
+    counts.setdefault("derived_location_history", 0)
     return list(counts.items())
 
 
@@ -202,6 +220,8 @@ def _supplied_block_name(message: Message) -> str:
     if message.get("role") != "system":
         return "retained_turns"
     content = message["content"]
+    if content.startswith(_PAST_RECORD_HEADER):
+        return "derived_location_history"
     if content.startswith(_FALLBACK_CANONICAL_START[:50]):
         return "canonical_system_prompt"
     for prefix, name in (
@@ -232,6 +252,42 @@ def _is_full_module_world_atlas_message(message: Message) -> bool:
 
     content = str(message.get("content", ""))
     return "=== COMPLETE MODULE WORLD ATLAS ===" in content
+
+
+def _past_record_entry(message: Message, module_name: str, location_id: str) -> str:
+    """One stored summary or chronicle, labelled by when it happened."""
+    content = str(message.get("content", ""))
+    label = "Earlier in the story"
+    if _IN_ROOM_MARKER in content and derived_context_matches_scene(
+        message, module_name, location_id
+    ):
+        label = "This same place, earlier in the current visit"
+    body = _SUMMARY_WRAPPER.sub("", _CHRONICLE_PLACE.sub(r"\1:", content))
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    return f"--- {label} ---\n{body}"
+
+
+def _build_past_record(entries: list[str]) -> Message:
+    """Stored history order is oldest first, so entries need no sorting."""
+    return {"role": "system", "content": "\n\n".join([_PAST_RECORD_HEADER, *entries])}
+
+
+def _trim_older_roster_notes(messages: Messages) -> Messages:
+    """Keep only the players' words in every Dungeon Master note but the latest."""
+    noted = [
+        i for i, message in enumerate(messages)
+        if message.get("role") == "user"
+        and str(message.get("content", "")).startswith(_ROSTER_NOTE_START)
+        and " Player: " in message["content"]
+    ]
+    trimmed = list(messages)
+    for i in noted[:-1]:
+        note, words = trimmed[i]["content"].split(" Player: ", 1)
+        date = _NOTE_DATE.search(note)
+        if date:
+            content = f"Dungeon Master Note: {date.group(0)}. Player: {words}"
+            trimmed[i] = {**trimmed[i], "content": content}
+    return trimmed
 
 
 def _compact_plot_status_for_narrator(plot_content: str) -> str:
@@ -312,19 +368,18 @@ def _sanitize_narrator_payload(
 ) -> Messages:
     """Sanitize outbound narrator payload without mutating canonical history."""
     sanitized_messages = []
+    past_entries = []
 
     for message in messages_to_send:
         if not isinstance(message, dict):
             continue
 
+        # TABLETOP MODE: stored summaries reach the Narrator as one past record,
+        # never as assistant turns that could read as the present scene.
         if _is_historical_location_context_message(message):
-            if not derived_context_matches_scene(
-                message, current_module_name, current_location_id
-            ):
-                continue
-            # TABLETOP MODE: even matching derived location summaries remain excluded
-            # from live narrator payload to prevent summary poisoning; current scene
-            # packet plus recent raw turns are the preferred truth source.
+            past_entries.append(
+                _past_record_entry(message, current_module_name, current_location_id)
+            )
             continue
         if _is_full_module_world_atlas_message(message):
             continue
@@ -343,6 +398,13 @@ def _sanitize_narrator_payload(
 
         sanitized_messages.append(sanitized_message)
 
+    sanitized_messages = _trim_older_roster_notes(sanitized_messages)
+    if past_entries:
+        index = next(
+            (i for i, msg in enumerate(sanitized_messages) if msg.get("role") != "system"),
+            len(sanitized_messages),
+        )
+        sanitized_messages.insert(index, _build_past_record(past_entries))
     return sanitized_messages
 
 
