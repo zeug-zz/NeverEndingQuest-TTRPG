@@ -2038,7 +2038,9 @@ class TestNextNarratorRequest(unittest.TestCase):
             moment.update(about=["Acheron"], hearers=hearers)
         narration, typed = (words, "") if kind == "oath" else ("So be it.", f"[{speaker}]: {words}")
         result = deliver_story_moments(
-            {"narration": narration, "story_moments": [moment]}, typed, tracker,
+            {"narration": narration, "story_moments": [moment]}, typed,
+            # Recorded elsewhere, so these tier-order cases see no same-place match.
+            {**tracker, "worldConditions": {**tracker["worldConditions"], "currentLocationId": "LOC02"}},
             UtteranceSource(f"moment-{order}", "scope", f"2026-01-02T00:00:{order:02d}Z", order),
         )
         self.assertEqual(result.deliveries[0].status, "recorded")
@@ -2174,6 +2176,288 @@ class TestNextNarratorRequest(unittest.TestCase):
                 )
                 self.assertEqual(baseline, self._request(size, unreadable))
                 self.assertEqual(baseline, self._request(size, self._prepare))
+
+
+class TestSceneRecall(unittest.TestCase):
+    """Scene-matched events in the final outbound messages (v2-long-memory 1.1)."""
+
+    _prepare = TestNextNarratorRequest._prepare
+    _life = TestNextNarratorRequest._life
+    _lines = TestNextNarratorRequest._lines
+    AREA = "modules/Prompt_Assembly_Golden/areas/AREA01.json"
+    OATH = '- Mira swore an oath: "I will watch the ford." (heard by: Acheron)'
+
+    def _request(self, size, setup, typed="I look around."):
+        import scripts.test_prompt_assembly_goldens as goldens
+
+        write = goldens._write_narrator_fixture
+
+        def with_typed(*args):
+            fixture = write(*args)
+            fixture[2].append(goldens.main.build_active_pc_user_message(
+                f"Dungeon Master Note: carry on. Player: [Acheron]: {typed}",
+                {"active_character": "Acheron"},
+            ))
+            return fixture
+
+        with patch.object(goldens, "_write_narrator_fixture", with_typed):
+            return goldens._run_narrator_case(size, "ordinary", setup=setup)["messages"]
+
+    def _unmatched(self, size, setup, typed="I look around."):
+        import scripts.test_prompt_assembly_goldens as goldens
+
+        # The object main calls; a fresh import can be a different one.
+        with patch.object(goldens.main.prompt_assembly, "build_scene_cues", return_value=None):
+            return self._request(size, setup, typed)
+
+    def _said(self, tracker, order, words, kind="oath", speaker="Mira",
+              about=(), hearers=(), location="LOC02", scope="scope"):
+        world = {**tracker["worldConditions"], "currentLocationId": location}
+        spoken_by_npc = speaker == "Mira"
+        result = story_moments.deliver_story_moments(
+            {"narration": words if spoken_by_npc else "So be it.", "story_moments": [{
+                "kind": kind, "speaker": speaker, "words": words,
+                "about": list(about), "hearers": list(hearers),
+            }]},
+            "" if spoken_by_npc else f"[{speaker}]: {words}",
+            {**tracker, "worldConditions": world},
+            story_moments.UtteranceSource(
+                f"scene-{scope}-{order}", scope,
+                f"2026-01-02T00:{order // 60:02d}:{order % 60:02d}Z", order,
+            ),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded", result)
+
+    def _crowd(self, tracker, count=30):
+        for order in range(100, 100 + count):
+            self._said(tracker, order, f"Filler {order} holds.")
+
+    def _old(self, **changes):
+        """One early event buried under a full block of newer oaths."""
+        def setup(tracker):
+            self._prepare(tracker)
+            self._said(tracker, 1, **{"words": "I will watch the ford.", "hearers": ["Acheron"], **changes})
+            self._crowd(tracker)
+
+        return setup
+
+    def _add_area_npc(self, name):
+        area = safe_read_json(self.AREA)
+        area["locations"][0]["npcs"] = [{"name": name}]
+        self.assertTrue(safe_write_json(self.AREA, area))
+
+    def test_old_oath_returns_when_the_player_names_its_subject(self):
+        for size in (1, 4):
+            with self.subTest(size=size):
+                setup = self._old(about=["Brannoc"])
+                self.assertNotIn(self.OATH, self._lines(self._unmatched(size, setup)))
+                lines = self._lines(self._request(size, setup, "Is Brannoc still alive?"))
+                self.assertEqual(lines[0], self.OATH)
+                self.assertEqual(len(lines), 24)
+
+    def test_old_player_invention_returns_with_its_credit(self):
+        setup = self._old(
+            words="The Salt Lantern is my uncle's inn.", kind="introduction",
+            speaker="Acheron", about=["the Salt Lantern"], hearers=[],
+        )
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup, "We head for the salt lantern."))
+                self.assertEqual(
+                    lines[0], '- Acheron\'s player introduced: "The Salt Lantern is my uncle\'s inn."')
+
+    def test_invention_named_in_about_returns_through_the_real_path(self):
+        words = "My aunt tends a blue light by the quay."
+
+        def setup(tracker):
+            self._prepare(tracker)
+            elsewhere = {**tracker, "worldConditions": {
+                **tracker["worldConditions"], "currentLocationId": "LOC02"}}
+            response = {"narration": "So be it.", "story_moments": [{
+                "kind": "introduction", "speaker": "Acheron", "words": words,
+                "about": ["the Blue Lantern"],
+            }]}
+            turn = story_moments.capture_story_moment_turn(response, f"[Acheron]: {words}", elsewhere)
+            entry = {"role": "assistant", "content": json.dumps(response)}
+            story_moments.save_accepted_story_moment_turn(
+                lambda _history: True, [entry], entry, response, turn)
+            self._crowd(tracker)
+
+        line = f'- Acheron\'s player introduced: "{words}"'
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertNotIn(line, self._lines(self._unmatched(size, setup)))
+                messages = self._request(size, setup, "Where is the Blue Lantern?")
+                self.assertIn(line, self._lines(messages))
+                instruction, = [msg["content"] for msg in messages
+                                if msg["content"].startswith("=== STORY MOMENTS ===")]
+                self.assertIn(
+                    'For an introduction or decision, "about" names the people, places or things '
+                    "it concerns, as the player typed them.", instruction)
+
+    def test_back_at_the_same_place(self):
+        for size in (1, 4):
+            with self.subTest(size=size):
+                setup = self._old(location="LOC01")
+                self.assertNotIn(self.OATH, self._lines(self._unmatched(size, setup)))
+                self.assertEqual(self._lines(self._request(size, setup))[0], self.OATH)
+
+    def test_present_npc_matches_without_being_credited_as_a_hearer(self):
+        def setup(tracker):
+            self._old(about=["Brannoc"])(tracker)
+            self._add_area_npc("Old Brannoc")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lines(self._request(size, setup))[0], self.OATH)
+
+    def test_present_companion_matches(self):
+        def setup(tracker):
+            self._old(about=["Brannoc"])(tracker)
+            tracker["partyNPCs"] = [{"name": "Brannoc"}]
+            self.assertIsNotNone(pc_manager.replace_party_tracker_data(tracker))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lines(self._request(size, setup))[0], self.OATH)
+
+    def test_another_campaign_is_excluded(self):
+        def setup(tracker):
+            self._old()(tracker)
+            campaign = safe_read_json("modules/campaign.json")
+            self.assertTrue(safe_write_json(
+                "modules/campaign.json", {**campaign, "campaign_instance_id": "other"}))
+            self._said(tracker, 2, "Brannoc is mine.", about=["Brannoc"], location="LOC01",
+                       scope="other")
+            self.assertTrue(safe_write_json("modules/campaign.json", campaign))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(
+                    self._request(size, setup, "Brannoc?"), self._unmatched(size, setup, "Brannoc?"))
+
+    def test_bytes_unchanged_with_no_match_or_when_everything_fits(self):
+        def all_fit(tracker):
+            self._prepare(tracker)
+            self._said(tracker, 1, "I will watch the ford.", about=["Brannoc"])
+            self._said(tracker, 2, "Later oath.")
+
+        for size in (1, 4):
+            for case, setup, typed in (
+                ("no match", self._old(about=["Brannoc"]), "I look around."),
+                ("all fit", all_fit, "Brannoc?"),
+            ):
+                with self.subTest(size=size, case=case):
+                    self.assertEqual(
+                        self._request(size, setup, typed), self._unmatched(size, setup, typed))
+
+    def test_unreadable_area_file_leaves_the_other_scene_facts(self):
+        import scripts.test_prompt_assembly_goldens as goldens
+
+        cue_globals = goldens.main.prompt_assembly.build_scene_cues.__globals__
+
+        def setup(tracker):
+            self._old(about=["Brannoc"])(tracker)
+            self._add_area_npc("Brannoc")
+            Path("broken.json").write_text("not json")
+
+        broken = SimpleNamespace(get_area_path=lambda _area: "broken.json")
+        for size in (1, 4):
+            with self.subTest(size=size), patch.dict(
+                cue_globals, {"ModulePathManager": lambda _module: broken},
+            ):
+                self.assertEqual(self._request(size, setup), self._unmatched(size, setup))
+                self.assertEqual(self._lines(self._request(size, setup, "Brannoc?"))[0], self.OATH)
+
+    def test_party_names_count_only_when_typed(self):
+        def setup(tracker):
+            self._old(about=["Acheron"])(tracker)
+            self._add_area_npc("Acheron")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                # The "[Acheron]:" tag on the input is not a typed name.
+                self.assertEqual(self._request(size, setup), self._unmatched(size, setup))
+                lines = self._lines(self._request(size, setup, "Acheron remembers."))
+                self.assertEqual(lines[0], self.OATH.replace("an oath", "to Acheron"))
+
+    def test_twelve_matches_at_most_and_the_newest_death_stays(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            self._life(1, "died")
+            for order in range(1, 21):
+                self._said(tracker, order, f"Ford {order} is watched.", about=["Brannoc"])
+            self._crowd(tracker)
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup, "Brannoc?"))
+                self.assertEqual(len(lines), 24)
+                self.assertIn("Acheron died earlier", lines[0])
+                self.assertEqual(
+                    [line.split('"')[1] for line in lines if "is watched" in line],
+                    [f"Ford {order} is watched." for order in range(9, 21)],
+                )
+
+    def test_typed_pc_does_not_hide_an_older_promise_about_a_typed_place(self):
+        def setup(tracker):
+            self._old(about=["Grey Ferry"])(tracker)
+            for order in range(200, 220):
+                self._said(tracker, order, f"Road {order} it is.", kind="decision", speaker="Acheron")
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup, "Acheron and I go back to the Grey Ferry."))
+                self.assertIn(self.OATH, lines)
+
+    def test_group_words_count_as_the_party(self):
+        def setup(tracker):
+            self._old(about=["Grey Ferry"])(tracker)
+            for order in range(200, 220):
+                self._said(tracker, order, f"Watch {order} is set.",
+                           hearers=["the party", "Everyone"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(
+                    size, setup, "Everyone in the party goes to the Grey Ferry."))
+                self.assertIn(self.OATH, lines)
+
+    def test_present_companion_does_not_hide_an_older_event_here(self):
+        def setup(tracker):
+            self._prepare(tracker)
+            tracker["partyNPCs"] = [{"name": "Brannoc"}]
+            self.assertIsNotNone(pc_manager.replace_party_tracker_data(tracker))
+            self._said(tracker, 1, "I will watch the ford.", hearers=["Acheron"], location="LOC01")
+            for order in range(100, 130):
+                self._said(tracker, order, f"Filler {order} holds.", hearers=["Brannoc"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertIn(self.OATH, self._lines(self._request(size, setup)))
+
+    def test_one_distinctive_word_of_a_name_finds_it(self):
+        for name, typed, found in (
+            ("Grey Ferry", "Back to the ferry.", True),
+            ("Captain Marta", "Where is Marta?", True),
+            ("Captain Marta", "Ask the captain.", False),
+        ):
+            for size in (1, 4):
+                with self.subTest(size=size, typed=typed):
+                    lines = self._lines(self._request(size, self._old(about=[name]), typed))
+                    self.assertEqual(self.OATH in lines, found)
+
+    def test_one_overlong_line_does_not_stop_the_block(self):
+        def setup(tracker):
+            self._old(about=["Grey Ferry"])(tracker)
+            self._said(tracker, 200, "Long " * 900, about=["Grey Ferry"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lines(self._request(size, setup, "The Grey Ferry."))
+                self.assertIn(self.OATH, lines)
+                self.assertEqual(len(lines), 24)
+                self.assertFalse(any(len(line) > 1024 for line in lines))
 
 
 class TestNextRequestCompanions(unittest.TestCase):

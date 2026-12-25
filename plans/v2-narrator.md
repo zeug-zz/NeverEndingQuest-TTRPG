@@ -8,6 +8,8 @@ precedes its consumers. FR-33 permits empty bank-registry/ingestion fields in
 P2a, but Gate P2 and Narrator P3 still require real-service evidence. P1 must
 collect the missing baseline observations for the 12 deferred budget dimensions,
 then propose and ratify budgets before candidate measurement.
+Owner ruling: the Hindsight service, hybrid retrieval and bank fencing (P2a/P2b,
+Gate P2) are deferred until after the release line, not cancelled.
 
 Planning date: 2026-10-27.
 

@@ -12,7 +12,9 @@ The committed continuity block keeps events by kind and age, so in a long campai
 
 **Already on main, so not built here:** saves and archives already carry `data/memory.db` and restore replaces it; committed events carry campaign scope, hearers and correction links; the continuity block is already bounded, read-only and fail-open; ranked timeline retrieval exists.
 
-**Non-goals:** Hindsight service (P2b, Gate P2), hybrid gateway, P2a bank registry, ingestion marks and generation fencing (deferred until after the release line, not cancelled; no background memory worker exists to fence), Archivist, agendas, new event kinds, recording NPC meetings, canon promotion (ADR-0035 is Proposed), and restoring other modules' live world files.
+**Deferred until after the release line, not cancelled (owner ruling):** Hindsight service (P2b, Gate P2), hybrid retrieval, P2a bank registry and bank fencing.
+
+**Non-goals:** ingestion marks and generation fencing (no background memory worker exists to fence), Archivist, agendas, new event kinds, recording NPC meetings, canon promotion (ADR-0035 is Proposed), and restoring other modules' live world files.
 
 ## Capabilities
 
@@ -32,4 +34,4 @@ Four capabilities because the three behaviours already have three separate owner
 
 `core/memory/narrator_continuity.py`, `core/memory/story_moments.py`, `core/ai/prompt_assembly.py`, `core/ai/action_handler.py`, `updates/save_game_manager.py`, `utils/reset_campaign.py`. No new dependency, table or migration. One-PC and multi-PC parties use one path. The block stays within 24 events and 4096 characters; with no scene match, outbound bytes are unchanged. PR1 and PR2 are independent; PR3 follows PR1.
 
-This narrows `plans/v2-narrator.md` P2 and P3 and needs the Overseer's ruling before apply; it does not claim Gate P2 or Gate P3.
+This narrows `plans/v2-narrator.md` P2 and P3 under the owner ruling above; it does not claim Gate P2 or Gate P3.
