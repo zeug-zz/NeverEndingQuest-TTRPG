@@ -8,6 +8,7 @@
 import json
 import re
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
@@ -67,8 +68,12 @@ STORY_MOMENT_INSTRUCTION = (
     "as the player typed them. At "
     "most 3 in total, oaths first. PC words: exactly what that player typed. NPC oaths: "
     "verbatim from your narration. Never prompt, ask or nudge anyone to swear an oath. Never "
-    "swear, introduce or decide for a player character. List only actual hearers; about and "
-    "hearers are optional. Omit the field if none."
+    "swear, introduce or decide for a player character. Name everyone able to hear the words, "
+    "including people in the room; a whisper reaches only its listener. Do not name anyone "
+    "absent or arriving later. About and hearers are optional. Omit the field if none.\n"
+    "People's aims are openings, not outcomes or player choices. "
+    "A person acts only on what they saw, heard or were told. Everything else in the history "
+    "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition."
 )
 
 
@@ -434,5 +439,126 @@ def build_continuity_block(
             return _build_block(conn, scope, cues)
     except (sqlite3.Error, OSError, ValueError, LookupError, TypeError, StopIteration) as exc:
         warning(f"NARRATOR_CONTINUITY: Evidence unavailable ({type(exc).__name__})",
+                category="narrator_memory")
+        return ""
+
+
+# TABLETOP MODE: Hearing evidence is separate from the Narrator's general recall.
+_HEARD_HEADER = "=== WHAT THE PEOPLE HERE HAVE HEARD ==="
+_HEARD_PER_PERSON = 3
+
+
+def _exact_name(value: object) -> str:
+    return value.strip().casefold() if isinstance(value, str) else ""
+
+
+def _room_people(place: dict[str, str]) -> list[str]:
+    area = safe_read_json(ModulePathManager(place["module"]).get_area_path(place["area"]))
+    locations = area.get("locations") if isinstance(area, dict) else None
+    if not isinstance(locations, list):
+        raise ValueError("missing or invalid area")
+    rooms = [room for room in locations if isinstance(room, dict)
+             and room.get("locationId") == place["location"]]
+    if len(rooms) != 1:
+        raise ValueError("missing or ambiguous current room")
+    people = []
+    for key in ("npcs", "monsters"):
+        entries = rooms[0].get(key, [])
+        if not isinstance(entries, list):
+            raise ValueError("invalid room people list")
+        names = [entry.get("name") if isinstance(entry, dict) else entry for entry in entries]
+        if not all(map(_exact_name, names)):
+            raise ValueError("invalid room person name")
+        people.extend(names)
+    return people
+
+
+def _decision_hearing(
+    conn: sqlite3.Connection, scope: str, module: str, event: sqlite3.Row,
+    locals_by_name: dict[str, str], companions: dict[str, str],
+) -> tuple[str, str, dict[str, str]] | None:
+    """Who heard one decision in this module; ValueError marks damaged evidence."""
+    detail = json.loads(event["detail_json"] or "{}")
+    speaker, words, hearers = detail["speaker"], detail["words"], detail.get("hearers", [])
+    if not (_exact_name(speaker) and _exact_name(words)
+            and isinstance(hearers, list) and all(map(_exact_name, hearers))):
+        raise ValueError("invalid decision evidence")
+    place = detail.get("place", {})
+    if place.get("module") != module:  # No room or area match required.
+        return None
+    recipients = {key: locals_by_name[key] for key in map(_exact_name, hearers)
+                  if key in locals_by_name}
+    if companions and event["attribution"] != "group":
+        links = conn.execute(_LINKS, (event["event_id"], scope, _MAX_LINKS + 1)).fetchall()
+        if len(links) > _MAX_LINKS:
+            raise ValueError("too many decision links")
+        recipients.update((_exact_name(companions[opaque_id]), companions[opaque_id])
+                          for role, opaque_id, _ in links
+                          if role == "witness" and opaque_id in companions)
+    return speaker, words, recipients
+
+
+def _heard_lines(
+    conn: sqlite3.Connection, scope: str, module: str,
+    locals_by_name: dict[str, str], companions: dict[str, str],
+) -> str:
+    counts: Counter[str] = Counter()
+    lines = [_HEARD_HEADER]
+    remaining = MAX_BLOCK_CHARS - len(_HEARD_HEADER)
+    skipped = 0
+    for event in conn.execute(_SCAN, {"scope": scope, "detail_cap": _MAX_DETAIL_CHARS,
+                                      "scan": _SCAN_LIMIT}):
+        if event["event_type"] != "decision" or event["superseded"]:
+            continue
+        try:
+            heard = _decision_hearing(conn, scope, module, event, locals_by_name, companions)
+        except (ValueError, LookupError, TypeError, AttributeError):
+            skipped += 1  # One damaged row must not hide the rest of the hearing record.
+            continue
+        if heard is None:
+            continue
+        speaker, words, recipients = heard
+        for key, name in sorted(recipients.items()):
+            line = f"- {speaker.strip()} said: {json.dumps(words, ensure_ascii=False)} (heard by: {name})"
+            if (counts[key] < _HEARD_PER_PERSON
+                    and len(line) <= min(_MAX_LINE_CHARS, remaining - 1)):
+                lines.append(line)
+                remaining -= len(line) + 1
+                counts[key] += 1
+    if skipped:
+        warning(f"NARRATOR_CONTINUITY: Skipped {skipped} unreadable hearing record(s)",
+                category="narrator_memory")
+    return "\n".join(lines) if len(lines) > 1 else ""
+
+
+def build_people_heard_block(tracker: dict, db_path: str = DEFAULT_MEMORY_DB_PATH) -> str:
+    """Read recent, reported hearing for this room and the traveling companions."""
+    try:
+        scope, place = get_campaign_instance_id(), scene_place(tracker)
+        if not scope or not place or not place["module"] or not place["area"]:
+            raise ValueError("missing campaign or current room")
+        # Count entries, not distinct spellings, including across the two room lists.
+        roster = list(party_character_names(tracker))
+        players = {_exact_name(name) for name, role in roster if role == "player"}
+        people = _room_people(place)
+        room_counts = Counter(map(_exact_name, people))
+        locals_by_name = {_exact_name(name): name.strip() for name in people
+                          if room_counts[_exact_name(name)] == 1}
+        owners = CharacterOwners() if any(role == "npc_companion" for _, role in roster) else None
+        companions = {
+            owner[0]: name.strip() for name, role in roster
+            if role == "npc_companion" and room_counts[_exact_name(name)] < 2
+            and _exact_name(name) not in players
+            and owners is not None and (owner := owners.resolve_named_reference(name))
+        }
+        if not locals_by_name and not companions:
+            return ""
+        uri = Path(db_path).absolute().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("BEGIN")
+            return _heard_lines(conn, scope, place["module"], locals_by_name, companions)
+    except (sqlite3.Error, OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
+        warning(f"NARRATOR_CONTINUITY: Hearing evidence unavailable ({type(exc).__name__})",
                 category="narrator_memory")
         return ""

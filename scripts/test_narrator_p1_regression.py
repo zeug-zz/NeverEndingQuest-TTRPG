@@ -2460,6 +2460,164 @@ class TestSceneRecall(unittest.TestCase):
                 self.assertFalse(any(len(line) > 1024 for line in lines))
 
 
+class TestPeopleHereHeard(unittest.TestCase):
+    HEADER = "=== WHAT THE PEOPLE HERE HAVE HEARD ==="
+    _request = TestNextNarratorRequest._request
+    _prepare = TestNextNarratorRequest._prepare
+    _said = TestSceneRecall._said
+    AREA = Path(TestSceneRecall.AREA)
+    PLAN = "We take the river path."
+
+    def _cast(self, tracker):
+        from scripts.test_prompt_assembly_goldens import _character_fixture
+
+        self._prepare(tracker)
+        tracker["partyNPCs"] = [{"name": name, "role": "Guide"}
+                                for name in ("Mira", "New Companion")]
+        for entry in tracker["partyNPCs"]:
+            name = entry["name"]
+            self.assertTrue(safe_write_json(f"characters/{name.lower().replace(' ', '_')}.json", {
+                **_character_fixture(name), "character_id": name, "character_type": "npc",
+            }))
+        self.assertIsNotNone(pc_manager.replace_party_tracker_data(tracker))
+        area = safe_read_json(self.AREA)
+        area["locations"][0]["npcs"] = [
+            {"name": "Ferryman", "wants": "A safe crossing", "secret": "A hidden boat",
+             "revealedWhen": "Asked about the old dock"},
+            {"name": "Late Guard"}, {"name": "Double"},
+        ]
+        area["locations"][0]["monsters"] = [
+            {"name": "Malarok the Corruptor", "quantity": {"min": 1, "max": 1}},
+            {"name": " double "},
+        ]
+        self.assertTrue(safe_write_json(self.AREA, area))
+        return {**tracker, "partyNPCs": tracker["partyNPCs"][:1]}
+
+    def _decision(self, tracker, order, words, hearers, **where):
+        self._said(tracker, order, words, kind="decision", speaker="Acheron",
+                   hearers=hearers, **where)
+
+    def _blocks(self, messages):
+        return [msg["content"] for msg in messages
+                if msg["role"] == "system" and msg["content"].startswith(self.HEADER)]
+
+    def test_reported_hearers_only_across_rooms_within_campaign_and_module(self):
+        def setup(tracker):
+            earlier = self._cast(tracker)
+            self._decision(earlier, 1, self.PLAN,
+                           [" FERRYMAN ", "Malarok the Corruptor", "Mira", "Double",
+                            "New Companion", "Late"])  # No exact match for Late Guard.
+            self._decision(earlier, 2, "Whisper the password.", ["Mira"], location="LOC01")
+            self._decision({**earlier, "module": "Different"}, 3, "Other module.",
+                           ["Ferryman", "Mira"])
+            campaign = safe_read_json("modules/campaign.json")
+            self.assertTrue(safe_write_json(
+                "modules/campaign.json", {**campaign, "campaign_instance_id": "other"}))
+            self._decision(earlier, 4, "Other campaign.", ["Ferryman"], scope="other")
+            self.assertTrue(safe_write_json("modules/campaign.json", campaign))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                messages = self._request(size, setup)
+                blocks = self._blocks(messages)
+                self.assertEqual(len(blocks), 1)
+                self.assertCountEqual(blocks[0].splitlines()[1:], [
+                    f'- Acheron said: "{self.PLAN}" (heard by: Ferryman)',
+                    f'- Acheron said: "{self.PLAN}" (heard by: Malarok the Corruptor)',
+                    f'- Acheron said: "{self.PLAN}" (heard by: Mira)',
+                    '- Acheron said: "Whisper the password." (heard by: Mira)',
+                ])
+                instruction, = [msg["content"] for msg in messages
+                                if msg["content"].startswith("=== STORY MOMENTS ===")]
+                for phrase in ("everyone able to hear", "whisper reaches only its listener",
+                               "aims are openings", "saw, heard or were told",
+                               "Narrator's knowledge", "revealedWhen"):
+                    self.assertIn(phrase, instruction)
+
+    def test_most_recent_three_per_person_even_without_recorded_area(self):
+        def setup(tracker):
+            earlier = self._cast(tracker)
+            earlier["worldConditions"] = {**earlier["worldConditions"], "currentAreaId": ""}
+            for order in range(1, 5):
+                self._decision(earlier, order, f"Plan {order}.", ["Ferryman"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                blocks = self._blocks(self._request(size, setup))
+                self.assertEqual(len(blocks), 1)
+                self.assertEqual(blocks[0].splitlines()[1:], [
+                    f'- Acheron said: "Plan {order}." (heard by: Ferryman)'
+                    for order in (4, 3, 2)
+                ])
+
+    def test_missing_or_bad_evidence_does_not_stop_the_request(self):
+        for size in (1, 4):
+            for failure in ("missing DB", "bad DB", "bad event", "missing area", "bad area"):
+                def setup(tracker):
+                    earlier = self._cast(tracker)
+                    self._decision(earlier, 1, self.PLAN, ["Ferryman", "Mira"])
+                    db = Path(memory_db.DEFAULT_MEMORY_DB_PATH)
+                    if failure in ("missing DB", "bad DB"):
+                        db.unlink()
+                        if failure == "bad DB":
+                            db.write_text("not SQLite")
+                    elif failure == "bad event":
+                        with closing(sqlite3.connect(db)) as conn, conn:
+                            conn.execute("UPDATE memory_events SET detail_json = '{}'")
+                    elif failure == "missing area":
+                        self.AREA.unlink()
+                    else:
+                        self.AREA.write_text("not JSON")
+
+                with self.subTest(size=size, failure=failure):
+                    messages = self._request(size, setup)
+                    self.assertTrue(any(msg["role"] == "user" for msg in messages))
+                    self.assertEqual(self._blocks(messages), [])
+
+    def _damage(self, words, detail_json=None, links=0):
+        """Corrupt one stored decision in place, as a damaged or hand-edited row would be."""
+        with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn, conn:
+            event_id, = conn.execute(
+                "SELECT event_id FROM memory_events WHERE detail_json LIKE ?", (f"%{words}%",),
+            ).fetchone()
+            if detail_json is not None:
+                conn.execute("UPDATE memory_events SET detail_json = ? WHERE event_id = ?",
+                             (detail_json, event_id))
+            for index in range(links):
+                entity_id = memory_db.resolve_entity_id(
+                    conn, entity_kind="character", owner_scope="scope",
+                    opaque_id=f"crowd-{index}", display_name=f"Crowd {index}",
+                )
+                conn.execute("INSERT INTO memory_links (event_id, entity_id, link_role)"
+                             " VALUES (?, ?, 'witness')", (event_id, entity_id))
+
+    def test_one_damaged_decision_does_not_hide_the_others(self):
+        damage = (
+            ("malformed JSON", "{", 0),
+            ("missing speaker", json.dumps({"words": "Bad plan.", "hearers": ["Ferryman"]}), 0),
+            ("non-list hearers", json.dumps({"speaker": "Acheron", "words": "Bad plan.",
+                                             "hearers": "Ferryman"}), 0),
+            ("non-dict place", json.dumps({"speaker": "Acheron", "words": "Bad plan.",
+                                           "hearers": ["Ferryman"], "place": "here"}), 0),
+            ("too many links", None, 33),  # One more than the reader's 32-link cap.
+        )
+        for size in (1, 4):
+            for label, detail_json, links in damage:
+                with self.subTest(size=size, damage=label):
+                    # The damaged row is newer, so the scan meets it before the good one.
+                    def setup(tracker, detail_json=detail_json, links=links):
+                        earlier = self._cast(tracker)
+                        self._decision(earlier, 1, "Good plan.", ["Ferryman"])
+                        self._decision(earlier, 2, "Bad plan.", ["Ferryman"])
+                        self._damage("Bad plan.", detail_json, links)
+
+                    blocks = self._blocks(self._request(size, setup))
+                    self.assertEqual(len(blocks), 1)
+                    self.assertEqual(blocks[0].splitlines()[1:], [
+                        '- Acheron said: "Good plan." (heard by: Ferryman)',
+                    ])
+
+
 class TestNextRequestCompanions(unittest.TestCase):
     """The companion block the next Narrator request is built from."""
 

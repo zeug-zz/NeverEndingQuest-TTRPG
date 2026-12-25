@@ -10,12 +10,13 @@ actually told to them, and other people acting without that knowledge.
 
 ## What Changes
 
-- PR 1: give the Narrator scene-local aims and plans that were spoken aloud
-  and heard. At read time, match existing decision records to named hearers
-  in the room or to existing companion witness links. An authored NPC needs
-  no sheet; a player needs no special wording.
-- PR 2: feed the same actor view to stream A's existing departure weaver so
-  a local NPC's aim or learned plan can lead to a discoverable sign on return.
+- PR 1: leave authored aims in the room context and give the Narrator a short
+  block of what people here heard. Match existing decisions within the same
+  campaign and module to current room NPCs and monsters or to current
+  companions through their witness links. A room hearer needs no sheet, and
+  the player needs no special wording.
+- PR 2: add the departed room's hearing block and a knowledge instruction to
+  stream A's existing departure request, retaining its input and records.
 - Python MUST own attribution, scope, and mechanics. The Narrator and weaver
   choose plausible behavior; a want MUST be an opening players can change or
   ignore. Use one runtime and the same rules for one and four PCs.
@@ -43,7 +44,7 @@ use without changing their triggers, mechanics, or history ownership.
 ## Impact
 
 The Narrator's existing story-moment instructions and outbound request, and
-stream A's departure request and thread rendering, are affected. #293 supplies
+stream A's departure request, are affected. #293 supplies
 optional person fields; #290 supplies historical lookup, not character
 knowledge. No new event, link, identity file, or recording path.
 Neither consumer gains a model call. Existing provider failure and recovery
