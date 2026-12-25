@@ -19,11 +19,11 @@ import sqlite3
 import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH, init_memory_db
-from core.memory.session_diary import collect_player_lines
+from core.memory.session_diary import collect_player_lines_by_window
 from model_config import DM_SUMMARIZATION_MODEL
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, error, warning
@@ -172,19 +172,17 @@ def _parse_contributions(raw: Any) -> List[Dict[str, str]]:
     return contributions
 
 
-def _entry_player_lines(conn: sqlite3.Connection, raw_counts: Any) -> List[str]:
-    """TABLETOP MODE: What players typed in the window one entry covers."""
+def _entry_window(raw_counts: Any) -> Tuple[int, int]:
+    """TABLETOP MODE: The source window one entry covers; (0, 0) holds nothing."""
     try:
         counts = json.loads(raw_counts or "{}")
         # Rebuilt chapters count journal indexes, not source rows.
         if counts.get("source_mode") == "journal_chapter_rebuild":
-            return []
-        start = int(counts["source_start_event_id"])
-        end = int(counts["source_end_event_id"])
+            return 0, 0
+        return int(counts["source_start_event_id"]), int(counts["source_end_event_id"])
     except (ValueError, TypeError, KeyError, AttributeError):
         warning("STORY_SO_FAR: Entry has no readable source window", category="memory_db")
-        return []
-    return collect_player_lines(conn, start, end)
+        return 0, 0
 
 
 def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
@@ -238,9 +236,10 @@ def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         # TABLETOP MODE: Absent when empty, so older fingerprints stay valid.
         if contributions:
             entries[-1]["contributions"] = contributions
-        lines = _entry_player_lines(conn, row["source_counts_json"])
+    windows = [_entry_window(row["source_counts_json"]) for row in rows]
+    for entry, lines in zip(entries, collect_player_lines_by_window(conn, windows)):
         if lines:
-            entries[-1]["player_lines"] = lines
+            entry["player_lines"] = lines
     return entries
 
 

@@ -36,6 +36,9 @@ from core.combat.turn_commit import (
     build_accepted_input_record,
     conversation_history_for_prompt,
 )
+# TABLETOP MODE: Typed player lines survive compression and fast-lane logging.
+from utils.player_lines import attributed, is_tagged, keep_typed_lines, player_line
+
 # TABLETOP MODE: Only authorized Capture_Arena copies may stop at commit boundaries.
 from core.combat.turn_fault_injection import maybe_inject_combat_turn_fault
 
@@ -557,7 +560,12 @@ def prepare_combat_normal_turn(
             dependencies.emit(spoken_narration)
             dependencies.flush()
         if log_message:
-            conversation_history.append({"role": "user", "content": log_message})
+            # TABLETOP MODE: The log replaces the typed words; keep them beside it.
+            typed = player_line(f"Player: {user_input_text}")
+            record = {"role": "user", "content": log_message}
+            if is_tagged(typed):
+                record["player_lines"] = [attributed(typed)]
+            conversation_history.append(record)
             dependencies.save_json(inputs.conversation_history_file, conversation_history)
         return CombatNormalTurnResult("continue", session, encounter_data, party_tracker_data, conversation_history)
 
@@ -1600,6 +1608,8 @@ def stage_combat_turn_snapshot(
             )
             compressed_history = conversation_history
         if compressed_history != conversation_history:
+            # TABLETOP MODE: Compressed rounds must not lose what players typed.
+            keep_typed_lines(conversation_history, compressed_history)
             history = compressed_history
             dependencies.bind_history(compressed_history)
             dependencies.log_info(

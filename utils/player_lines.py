@@ -72,7 +72,21 @@ def append_player_block(text: str, lines: List[str]) -> str:
 
 
 def fight_lines(message: Dict[str, Any]) -> List[str]:
-    """The attributed player line one combat history message carries, if any."""
+    """Lines one combat history message carries: kept ones, then its own."""
+    lines = list(message.get("player_lines") or [])
     line = player_line(message.get("content", "")) if message.get("role") == "user" else ""
     # Untagged combat input is the system's own opening instruction.
-    return [attributed(line)] if is_tagged(line) else []
+    if is_tagged(line):
+        lines.append(attributed(line))
+    return lines
+
+
+def keep_typed_lines(before: List[Dict[str, Any]], after: List[Dict[str, Any]]) -> None:
+    """Carry lines from compressed-away combat messages onto the new summary.
+
+    The key is private: conversation_history_for_prompt() never sends it.
+    """
+    lost = [line for message in before if message not in after for line in fight_lines(message)]
+    target = next((message for message in after if message not in before), None)
+    if lost and target is not None:
+        target["player_lines"] = lost

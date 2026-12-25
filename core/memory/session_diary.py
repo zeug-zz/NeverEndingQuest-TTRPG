@@ -15,9 +15,10 @@ import json
 import os
 import re
 import sqlite3
+from bisect import bisect_right
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.memory.character_memory_identity import CharacterOwners
 from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
@@ -76,7 +77,6 @@ MAX_PROMPT_BEATS = 12
 MAX_PROMPT_CHARS_PER_BEAT = 900
 MAX_PLAYER_LINES = 200
 MAX_PLAYER_LINE_CHARS = 500
-MAX_PLAYER_LINE_ROWS = 5000
 # User-role messages the game writes itself; never a player's words.
 _SYSTEM_MESSAGE_PREFIXES = (
     "Error Note:",
@@ -1033,8 +1033,9 @@ def _fetch_source_entries_bounded(
     end_event_id: int,
     limit: int = MAX_SOURCE_EVENTS,
     source_types: Optional[List[str]] = None,
+    content_prefix: str = "",
 ) -> List[Dict[str, Any]]:
-    """Fetch bounded journal entries for checkpoint summarization."""
+    """Fetch the newest bounded entries of one window, returned oldest first."""
     if end_event_id <= start_event_id:
         return []
 
@@ -1046,17 +1047,21 @@ def _fetch_source_entries_bounded(
             placeholders = ", ".join(["?"] * len(normalized_types))
             where_clause += f" AND source_type IN ({placeholders})"
             params.extend(normalized_types)
+    # TABLETOP MODE: Filter before the limit, so chatter cannot crowd out matches.
+    if content_prefix:
+        where_clause += " AND substr(content, 1, ?) = ?"
+        params.extend([len(content_prefix), content_prefix])
 
     params.append(max(MIN_LIST_LIMIT, min(limit, MAX_SOURCE_EVENTS)))
     query = (
         "SELECT entry_id, entry_ts, title, content, source_type "
         "FROM journal_entries "
         f"WHERE {where_clause} "
-        "ORDER BY entry_id ASC "
+        "ORDER BY entry_id DESC "
         "LIMIT ?"
     )
     cursor = conn.execute(query, tuple(params))
-    return [dict(row) for row in cursor.fetchall()]
+    return [dict(row) for row in reversed(cursor.fetchall())]
 
 
 def _build_source_counts(
@@ -1081,6 +1086,14 @@ def _build_source_counts(
         "source_end_event_id": end_event_id,
     }
     return json.dumps(payload, sort_keys=True)
+
+
+def _stored_window_start(row: sqlite3.Row) -> int:
+    """Exclusive window start of a stored entry, else its first source row id."""
+    try:
+        return int(json.loads(row["source_counts_json"])["source_start_event_id"])
+    except (ValueError, TypeError, KeyError):
+        return _safe_int(row["source_start_event_id"], 0)
 
 
 def _normalize_clause(text: Any, fallback: str) -> str:
@@ -1262,31 +1275,52 @@ def collect_player_lines(
     conn: sqlite3.Connection, start_event_id: int, end_event_id: int
 ) -> List[str]:
     """What players typed in one checkpoint window, in order, not told before."""
-    rows = conn.execute(
+    return collect_player_lines_by_window(conn, [(start_event_id, end_event_id)])[0]
+
+
+def collect_player_lines_by_window(
+    conn: sqlite3.Connection, windows: List[Tuple[int, int]]
+) -> List[List[str]]:
+    """collect_player_lines for many (start, end] windows, reading each row once."""
+    # No row limit: any cut would silently drop what was just played.
+    cursor = conn.execute(
         """
         SELECT entry_id, title, content, source_type
         FROM journal_entries
         WHERE entry_id <= ?
-          AND source_type IN ('journal', 'conversation_history', 'combat_history')
-        ORDER BY CASE source_type
-            WHEN 'journal' THEN 0 WHEN 'conversation_history' THEN 1 ELSE 2
-        END, entry_id
-        LIMIT ?
+          AND +source_type IN ('journal', 'conversation_history', 'combat_history')
+        ORDER BY entry_id
         """,
-        (end_event_id, MAX_PLAYER_LINE_ROWS),
-    ).fetchall()
-    # History offsets move when it is compressed, so old lines can reappear.
-    told = {
-        line for row in rows if row["entry_id"] <= start_event_id
-        for line in _row_player_lines(row)
-    }
-    new = dict.fromkeys(
-        line[:MAX_PLAYER_LINE_CHARS]
-        for row in rows if row["entry_id"] > start_event_id
-        for line in _row_player_lines(row)
-        if line not in told
+        (max((end for _, end in windows), default=0),),
     )
-    return list(new)[:MAX_PLAYER_LINES]
+    ranks = {"journal": 0, "conversation_history": 1, "combat_history": 2}
+    entry_ids: List[int] = []
+    found: List[Tuple[int, int, str]] = []
+    # History offsets move when it is compressed, so old lines can reappear.
+    first_told: Dict[str, int] = {}
+    for row in cursor:
+        for line in _row_player_lines(row):
+            entry_ids.append(row["entry_id"])
+            found.append((ranks[row["source_type"]], row["entry_id"], line))
+            first_told.setdefault(line, row["entry_id"])
+
+    results = []
+    for start, end in windows:
+        window = found[bisect_right(entry_ids, start):bisect_right(entry_ids, end)]
+        # Journal, then conversation, then combat; entry order within each.
+        window.sort(key=lambda item: item[0])
+        lines = list(dict.fromkeys(
+            line[:MAX_PLAYER_LINE_CHARS]
+            for _, _, line in window
+            if first_told[line] > start
+        ))
+        if len(lines) > MAX_PLAYER_LINES:
+            warning(
+                f"SESSION_DIARY: Kept the newest {MAX_PLAYER_LINES} of {len(lines)} typed lines",
+                category="memory_db",
+            )
+        results.append(lines[-MAX_PLAYER_LINES:])
+    return results
 
 
 def _build_checkpoint_source_packet(
@@ -1315,13 +1349,13 @@ def _build_checkpoint_source_packet(
 
     # TABLETOP MODE: A fight not yet journaled is still part of this chapter.
     if journal_rows:
-        history_rows = _fetch_source_entries_bounded(
-            conn, start_event_id, end_event_id, source_types=["conversation_history"]
+        selected_rows = journal_rows + _fetch_source_entries_bounded(
+            conn,
+            start_event_id,
+            end_event_id,
+            source_types=["conversation_history"],
+            content_prefix=HISTORICAL_COMBAT_PREFIX,
         )
-        selected_rows = journal_rows + [
-            row for row in history_rows
-            if str(row.get("content", "")).startswith(HISTORICAL_COMBAT_PREFIX)
-        ]
 
     beats = []
     for entry in selected_rows:
@@ -1449,7 +1483,8 @@ def _build_source_window_summary(source_beats: List[Dict[str, Any]]) -> str:
         return "No clean beats were available in this checkpoint window."
 
     lines: List[str] = []
-    for beat in source_beats[:MAX_PROMPT_BEATS]:
+    # TABLETOP MODE: Newest beats; the latest fight record is appended last.
+    for beat in source_beats[-MAX_PROMPT_BEATS:]:
         beat_text = str(beat.get("summary_text", "") or "").strip()
         if not beat_text:
             continue
@@ -2592,7 +2627,9 @@ def remediate_diary_entries(
 
         for row in rows:
             scanned += 1
-            start_event_id = _safe_int(row["source_start_event_id"], 0)
+            # TABLETOP MODE: The column is the first fetched row, not the window
+            # bound; narrowing to it would drop typed lines from the story.
+            start_event_id = _stored_window_start(row)
             end_event_id = _safe_int(row["source_end_event_id"], 0)
 
             source_packet = _build_checkpoint_source_packet(conn, start_event_id, end_event_id)
