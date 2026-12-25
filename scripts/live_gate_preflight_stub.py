@@ -19,6 +19,7 @@ import re
 import stat
 import subprocess
 import sys
+import threading  # TABLETOP MODE: router calls can be concurrent
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Mapping, Sequence
 
@@ -148,6 +149,8 @@ class FailClosedRouterStub:
         self.max_calls = max_calls
         self.calls: list[dict[str, Any]] = []
         self.attempt_count = 0
+        # TABLETOP MODE: numbers each call and appends its record as one step.
+        self._record_lock = threading.Lock()
         self.failure_code: str | None = None
 
     @property
@@ -156,12 +159,11 @@ class FailClosedRouterStub:
 
     def __call__(self, task: str, *args: Any, **kwargs: Any) -> Any:
         _require_network_guard()
-        self.attempt_count += 1
         call_site = _caller_location(self.source_root)
         task_value = task if isinstance(task, str) and _SAFE_TASK.fullmatch(task) else "<invalid-task>"
         source_sha256 = _source_file_sha256(self.source_root, call_site[0])
         record = {
-            "sequence": self.call_count,
+            "sequence": 0,  # TABLETOP MODE: assigned under the lock below
             "task": task_value,
             "source_file": call_site[0],
             "source_line": call_site[1],
@@ -170,11 +172,15 @@ class FailClosedRouterStub:
             "command": list(self.command),
             "pythonpath": self.pythonpath,
         }
-        if len(self.calls) < self.max_calls:
-            self.calls.append(record)
-        else:
-            self.failure_code = "router_call_limit_exceeded"
-            raise RouterStubError("router call limit exceeded")
+        # TABLETOP MODE: a background thread (world_weaver) calls concurrently.
+        with self._record_lock:
+            self.attempt_count += 1
+            record["sequence"] = self.attempt_count
+            if len(self.calls) < self.max_calls:
+                self.calls.append(record)
+            else:
+                self.failure_code = "router_call_limit_exceeded"
+                raise RouterStubError("router call limit exceeded")
 
         if call_site[0] is None or call_site[1] is None:
             self.failure_code = "router_call_source_unavailable"
