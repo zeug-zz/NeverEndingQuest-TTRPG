@@ -675,7 +675,7 @@ def _authored_area_context(area_data: Any) -> dict[str, Any]:
 
 
 def _narrator_plot_points(points: list[dict], here: tuple) -> list[dict]:
-    """Keep active beats, the immediate frontier, and local jump-ahead beats."""
+    """Keep active beats, the immediate frontier, and open beats placed in this room."""
     progress = [p for p in points if p.get("status") in ("completed", "in progress")]
     if not all(
         isinstance(p.get("id"), str) and _plot_refs(p.get("nextPoints", []))
@@ -692,7 +692,9 @@ def _narrator_plot_points(points: list[dict], here: tuple) -> list[dict]:
         prerequisites = point.get("prerequisites", [])
         entry = beat_id not in incoming and (not progress or prerequisites)
         next_beat = (beat_id in reachable or entry) and completed.issuperset(prerequisites)
-        local = point.get("location") and point["location"] in here
+        # An area id is not a place match: most modules file their ending under the opening area.
+        room = here[0]
+        local = room and point.get("location") == room and completed.issuperset(prerequisites)
         if point.get("status") != "not started" or local or next_beat:
             selected.append(point)
     return selected

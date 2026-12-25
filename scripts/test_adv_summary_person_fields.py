@@ -61,6 +61,63 @@ class RoomPersonRewriteTests(unittest.TestCase):
                 }
                 self._assert_rewrite(tracker, schema, location, rewritten, expected)
 
+    def test_rewrite_restores_omitted_monster_fields_by_name(self) -> None:
+        schema = json.loads((ROOT / "schemas/loca_schema.json").read_text(encoding="utf-8"))
+        location = json.loads(
+            (ROOT / "modules/Capture_Arena/areas/CTR001_BU.json").read_text(encoding="utf-8")
+        )["locations"][0]
+        quantity = {"min": 1, "max": 1}
+        location["monsters"] = [
+            {
+                "name": "The Entity",
+                "quantity": quantity,
+                "disposition": "imprisoned",
+                "wants": "Freedom.",
+                "secret": "A fragment of the imprisoned being.",
+                "revealedWhen": "The binding staff is used.",
+            },
+            {
+                "name": "Shadow of Sir Garran",
+                "quantity": quantity,
+                "disposition": "guardian",
+                "wants": "Guard the journal.",
+                "secret": "Not Sir Garran himself.",
+            },
+            {"name": "Barrow Guardian", "quantity": quantity, "wants": "Hold the inner door."},
+            {"name": "Barrow Guardian", "quantity": quantity, "wants": "Second copy."},
+        ]
+        rewritten = deepcopy(location)
+        rewritten["monsters"] = [
+            {"name": "the ENTITY", "quantity": quantity, "disposition": "imprisoned"},
+            {
+                "name": "Shadow of Sir Garran",
+                "quantity": quantity,
+                "disposition": "guardian",
+                "wants": "Keep the journal hidden.",
+            },
+            {"name": "Barrow Guardian", "quantity": quantity, "disposition": "protective"},
+            {"name": "Wight", "quantity": quantity, "disposition": "hostile"},
+        ]
+        expected = deepcopy(rewritten["monsters"])
+        expected[0].update(
+            {
+                "wants": "Freedom.",
+                "secret": "A fragment of the imprisoned being.",
+                "revealedWhen": "The binding staff is used.",
+            }
+        )
+        expected[1]["secret"] = "Not Sir Garran himself."
+
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                tracker = {
+                    "module": "Capture_Arena",
+                    "partyMembers": [{"name": f"PC {i}"} for i in range(party_size)],
+                }
+                self._assert_rewrite(
+                    tracker, schema, location, rewritten, expected, key="monsters"
+                )
+
     def _assert_rewrite(
         self,
         tracker: dict[str, object],
@@ -68,6 +125,7 @@ class RoomPersonRewriteTests(unittest.TestCase):
         location: dict[str, object],
         rewritten: dict[str, object],
         expected: list[dict[str, str]],
+        key: str = "npcs",
     ) -> None:
         area = {"locations": [deepcopy(location)]}
         path_manager = Mock(module_name="Capture_Arena", module_dir="modules/Capture_Arena")
@@ -80,7 +138,9 @@ class RoomPersonRewriteTests(unittest.TestCase):
             patch.object(debug_config, "DEBUG_LOG_FILE", "./game_debug.log"),
             patch("logging.handlers.RotatingFileHandler", side_effect=lambda *a, **kw: NullHandler()),
         ):
-            self._invoke_rewrite(tracker, schema, area, location, rewritten, expected, path_manager)
+            self._invoke_rewrite(
+                tracker, schema, area, location, rewritten, expected, path_manager, key
+            )
 
     def _invoke_rewrite(
         self,
@@ -91,6 +151,7 @@ class RoomPersonRewriteTests(unittest.TestCase):
         rewritten: dict[str, object],
         expected: list[dict[str, str]],
         path_manager: Mock,
+        key: str,
     ) -> None:
         from core.ai import adv_summary
         from utils import encoding_utils
@@ -107,8 +168,8 @@ class RoomPersonRewriteTests(unittest.TestCase):
         ):
             result = adv_summary.update_location_json("The party met the merchants.", location, "CTR001")
 
-        self.assertEqual(result["npcs"], expected)
+        self.assertEqual(result[key], expected)
         make_path_manager.assert_called_once_with(tracker["module"])
         write.assert_called_once_with(area, path_manager.get_area_path.return_value)
-        self.assertEqual(area["locations"][0]["npcs"], expected)
+        self.assertEqual(area["locations"][0][key], expected)
         self.assertIn("unless play changed them", model.call_args.kwargs["messages"][0]["content"])
