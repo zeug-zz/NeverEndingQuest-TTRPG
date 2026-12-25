@@ -572,6 +572,14 @@ ALTER TABLE session_diary_entries ADD COLUMN contributions_json TEXT NOT NULL DE
 """
 
 
+# TABLETOP MODE: Each story chapter is stored beside the session it retells.
+MIGRATION_010_STORY_CHAPTERS = """
+BEGIN IMMEDIATE;
+ALTER TABLE session_diary_entries ADD COLUMN story_chapter TEXT;
+ALTER TABLE session_diary_entries ADD COLUMN story_fingerprint TEXT;
+"""
+
+
 def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, Any]:
     """Run all pending memory DB migrations and return summary."""
     migrations = [
@@ -584,6 +592,7 @@ def run_memory_migrations(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, An
         ("007_typed_entity_identity", MIGRATION_007_TYPED_ENTITY_IDENTITY),
         ("008_committed_events", MIGRATION_008_COMMITTED_EVENTS),
         ("009_session_diary_contributions", MIGRATION_009_SESSION_DIARY_CONTRIBUTIONS),
+        ("010_story_chapters", MIGRATION_010_STORY_CHAPTERS),
     ]
 
     applied_count = 0

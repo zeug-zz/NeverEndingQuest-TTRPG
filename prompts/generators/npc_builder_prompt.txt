@@ -230,3 +230,5 @@ Level,XP
 20,355000
 
 When generating an NPC, always use this table to determine the correct experience points for the NPC's level. Ensure that the 'experience_points' field in the JSON output matches the value from this table for the NPC's level.
+
+For weapons in the 'equipment' array, 'attack_bonus' is ONLY the magic bonus (1 to 3 for a magic weapon, otherwise 0). Never put the to-hit total there; the total belongs in 'attacksAndSpellcasting' 'attackBonus'.

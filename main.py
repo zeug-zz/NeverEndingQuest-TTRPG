@@ -189,7 +189,7 @@ from core.managers.status_manager import (
 # Import atomic file operations
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.module_path_manager import ModulePathManager
-from utils.authoritative_state_packet import build_authoritative_state_packet
+from utils.authoritative_state_packet import build_authoritative_state_packet, unique_companions
 from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
@@ -7469,7 +7469,8 @@ def main_game_loop():
                     ", ".join(party_members_list) if party_members_list else "None"
                 )
 
-                party_npcs_list = party_tracker_data.get("partyNPCs", [])
+                # TABLETOP MODE: A companion stored twice by case is listed once.
+                party_npcs_list = unique_companions(party_tracker_data.get("partyNPCs", []))
                 party_npcs_formatted = []
                 for npc in party_npcs_list:
                     party_npcs_formatted.append(f"{npc['name']} ({npc['role']})")

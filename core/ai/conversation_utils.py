@@ -83,6 +83,7 @@ from typing import Any, Dict
 from utils.module_path_manager import ModulePathManager
 from utils.encoding_utils import safe_json_load
 from utils.plot_formatting import format_plot_for_ai
+from utils.authoritative_state_packet import unique_companions
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import get_supernatural_state_summary
 from core.ai.atlas_builder import build_atlas_for_module, format_atlas_for_conversation
@@ -995,7 +996,19 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
     here = (current_location_id, current_area_id)
     points = _plot_points(plot_data)
     if points:
-        formatted_plot = format_plot_for_ai({**plot_data, "plotPoints": _narrator_plot_points(points, here)})
+        shown = {**plot_data, "plotPoints": _narrator_plot_points(points, here)}
+        # TABLETOP MODE: Every plot point is a main beat; with all finished the goal is not open.
+        if all(point.get("status") == "completed" for point in points):
+            shown["mainObjective"] = (
+                "[ACHIEVED - every main beat is finished; not an open task] "
+                f"{plot_data.get('mainObjective', 'No objective defined')}"
+            )
+        elif any(point.get("status") == "completed" for point in points):
+            shown["mainObjective"] = (
+                "[GOAL AS FIRST GIVEN - finished beats below show which parts are already done] "
+                f"{plot_data.get('mainObjective', 'No objective defined')}"
+            )
+        formatted_plot = format_plot_for_ai(shown)
         new_history.append({"role": "system", "content": formatted_plot})
 
     # Insert atlas data BEFORE map data for navigation context
@@ -1287,7 +1300,8 @@ BACKSTORY: {member_data.get('backstory', 'N/A')[:120] if member_data.get('backst
                 print(f"{member_file} has an invalid JSON format. Skipping JSON data for {name}.")
         
         # Process NPCs
-        for npc in party_tracker_data.get("partyNPCs", []):
+        # TABLETOP MODE: A companion stored twice by case gets one sheet.
+        for npc in unique_companions(party_tracker_data.get("partyNPCs", [])):
             npc_name = npc['name']
             npc_file = path_manager.get_character_path(npc_name)
             try:

@@ -4163,6 +4163,15 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_startup_fresh_setup.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_startup_module_scan_hygiene.py",
       "kind": "unittest",
       "tier": "core",
@@ -4301,6 +4310,15 @@
     {
       "path": "scripts/test_step_4_3_negative_archive_failure.py",
       "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_story_chapters.py",
+      "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
       "provider_network_markers": [],
@@ -5644,6 +5662,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_upgrade_rehearsal_fixes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_usage_rollups_debug_tab.py",
       "kind": "script",
       "tier": "core",
@@ -5748,6 +5775,15 @@
     },
     {
       "path": "scripts/test_version_checker_fork_update.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_weapon_magic_bonus.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
