@@ -2484,11 +2484,10 @@ class TestPeopleHereHeard(unittest.TestCase):
         area["locations"][0]["npcs"] = [
             {"name": "Ferryman", "wants": "A safe crossing", "secret": "A hidden boat",
              "revealedWhen": "Asked about the old dock"},
-            {"name": "Late Guard"}, {"name": "Double"},
+            {"name": "Late Guard"}, {"name": "Double"}, {"name": " double "},  # Repeat in npcs.
         ]
         area["locations"][0]["monsters"] = [
             {"name": "Malarok the Corruptor", "quantity": {"min": 1, "max": 1}},
-            {"name": " double "},
         ]
         self.assertTrue(safe_write_json(self.AREA, area))
         return {**tracker, "partyNPCs": tracker["partyNPCs"][:1]}
@@ -2637,6 +2636,74 @@ class TestPeopleHereHeard(unittest.TestCase):
                     self.assertEqual(blocks[0].splitlines()[1:], [
                         '- Acheron said: "Good plan." (heard by: Ferryman)',
                     ])
+
+    # Canonical rooms that list one person in both npcs and monsters (real module data).
+    REPO = Path(__file__).resolve().parents[1]
+    REAL_ROOMS = {
+        "Bandit Captain Gorvek": ("modules/The_Thornwood_Watch/areas/TW001_BU.json", "TW05"),
+        "Corrupted Ranger Thane": ("modules/The_Thornwood_Watch/areas/NCW001_BU.json", "NC04"),
+        "Malarok the Corruptor": ("modules/The_Thornwood_Watch/areas/NCW001_BU.json", "NC05"),
+    }
+
+    def _real_room(self, person, npcs=(), monsters=()):
+        """Install the canonical room for this person, with extra list entries appended."""
+        relative, location = self.REAL_ROOMS[person]
+        source = safe_read_json(self.REPO / relative)  # Absolute: the sandbox changes cwd.
+        room, = [entry for entry in source["locations"] if entry.get("locationId") == location]
+        self.assertIn(person, [entry["name"] for entry in room["npcs"]])
+        self.assertIn(person, [entry["name"] for entry in room["monsters"]])
+        area = safe_read_json(self.AREA)
+        area["locations"][0] = {
+            **room, "locationId": area["locations"][0]["locationId"],
+            "npcs": [*room["npcs"], *({"name": name} for name in npcs)],
+            "monsters": [*room["monsters"], *({"name": name} for name in monsters)],
+        }
+        self.assertTrue(safe_write_json(self.AREA, area))
+
+    def test_person_listed_once_in_npcs_and_once_in_monsters_hears(self):
+        for person in self.REAL_ROOMS:
+            for size in (1, 4):
+                with self.subTest(size=size, person=person):
+                    def setup(tracker, person=person):
+                        earlier = self._cast(tracker)
+                        self._real_room(person)
+                        self._decision(earlier, 1, self.PLAN, [person])
+
+                    blocks = self._blocks(self._request(size, setup))
+                    self.assertEqual(len(blocks), 1)
+                    self.assertEqual(blocks[0].splitlines()[1:], [
+                        f'- Acheron said: "{self.PLAN}" (heard by: {person})',
+                    ])
+
+    def test_companion_listed_once_in_each_room_list_still_hears(self):
+        for size in (1, 4):
+            with self.subTest(size=size):
+                def setup(tracker):
+                    earlier = self._cast(tracker)
+                    self._real_room("Bandit Captain Gorvek", npcs=["Mira"], monsters=["Mira"])
+                    self._decision(earlier, 1, self.PLAN, ["Mira"])
+
+                blocks = self._blocks(self._request(size, setup))
+                self.assertEqual(len(blocks), 1)
+                self.assertEqual(blocks[0].splitlines()[1:], [
+                    f'- Acheron said: "{self.PLAN}" (heard by: Mira)',
+                ])
+
+    def test_repeat_inside_one_list_stays_ambiguous(self):
+        cases = (
+            ("person twice in npcs", "Bandit Captain Gorvek", [" BANDIT captain gorvek "], []),
+            ("person twice in monsters", "Bandit Captain Gorvek", [], ["Bandit Captain Gorvek"]),
+            ("companion twice in npcs", "Mira", ["Mira", "mira "], []),
+        )
+        for size in (1, 4):
+            for label, hearer, npcs, monsters in cases:
+                with self.subTest(size=size, case=label):
+                    def setup(tracker, hearer=hearer, npcs=npcs, monsters=monsters):
+                        earlier = self._cast(tracker)
+                        self._real_room("Bandit Captain Gorvek", npcs=npcs, monsters=monsters)
+                        self._decision(earlier, 1, self.PLAN, [hearer])
+
+                    self.assertEqual(self._blocks(self._request(size, setup)), [])
 
 
 class TestNextRequestCompanions(unittest.TestCase):

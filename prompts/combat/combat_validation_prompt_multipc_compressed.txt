@@ -62,7 +62,7 @@
 }
 
 @FLOW_RULES={
-  pc_phase_branch: "When CURRENT_PHASE is PC_PHASE, validate only the active PC action, a valid requestRoll pause, or already-applied narration for that PC.",
+  pc_phase_branch: "When CURRENT_PHASE is PC_PHASE, validate only the active PC action, a valid requestRoll pause, or already-applied narration for that PC. A short spoken or visible reaction by someone present to the active PC's words is valid and is not an action (still invalid: movement, attack, damage, spell or state change by anyone but the active PC).",
   enemy_phase_branch: "When CURRENT_PHASE is ENEMY_PHASE, validate the full enemy/NPC batch and reject stopping mid-phase.",
   golden_rule_multipc: "If CURRENT_PHASE is PC_PHASE, stop at the active PC marked with [>]. If CURRENT_PHASE is ENEMY_PHASE, process all non-player turns in order before stopping at the next [>] PC.",
   batch_processing: "During Enemy Phase (no PCs pending), process ALL enemies in sequence",
