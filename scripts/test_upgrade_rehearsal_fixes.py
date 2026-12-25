@@ -130,6 +130,44 @@ class TestUpgradeRehearsalFixes(unittest.TestCase):
                     ))
                     self.assertNotIn("OUTCOME1 ", block)
 
+    def test_partly_finished_plot_keeps_the_goal_as_first_given(self):
+        titles = [
+            "Hear the rumour", "Reach the ruined mill", "Free the captives",
+            "Find the ledger", "Report to the commander",
+        ]
+
+        def point(number, status):
+            return {
+                "id": f"PP{number:03}", "title": titles[number - 1], "description": "d",
+                "status": status, "nextPoints": [], "plotImpact": f"OUTCOME{number}",
+            }
+
+        campaign = types.ModuleType("core.managers.campaign_manager")
+        campaign.CampaignManager = lambda: types.SimpleNamespace(
+            party_tracker_data={}, campaign_data={"availableModules": [], "hubs": {}}
+        )
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                statuses = ["completed"] * 4 + ["not started"]
+                points = [point(n, status) for n, status in enumerate(statuses, 1)]
+                plot = {"mainObjective": "Stop the smugglers", "plotPoints": points}
+                tracker = self._tracker(party_size)
+                with patch.dict(sys.modules, {campaign.__name__: campaign}), \
+                     patch("builtins.print"):
+                    history = conversation_utils.update_conversation_history(
+                        [_player("look")], tracker, plot, {}
+                    )
+                block = next(
+                    m["content"] for m in prompt_assembly._sanitize_narrator_payload(history)
+                    if m["content"].startswith("=== ADVENTURE PLOT STATUS")
+                )
+                self.assertIn(
+                    "MAIN GOAL: [GOAL AS FIRST GIVEN - finished beats below show which parts "
+                    "are already done] Stop the smugglers",
+                    block,
+                )
+                self.assertNotIn("[ACHIEVED", block)
+
     def test_a_companion_stored_twice_is_not_added_or_shown_twice(self):
         Path("characters").mkdir()
         sheet = Path("characters/scout_kira.json")

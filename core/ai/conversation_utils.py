@@ -1003,6 +1003,11 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
                 "[ACHIEVED - every main beat is finished; not an open task] "
                 f"{plot_data.get('mainObjective', 'No objective defined')}"
             )
+        elif any(point.get("status") == "completed" for point in points):
+            shown["mainObjective"] = (
+                "[GOAL AS FIRST GIVEN - finished beats below show which parts are already done] "
+                f"{plot_data.get('mainObjective', 'No objective defined')}"
+            )
         formatted_plot = format_plot_for_ai(shown)
         new_history.append({"role": "system", "content": formatted_plot})
 
