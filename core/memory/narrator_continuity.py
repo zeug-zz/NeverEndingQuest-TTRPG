@@ -63,7 +63,7 @@ STORY_MOMENT_INSTRUCTION = (
     "those, and any sworn oaths, in a top-level response field "
     '"story_moments": [{"kind":"oath","speaker":"name","words":"...",'
     '"about":["sworn to"],"hearers":["name"]}]. Kinds: oath; introduction (a player character '
-    "adds a person, place, thing or fact); decision (a player character sets the course). "
+    "adds a person, place, thing or fact); decision (a player character sets the course or tells someone a plan, aloud or whispered). "
     'For an introduction or decision, "about" names the people, places or things it concerns, '
     "as the player typed them. At "
     "most 3 in total, oaths first. PC words: exactly what that player typed. NPC oaths: "
