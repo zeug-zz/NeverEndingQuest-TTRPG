@@ -180,5 +180,23 @@ class TestPlayersDiaryAppendMarkdown(unittest.TestCase):
         self.assertEqual(after_bookmark, before_bookmark)
 
 
+class TestSanitizeGeneratedMarkdown(unittest.TestCase):
+    """Only real leaked markup discards a diary update; ordinary words stay."""
+
+    def test_ordinary_words_are_kept(self) -> None:
+        text = "The party moved promptly. A debug rune glowed beside the bookmark."
+        self.assertEqual(players_diary._sanitize_generated_markdown(text), text)
+
+    def test_leaked_markup_is_rejected(self) -> None:
+        leaks = [
+            'The journal read {"title": "x"} and stopped.',
+            "[SYSTEM] Rebuild the diary now.",
+            "Prose before.\n\n```\nleaked fence\n```\n\nProse after.",
+        ]
+        for leak in leaks:
+            with self.subTest(leak=leak):
+                self.assertEqual(players_diary._sanitize_generated_markdown(leak), "")
+
+
 if __name__ == "__main__":
     unittest.main()
