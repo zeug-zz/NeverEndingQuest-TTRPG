@@ -3887,6 +3887,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_save_file_selection_and_diary.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_scene_entity_contract.py",
       "kind": "unittest",
       "tier": "quarantine",
