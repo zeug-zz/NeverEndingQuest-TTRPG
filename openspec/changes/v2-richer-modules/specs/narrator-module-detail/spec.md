@@ -1,21 +1,10 @@
 ## Purpose
-Authored module places, people and story beats reach the Narrator in bounded form, as material to use rather than a script to follow.
+Authored module places and people reach the Narrator as material to use rather than a script to follow.
 
 ## ADDED Requirements
 
-### Requirement: Next story beat reaches the Narrator
-The Narrator plot block MUST include the description of each next beat: a `not started` point, with completed prerequisites, named in `nextPoints` of a started or completed point, or the first such point in file order when none is named. Other later beats' descriptions MUST NOT be included. Descriptions of side quests that are not completed, under an active or next beat, MUST be included.
-
-#### Scenario: Adventure start
-- **WHEN** every plot point is `not started`
-- **THEN** the block carries the first beat's description and no later beat's description
-
-#### Scenario: Beat in progress
-- **WHEN** a beat is `in progress` and names a following beat
-- **THEN** both descriptions are present and beats further ahead are absent
-
 ### Requirement: Current room carries its area
-The current location message MUST include the current area's non-empty `areaDescription`, `areaFeatures` and `notes`, for that area only. The message MUST be byte-identical to today's when all three are absent or empty.
+The current location message MUST include the current area's non-empty authored `areaDescription`, `areaFeatures` and `notes`, for that area only. It MUST NOT include known template or random filler for `areaFeatures` or `notes`. The message MUST be byte-identical to today's when no eligible text remains.
 
 #### Scenario: Area with authored text
 - **WHEN** the party is in an area with a description
@@ -25,8 +14,12 @@ The current location message MUST include the current area's non-empty `areaDesc
 - **WHEN** the area has none of the three fields
 - **THEN** the message bytes are unchanged
 
+#### Scenario: Area with legacy filler
+- **WHEN** area features or notes contain known template or random filler
+- **THEN** the message omits that filler and retains any authored area detail
+
 ### Requirement: New modules give people something to do
-Generation MUST ask for each person's `wants`, and MAY record `secret` only together with `revealedWhen`. Generation MUST NOT write template area features or area notes. Modules without these fields MUST load and play unchanged.
+Generation MUST ask for each person's `wants`, and MAY record `secret` only together with `revealedWhen`. The prompt MUST frame wants and secrets as openings for the players, not a script. Generation MUST NOT write template area features or area notes. Modules without these fields MUST load and play unchanged.
 
 #### Scenario: Person with a secret
 - **WHEN** a generated person has a `secret`

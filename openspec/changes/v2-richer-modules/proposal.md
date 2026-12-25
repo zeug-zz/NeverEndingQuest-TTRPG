@@ -2,16 +2,15 @@
 
 Modules already hold detail the Narrator never receives, and the generator writes people with little to use.
 
-- At adventure start every plot point is `not started`. `core/ai/prompt_assembly.py:237-307` keeps upcoming entries only under a `[UPCOMING]:` line, but `utils/plot_formatting.py:79-84` writes `UPCOMING OBJECTIVES:`. With no active beat, every objective description is dropped and the Narrator is told none are listed. With an active beat, all later ones leak in (up to 40 lines).
-- Side quest descriptions are never sent: titles only (`utils/plot_formatting.py:64-76`, `main.py:7240-7252`).
+This is [slice 9 of the V2 narrative programme](../../../plans/v2-narrative-overview.md#release-line-and-lean-delivery-rules-2026-12-24).
+
 - Area text (`areaDescription`, `areaFeatures`, `notes`) reaches no Narrator prompt: only the current room is sent (`core/ai/conversation_utils.py:884-891`); the atlas does not print area descriptions (`core/ai/atlas_builder.py:149-175`) and is removed anyway (`core/ai/prompt_assembly.py:329-330`).
 - Generated people are `name`, `description`, `attitude` (`core/generators/location_generator.py:575`); area features and notes are random or fixed filler (`core/generators/area_generator.py:869-894,981-992`).
 
 ## What Changes
 
-- The Narrator receives the description of the next story beat and of open side quests; it no longer receives every later beat.
-- The current room message also carries its area's authored description, features and notes.
-- Newly generated modules give people a want and, where it fits, a secret with what brings it out; template area filler is no longer written.
+- First PR (task group 3): Newly generated modules give people a want and, where it fits, a secret with what brings it out; template area filler is no longer written. These details are openings for players, not a script.
+- Later PR (task group 2), after #292: The current room message also carries its area's authored description, features and notes. Known template or random filler in existing area features and notes is never sent.
 
 ## Non-goals
 
@@ -27,4 +26,4 @@ None.
 
 ## Impact
 
-`utils/plot_formatting.py`, `core/ai/prompt_assembly.py`, `core/ai/conversation_utils.py`, `core/generators/location_generator.py`, `core/generators/area_generator.py`, focused tests and prompt goldens. Same path for 1-PC and multi-PC parties. No change to provider routing, outage behavior or mechanics.
+First PR: `core/generators/location_generator.py`, `core/generators/area_generator.py` and focused tests, subject to the room rewrite and player projection trace. Later PR: `core/ai/conversation_utils.py`, focused tests and prompt goldens. Same path for 1-PC and multi-PC parties. No change to provider routing, outage behavior or mechanics.
