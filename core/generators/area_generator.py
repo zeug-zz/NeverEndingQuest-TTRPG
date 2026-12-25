@@ -726,7 +726,7 @@ class AreaGenerator:
 
             locations.append(location)
 
-        # Create area structure
+        # TABLETOP MODE: Leave area features and notes unset unless authored.
         area_data = {
             "areaId": area_id,
             "areaName": refined_area_name,  # Use the refined name
@@ -739,8 +739,6 @@ class AreaGenerator:
             "map": map_data,
             "locations": locations,
             "randomEncounters": self.generate_encounter_table(config),
-            "areaFeatures": self.generate_area_features(config),
-            "notes": self.generate_dm_notes(config),
             "spatialContractVersion": 1,
         }
         map_data["spatialContractVersion"] = 1
@@ -866,33 +864,6 @@ Return ONLY the area description text, no additional formatting or labels."""
 
         return encounters
 
-    def generate_area_features(self, config: AreaConfig) -> List[str]:
-        """Generate notable features for the area"""
-        features = {
-            "dungeon": [
-                "ancient murals",
-                "mysterious mechanisms",
-                "forgotten shrines",
-                "hidden passages",
-            ],
-            "wilderness": [
-                "ancient trees",
-                "rock formations",
-                "water sources",
-                "animal dens",
-            ],
-            "town": [
-                "market square",
-                "local tavern",
-                "guard posts",
-                "merchant quarter",
-            ],
-            "mixed": ["ruins", "bridges", "crossroads", "landmarks"],
-        }
-
-        area_features = features.get(config.area_type, ["interesting locations"])
-        return random.sample(area_features, min(3, len(area_features)))
-
     def generate_location_features(self, room_type: str) -> List[Dict[str, str]]:
         """Generate features for a specific location type"""
         feature_types = {
@@ -977,19 +948,6 @@ Return ONLY the area description text, no additional formatting or labels."""
             }
             for feature in selected_features
         ]
-
-    def generate_dm_notes(self, config: AreaConfig) -> str:
-        """Generate helpful DM notes for running the area"""
-        notes = {
-            "dungeon": "Consider lighting sources and trap placement. Underground areas may have limited resources.",
-            "wilderness": "Weather and terrain should affect travel times. Random encounters keep exploration tense.",
-            "town": "NPCs should have daily routines. Political factions create roleplay opportunities.",
-            "mixed": "Balance combat, exploration, and social encounters. Transitions between areas should feel natural.",
-        }
-
-        return notes.get(
-            config.area_type, "Customize this area to fit your module's needs."
-        )
 
     def save_area(
         self, area_data: Dict[str, Any], filename: str = None, module_name: str = None
