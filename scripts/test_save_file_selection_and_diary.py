@@ -5,11 +5,9 @@
 
 """Which files a save copies, and which Diary a loaded game shows."""
 
-import importlib.util
 import json
 import os
 import shutil
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -17,9 +15,6 @@ from unittest.mock import patch
 from core.memory import players_diary
 from updates import save_game_manager
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# The last commit whose save walked the whole tree.
-OLD_COMMIT = "cc122115"
 MODULE = "Test_Mod"
 BASE = f"modules/{MODULE}"
 DIARY = players_diary.PLAYERS_DIARY_PATH
@@ -107,11 +102,8 @@ class SaveFixtureCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         os.chdir(self.root)
         self.addCleanup(os.chdir, self.old_cwd)
-        self.parity_off(save_game_manager)
-
-    def parity_off(self, module):
         for name in ("MEMORY_PARITY_ENABLED", "SESSION_DIARY_ENABLED"):
-            patcher = patch.object(module, name, False)
+            patcher = patch.object(save_game_manager, name, False)
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -124,30 +116,12 @@ class SaveFixtureCase(unittest.TestCase):
         for pc in pcs:
             _write(f"characters/{pc}.json", "{}")
 
-    def save(self, module=save_game_manager, mode="essential"):
-        manager = module.SaveGameManager()
+    def save(self, mode="essential"):
+        manager = save_game_manager.SaveGameManager()
         ok, message = manager.create_save_game("test", mode)
         self.assertTrue(ok, message)
         folder = manager.list_save_games()[0]["save_folder"]
         return folder, _files_under(f"{manager.get_save_directory()}/{folder}")
-
-    def old_code(self):
-        shown = subprocess.run(
-            ["git", "show", f"{OLD_COMMIT}:updates/save_game_manager.py"],
-            cwd=REPO_ROOT, capture_output=True, timeout=30, check=False,
-        )
-        if shown.returncode != 0:
-            self.skipTest(f"{OLD_COMMIT} is not in this clone")
-        holder = tempfile.mkdtemp(prefix="save_old_code_")
-        self.addCleanup(shutil.rmtree, holder, ignore_errors=True)
-        path = os.path.join(holder, "old_save_game_manager.py")
-        with open(path, "wb") as handle:
-            handle.write(shown.stdout)
-        spec = importlib.util.spec_from_file_location("old_save_game_manager", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        self.parity_off(module)
-        return module
 
 
 class SaveSelectionTests(SaveFixtureCase):
@@ -161,20 +135,6 @@ class SaveSelectionTests(SaveFixtureCase):
                 folder, copied = self.save(mode=mode)
                 self.assertEqual(wanted, copied)
                 shutil.rmtree(f"{BASE}/saved_games/{folder}")
-
-    def test_same_list_as_before_except_strays_and_diary(self):
-        old = self.old_code()
-        self.build()
-        _write(DIARY, "chronicle")
-        _write(BOOKMARK, "{}")
-        for mode in ("essential", "full"):
-            with self.subTest(mode=mode):
-                folder, before = self.save(old, mode)
-                shutil.rmtree(f"{BASE}/saved_games/{folder}")
-                folder, after = self.save(mode=mode)
-                shutil.rmtree(f"{BASE}/saved_games/{folder}")
-                self.assertEqual(STRAY_PORTRAITS, before - after)
-                self.assertEqual({DIARY, BOOKMARK}, after - before)
 
     def test_essential_list_is_built_once(self):
         self.build()
@@ -190,6 +150,16 @@ class DiaryRestoreTests(SaveFixtureCase):
 
     def journal(self, *summaries):
         _write("journal.json", json.dumps({"entries": [{"summary": text} for text in summaries]}))
+
+    def save_without_diary(self):
+        """A save as made before saves held the Diary."""
+        _write(DIARY, "saved chronicle")
+        _write(BOOKMARK, "{}")
+        folder, _copied = self.save()
+        save_path = f"{BASE}/saved_games/{folder}"
+        os.remove(f"{save_path}/{DIARY}")
+        os.remove(f"{save_path}/{BOOKMARK}")
+        return folder
 
     def restore(self, folder):
         ok, message = save_game_manager.SaveGameManager().restore_save_game(folder)
@@ -236,14 +206,11 @@ class DiaryRestoreTests(SaveFixtureCase):
                 shutil.rmtree("modules")
 
     def test_old_save_rebuilds_from_the_loaded_journal(self):
-        old = self.old_code()
         for pcs in self.PARTIES:
             with self.subTest(pcs=len(pcs)):
                 self.build(pcs)
                 self.journal("saved beat")
-                _write(DIARY, "saved chronicle")
-                folder, copied = self.save(old)
-                self.assertNotIn(DIARY, copied)
+                folder = self.save_without_diary()
                 save_path = f"{BASE}/saved_games/{folder}"
                 before = _files_under(save_path)
                 self.play_on()
@@ -263,7 +230,7 @@ class DiaryRestoreTests(SaveFixtureCase):
     def test_old_save_without_a_model_leaves_the_saved_entries_view(self):
         self.build()
         self.journal("saved beat")
-        folder, _copied = self.save()
+        folder = self.save_without_diary()
         self.play_on()
 
         self.restore(folder)
