@@ -16,6 +16,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout
@@ -463,6 +464,45 @@ class TestProviderFreeRouterBoundary(unittest.TestCase):
         self.assertEqual(router.upstream_requests, 0)
         self.assertEqual(router.provider_budget_remaining, 3)
         self.assertEqual(router.live_attempts_used, 1)
+
+    def test_concurrent_calls_get_unique_ordered_sequences(self) -> None:
+        threads, limit = 16, 10
+        stub = self._make_stub()
+        stub.max_calls = limit
+        # Hold every call at the file hash so they all overlap.
+        barrier = threading.Barrier(threads, timeout=30)
+        errors: list[BaseException] = []
+
+        def overlapping_hash(*_args: Any) -> str:
+            barrier.wait()
+            return "b" * 64
+
+        def worker() -> None:
+            try:
+                stub("narration")
+            except BaseException as exc:
+                errors.append(exc)
+
+        with mock.patch.object(router_stub_module, "_require_network_guard"):
+            with mock.patch.object(
+                router_stub_module, "_source_file_sha256", overlapping_hash
+            ):
+                workers = [threading.Thread(target=worker) for _ in range(threads)]
+                for thread in workers:
+                    thread.start()
+                for thread in workers:
+                    thread.join(timeout=60)
+
+        self.assertEqual(
+            [record["sequence"] for record in stub.calls],
+            list(range(1, limit + 1)),
+        )
+        self.assertEqual(stub.call_count, threads)
+        self.assertEqual(stub.failure_code, "router_call_limit_exceeded")
+        self.assertEqual(
+            [str(exc) for exc in errors],
+            ["router call limit exceeded"] * (threads - limit),
+        )
 
     def test_router_stub_installation_requires_network_guard(self) -> None:
         router = _CounterRouter()
