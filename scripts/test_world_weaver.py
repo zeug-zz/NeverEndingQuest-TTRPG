@@ -30,6 +30,7 @@ try:
     import model_config
     from core.ai import prompt_assembly
     from core.managers import world_weaver
+    from core.memory import memory_db, story_moments
     from updates import save_game_manager
     from utils import llm_router, reset_campaign
 finally:
@@ -413,6 +414,94 @@ class WeaveTests(_TempCampaign):
             self.assertIsNone(world_weaver.outbound_block(_party("A01")))
             if os.path.exists("modules/world_weaver.json"):
                 os.remove("modules/world_weaver.json")
+
+
+class HeardTests(_TempCampaign):
+    """v2-people-aims PR2: what the people of the departed room heard."""
+
+    HEADER = "=== WHAT THE PEOPLE HERE HAVE HEARD ==="
+    order = 0
+
+    def _room(self) -> None:
+        path = Path("modules/Test_Module/areas/R01.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"locations": [
+            {"locationId": "A01", "npcs": [{"name": "Innkeeper"}, {"name": "Old Kessa"}],
+             "monsters": [{"name": "Malarok"}]},
+            {"locationId": "A02", "npcs": [{"name": "Yard Boy"}]},
+        ]}), encoding="utf-8")
+
+    def _heard(self, words: str, hearers: list[str], scope: str = "campaign-a",
+               module: str = "Test Module") -> None:
+        """Record a decision through the real accepted-moment recorder."""
+        self.assertTrue(memory_db.init_memory_db())
+        os.makedirs("characters", exist_ok=True)
+        Path("characters/mira.json").write_text(json.dumps({
+            "name": "mira", "character_id": "mira", "character_type": "player",
+        }), encoding="utf-8")
+        self.order += 1
+        result = story_moments.deliver_story_moments(
+            {"narration": "So be it.", "story_moments": [{
+                "kind": "decision", "speaker": "mira", "words": words,
+                "about": [], "hearers": hearers,
+            }]},
+            "[mira]: " + words,
+            _party("A01", module=module),
+            story_moments.UtteranceSource(
+                "scene-%d" % self.order, scope,
+                "2026-01-02T00:00:%02dZ" % self.order, self.order),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded", result)
+
+    def _sent(self, members: list[str]) -> list[dict[str, str]]:
+        fake = self._fake_call(json.dumps({"threads": [GOOD]}))
+        self._depart(members)
+        fake.assert_called_once()
+        self.assertEqual(
+            self._state()["records"]["Test_Module:R01:A01"]["threads"], [GOOD])
+        os.remove("modules/world_weaver.json")
+        mock.patch.stopall()
+        mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True).start()
+        return fake.call_args[0][1]
+
+    def test_only_departed_residents_who_heard_are_reported(self) -> None:
+        self._room()
+        self._heard("We burn the mill.", ["Malarok", "Old Kessa", "Yard Boy"])
+        self._campaign("campaign-b")
+        self._heard("Other campaign.", ["Innkeeper"], scope="campaign-b")
+        self._campaign("campaign-a")
+        self._heard("Other module.", ["Innkeeper"], module="Elsewhere")
+        for members in (SOLO, FOUR):
+            system, request = [message["content"] for message in self._sent(members)]
+            self.assertIn("saw, heard or were told", system)
+            self.assertEqual(request.partition(self.HEADER)[2].strip().splitlines(), [
+                '- mira said: "We burn the mill." (heard by: Malarok)'])
+            self.assertIn("Players: I name the cat Biscuit.", request)
+
+    def test_nothing_heard_or_broken_memory_weaves_as_before(self) -> None:
+        for members in (SOLO, FOUR):
+            before = self._sent(members)  # No area and no memory at all.
+            self.assertNotIn(self.HEADER, before[1]["content"])
+            self.assertEqual(before[0]["content"], world_weaver._INSTRUCTIONS)
+            self._room()
+            self.assertEqual(self._sent(members), before)
+            self._heard("Whisper.", ["Old Kessa"])
+            self.assertEqual(self._sent(members), before)
+            Path(memory_db.DEFAULT_MEMORY_DB_PATH).write_text("not SQLite")
+            self.assertEqual(self._sent(members), before)
+            os.remove(memory_db.DEFAULT_MEMORY_DB_PATH)
+            shutil.rmtree("modules/Test_Module")
+
+    def test_memory_is_read_off_the_game_thread(self) -> None:
+        readers: list[str] = []
+
+        def read(*_args: Any, **_kwargs: Any) -> str:
+            readers.append(threading.current_thread().name)
+            return ""
+
+        with mock.patch.object(world_weaver, "build_people_heard_block", read):
+            self._sent(SOLO)
+        self.assertEqual(readers, ["world-weaver"])
 
 
 class SaveRestoreResetTests(_TempCampaign):

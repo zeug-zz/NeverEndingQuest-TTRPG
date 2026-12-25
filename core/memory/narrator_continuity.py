@@ -594,10 +594,16 @@ def _heard_lines(
     return "\n".join(lines) if len(lines) > 1 else ""
 
 
-def build_people_heard_block(tracker: dict, db_path: str = DEFAULT_MEMORY_DB_PATH) -> str:
-    """Read recent, reported hearing for this room and the traveling companions."""
+def build_people_heard_block(
+    tracker: dict, db_path: str = DEFAULT_MEMORY_DB_PATH,
+    departed: dict[str, str] | None = None,
+) -> str:
+    """Read recent, reported hearing for this room and the traveling companions.
+
+    With ``departed``, report only the residents of that room the party has left.
+    """
     try:
-        scope, place = get_campaign_instance_id(), scene_place(tracker)
+        scope, place = get_campaign_instance_id(), departed or scene_place(tracker)
         if not scope or not place or not place["module"] or not place["area"]:
             raise ValueError("missing campaign or current room")
         # Count entries, not distinct spellings, including across the two room lists.
@@ -605,8 +611,13 @@ def build_people_heard_block(tracker: dict, db_path: str = DEFAULT_MEMORY_DB_PAT
         players = {_exact_name(name) for name, role in roster if role == "player"}
         people = _room_people(place)
         room_counts = Counter(map(_exact_name, people))
+        # TABLETOP MODE: whoever travelled on is not a resident of the departed room.
+        travelling = {_exact_name(name) for name, _ in roster} if departed else set()
         locals_by_name = {_exact_name(name): name.strip() for name in people
-                          if room_counts[_exact_name(name)] == 1}
+                          if room_counts[_exact_name(name)] == 1
+                          and _exact_name(name) not in travelling}
+        if departed:
+            roster = []  # No companion hearing for a room the party is not in.
         owners = CharacterOwners() if any(role == "npc_companion" for _, role in roster) else None
         companions = {
             owner[0]: name.strip() for name, role in roster

@@ -23,6 +23,7 @@ import threading
 from typing import Any, Optional
 
 import model_config
+from core.memory.narrator_continuity import build_people_heard_block
 from utils.campaign_identity import get_campaign_instance_id
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
@@ -52,6 +53,9 @@ _INSTRUCTIONS = (
     '"discover": ""}]}. At most 3 threads. Each value is one short phrase, '
     "ideally under 60 characters."
 )
+
+# TABLETOP MODE: added only when the departed room's people heard something.
+_HEARD_INSTRUCTION = "\nA person acts only on what they saw, heard or were told."
 
 _lock = threading.RLock()
 _generation = 0
@@ -242,15 +246,22 @@ def _publish(generation: int, key: str, departed_at: str,
 
 
 def _weave(generation: int, key: str, departed_at: str, request: str,
-           party_names: set[str]) -> None:
+           party_names: set[str], departed: dict[str, str],
+           roster: dict[str, Any]) -> None:
     """Worker body: one provider attempt; any failure changes nothing."""
     try:
         from utils.llm_router import llm
 
+        instructions = _INSTRUCTIONS
+        # TABLETOP MODE: memory is read here, off the game thread.
+        heard = build_people_heard_block(roster, departed=departed)
+        if heard:
+            instructions += _HEARD_INSTRUCTION
+            request += "\n\n" + heard
         content = llm.call(
             "world_weaver",
             [
-                {"role": "system", "content": _INSTRUCTIONS},
+                {"role": "system", "content": instructions},
                 {"role": "user", "content": request},
             ],
             max_tokens=700,
@@ -304,10 +315,15 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         request = "Time of departure: %s\nEarlier threads: %s\nThe visit:\n%s" % (
             departed_at, json.dumps(earlier), visit,
         )
+        # TABLETOP MODE: the room just left, and a copy of who travels with the party.
+        departed = {"module": str(last.get("module") or ""),
+                    "area": str(last["areaId"]), "location": departed_id}
+        roster = {role: list(party_tracker_data.get(role) or [])
+                  for role in ("partyMembers", "partyNPCs")}
         _job = threading.Thread(
             target=_weave,
             args=(_generation, key, departed_at, request,
-                  _party_names(party_tracker_data)),
+                  _party_names(party_tracker_data), departed, roster),
             name="world-weaver",
             daemon=True,
         )
