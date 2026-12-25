@@ -258,6 +258,7 @@ def _write_narrator_fixture(party_size: int, location_transition: bool):
                 "description": "ACTIVE_PRESSURE",
                 "plotImpact": "A signal is growing closer.",
                 "status": "in progress",
+                "nextPoints": ["P2"],
             },
             {
                 "id": "P2",
@@ -1090,7 +1091,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                     expected.extend([
                         ("world_state", 87),
                         ("campaign_chronicles", 156),
-                        ("plot_status", 414),
+                        ("plot_status", 494),
                         ("current_location", 221 if kind == "location_transition" else 218),
                         ("character_sheets", 638 if party_size == 1 else 2548),
                         ("derived_location_history", PAST_RECORD_BYTES),
