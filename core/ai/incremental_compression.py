@@ -31,8 +31,8 @@ class IncrementalLocationCompressor:
     def __init__(self):
         self.COMPRESSION_MODEL = get_chat_model_name()
         self.COMPRESSION_TEMP = 0.3
-        self.TRIGGER_THRESHOLD = 15  # Compress when reaching 15 pairs
-        self.PRESERVE_RECENT = 5     # Always keep last 5 VALID pairs uncompressed
+        self.TRIGGER_THRESHOLD = 60  # Compress when reaching 60 pairs
+        self.PRESERVE_RECENT = 40    # Always keep last 40 VALID pairs uncompressed
         
     def is_validation_error(self, msg: Dict) -> bool:
         """Check if a message is a validation error."""
@@ -418,7 +418,7 @@ def main():
     print(f"  - Trigger at: {compressor.TRIGGER_THRESHOLD} valid pairs")
     print(f"  - Keep recent: {compressor.PRESERVE_RECENT} valid pairs uncompressed")
     print(f"  - Filter out: Validation error messages")
-    print(f"\nStrategy: Compress all but the last 5 valid conversation pairs")
+    print(f"\nStrategy: Compress all but the last {compressor.PRESERVE_RECENT} valid conversation pairs")
     print("="*50 + "\n")
     
     success = compressor.apply_compression()

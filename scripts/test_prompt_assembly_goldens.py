@@ -31,6 +31,7 @@ from scripts.core_chat_test_safety import arm_process_tripwires
 from utils.character_identity import normalize_character_name
 
 _TRIPWIRES = arm_process_tripwires()
+PAST_RECORD_BYTES = 156
 
 import debug_config
 
@@ -949,7 +950,15 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
             )
             self.assertNotIn("=== COMPLETE MODULE WORLD ATLAS ===", outgoing_text, case_name)
             self.assertIn("HISTORICAL_LOCATION_SUMMARY", history_text, case_name)
-            self.assertNotIn("HISTORICAL_LOCATION_SUMMARY", outgoing_text, case_name)
+            past_records = [
+                message
+                for message in messages
+                if message.get("content", "").startswith("=== PAST RECORD")
+            ]
+            self.assertEqual(len(past_records), 1, case_name)
+            self.assertEqual(past_records[0]["role"], "system", case_name)
+            self.assertIn("HISTORICAL_LOCATION_SUMMARY", past_records[0]["content"], case_name)
+            self.assertEqual(outgoing_text.count("HISTORICAL_LOCATION_SUMMARY"), 1, case_name)
             self.assertIn("CHRONICLE_OLDER", outgoing_text, case_name)
             self.assertIn("CHRONICLE_NEWER", outgoing_text, case_name)
             self.assertEqual(outgoing_text.count("CHRONICLE_OLDER"), 1, case_name)
@@ -1084,6 +1093,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                         ("plot_status", 414),
                         ("current_location", 221 if kind == "location_transition" else 218),
                         ("character_sheets", 638 if party_size == 1 else 2548),
+                        ("derived_location_history", PAST_RECORD_BYTES),
                         ("story_moment_instruction", 824),
                         ("retained_turns", (30 if party_size == 1 else 244)
                          + (35 if kind == "location_transition" else 0)),
@@ -1091,7 +1101,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                     ])
                     if kind == "retry":
                         expected.append(("retry_correction", 24))
-                    expected.extend([("full_world_atlas", 0), ("derived_location_history", 0)])
+                    expected.append(("full_world_atlas", 0))
 
                 blocks = event["named_blocks"]
                 self.assertEqual(

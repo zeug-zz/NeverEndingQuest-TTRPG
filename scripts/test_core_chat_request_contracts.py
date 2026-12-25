@@ -213,7 +213,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("main.py", "generate_module_summary"): "9e4430f0a45b79ed20270f874a18f2ab12998092498cabcd6c259eed10f3b139",
     # FR-23: Pin the owner handoff and the relocated outbound composer together.
     # v2-long-memory 1.1: the continuity step now receives the party tracker for scene cues.
-    ("main.py", "get_ai_response"): "f3829aa5e79ff63f63a8b7c50340e0dc098c5060d04e1c45a99e61c2f45c34b9",
+    ("main.py", "get_ai_response"): "4096aea1073f48bb20058ccef7dd586c1b1f33ea70b002dc07dffc31fc08ee47",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -245,6 +245,9 @@ NARRATOR_OUTBOUND_FUNCTIONS = (
     "_apply_hygiene",
     "_sanitize_narrator_payload",
     "_is_historical_location_context_message",
+    "_past_record_entry",
+    "_build_past_record",
+    "_trim_older_roster_notes",
     "_is_full_module_world_atlas_message",
     "_compact_plot_status_for_narrator",
     "_apply_singularity",
