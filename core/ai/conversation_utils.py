@@ -88,6 +88,10 @@ from utils.character_state_hygiene import get_supernatural_state_summary
 from core.ai.atlas_builder import build_atlas_for_module, format_atlas_for_conversation
 # TABLETOP MODE: Keep rebuild call points; share prompt ordering and injection.
 from core.ai.prompt_assembly import inject_campaign_summaries, take_primary_system_prompt
+from core.ai.cumulative_summary import (
+    CHECKPOINT_KIND_TRANSITION,
+    _normalize_checkpoint_token,
+)
 
 # Set script name for logging
 set_script_name("conversation_utils")
@@ -529,6 +533,120 @@ def _project_companion_memory_packet(npc, npc_role='', active_pc_identity=None):
 
     return projected
 
+# TABLETOP MODE: Module hooks follow the players. Read-only; never stops a turn.
+_OFFERED_MARK = (
+    "The party has been here before. These plotHooks were already offered on an "
+    "earlier visit: use one only if the players ask or act on it."
+)
+_OFFERED_QUEST_MARK = "Already offered: use only if the players ask or act on it."
+
+
+def _departed_places(module_name: str) -> set:
+    """Names of the places journal.json records the party leaving in this module."""
+    try:
+        journal = safe_json_load("journal.json")
+    except (OSError, ValueError) as e:
+        warning(f"Journal unreadable; hooks sent unmarked: {e}", category="conversation_management")
+        return set()
+    entries = journal.get("entries") if isinstance(journal, dict) else None
+    if not isinstance(entries, list):
+        return set()
+
+    module_token = _normalize_checkpoint_token(module_name)
+    departed = set()
+    for entry in entries:
+        checkpoint = entry.get("checkpoint") if isinstance(entry, dict) else None
+        if not isinstance(checkpoint, dict):
+            continue
+        if checkpoint.get("kind") != CHECKPOINT_KIND_TRANSITION:
+            continue
+        if checkpoint.get("module") != module_token:
+            continue
+        # Departure writers record the place as "Name" or "Name (ID)".
+        place = re.sub(r"\s*\([A-Z]+\d+\)$", "", str(entry.get("location", "")).strip())
+        departed.add(place.casefold())
+    departed.discard("")
+    return departed
+
+
+def _module_places(module_name: str) -> dict:
+    """Location names covered by each area ID and location ID of the module."""
+    path_manager = ModulePathManager(module_name)
+    places = {}
+    for area_id in path_manager.get_area_ids():
+        try:
+            area = safe_json_load(path_manager.get_area_path(area_id))
+        except (OSError, ValueError) as e:
+            warning(f"Area {area_id} unreadable for hook marks: {e}", category="conversation_management")
+            continue
+        for location in (area or {}).get("locations", []):
+            name = str(location.get("name", "")).strip().casefold()
+            places.setdefault(area_id, set()).add(name)
+            places[location.get("locationId")] = {name}
+    return places
+
+
+def _plot_points(plot_data: Any) -> list[dict]:
+    if not plot_data:
+        return []
+    points = plot_data.get("plotPoints") if isinstance(plot_data, dict) else None
+    if isinstance(points, list) and all(
+        isinstance(p, dict) and isinstance(p.get("sideQuests", []), list)
+        and all(isinstance(q, dict) for q in p.get("sideQuests", [])) for p in points
+    ):
+        return points
+    warning("Malformed plot; omitting plot context.", category="conversation_management")
+    return []
+
+
+def _plot_refs(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(ref, str) for ref in value)
+
+
+def _narrator_plot_points(points: list[dict], here: tuple) -> list[dict]:
+    """Keep active beats, the immediate frontier, and local jump-ahead beats."""
+    progress = [p for p in points if p.get("status") in ("completed", "in progress")]
+    if not all(
+        isinstance(p.get("id"), str) and _plot_refs(p.get("nextPoints", []))
+        and _plot_refs(p.get("prerequisites", [])) for p in points
+    ):
+        warning("Malformed plot links; omitting upcoming beats.", category="conversation_management")
+        return progress
+    completed = {p["id"] for p in progress if p["status"] == "completed"}
+    incoming = {ref for p in points for ref in p.get("nextPoints", [])}
+    reachable = {ref for p in progress for ref in p.get("nextPoints", [])}
+    selected = []
+    for point in points:
+        beat_id = point["id"]
+        prerequisites = point.get("prerequisites", [])
+        entry = beat_id not in incoming and (not progress or prerequisites)
+        next_beat = (beat_id in reachable or entry) and completed.issuperset(prerequisites)
+        local = point.get("location") and point["location"] in here
+        if point.get("status") != "not started" or local or next_beat:
+            selected.append(point)
+    return selected
+
+
+def _unstarted_side_quests(points: list[dict], here: tuple, places: dict, departed: set) -> list:
+    """Side quests tied to this location or area, marked if offered before."""
+    side_quests = []
+    for point in points:
+        for quest in point.get("sideQuests", []):
+            tied = quest.get("involvedLocations", [])
+            if quest.get("status") != "not started" or not _plot_refs(tied) or not any(
+                place_id in here for place_id in tied
+            ):
+                continue
+            offer = {"title": quest.get("title", "")}
+            # Leaving any tied place means the party has already had the offer.
+            if any(departed & places.get(place_id, set()) for place_id in tied):
+                offer["offeredOnEarlierVisit"] = _OFFERED_QUEST_MARK
+            else:
+                offer["description"] = quest.get("description", "")
+            side_quests.append(offer)
+    return side_quests
+
+
 def update_conversation_history(conversation_history, party_tracker_data, plot_data, module_data):
     # Read the actual system prompt to get the proper identifier
     with open(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "prompts", "system_prompt_compressed.txt"), "r", encoding="utf-8") as file:
@@ -794,15 +912,17 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
     
 # Module transition detection now happens before system message removal above
 
-    # Insert plot data with new formatting
-    if plot_data:
-        formatted_plot = format_plot_for_ai(plot_data)
-        new_history.append({"role": "system", "content": formatted_plot})
-
     # Get the current area and location ID from the party tracker data
     current_area = party_tracker_data["worldConditions"]["currentArea"] if party_tracker_data else None
     current_area_id = party_tracker_data["worldConditions"]["currentAreaId"] if party_tracker_data else None
     current_location_id = party_tracker_data["worldConditions"]["currentLocationId"] if party_tracker_data else None
+
+    # TABLETOP MODE: Scope Narrator plot prose before formatting; use all points for local quest offers.
+    here = (current_location_id, current_area_id)
+    points = _plot_points(plot_data)
+    if points:
+        formatted_plot = format_plot_for_ai({**plot_data, "plotPoints": _narrator_plot_points(points, here)})
+        new_history.append({"role": "system", "content": formatted_plot})
 
     # Insert atlas data BEFORE map data for navigation context
     # Always rebuild atlas fresh to ensure it reflects current area data
@@ -885,6 +1005,20 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
         # Create a filtered copy for conversation history, omitting adventureSummary to reduce tokens
         location_for_conversation = {k: v for k, v in current_location.items() if k != 'adventureSummary'}
         
+        module_name = party_tracker_data.get("module", "")
+        departed = _departed_places(module_name)
+        side_quests = _unstarted_side_quests(
+            points,
+            here,
+            _module_places(module_name.replace(" ", "_")) if departed else {},
+            departed,
+        )
+        if side_quests:
+            location_for_conversation["unstartedSideQuests"] = side_quests
+        left_here = str(current_location.get("name", "")).strip().casefold() in departed
+        if left_here and location_for_conversation.get("plotHooks"):
+            location_for_conversation["offeredOnEarlierVisit"] = _OFFERED_MARK
+
         new_history.append({
             "role": "system",
             "content": f"Current Location:\n{compress_json_data(location_for_conversation)}\n"
