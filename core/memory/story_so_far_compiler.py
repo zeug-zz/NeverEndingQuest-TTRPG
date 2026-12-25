@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 
 from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH, init_memory_db
+from core.memory.session_diary import collect_player_lines
 from model_config import DM_SUMMARIZATION_MODEL
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, error, warning
@@ -49,6 +50,7 @@ PAGE_MARGIN_TOP = 740
 PAGE_MARGIN_BOTTOM = 72
 LINE_HEIGHT = 14
 CHARS_PER_LINE = 92
+PLAYED_STATUSES = ("completed", "in progress")
 CREDIT_VERBS = {"introduction": "introduced", "decision": "decided"}
 CHAPTER_MARKER = re.compile(r"^[ \t]*\[\[CHAPTER (\d+)\]\][ \t]*$", re.MULTILINE)
 # Also catches malformed and inline markers, so none reach the players' page.
@@ -170,6 +172,21 @@ def _parse_contributions(raw: Any) -> List[Dict[str, str]]:
     return contributions
 
 
+def _entry_player_lines(conn: sqlite3.Connection, raw_counts: Any) -> List[str]:
+    """TABLETOP MODE: What players typed in the window one entry covers."""
+    try:
+        counts = json.loads(raw_counts or "{}")
+        # Rebuilt chapters count journal indexes, not source rows.
+        if counts.get("source_mode") == "journal_chapter_rebuild":
+            return []
+        start = int(counts["source_start_event_id"])
+        end = int(counts["source_end_event_id"])
+    except (ValueError, TypeError, KeyError, AttributeError):
+        warning("STORY_SO_FAR: Entry has no readable source window", category="memory_db")
+        return []
+    return collect_player_lines(conn, start, end)
+
+
 def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
     """Load confirmed diary entries in chronological order."""
     rows = conn.execute(
@@ -221,6 +238,9 @@ def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         # TABLETOP MODE: Absent when empty, so older fingerprints stay valid.
         if contributions:
             entries[-1]["contributions"] = contributions
+        lines = _entry_player_lines(conn, row["source_counts_json"])
+        if lines:
+            entries[-1]["player_lines"] = lines
     return entries
 
 
@@ -242,8 +262,19 @@ def _load_story_template() -> str:
         return handle.read()
 
 
+def _played_beats(module_plot: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Titles and status of plot beats the party has reached; nothing else."""
+    beats = []
+    for point in module_plot.get("plotPoints") or []:
+        for beat in [point, *(point.get("sideQuests") or [])]:
+            status = str(beat.get("status", "")).strip().lower().replace("_", " ")
+            if status in PLAYED_STATUSES and beat.get("title"):
+                beats.append({"title": str(beat["title"]), "status": status})
+    return beats
+
+
 def _get_current_campaign_context() -> Dict[str, Any]:
-    """Load compact current campaign context for ending-state grounding."""
+    """TABLETOP MODE: Ending-state grounding with nothing the party has not played."""
     party_tracker = safe_json_load(_resolve_runtime_path("party_tracker.json")) or {}
     current_location = (
         safe_json_load(_resolve_runtime_path("current_location.json")) or {}
@@ -259,12 +290,21 @@ def _get_current_campaign_context() -> Dict[str, Any]:
             or {}
         )
 
+    world = party_tracker.get("worldConditions") or {}
+    place = current_location.get("name") or world.get("currentLocation") or ""
     return {
         "campaign_name": module_name.replace("_", " "),
         "module_name": module_name,
-        "party_tracker_json": party_tracker,
-        "location_context_json": current_location,
-        "plot_json": module_plot,
+        "party_tracker_json": {
+            "partyMembers": party_tracker.get("partyMembers", []),
+            "partyNPCs": [
+                npc.get("name")
+                for npc in party_tracker.get("partyNPCs") or []
+                if isinstance(npc, dict)
+            ],
+        },
+        "location_context_json": {"place": place},
+        "plot_json": {"beats": _played_beats(module_plot)},
     }
 
 

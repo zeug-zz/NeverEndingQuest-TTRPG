@@ -81,6 +81,17 @@ from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.location_context_hygiene import inject_location_provenance
 from utils.llm_router import llm
 from utils.llm_runtime import make_legacy_receipt_observer
+# TABLETOP MODE: The journal follows what the players typed.
+from utils.combat_summary_history import (
+    HISTORICAL_COMBAT_PREFIX,
+    historical_combat_summary,
+)
+from utils.player_lines import (
+    append_player_block,
+    attributed,
+    player_line,
+    split_player_block,
+)
 
 # Set script name for logging
 set_script_name("cumulative_summary")
@@ -267,16 +278,19 @@ def _collect_long_rest_candidate_messages(
         if role == "system":
             continue
         if role == "user":
+            # TABLETOP MODE: A DM note carrying typed words is the player's turn.
+            typed = player_line(content)
+            if content.startswith("Dungeon Master Note:") and not typed:
+                continue
             if content.startswith(
                 (
-                    "Dungeon Master Note:",
                     "Location transition:",
                     "Module transition:",
                     "Error Note:",
                 )
             ):
                 continue
-            if _is_rest_intent_user_message(content):
+            if _is_rest_intent_user_message(typed or content):
                 continue
         if role == "assistant" and content.startswith("[SYSTEM]"):
             continue
@@ -293,7 +307,7 @@ def _enhance_summary_for_journal(summary: str) -> str:
             "content": """Expand this summary into a detailed journal entry that captures ALL important details:
 - Exact sequence of events
 - All NPCs encountered and their responses
-- Combat details (who attacked, damage dealt, outcomes)
+- Combat details (who fought and how it ended: who died, yielded, fled or was spared; no dice rolls, HP or damage figures appear)
 - Items found and their properties
 - Information learned
 - Decisions made and their immediate consequences
@@ -338,7 +352,24 @@ def generate_enhanced_summary_from_messages(
     if not summary:
         return None
 
-    return _enhance_summary_for_journal(summary)
+    # TABLETOP MODE: The players' own words follow the prose, so no model drops them.
+    return append_player_block(
+        _enhance_summary_for_journal(summary), _typed_lines(location_messages)
+    )
+
+
+def _typed_lines(messages: List[Dict[str, Any]]) -> List[str]:
+    """Attributed player lines in order, including those inside combat records."""
+    lines: List[str] = []
+    for message in messages:
+        content = str(message.get("content", ""))
+        if message.get("role") != "user":
+            continue
+        if content.startswith(HISTORICAL_COMBAT_PREFIX):
+            lines.extend(split_player_block(historical_combat_summary(content))[1])
+        elif player_line(content):
+            lines.append(attributed(player_line(content)))
+    return lines
 
 
 def debug_print(text, log_to_file=True):
@@ -548,10 +579,14 @@ def generate_location_summary(location_name, messages):
             else:
                 dialogue += f"Dungeon Master: {content}\n\n"
         elif role == "user":
+            # TABLETOP MODE: A fight reaches the journal as its combat record.
+            if content.startswith(HISTORICAL_COMBAT_PREFIX):
+                summary, lines = split_player_block(historical_combat_summary(content))
+                dialogue += f"Combat record: {summary}\n\n"
+                dialogue += "".join(f"Player: {line}\n\n" for line in lines)
             # Extract player content from DM notes
-            if "Player:" in content:
-                player_part = content.split("Player:", 1)[1].strip()
-                dialogue += f"Player: {player_part}\n\n"
+            elif player_line(content):
+                dialogue += f"Player: {player_line(content)}\n\n"
 
     # Create summary prompt
     messages = [

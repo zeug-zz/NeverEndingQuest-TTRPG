@@ -259,10 +259,11 @@ def _sanitize_generated_markdown(markdown_text: str) -> str:
     if re.match(r"^\s*\{[\s\S]*\}\s*$", text):
         return ""
 
-    disallowed = ["{\"", "[SYSTEM]", "debug", "prompt", "bookmark", "journal file"]
+    # Only real leaked markup discards the update; ordinary words such as "promptly" stay.
+    disallowed = ["{\"", "[system]", "```"]
     lowered = text.lower()
     for token in disallowed:
-        if token.lower() in lowered:
+        if token in lowered:
             return ""
 
     return text

@@ -24,8 +24,13 @@ from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from model_config import DM_SUMMARIZATION_MODEL
+from utils.combat_summary_history import (
+    HISTORICAL_COMBAT_PREFIX,
+    historical_combat_summary,
+)
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, error, warning
+from utils.player_lines import attributed, is_tagged, player_line, split_player_block
 
 try:
     from model_config import ENABLE_SESSION_DIARY_LLM
@@ -63,11 +68,25 @@ MAX_SOURCE_EVENTS = 120
 MIN_LIST_LIMIT = 1
 MAX_LIST_LIMIT = 100
 DIARY_BACKFILL_SOURCES = ["journal", "conversation", "combat"]
-MAX_BEAT_SENTENCES = 2
-MAX_BEAT_CHARS = 320
-MAX_SUMMARY_CHARS = 280
-MAX_PROMPT_BEATS = 6
-MAX_PROMPT_CHARS_PER_BEAT = 220
+# TABLETOP MODE: Wide enough to keep a quoted line and who said it.
+MAX_BEAT_SENTENCES = 6
+MAX_BEAT_CHARS = 900
+MAX_SUMMARY_CHARS = 1200
+MAX_PROMPT_BEATS = 12
+MAX_PROMPT_CHARS_PER_BEAT = 900
+MAX_PLAYER_LINES = 200
+MAX_PLAYER_LINE_CHARS = 500
+MAX_PLAYER_LINE_ROWS = 5000
+# User-role messages the game writes itself; never a player's words.
+_SYSTEM_MESSAGE_PREFIXES = (
+    "Error Note:",
+    "Location transition:",
+    "Module transition:",
+    "System:",
+    "Adventure History Context:",
+    "The combat has concluded",
+    "Dungeon Master Note:",
+)
 DIARY_TEMPLATE_PATH = "prompts/tabletop/session_diary_entry.txt"
 REBUILD_SUMMARY_MAX_CHARS = 680
 REBUILD_UNKNOWN_MONTH_BASE = 50
@@ -605,7 +624,8 @@ def _build_rebuild_candidates(journal_entries: List[Dict[str, Any]]) -> List[Dic
         if not raw_summary:
             raw_summary = str(entry.get("content", "") or "").strip()
 
-        sanitized_summary = _sanitize_rebuild_summary(raw_summary)
+        # TABLETOP MODE: Rebuilt prose must not absorb the verbatim player block.
+        sanitized_summary = _sanitize_rebuild_summary(split_player_block(raw_summary)[0])
         if not sanitized_summary:
             continue
 
@@ -1141,6 +1161,16 @@ def _sanitize_source_entry(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     source_type = str(entry.get("source_type", "") or "").strip().lower()
     raw_title = str(entry.get("title", "") or "").strip()
     raw_text = str(entry.get("summary") or entry.get("content") or "").strip()
+    # TABLETOP MODE: Keep the player's words from a DM note, not the note.
+    if source_type == "journal":
+        raw_text = split_player_block(raw_text)[0]
+    elif not raw_title.endswith(":assistant"):
+        if raw_text.startswith(HISTORICAL_COMBAT_PREFIX):
+            raw_text = split_player_block(historical_combat_summary(raw_text))[0]
+        elif "Player:" in raw_text or "--- PLAYER ACTION ---" in raw_text:
+            raw_text = attributed(player_line(raw_text))
+        elif raw_text.startswith(_SYSTEM_MESSAGE_PREFIXES):
+            return None
     if not raw_text:
         return None
 
@@ -1212,6 +1242,53 @@ def _dedupe_source_beats(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return deduped
 
 
+def _row_player_lines(row: sqlite3.Row) -> List[str]:
+    """Attributed player lines held by one stored source row."""
+    content = str(row["content"] or "")
+    if row["source_type"] == "journal":
+        return split_player_block(content)[1]
+    if str(row["title"] or "").endswith(":assistant"):
+        return []
+    if content.startswith(HISTORICAL_COMBAT_PREFIX):
+        return split_player_block(historical_combat_summary(content))[1]
+    line = player_line(content)
+    # Untagged combat input is the system's own opening instruction.
+    if not line or (row["source_type"] == "combat_history" and not is_tagged(line)):
+        return []
+    return [attributed(line)]
+
+
+def collect_player_lines(
+    conn: sqlite3.Connection, start_event_id: int, end_event_id: int
+) -> List[str]:
+    """What players typed in one checkpoint window, in order, not told before."""
+    rows = conn.execute(
+        """
+        SELECT entry_id, title, content, source_type
+        FROM journal_entries
+        WHERE entry_id <= ?
+          AND source_type IN ('journal', 'conversation_history', 'combat_history')
+        ORDER BY CASE source_type
+            WHEN 'journal' THEN 0 WHEN 'conversation_history' THEN 1 ELSE 2
+        END, entry_id
+        LIMIT ?
+        """,
+        (end_event_id, MAX_PLAYER_LINE_ROWS),
+    ).fetchall()
+    # History offsets move when it is compressed, so old lines can reappear.
+    told = {
+        line for row in rows if row["entry_id"] <= start_event_id
+        for line in _row_player_lines(row)
+    }
+    new = dict.fromkeys(
+        line[:MAX_PLAYER_LINE_CHARS]
+        for row in rows if row["entry_id"] > start_event_id
+        for line in _row_player_lines(row)
+        if line not in told
+    )
+    return list(new)[:MAX_PLAYER_LINES]
+
+
 def _build_checkpoint_source_packet(
     conn: sqlite3.Connection,
     start_event_id: int,
@@ -1235,6 +1312,16 @@ def _build_checkpoint_source_packet(
             end_event_id,
             source_types=["conversation_history", "combat_history"],
         )
+
+    # TABLETOP MODE: A fight not yet journaled is still part of this chapter.
+    if journal_rows:
+        history_rows = _fetch_source_entries_bounded(
+            conn, start_event_id, end_event_id, source_types=["conversation_history"]
+        )
+        selected_rows = journal_rows + [
+            row for row in history_rows
+            if str(row.get("content", "")).startswith(HISTORICAL_COMBAT_PREFIX)
+        ]
 
     beats = []
     for entry in selected_rows:
@@ -1268,6 +1355,7 @@ def _build_checkpoint_source_packet(
         "source_mode": source_mode,
         "raw_entries": selected_rows,
         "beats": beats,
+        "player_lines": collect_player_lines(conn, start_event_id, end_event_id),
     }
 
 
@@ -1438,6 +1526,7 @@ def _render_diary_prompt(
     source_beats: List[Dict[str, Any]],
     checkpoint_context: Dict[str, str],
     world_data: Dict[str, Any],
+    player_lines: Optional[List[str]] = None,
 ) -> str:
     """Render session diary prompt with sanitized compact context."""
     template = _load_diary_template()
@@ -1460,7 +1549,9 @@ def _render_diary_prompt(
     prompt = template
     for key, value in replacements.items():
         prompt = prompt.replace(key, value)
-    return prompt
+    # TABLETOP MODE: Substituted last, so typed text is never treated as a slot.
+    typed = "\n".join(f"- {line}" for line in player_lines or [])
+    return prompt.replace("{player_lines}", typed or "None recorded.")
 
 
 def _sanitize_generated_summary(summary_text: str, fallback_summary: str) -> str:
@@ -1484,6 +1575,7 @@ def _generate_checkpoint_summary(
     checkpoint_context: Dict[str, str],
     world_data: Dict[str, Any],
     checkpoint_type: str,
+    player_lines: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Generate checkpoint summary with provider-agnostic LLM path and fail-open fallback."""
     fallback_summary = build_fallback_summary(source_beats, checkpoint_context)
@@ -1503,10 +1595,12 @@ def _generate_checkpoint_summary(
         )
         return fallback_payload
 
-    if not source_beats:
+    if not source_beats and not player_lines:
         return fallback_payload
 
-    prompt = _render_diary_prompt(checkpoint_type, source_beats, checkpoint_context, world_data)
+    prompt = _render_diary_prompt(
+        checkpoint_type, source_beats, checkpoint_context, world_data, player_lines
+    )
     if not prompt:
         return fallback_payload
 
@@ -1725,6 +1819,7 @@ def refresh_draft_if_stale(db_path: str, world_conditions: Optional[Dict[str, An
             checkpoint_context=checkpoint_context,
             world_data=world_data,
             checkpoint_type="draft",
+            player_lines=source_packet["player_lines"],
         )
         diary_summary = str(summary_payload["summary"])
         generation_mode = str(summary_payload.get("generation_mode", "fallback") or "fallback")
@@ -2022,6 +2117,7 @@ def confirm_diary_for_save(
             checkpoint_context=checkpoint_context,
             world_data=world_data,
             checkpoint_type=checkpoint_type,
+            player_lines=source_packet["player_lines"],
         )
         diary_summary = str(summary_payload["summary"])
         generation_mode = str(summary_payload.get("generation_mode", "fallback") or "fallback")
@@ -2269,6 +2365,7 @@ def confirm_diary_for_exit(
             checkpoint_context=checkpoint_context,
             world_data=world_data,
             checkpoint_type=checkpoint_type,
+            player_lines=source_packet["player_lines"],
         )
         diary_summary = str(summary_payload["summary"])
         generation_mode = str(summary_payload.get("generation_mode", "fallback") or "fallback")
