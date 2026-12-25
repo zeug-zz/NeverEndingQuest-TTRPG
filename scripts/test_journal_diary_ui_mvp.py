@@ -49,6 +49,11 @@ class TestJournalDiaryUiMVP(unittest.TestCase):
         self.assertIn("renderDiaryMarkdownToHtml", self.source)
         self.assertIn("splitDiaryMarkdownPages", self.source)
 
+    def test_confirmed_diary_entries_show_credits_escaped_under_their_text(self) -> None:
+        self.assertIn("diary-entry-credits", self.source)
+        self.assertIn("(entry.contributions || [])", self.source)
+        self.assertIn("journalEscapeHtml(item.credit", self.source)
+
     def test_confirmed_diary_entries_no_longer_use_fixed_title(self) -> None:
         self.assertIn("const titleHtml = isDraft", self.source)
         self.assertNotIn("Confirmed Chronicle", self.source)

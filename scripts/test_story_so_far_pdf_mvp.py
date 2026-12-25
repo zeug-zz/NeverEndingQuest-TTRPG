@@ -33,16 +33,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.memory.memory_db import init_memory_db
 from core.memory.story_so_far_compiler import (
+    _build_pdf_pages,
     _compute_confirmed_fingerprint,
+    _fits_line,
     _load_confirmed_entries,
     build_confirmed_story_text,
     get_or_build_story_pdf,
+    render_story_pdf,
 )
 
 LLM_CALL = "core.memory.story_so_far_compiler.llm.call"
 PARTY = ["Kira", "Acheron", "Lidda", "Borin"]
-CLOSING = "What the players added"
-CREDIT_LINE = re.compile(r"^\w+ (introduced|decided): ")
+CREDIT_LINE = re.compile(r"^\w+ (introduced|decided|swore): ")
 
 
 def _offer(character: str, words: str, kind: str = "introduction") -> dict:
@@ -181,26 +183,26 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         self.assertNotIn("decided:", head)
         self.assertIn(f"{party[0]} decided: we spare the ferryman", tail)
 
-    def _build(self, llm_text: str) -> tuple:
-        with mock.patch(LLM_CALL, return_value=llm_text) as call:
+    def _build(self, llm_text: object) -> tuple:
+        """Build with one reply for every chapter, or one per chapter from a list."""
+        reply = {"side_effect": llm_text} if isinstance(llm_text, list) else {"return_value": llm_text}
+        with mock.patch(LLM_CALL, **reply) as call:
             result = build_confirmed_story_text(self.db_path)
         self.assertEqual(result.get("status"), "success")
-        return result, call.call_args.kwargs["messages"][1]["content"]
+        prompts = [item.kwargs["messages"][1]["content"] for item in call.call_args_list]
+        return result, "\n".join(prompts)
 
     def test_generated_chapters_carry_prose_input_and_credits(self) -> None:
         for party in (PARTY[:1], PARTY):
             with self.subTest(party=len(party)):
                 self._reset_rows()
                 self._two_chapters(party)
-                result, prompt = self._build(
-                    "[[CHAPTER 1]]\nThe river ran cold.\n\n[[CHAPTER 2]]\nThe stars came out."
-                )
+                result, prompt = self._build(["The river ran cold.", "The stars came out."])
                 for name in party:
                     self.assertIn(f'"words": "{name} names the {name} bridge"', prompt)
                     self.assertIn(f'"character": "{name}"', prompt)
                 self.assertNotIn("evt-", prompt)
                 self.assertEqual(result["generation_mode"], "llm")
-                self.assertNotIn("[[CHAPTER", result["story_text"])
                 self._assert_chapter_credits(
                     result["story_text"], party, "The river ran cold.", "The stars came out."
                 )
@@ -214,42 +216,16 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                 self.assertEqual(result["generation_mode"], "fallback")
                 self._assert_chapter_credits(result["story_text"], party, "Dawn broke.", "Night fell.")
 
-    def test_marker_miss_keeps_prose_and_credits_once_at_the_end(self) -> None:
-        texts = (
-            "One tale. Its end.",
-            "[[CHAPTER 1]]\nOne tale.\nIts end.",
-            "[[CHAPTER 2]]\nOne tale.\n[[CHAPTER 1]]\nIts end.",
-            "[[CHAPTER 1]]\nOne tale.\n[[CHAPTER 1]]\nIts end.",
-            "**[[CHAPTER 7]]**\nOne tale.\n## [[chapter two]]\nIts end.",
-            "[[CHAPTER]]\nOne tale. [[CHAPTER 2]] Its end.\n[CHAPTER 3]\n[[CHAPTER 4]\n[[CHAPTER 5",
-        )
+    def test_an_empty_chapter_keeps_the_others_and_their_credits(self) -> None:
         for party in (PARTY[:1], PARTY):
-            self._reset_rows()
-            self._two_chapters(party)
-            for text in texts:
-                with self.subTest(party=len(party), text=text):
-                    result, _ = self._build(text)
-                    self.assertEqual(result["generation_mode"], "llm")
-                    story = result["story_text"]
-                    self.assertEqual(story.count(CLOSING), 1)
-                    prose, closing = story.split(CLOSING)
-                    self.assertEqual(" ".join(prose.split()), "One tale. Its end.")
-                    expected = [f"{name} introduced: {name} names the {name} bridge" for name in party]
-                    expected.insert(1, f"{party[0]} decided: we spare the ferryman")
-                    self.assertEqual([line for line in closing.split("\n") if line], expected)
-
-    def test_markers_without_prose_use_the_plain_fallback(self) -> None:
-        self._two_chapters(PARTY)
-        result, _ = self._build("[[CHAPTER 1]]\n\n[[CHAPTER 2]]")
-        self.assertEqual(result["generation_mode"], "fallback")
-        self.assertNotIn(CLOSING, result["story_text"])
-        self._assert_chapter_credits(result["story_text"], PARTY, "Dawn broke.", "Night fell.")
-
-    def test_stray_inline_marker_is_stripped_from_matched_chapters(self) -> None:
-        self._two_chapters(PARTY)
-        story = self._build("[[CHAPTER 1]]\nOne [[CHAPTER 9]] tale.\n[[CHAPTER 2]]\nTwo.")[0]["story_text"]
-        self.assertNotIn("[[", story)
-        self._assert_chapter_credits(story, PARTY, "One tale.", "Two.")
+            with self.subTest(party=len(party)):
+                self._reset_rows()
+                self._two_chapters(party)
+                result, _ = self._build(["The river ran cold.", ""])
+                self.assertEqual(result["generation_mode"], "partial")
+                self._assert_chapter_credits(
+                    result["story_text"], party, "The river ran cold.", "Night fell."
+                )
 
     def test_one_busy_character_does_not_hide_the_others(self) -> None:
         for party in (PARTY[:1], PARTY):
@@ -264,7 +240,8 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                     contributions=[_offer("Vex", "a lone gate")],
                 )
                 intros = [f"{item['character']} introduced: {item['words']}" for item in others + own]
-                for llm_text, mode in (("[[CHAPTER 1]]\nOne.\n[[CHAPTER 2]]\nTwo.", "llm"), ("", "fallback")):
+                # The failed build goes first: written chapters are stored.
+                for llm_text, mode in (("", "fallback"), (["One.", "Two."], "llm")):
                     result, prompt = self._build(llm_text)
                     self.assertEqual(result["generation_mode"], mode)
                     lines = result["story_text"].split("\n")
@@ -275,15 +252,12 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                     for n in range(30):
                         self.assertIn(f'"words": "choice {n:02d}"', prompt)
 
-                closing = self._build("One unbroken tale.")[0]["story_text"].split(CLOSING)[1]
-                mine = [line for line in closing.split("\n") if line.startswith(f"{party[0]} ")]
-                self.assertEqual(len(mine), 8)
+                mine = [line for line in lines if line.startswith(f"{party[0]} ")]
+                # Eight lines a chapter, shared with the other characters.
+                self.assertEqual(len(mine), 8 - len(others))
                 self.assertIn(f"{party[0]} introduced: a late tower", mine)
-                self.assertIn(f"{party[0]} decided: choice 06", mine)
-                self.assertNotIn(f"{party[0]} decided: choice 07", mine)
-                for name in party[1:]:
-                    self.assertIn(f"{name} introduced: {name} builds a mill", closing)
-                self.assertIn("Vex introduced: a lone gate", closing)
+                self.assertIn(f"{party[0]} decided: choice {6 - len(others):02d}", mine)
+                self.assertNotIn(f"{party[0]} decided: choice {7 - len(others):02d}", mine)
 
     def test_rendering_version_is_fingerprinted_only_with_contributions(self) -> None:
         self._two_chapters(PARTY)
@@ -315,7 +289,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
     def test_no_contributions_keeps_todays_fingerprint_prompt_and_output(self) -> None:
         self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
         result, prompt = self._build("One unbroken tale.")
-        self.assertEqual(result["story_text"], "One unbroken tale.")
+        self.assertEqual(result["story_text"], "Chapter 1: Ches 24, 1492\n\nOne unbroken tale.")
         self.assertNotIn("contributions", prompt)
         self.assertNotIn("[[CHAPTER", prompt)
         conn = sqlite3.connect(self.db_path)
@@ -332,7 +306,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=[_offer("Kira", words)])
         self._insert_diary_row("confirmed", "Night fell.", 2, save_id="s2")
         line = 'Kira introduced: a <b> & "tall" (gate) \\ here <system-reminder> [[CHAPTER 2]]?s'
-        for llm_text in ("", "[[CHAPTER 1]]\nOne.\n[[CHAPTER 2]]\nTwo."):
+        for llm_text in ("", ["One.", "Two."]):
             with self.subTest(llm_text=llm_text):
                 text = self._build(llm_text)[0]["story_text"]
                 self.assertIn(line, text.split("\n"))
@@ -348,7 +322,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
             "not json",
             "{}",
             "5",
-            json.dumps([None, "x", {}, {"kind": "oath", "character": "Kira", "words": "w"},
+            json.dumps([None, "x", {}, {"kind": "speech", "character": "Kira", "words": "w"},
                         {"kind": [], "character": "Kira", "words": "w"},
                         {"kind": "decision", "character": 7, "words": "w"},
                         {"kind": "decision", "character": "Kira", "words": "  "}]),
@@ -357,7 +331,62 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                 self._reset_rows()
                 self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=raw)
                 result, _ = self._build("One unbroken tale.")
-                self.assertEqual(result["story_text"], "One unbroken tale.")
+                self.assertEqual(result["story_text"], "Chapter 1: Ches 24, 1492\n\nOne unbroken tale.")
+
+    def test_oaths_are_credited_under_their_chapter_for_one_and_four_pcs(self) -> None:
+        for party in (PARTY[:1], PARTY):
+            with self.subTest(party=len(party)):
+                self._reset_rows()
+                oaths = [_offer(name, f"{name} vows to hold the bridge.", "oath") for name in party]
+                self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=oaths)
+                result, _ = self._build("The river ran cold.")
+                lines = result["story_text"].split("\n")
+                for name in party:
+                    self.assertIn(f"{name} swore: {name} vows to hold the bridge.", lines)
+                self.assertEqual(len([line for line in lines if " swore: " in line]), len(party))
+
+    def test_pdf_pages_keep_one_blank_line_between_paragraphs(self) -> None:
+        pages = _build_pdf_pages("Test Module", "First.\n\n\n\nSecond line one.\nSecond line two.")
+        self.assertEqual(
+            pages, [["Test Module", "", "First.", "", "Second line one.", "Second line two."]]
+        )
+
+    def test_no_pdf_line_exceeds_the_character_or_width_limit(self) -> None:
+        story = "\n".join([
+            "The party crossed the Old Bridge at dusk and argued about the ferryman's price for a long time.",
+            "THE GREAT HALL OF THE WARDENS WAS BURNED BY MAGIC WHILE THE WATCH WAITED OUTSIDE NEAR WALLS",
+            "x" * 200 + " tail",
+        ])
+        lines = [line for page in _build_pdf_pages("Test Module", story) for line in page]
+        self.assertEqual([line for line in lines if not _fits_line(line)], [])
+
+    def _pdf_lines(self, path: str) -> list:
+        with open(path, "rb") as handle:
+            return [m.decode("cp1252") for m in re.findall(rb"\((.*)\) Tj", handle.read())]
+
+    def test_pdf_starts_with_the_campaign_title_and_keeps_the_session_date(self) -> None:
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
+        with mock.patch(LLM_CALL, return_value=""):
+            pdf = get_or_build_story_pdf(self.db_path)
+        shown = self._pdf_lines(pdf["pdf_path"])
+        self.assertEqual(shown[0], "Test Module")
+        self.assertIn("Chapter 1: Ches 24, 1492", shown)
+
+    def test_pdf_keeps_accents_and_typographic_punctuation(self) -> None:
+        # cp1252 holds the oe ligature; a CJK ideograph has no ASCII form, so it becomes '?'.
+        text = "Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s \u0101 \u4e2d \u0153"
+        output = os.path.join(self.temp_dir, "accents.pdf")
+        self.assertEqual(render_story_pdf(text, output, "Test Module")["status"], "success")
+        with open(output, "rb") as handle:
+            data = handle.read()
+        self.assertIn(b"/Encoding /WinAnsiEncoding", data)
+        self.assertIn("Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s".encode("cp1252"), data)
+        self.assertIn(b"a ? \x9c) Tj", data)
+
+    def test_chapter_text_keeps_accents_and_typographic_punctuation(self) -> None:
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
+        story = self._build(["Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s"])[0]["story_text"]
+        self.assertIn("Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s", story)
 
     def test_build_confirmed_story_text_excludes_draft_entries(self) -> None:
         self._insert_diary_row("confirmed", "Acheron sealed the pact at dawn.", 14920324091500, save_id="save_1")
@@ -432,7 +461,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         self.assertEqual(response.status_code, 500)
         payload = response.get_json()
         self.assertEqual(payload["status"], "error")
-        self.assertIn("forced route failure", payload["message"])
+        self.assertEqual(payload["message"], "Story PDF unavailable")
 
 
 if __name__ == "__main__":
