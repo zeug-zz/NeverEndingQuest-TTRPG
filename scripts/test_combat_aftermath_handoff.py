@@ -6,13 +6,20 @@
 """Provider-free tests for the post-combat aftermath facts and summary input."""
 
 import importlib
+import json
+import os
 import sys
+import tempfile
 import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
+import core.ai.cumulative_summary as cumulative_summary
 from utils import ai_client_factory, encoding_utils
-from utils.combat_summary_history import build_historical_combat_summary_message
+from utils.combat_summary_history import (
+    COMBAT_HISTORY_PATH,
+    build_historical_combat_summary_message,
+)
 
 
 def _load_combat_manager():
@@ -115,6 +122,64 @@ class CombatAftermathHandoffTests(unittest.TestCase):
                     self.assertNotIn("Party down", text)
                     self.assertNotIn("Ana", text.split("Aftermath")[1])
                 self.assertEqual(location["encounters"][0]["summary"], "The fight ends.")
+
+    def test_typed_lines_and_aftermath_both_reach_the_journal_writer(self):
+        for party in (["Ana"], ["Ana", "Bo", "Cy", "Dee"]):
+            with self.subTest(party=len(party)):
+                creatures = [_creature(name, "player", "alive") for name in party]
+                creatures.append(_creature("Grub", "enemy", "dead", currentHitPoints=0))
+                fight = [
+                    {"role": "user", "content":
+                        "--- PLAYER ACTION ---\n [%s]: %s holds the door.\n\n Respond." % (name, name)}
+                    for name in party
+                ]
+                result, history, _, _ = self._run(creatures, party, history=fight)
+                typed = ["%s: %s holds the door." % (name, name) for name in party]
+                self._assert_handoff_reaches_journal(result, history, typed)
+
+    def _assert_handoff_reaches_journal(self, result, combat_history, typed):
+        aftermath = "Aftermath (final; overrides older room text such as 'Aggressive'): Dead: Grub."
+        tracker = {"module": "Fixture", "partyMembers": [], "worldConditions": {
+            "year": 1, "month": "M", "day": 1, "time": "noon"}}
+        requests = []
+
+        def provider(**kwargs):
+            requests.append(kwargs["messages"][-1]["content"])
+            return "The party passed the day."
+
+        previous = os.getcwd()
+        with tempfile.TemporaryDirectory(prefix="neq_aftermath_journal_") as sandbox:
+            os.chdir(sandbox)
+            try:
+                os.makedirs(os.path.dirname(COMBAT_HISTORY_PATH))
+                for path, payload in ((COMBAT_HISTORY_PATH, combat_history), ("journal.json", {"entries": []})):
+                    with open(path, "w", encoding="utf-8") as handle:
+                        json.dump(payload, handle)
+                stored = next(row["content"] for row in reversed(combat_history)
+                              if row["role"] == "assistant" and "Combat Summary:" in row["content"])
+                # The live handoff wraps the stored message; the resumed one wraps the return value.
+                for source in (stored, result):
+                    record = build_historical_combat_summary_message(source)
+                    self.assertIn(aftermath, record)
+                    for line in typed:
+                        self.assertIn("- " + line, record)
+                main_history = [
+                    {"role": "system", "content": "DM"},
+                    {"role": "user", "content": record},
+                    {"role": "user", "content": "Location transition: Gate (LOC1) to Inn (LOC2)"},
+                ]
+                with patch.object(cumulative_summary.llm, "call", side_effect=provider):
+                    summary = cumulative_summary.generate_enhanced_adventure_summary(main_history, tracker, "Gate")
+                    cumulative_summary.update_journal_with_summary(summary, tracker, "Gate")
+                with open("journal.json", "r", encoding="utf-8") as handle:
+                    journal = json.load(handle)["entries"][0]["summary"]
+            finally:
+                os.chdir(previous)
+        # The prose is model-written, so the Aftermath fact is checked on the writer's input.
+        self.assertIn(aftermath, requests[0])
+        for line in typed:
+            self.assertIn("Player: " + line, requests[0])
+            self.assertIn("- " + line, journal)
 
     def test_groups_are_counted_and_down_party_comes_from_character_sheets(self):
         creatures = [
