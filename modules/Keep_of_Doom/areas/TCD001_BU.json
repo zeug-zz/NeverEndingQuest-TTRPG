@@ -278,7 +278,8 @@
             "combatValidity": "scene_only",
             "manifestation": "incorporeal",
             "violencePolicy": "incorporeal_no_effect"
-          }
+          },
+          "wants": "Wants to be heard as if it were Elen herself, and keeps trying to pass on what she learned about the heart and Sir Garran's lost love."
         }
       ],
       "monsters": [
@@ -685,7 +686,10 @@
         {
           "name": "The Bone Speaker",
           "description": "A skeletal figure in tattered robes who speaks with the collective voice of all interred here. Neither fully hostile nor friendly, it serves as keeper of the dead and guardian of passage to deeper levels. It appears ancient and holds a staff topped with a crystal skull.",
-          "attitude": "Neutral, seeking proper respect and specific knowledge"
+          "attitude": "Neutral, seeking proper respect and specific knowledge",
+          "wants": "Wants the dead shown respect and proof that visitors know Sir Garran's true story before anyone passes below.",
+          "secret": "Some of Sir Garran's most trusted knights are among the dead whose voices it carries.",
+          "revealedWhen": "A character reads the names on the marked skulls and asks about them."
         }
       ],
       "monsters": [
@@ -786,12 +790,16 @@
         {
           "name": "Sir Garran Vael",
           "description": "Once a noble knight and lord of the keep, now a tragic figure corrupted by the shadow relic. He appears as a tall figure in ancient armor fused with shadow substance, his face occasionally shifting between noble human features and a skull-like visage. Though largely consumed by the relic's influence, a spark of his original self remains, creating inner conflict.",
-          "attitude": "Hostile but conflicted, capable of recognition if reminded of his humanity"
+          "attitude": "Hostile but conflicted, capable of recognition if reminded of his humanity",
+          "wants": "Wants, under the relic's grip, to keep it from all harm, while what remains of the man wants to be stopped before he destroys what he meant to protect.",
+          "secret": "He once ordered his guard captain to end him if he ever lost control completely, and part of him still hopes someone will.",
+          "revealedWhen": "The party puts the letter from the Guard Post before him, or an appeal to his duty briefly brings him back to himself."
         },
         {
           "name": "Scout Elen",
           "description": "Suspended in a cage of shadows near the ceiling, barely conscious but still alive. Her rescue is possible if Sir Garran is defeated or his humanity is restored.",
-          "attitude": "Weakened but determined, will aid if freed"
+          "attitude": "Weakened but determined, will aid if freed",
+          "wants": "Wants out of the shadow cage, and wants the man left inside Sir Garran reached if it can be done, not simply cut down."
         }
       ],
       "monsters": [

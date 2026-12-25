@@ -327,7 +327,8 @@
         {
           "name": "Watcher Morven",
           "description": "A gaunt, ancient hermit who has somehow survived decades in the tower, sustaining himself on knowledge and ambient magic rather than food. His skin is gray and paper-thin, and his eyes have turned completely black. Though initially suspicious, he offers information and guidance in exchange for news from beyond the marches.",
-          "attitude": "Cautious but potentially helpful if approached respectfully"
+          "attitude": "Cautious but potentially helpful if approached respectfully",
+          "wants": "Wants news from beyond the marches and his tower left undisturbed, and shares what he knows with those who ask before they touch."
         }
       ],
       "monsters": [
@@ -438,12 +439,18 @@
         {
           "name": "Magister Valen",
           "description": "The cold, calculating leader of this research expedition, dressed in elaborate robes decorated with shadow symbolism. He seeks to understand and potentially harness the shadow relic's power for the Black Banner's purposes. Highly intelligent and completely amoral, he views the horrors of the marches as fascinating research subjects.",
-          "attitude": "Coldly curious, willing to negotiate for knowledge but ultimately loyal only to his organization"
+          "attitude": "Coldly curious, willing to negotiate for knowledge but ultimately loyal only to his organization",
+          "wants": "Wants the relic's power drawn out at the coming lunar alignment without its corruption, and bargains for knowledge while weighing who would make a useful subject.",
+          "secret": "He holds an ancient text saying the barrow was first made to imprison a different being, one the relic might awaken if brought there.",
+          "revealedWhen": "The party trades him real knowledge of the relic and asks about the barrow, or gets hold of the text in his pavilion."
         },
         {
           "name": "Acolyte Therin",
           "description": "A young cultist who harbors doubts about the Black Banner's methods and could potentially be convinced to help players. He has witnessed too many companions lost to shadow corruption and fears what the organization truly plans for such power.",
-          "attitude": "Conflicted and fearful, potentially helpful if approached carefully"
+          "attitude": "Conflicted and fearful, potentially helpful if approached carefully",
+          "wants": "Wants a safe way out of the Black Banner before he ends up lost to the shadow like too many of his companions.",
+          "secret": "He knows a hidden path to the barrow that avoids the worst of the cursed ground.",
+          "revealedWhen": "Someone speaks with him alone and offers him a way out of the cult."
         }
       ],
       "monsters": [
@@ -642,7 +649,10 @@
             "max": 1
           },
           "disposition": "imprisoned",
-          "strategy": "This is not a true monster but a fragment of the ancient being once imprisoned here. It cannot physically attack but attempts to influence intruders through whispered promises and illusions, seeking freedom or a new vessel."
+          "strategy": "This is not a true monster but a fragment of the ancient being once imprisoned here. It cannot physically attack but attempts to influence intruders through whispered promises and illusions, seeking freedom or a new vessel.",
+          "wants": "Wants freedom or a new vessel, and whispers real knowledge about destroying the relic to whoever seems easiest to reach.",
+          "secret": "The price of its help is that something else takes the relic's place in its tie to Sir Garran, which might save him but create a new threat.",
+          "revealedWhen": "A listener asks what it wants in return and presses until it answers, or reads the containment scroll before bargaining."
         }
       ],
       "lootTable": [

@@ -110,27 +110,34 @@
         {
           "name": "Ranger Elen",
           "description": "The steadfast commander of Thornwood Outpost, Elen bears the weight of protecting the frontier trade routes. As a military professional, she demonstrates clear tactical thinking: assess threats first, then plan defenses, then secure resources. Her eyes are sharp yet weary beneath mounting losses. She will NOT overwhelm newcomers with every problem simultaneously, instead presenting challenges in order of operational priority - intelligence first, defense second, logistics third. [Elen will always refuse to join the party]",
-          "attitude": "Professional but concerned, testing the party's competence while revealing the burden of command. FOLLOWS MILITARY PRIORITY SEQUENCE: focuses on intelligence gathering (Rusk interrogation) before discussing defensive measures (bell network) or supply concerns (Sila's problem). Demonstrates tactical thinking by addressing crises in logical order rather than overwhelming the party with simultaneous urgent requests."
+          "attitude": "Professional but concerned, testing the party's competence while revealing the burden of command. FOLLOWS MILITARY PRIORITY SEQUENCE: focuses on intelligence gathering (Rusk interrogation) before discussing defensive measures (bell network) or supply concerns (Sila's problem). Demonstrates tactical thinking by addressing crises in logical order rather than overwhelming the party with simultaneous urgent requests.",
+          "wants": "Wants Rusk's account of the camp and his new master before anything else, so she needs him alive and able to talk, whatever others at the outpost think he deserves."
         },
         {
           "name": "Ranger Marcus",
           "description": "A grizzled veteran scout with weathered hands and keen eyes, Marcus speaks grimly of clever bandits leaving no survivors. He remains grim but helpful, sharing patrol knowledge and trail wisdom with those who prove themselves worthy of respect.",
-          "attitude": "Gruff but helpful, willing to share patrol knowledge and trail wisdom with those who prove themselves worthy of respect."
+          "attitude": "Gruff but helpful, willing to share patrol knowledge and trail wisdom with those who prove themselves worthy of respect.",
+          "wants": "Wants no more patrols or caravans lost without a survivor, and would rather not see Kira go north until someone has shown they can watch her back."
         },
         {
           "name": "Scout Kira",
           "description": "A young, eager level 2 wood elf rogue who reports directly to Elen and frequently carries messages between outposts. Her wide-eyed reports of strange lights and increasingly aggressive wildlife hint at Malarok's corrupting influence spreading from the north. She is eager to join the party's mission and prove herself as a capable ranger.",
-          "attitude": "Enthusiastic and determined, eager to join the party and help investigate the supernatural corruption affecting the wilderness. Should volunteer to join IMMEDIATELY after Rusk's interrogation reveals the bandit camp location and Malarok's identity, offering her scouting expertise for the expedition into the Thornwood."
+          "attitude": "Enthusiastic and determined, eager to join the party and help investigate the supernatural corruption affecting the wilderness. Should volunteer to join IMMEDIATELY after Rusk's interrogation reveals the bandit camp location and Malarok's identity, offering her scouting expertise for the expedition into the Thornwood.",
+          "wants": "Wants a place on the expedition into the Thornwood and a chance to show Elen she is more than a message runner."
         },
         {
           "name": "Messenger Tom",
           "description": "A road-weary courier who rides between settlements carrying dispatches and news. His horse shows signs of hard travel, and he always seems to be either arriving from or departing for another urgent delivery.",
-          "attitude": "Tired but reliable, grateful for a safe place to rest and always willing to share news from distant settlements in exchange for a hot meal."
+          "attitude": "Tired but reliable, grateful for a safe place to rest and always willing to share news from distant settlements in exchange for a hot meal.",
+          "wants": "Wants to get his dispatches through while the bells are silent, and would welcome anyone who can make the road safer or ride part of it with him."
         },
         {
           "name": "Rusk",
           "description": "Captured bandit leader with a broken arm, sullen and defiant despite his imprisonment. Once a simple brigand, he alternates between bitter silence and angry outbursts, clearly torn between fear of his captors and terror of the sorcerer Malarok who now commands the bandit forces. Only through skilled interrogation, intimidation, or clever bargaining might he reveal the location of the main bandit camp in the Thornwood Wilds and the extent of Malarok's growing magical influence over his followers.",
-          "attitude": "Sullen and resistant, refusing to speak easily. Requires persuasion (DC 13), intimidation (DC 11), or deception (DC 14) to extract information. Even then, reveals details grudgingly and only piece by piece. Deeply fears both torture and Malarok's revenge."
+          "attitude": "Sullen and resistant, refusing to speak easily. Requires persuasion (DC 13), intimidation (DC 11), or deception (DC 14) to extract information. Even then, reveals details grudgingly and only piece by piece. Deeply fears both torture and Malarok's revenge.",
+          "wants": "Wants to stay alive and out of Malarok's reach, and may trade what he knows piece by piece for a guarantee of safety he can believe.",
+          "secret": "He took part in the caravan killings himself, and believes he is likely to hang once the rangers have all they need from him.",
+          "revealedWhen": "The party promises him his life or a fair hearing, or confronts him with proof that ties him to the raids."
         }
       ],
       "monsters": [],
@@ -196,22 +203,30 @@
         {
           "name": "Quartermaster Brann",
           "description": "A methodical dwarf with ink-stained fingers and a sharp eye for detail, Brann maintains the outpost's supplies with military precision. Recent shortages have made him increasingly cautious about who gets access to equipment and rations.",
-          "attitude": "Businesslike and protective of supplies, but will warm to characters who prove their worth to the outpost."
+          "attitude": "Businesslike and protective of supplies, but will warm to characters who prove their worth to the outpost.",
+          "wants": "Wants to know where the missing shipments are going, and guards what is left until someone proves they serve the outpost."
         },
         {
           "name": "Dock Worker Finn",
           "description": "A burly human who handles the loading and unloading of supply barges at the riverside dock. His clothes are perpetually damp from river spray, and he knows every merchant barge captain who travels these waters.",
-          "attitude": "Friendly and chatty, always eager to share river gossip and stories about the various merchants and their cargo."
+          "attitude": "Friendly and chatty, always eager to share river gossip and stories about the various merchants and their cargo.",
+          "wants": "Wants the barges running on time again, and is glad to pass on what the captains say to anyone trying to keep the river safe."
         },
         {
           "name": "Merchant Vera",
           "description": "A nervous middle-aged trader whose own caravan was attacked two weeks ago. She lost most of her goods but escaped with her life, and now helps Brann with supply inventory while waiting for safe passage home.",
-          "attitude": "Anxious but grateful for shelter, willing to share detailed accounts of bandit tactics and warning signs she noticed before her attack."
+          "attitude": "Anxious but grateful for shelter, willing to share detailed accounts of bandit tactics and warning signs she noticed before her attack.",
+          "wants": "Wants safe passage home, and wants Rusk hanged soon, before he can escape or bargain his way free.",
+          "secret": "She ran and hid while the rest of her caravan was still under attack, and is ashamed to say so.",
+          "revealedWhen": "Someone who has earned her trust asks gently how she got away, or presses her on a part of her account that does not fit."
         },
         {
           "name": "Apprentice Jeb",
           "description": "Brann's young assistant, a well-meaning but clumsy human who handles the simpler supply tasks. He's eager to please but prone to dropping things and mixing up inventory counts.",
-          "attitude": "Enthusiastic and helpful, though often apologetic about his mistakes. Looks up to the rangers and dreams of joining their ranks someday."
+          "attitude": "Enthusiastic and helpful, though often apologetic about his mistakes. Looks up to the rangers and dreams of joining their ranks someday.",
+          "wants": "Wants to do something useful enough that the rangers take him seriously.",
+          "secret": "Some of the recent shortfall in the stores is his own miscounting, which he has not admitted to Brann.",
+          "revealedWhen": "The party checks the supply manifests against the crates, or asks him about the counts kindly and out of Brann's hearing."
         }
       ],
       "monsters": [],
@@ -269,22 +284,26 @@
         {
           "name": "Trader Sila",
           "description": "A wary woman in a patched green cloak who stands watch by a locked chest. Though guarded, she shows a cautious hope and trust towards the party after their assistance. She coordinates the merchant community and warns others to stay vigilant after dark.",
-          "attitude": "Guarded but appreciative, cautiously hopeful and eager to spread warnings among the merchants. Should only approach the party with her quest when they're actively preparing for expeditions or gathering supplies - not during the initial crisis assessment phase."
+          "attitude": "Guarded but appreciative, cautiously hopeful and eager to spread warnings among the merchants. Should only approach the party with her quest when they're actively preparing for expeditions or gathering supplies - not during the initial crisis assessment phase.",
+          "wants": "Wants her stolen iron-banded chest back from the bandit cache. Without it she means to pack up and leave the outpost."
         },
         {
           "name": "Merchant Gareth",
           "description": "A portly human trader who specializes in general goods and basic supplies. His wagon is currently being repaired after damage from a recent bandit encounter, and he's frustrated by the delays to his trading schedule.",
-          "attitude": "Worried and impatient, constantly checking on his damaged wagon and eager to discuss the deteriorating safety of the trade routes."
+          "attitude": "Worried and impatient, constantly checking on his damaged wagon and eager to discuss the deteriorating safety of the trade routes.",
+          "wants": "Wants his wagon repaired and an armed escort out, and argues that the rangers should be guarding the trade road, not marching into the woods."
         },
         {
           "name": "Trader Mila",
           "description": "An exotic goods merchant with items from distant lands, Mila has been stranded at the outpost longer than expected. She deals in rare spices, unusual trinkets, and has heard disturbing rumors about supernatural corruption.",
-          "attitude": "Mysterious but helpful, willing to trade information about strange occurrences for protection or safe passage to her next destination."
+          "attitude": "Mysterious but helpful, willing to trade information about strange occurrences for protection or safe passage to her next destination.",
+          "wants": "Wants safe passage to her next destination, and offers the rumors she has heard to whoever can arrange it."
         },
         {
           "name": "Caravan Guard Bex",
           "description": "A retired soldier turned caravan guard who now helps coordinate security for merchant groups. Her experience shows in her alert posture and the practical arrangement of her weapons and armor.",
-          "attitude": "Professional and direct, focused on practical security matters and always assessing potential threats to merchant caravans."
+          "attitude": "Professional and direct, focused on practical security matters and always assessing potential threats to merchant caravans.",
+          "wants": "Wants the merchants to stay together under a proper guard, and is looking for capable people to help hold it before anyone sets off alone."
         }
       ],
       "monsters": [],
