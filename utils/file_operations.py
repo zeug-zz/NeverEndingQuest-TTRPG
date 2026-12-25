@@ -539,6 +539,7 @@ def safe_write_json(filepath: str, data: Any,
             if (
                 isinstance(current, dict) and not _mint_character_id
                 and _delivered_life_transitions is None
+                and _life_transition_context != "reset"
             ):
                 # Only a newly appended record replaces the history object.
                 appended_transition = updated.get(LIFE_TRANSITIONS_FIELD) is not current.get(LIFE_TRANSITIONS_FIELD)

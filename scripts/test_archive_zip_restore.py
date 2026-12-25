@@ -218,6 +218,46 @@ def test_list_archive_exports_returns_sorted_entries():
     return True
 
 
+def test_archive_restore_leaves_no_later_memory():
+    """A real archive restores companion memory and chronicles to the saved point."""
+    from updates.save_game_manager import SaveGameManager
+
+    companion = "data/companion_memories/ally_memories.json"
+    chronicle = "modules/campaign_summaries/test_module_summary_001.json"
+
+    def write(path, value):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(value, handle)
+
+    old_cwd = os.getcwd()
+    with tempfile.TemporaryDirectory() as td:
+        os.chdir(td)
+        try:
+            os.makedirs("modules/test_module")
+            write("party_tracker.json", {"module": "test_module", "partyMembers": ["hero"]})
+            write(companion, {"memory": "old"})
+            mgr = SaveGameManager()
+            ok, message = mgr.create_save_game("test")
+            assert ok, message
+            saved = mgr.list_save_games()[0]
+            ok, archive = mgr._generate_archive_zip(saved["save_path"], saved)
+            assert ok, archive
+            shutil.rmtree(saved["save_path"])
+            write(companion, {"memory": "later"})
+            write(chronicle, {"summary": "later"})
+
+            ok, message = SaveGameManager().restore_save_game_archive(archive["zip_name"])
+
+            assert ok, message
+            with open(companion, encoding="utf-8") as handle:
+                assert json.load(handle) == {"memory": "old"}, "later companion memory survived"
+            assert not os.path.exists(chronicle), "later chronicle survived"
+        finally:
+            os.chdir(old_cwd)
+    return True
+
+
 def main():
     tests = [
         test_preflight_rejects_traversal,
@@ -230,6 +270,7 @@ def main():
         test_resolve_fails_missing_file,
         test_archive_restore_delegates_to_global_restore,
         test_list_archive_exports_returns_sorted_entries,
+        test_archive_restore_leaves_no_later_memory,
     ]
 
     passed = 0

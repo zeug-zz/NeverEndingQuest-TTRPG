@@ -87,6 +87,7 @@ try:
     from core.memory.memory_portability import (
         export_memory_db_package,
         import_memory_db_package,
+        snapshot_memory_db,
         validate_memory_package,
     )
     from core.memory.session_diary import confirm_diary_for_save
@@ -228,6 +229,8 @@ class SaveGameManager:
             
             # Character data
             "characters/",
+            # TABLETOP MODE: what companions remember belongs to the timeline
+            "data/companion_memories/",
             
             # Character portraits (added for portrait system)
             "web/static/portraits/",
@@ -631,14 +634,17 @@ class SaveGameManager:
             Tuple of (success: bool, message: str)
         """
         try:
-            if os.path.exists(DEFAULT_MEMORY_DB_PATH):
-                os.remove(DEFAULT_MEMORY_DB_PATH)
-            
-            os.makedirs(os.path.dirname(DEFAULT_MEMORY_DB_PATH) or ".", exist_ok=True)
+            parent = os.path.dirname(DEFAULT_MEMORY_DB_PATH) or "."
+            os.makedirs(parent, exist_ok=True)
             
             if MEMORY_PARITY_ENABLED:
                 from core.memory.memory_db import init_memory_db
-                init_memory_db(DEFAULT_MEMORY_DB_PATH)
+                # TABLETOP MODE: replace through SQLite so a busy database stays intact.
+                with tempfile.TemporaryDirectory(dir=parent, prefix=".memory_clean_") as staging:
+                    clean_db = os.path.join(staging, "memory.db")
+                    if not init_memory_db(clean_db):
+                        raise OSError("Could not build a clean memory DB")
+                    snapshot_memory_db(clean_db, DEFAULT_MEMORY_DB_PATH)
                 info(f"FILE_OP: Initialized clean memory DB at {DEFAULT_MEMORY_DB_PATH}", category="save_game")
             return True, "Clean memory DB initialized successfully"
         except Exception as e:
@@ -1610,12 +1616,22 @@ class SaveGameManager:
         Returns:
             Tuple of (success: bool, message: str)
         """
+        memory_backup: Optional[str] = None
         try:
             # Create backup of current state before restoring
-            backup_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            backup_timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             backup_dir = f"modules/backups/restore_backup_{backup_timestamp}"
 
             info(f"FILE_OP: Creating backup before restore: {backup_dir}", category="save_game")
+
+            # TABLETOP MODE: Memory goes first, so a memory failure changes no game file.
+            if MEMORY_PARITY_ENABLED and os.path.exists(DEFAULT_MEMORY_DB_PATH):
+                snapshot_path = f"{backup_dir}/data/memory.db"
+                snapshot_memory_db(DEFAULT_MEMORY_DB_PATH, snapshot_path)
+                memory_backup = snapshot_path
+            memory_result = self._import_memory_package(save_path, metadata)
+            if memory_result.get("status") == "error":
+                return False, f"Memory package restore failed: {memory_result.get('message')}"
 
             # Copy current essential files to backup
             essential_files = self.get_essential_files()
@@ -1655,7 +1671,15 @@ class SaveGameManager:
             directories_to_clean = [
                 "modules/encounters/",  # Global encounters directory
                 "characters/",  # Player/NPC characters
+                # TABLETOP MODE: no chronicle from after the save may remain
+                "modules/campaign_summaries/",
+                "modules/campaign_archives/",
             ]
+            # TABLETOP MODE: Older saves carry no companion memory; keep the current one.
+            if any(Path(save_path, "data/companion_memories").glob("*_memories.json")):
+                directories_to_clean.append("data/companion_memories/")
+            else:
+                info("FILE_OP: Save has no companion memories; keeping the current ones", category="save_game")
 
             # Add module-specific directories if we have a current module
             if self.current_module:
@@ -1738,13 +1762,8 @@ class SaveGameManager:
             world_weaver.invalidate()
 
             if CAMPAIGN_FILE in failed_files:
+                self._put_memory_back(memory_backup)
                 return False, "Campaign state restore failed"
-
-            # TABLETOP MODE: Import memory package for Many Worlds support
-            memory_result = self._import_memory_package(save_path, metadata)
-            if memory_result.get("status") == "error":
-                # Memory package exists but failed - fail the restore
-                return False, f"Memory package restore failed: {memory_result.get('message')}"
 
             # TABLETOP MODE: Set up restore context for fork-on-first-save behavior
             self._setup_restore_context(metadata)
@@ -1770,7 +1789,18 @@ class SaveGameManager:
         except Exception as e:
             error_msg = f"Failed to restore save game: {str(e)}"
             error(f"FAILURE: {error_msg}", exception=e, category="save_game")
+            self._put_memory_back(memory_backup)
             return False, error_msg
+
+    def _put_memory_back(self, memory_backup: Optional[str]) -> None:
+        """TABLETOP MODE: Undo the memory import when a later restore step fails."""
+        if not memory_backup:
+            return
+        try:
+            snapshot_memory_db(memory_backup, DEFAULT_MEMORY_DB_PATH)
+        except Exception as e:
+            error(f"FAILURE: Could not put memory back; it is kept at {memory_backup}",
+                  exception=e, category="save_game")
 
     def restore_save_game_global(self, module: str, save_folder: str) -> Tuple[bool, str]:
         """Restore a save game from any module with cross-module routing.

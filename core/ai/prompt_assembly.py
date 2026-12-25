@@ -10,7 +10,9 @@ from functools import partial
 from typing import Any
 
 from core.managers import world_weaver
-from core.memory.narrator_continuity import STORY_MOMENT_INSTRUCTION, build_continuity_block
+from core.memory.narrator_continuity import (
+    STORY_MOMENT_INSTRUCTION, build_continuity_block, build_scene_cues,
+)
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, warning
 from utils.location_context_hygiene import (
@@ -39,7 +41,9 @@ def compose_narrator_prompt(
         ("hygiene", partial(_apply_hygiene, party_tracker_data=party_tracker_data)),
         ("singularity", _apply_singularity),
         ("story_moment_instruction", partial(_insert_system_block, text=STORY_MOMENT_INSTRUCTION)),
-        ("committed_continuity", _insert_continuity),
+        ("committed_continuity", partial(
+            _insert_continuity, party_tracker_data=party_tracker_data,
+        )),
         ("milestones", partial(
             _append_milestones, party_tracker_data=party_tracker_data,
             validation_retry_count=validation_retry_count,
@@ -110,9 +114,12 @@ def _insert_system_block(messages: Messages, *, text: str) -> tuple[Messages, Bo
     return messages[:index] + [{"role": "system", "content": text}] + messages[index:], (index, 0)
 
 
-def _insert_continuity(messages: Messages) -> tuple[Messages, Boundary | None]:
+def _insert_continuity(
+    messages: Messages, *, party_tracker_data: dict[str, Any],
+) -> tuple[Messages, Boundary | None]:
     # TABLETOP MODE: Local committed context is separate from the exchange and retry note.
-    return _insert_system_block(messages, text=build_continuity_block())
+    cues = build_scene_cues(messages, party_tracker_data)
+    return _insert_system_block(messages, text=build_continuity_block(cues=cues))
 
 
 def _append_milestones(
