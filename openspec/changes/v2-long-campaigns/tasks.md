@@ -25,13 +25,17 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
       quests, marked the same way on a return. Confirm save and restore carry
       `journal.json`. Tests: first visit, return, no journal, other module,
       module files unchanged.
-      Evidence: scripts/test_narrator_story_hooks.py red then 7 OK (1-PC and four);
-      journal.json is in the save essential files and restore copies the save back.
-      Side quests tie by location or area ID; story hooks 10 OK after the area fix.
+       Evidence: scripts/test_narrator_story_hooks.py red then 7 OK (1-PC and four);
+       journal.json is in the save essential files and restore copies the save back.
+       Side quests tie by location or area ID. Owner review: marked quests send
+       title and mark only; unmarked quests still include the description.
 - [x] 2.2 Red then green in `core/ai/prompt_assembly.py`: upcoming objectives
       mismatch fixed, later beats labelled as not a route, hooks-are-offers
-      line. Verify: goldens, ASCII check, strict validate.
-      Evidence: goldens 4 OK and contracts 19 OK after re-pinning plot block only.
+       line. Verify: goldens, ASCII check, strict validate.
+       Owner review: filter to active, eligible next and local beats. Evidence:
+       outbound story hooks red then 14 OK (1-PC and four); goldens 4 OK with an
+       authored link in the fixture and unchanged golden bytes; contracts 19 OK
+       after re-pinning the Narrator assembly digest; context hygiene 12 OK.
 
 ## 3. Live verdict
 

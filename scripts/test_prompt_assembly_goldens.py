@@ -258,6 +258,7 @@ def _write_narrator_fixture(party_size: int, location_transition: bool):
                 "description": "ACTIVE_PRESSURE",
                 "plotImpact": "A signal is growing closer.",
                 "status": "in progress",
+                "nextPoints": ["P2"],
             },
             {
                 "id": "P2",

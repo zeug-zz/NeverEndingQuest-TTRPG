@@ -21,6 +21,8 @@ On a location the party has not departed, the location packet SHALL list the
 unstarted side quests that the module ties to it. A quest is tied to a location
 by its location ID or area ID, and SHALL be marked as offered once the party has
 departed any location it is tied to, including any location of a tied area.
+Unmarked quests SHALL include title and description. Marked quests SHALL include
+only title and the already-offered mark.
 
 #### Scenario: A side quest belongs to where the players went
 - **GIVEN** an unstarted side quest names the current location
@@ -29,11 +31,22 @@ departed any location it is tied to, including any location of a tied area.
 - **AND** side quests of other places are not added
 
 ### Requirement: Later plot beats SHALL not be presented as a route
-The compact plot block SHALL list upcoming objectives once, labelled as
-possible later beats, and SHALL state that hooks are offers which are not
-raised again once declined or passed by.
+The compact plot block SHALL include active beats and list only eligible next
+beats and unstarted beats at the current location or area as possible later
+beats. An eligible next beat is an entry beat or a direct `nextPoints` successor
+of an active or completed beat, with any prerequisites completed. The block
+SHALL state that hooks are offers and not raised again once declined or passed by.
 
 #### Scenario: The module has upcoming objectives
 - **WHEN** the compact plot block is assembled
-- **THEN** the objectives appear under the later-beats label
+- **THEN** eligible next beats and local beats appear under the later-beats label
+- **AND** distant later beats without an immediate eligible link are absent
 - **AND** the block does not also say that no upcoming beats are listed
+
+#### Scenario: The party jumps ahead
+- **WHEN** the current location or area matches an unstarted beat
+- **THEN** that beat appears even if its prerequisites are not met
+
+#### Scenario: Missing or malformed plot input
+- **WHEN** missing or malformed plot data reaches the Narrator context builder
+- **THEN** the builder continues without exposing off-location future beats

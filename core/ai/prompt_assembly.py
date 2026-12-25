@@ -323,8 +323,7 @@ def _compact_plot_status_for_narrator(plot_content: str) -> str:
             continue
         if stripped.startswith("[ACTIVE]:"):
             current_bucket = active_lines
-            if len(current_bucket) < 40:
-                current_bucket.append(line)
+            current_bucket.append(line)
             continue
         # TABLETOP MODE: match the formatter's header; later beats are not a route.
         if stripped == "UPCOMING OBJECTIVES:":
@@ -335,7 +334,7 @@ def _compact_plot_status_for_narrator(plot_content: str) -> str:
             current_bucket = None
             continue
 
-        if current_bucket is not None and len(current_bucket) < 40:
+        if current_bucket is not None:
             current_bucket.append(line)
 
     compact_lines = ["=== ADVENTURE PLOT STATUS (NARRATOR COMPACT) ===", ""]

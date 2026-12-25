@@ -93,12 +93,21 @@ In the current location packet only:
 - left before: keep `plotHooks`, marked by Python as already offered on an
   earlier visit (use only if the players ask or act on it);
 - this place's unstarted side quests (`involvedLocations` naming this location
-  or its area; title and description) are listed, each marked once the party has
-  left any place it is tied to (for an area, any of its locations).
+  or its area) show title and description until the party has left any place
+  they are tied to (for an area, any of its locations); then title and mark only.
 
-In the compact plot block: recognise `UPCOMING OBJECTIVES:`, label it later
-beats and not a route, and add one line that hooks are offers. Module files and
-plot status never change. A journal that failed to write leaves hooks unmarked.
+Project the plot in `conversation_utils.py` before formatting. Keep active
+beats and show only direct `nextPoints` of active or completed beats (or entry
+beats with no predecessor), subject to completed prerequisites. An entry beat
+is eligible at the start, or later if its explicit prerequisites are met.
+Also keep unstarted beats tied by `location` to the current location or area,
+even if their prerequisites are not met; this is context, not permission to
+advance the plot. There is no second line cap that can hide a selected beat.
+The compact block keeps the completed count, the later-beats label, and the
+hooks-are-offers line. Missing or malformed input omits plot context when it
+cannot be rendered safely; malformed links retain active beats and the count
+only. The shared formatter and earlier disk reads are unchanged. Module files
+and plot status never change. A journal that failed to write leaves hooks unmarked.
 
 ### D5. Changing hooks is the weaver's job
 

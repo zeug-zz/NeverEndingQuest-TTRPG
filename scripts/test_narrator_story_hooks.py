@@ -45,6 +45,7 @@ def _plot(with_active=True):
     points = [{
         "id": "PP001", "title": "Now", "description": "ACTIVE_BEAT",
         "status": "in progress" if with_active else "completed",
+        "nextPoints": ["PP002", "PP003", "PP004"],
         "sideQuests": [
             _quest("OPEN_HERE", "not started", "LOC01"),
             _quest("STARTED_HERE", "in progress", "LOC01"),
@@ -52,8 +53,23 @@ def _plot(with_active=True):
         ],
     }, {
         "id": "PP002", "title": "Later", "description": "LATER_BEAT",
-        "status": "not started",
+        "status": "not started", "nextPoints": ["PP005", "PP006", "PP007"],
         "sideQuests": [_quest("OPEN_ELSEWHERE", "not started", "LOC02")],
+    }, {
+        "id": "PP003", "title": "Branch", "description": "NEXT_BRANCH",
+        "status": "not started",
+    }, {
+        "id": "PP004", "title": "Gated", "description": "BLOCKED_BRANCH",
+        "status": "not started", "prerequisites": ["PP002"],
+    }, {
+        "id": "PP005", "title": "Distant", "description": "FAR_BEAT",
+        "status": "not started", "location": "LOC09",
+    }, {
+        "id": "PP006", "title": "Local", "description": "LOCAL_BEAT",
+        "status": "not started", "location": "LOC01", "prerequisites": ["PP005"],
+    }, {
+        "id": "PP007", "title": "Area", "description": "AREA_BEAT",
+        "status": "not started", "location": "AREA001",
     }]
     return {"plotTitle": "Fixture", "mainObjective": "Goal", "plotPoints": points}
 
@@ -89,7 +105,7 @@ class TestHooksFollowThePlayers(unittest.TestCase):
         _write(MODULE_DIR / "module_plot.json", _plot())
         Path("modules/conversation_history").mkdir(parents=True)
 
-    def _outbound(self, party_size, plot=None, location_id="LOC01"):
+    def _outbound(self, party_size, plot, location_id="LOC01"):
         names = ["Acheron", "Merisiel", "Kira", "Vitreol"][:party_size]
         tracker = {
             "module": "Hook Module",
@@ -115,7 +131,7 @@ class TestHooksFollowThePlayers(unittest.TestCase):
              patch.object(prompt_assembly, "build_continuity_block", return_value=""), \
              patch.object(prompt_assembly, "_resolve_party_entity_ids", return_value=[]):
             stored = conversation_utils.update_conversation_history(
-                history, tracker, plot or _plot(), {}
+                history, tracker, plot, {}
             )
             messages, _ = prompt_assembly.compose_narrator_prompt(
                 stored, tracker, 0, None
@@ -128,7 +144,7 @@ class TestHooksFollowThePlayers(unittest.TestCase):
         return found[0]
 
     def _location(self, party_size, plot=None, location_id="LOC01"):
-        messages = self._outbound(party_size, plot, location_id)
+        messages = self._outbound(party_size, _plot() if plot is None else plot, location_id)
         content = self._only(messages, "Current Location:\n")
         return json.loads(content.split("\n", 1)[1])
 
@@ -153,7 +169,10 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                 with self.subTest(party_size=party_size, recorded=recorded):
                     location = self._location(party_size)
                     self.assertEqual(location["plotHooks"], ["MILL_HOOK"])
-                    self.assertEqual(self._marked_quests(location), {"OPEN_HERE": True})
+                    self.assertEqual(location["unstartedSideQuests"], [{
+                        "title": "OPEN_HERE",
+                        MARK_KEY: "Already offered: use only if the players ask or act on it.",
+                    }])
                     self.assertIn("already offered on an earlier visit", location[MARK_KEY])
                     self.assertIn("only if the players ask or act", location[MARK_KEY])
 
@@ -196,8 +215,12 @@ class TestHooksFollowThePlayers(unittest.TestCase):
             with self.subTest(party_size=party_size):
                 location = self._location(party_size, self._area_plot())
                 self.assertEqual(
-                    self._marked_quests(location),
-                    {"AREA_QUEST": False, "SPREAD_QUEST": True},
+                    location["unstartedSideQuests"],
+                    [
+                        {"title": "AREA_QUEST", "description": "About AREA_QUEST."},
+                        {"title": "SPREAD_QUEST",
+                         MARK_KEY: "Already offered: use only if the players ask or act on it."},
+                    ],
                 )
                 self.assertNotIn(MARK_KEY, location)
 
@@ -243,22 +266,69 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                     self.assertEqual(block.count(LATER_LABEL), 1)
                     self.assertEqual(block.count("LATER_BEAT"), 1)
                     self.assertGreater(block.index("LATER_BEAT"), block.index(LATER_LABEL))
+                    for visible in ("NEXT_BRANCH", "LOCAL_BEAT", "AREA_BEAT"):
+                        self.assertIn(visible, block)
+                    self.assertNotIn("FAR_BEAT", block)
+                    self.assertNotIn("BLOCKED_BRANCH", block)
                     self.assertIn(OFFERS_LINE, block)
                     self.assertNotIn(NO_UPCOMING, block)
                     self.assertNotIn("UPCOMING OBJECTIVES", block)
 
     def test_no_later_beats_is_still_said(self):
         plot = _plot()
-        del plot["plotPoints"][1]
+        del plot["plotPoints"][1:]
         block = self._only(self._outbound(1, plot), "=== ADVENTURE PLOT STATUS")
         self.assertIn(f"[UPCOMING]: {NO_UPCOMING}", block)
         self.assertNotIn(LATER_LABEL, block)
+
+    def test_unstarted_plot_shows_opening_beat_not_its_successors(self):
+        plot = _plot()
+        plot["plotPoints"][0]["status"] = "not started"
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                block = self._only(self._outbound(party_size, plot), "=== ADVENTURE PLOT STATUS")
+                self.assertIn("ACTIVE_BEAT", block)
+                self.assertNotIn("LATER_BEAT", block)
+                self.assertNotIn("NEXT_BRANCH", block)
+
+    def test_completed_prerequisite_opens_a_branch(self):
+        plot = _plot()
+        plot["plotPoints"][1]["status"] = "completed"
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                block = self._only(self._outbound(party_size, plot), "=== ADVENTURE PLOT STATUS")
+                self.assertIn("BLOCKED_BRANCH", block)
+
+    def test_local_beats_are_not_truncated_after_forty_lines(self):
+        plot = _plot()
+        plot["plotPoints"].extend({
+            "id": f"local-{i}", "description": f"LOCAL_EXTRA_{i:02}",
+            "status": "not started", "location": "LOC01",
+        } for i in range(41))
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                block = self._only(self._outbound(party_size, plot), "=== ADVENTURE PLOT STATUS")
+                self.assertIn("LOCAL_EXTRA_40", block)
+                self.assertNotIn("FAR_BEAT", block)
+
+    def test_bad_plot_data_does_not_stop_the_turn_or_expose_later_beats(self):
+        malformed = _plot()
+        malformed["plotPoints"][0]["nextPoints"] = "PP002"
+        for party_size in (1, 4):
+            for plot in (None, {}, {"plotPoints": None}, {"plotPoints": [None]}, malformed):
+                with self.subTest(party_size=party_size, plot=plot):
+                    messages = self._outbound(party_size, plot)
+                    self._only(messages, "Current Location:\n")
+                    self.assertNotIn("LATER_BEAT", "\n".join(m["content"] for m in messages))
+                    if plot is malformed:
+                        block = self._only(messages, "=== ADVENTURE PLOT STATUS")
+                        self.assertIn("ACTIVE_BEAT", block)
 
     def test_module_files_are_not_written(self):
         _write(Path("journal.json"), {"entries": [_entry()]})
         before = {p: p.read_bytes() for p in MODULE_DIR.rglob("*.json")}
         for party_size in (1, 4):
-            self._outbound(party_size)
+            self._outbound(party_size, _plot())
         self.assertEqual({p: p.read_bytes() for p in MODULE_DIR.rglob("*.json")}, before)
 
 
