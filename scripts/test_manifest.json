@@ -1306,6 +1306,17 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_dm_note_follows_players.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_duplicate_return_narration_fix.py",
       "kind": "unittest",
       "tier": "quarantine",
