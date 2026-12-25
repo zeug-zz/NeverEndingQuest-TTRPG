@@ -225,7 +225,8 @@ PROMPT_ASSEMBLY_BASELINES = {
     # and per-attempt debug dump I/O is gated.
     ("core/combat/turn.py", "run_combat_provider_retry_stage"): "3197d733d73b14cbbf01fb428aa2f60129c3505d97299861e7607203394f1559",
     ("core/combat/validation.py", "validate_combat_response"): "89cae998836feccb96a14a8adb1e3bb40bcd0d12204f536ef28fd9c611b9ee48",
-    ("core/combat/combat_manager.py", "summarize_dialogue"): "17ce65e820abfc829d133d5ae90a0db3ef9fcb61242378973c020f93e27994b4",
+    # Aftermath ruling: input drops mechanics; prompt asks who was spared and what was sworn.
+    ("core/combat/combat_manager.py", "summarize_dialogue"): "b01c1063ee3b2111e293f95e15d25c6777694113cebfc72a78c0724327a5b76a",
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): "7decbcf854b892139d6060d3b53f9c1f717df7f4b3682089c4972c721b521f4a",
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): "f68aef2f99636ddcf64292d4b13b07ee9b51a75b642a1b2926179a497602a9a6",
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): "d35bf17e581c9f9a4ae48b95fc7b1f0e86ea2943c84e4583d6aeac4fad4c24e8",

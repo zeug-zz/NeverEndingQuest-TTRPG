@@ -1,6 +1,7 @@
 """Provider-free vertical contracts for the two core combat summaries."""
 
 import json
+import re
 import ast
 import sys
 import unittest
@@ -26,7 +27,7 @@ _TREE = ast.parse(_SOURCE.read_text(encoding="utf-8"))
 _FUNCTIONS = {
     node.name: node for node in _TREE.body
     if isinstance(node, ast.FunctionDef)
-    and node.name in {"summarize_dialogue", "generate_combat_round_summary"}
+    and node.name in {"summarize_dialogue", "generate_combat_round_summary", "_summary_player_text"}
 }
 
 
@@ -64,7 +65,8 @@ class CombatSummaryRouterTests(unittest.TestCase):
         self.automatic_tracker = install_in_memory_usage_tracker(self)
         self.events = []
         self.owner_ns = {
-            "json": json, "time": time, "llm": llm,
+            "json": json, "re": re, "time": time, "llm": llm,
+            "_combat_aftermath_line": lambda tracker: "",
             "GameLLMTerminalError": GameLLMTerminalError,
             "make_legacy_receipt_observer": make_legacy_receipt_observer,
             "USAGE_TRACKING_AVAILABLE": True, "TEMPERATURE": 0.8,
@@ -146,7 +148,7 @@ class CombatSummaryRouterTests(unittest.TestCase):
         result = self.owner_ns["summarize_dialogue"](history, location, party)
         expected_text = "Player: Advance.\n\nDungeon Master: A strike.\n\nDungeon Master: Old ending.\n\nDungeon Master: Combat Summary: not-json\n\nDungeon Master: A plain response."
         expected_messages = [
-            {"role": "system", "content": "Your task is to create a vivid, colorful narrative summary of this combat encounter. Capture the dramatic highs and lows - critical hits, narrow misses, clever tactics, desperate moments, and heroic actions. Write it as an exciting story paragraph that captures the flow and feel of the battle. Include: the initial setup, key turning points, memorable moments, the final blow, total XP awarded, and what remains after combat (defeated foes, environmental changes). Write in past tense as a complete narrative summary, not a play-by-play. Make it engaging and memorable - this will be the permanent record of this battle."},
+            {"role": "system", "content": "Your task is to create a vivid, colorful narrative summary of this combat encounter. Capture the dramatic highs and lows - critical hits, narrow misses, clever tactics, desperate moments, and heroic actions. Write it as an exciting story paragraph that captures the flow and feel of the battle. Include: the initial setup, key turning points, memorable moments, the final blow, total XP awarded, and what remains after combat (defeated foes, environmental changes). Write in past tense as a complete narrative summary, not a play-by-play. Make it engaging and memorable - this will be the permanent record of this battle. Also record who was spared or yielded, and what was promised or threatened, and by whom, only if it happened."},
             {"role": "user", "content": expected_text},
         ]
         self.assertEqual(result, "The last foe fell.")

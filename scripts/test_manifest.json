@@ -626,6 +626,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_aftermath_handoff.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_combat_bootstrap.py",
       "kind": "unittest",
       "tier": "core",

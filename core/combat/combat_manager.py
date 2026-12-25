@@ -2048,6 +2048,66 @@ def log_conversation_structure(conversation):
     # Empty line for debug output
 
 
+# TABLETOP MODE: Python-made final statuses; the Narrator must not guess who died.
+def _combat_aftermath_line(party_tracker_data):
+    """Return one line naming who ended the fight dead or down, or an empty string."""
+    encounter_id = party_tracker_data.get("worldConditions", {}).get("activeCombatEncounter", "")
+    encounter = safe_json_load(f"modules/encounters/encounter_{encounter_id}.json") if encounter_id else None
+    if not isinstance(encounter, dict):
+        return ""
+    from utils.module_path_manager import ModulePathManager
+
+    path_manager = ModulePathManager(str(party_tracker_data.get("module", "")).replace(" ", "_"))
+    creatures = [row for row in encounter.get("creatures", []) if isinstance(row, dict)]
+    base_names = [re.sub(r"_\d+$", "", str(row.get("name", ""))) for row in creatures]
+    buckets = {"Dead": {}, "Defeated, NOT dead": {}, "Unconscious": {}, "Party down": {}}
+    for row, base in zip(creatures, base_names):
+        status = str(row.get("status", "")).lower()
+        if row.get("type") != "enemy":
+            # The encounter mirror can lag the sheet by the final turn.
+            sheet_path = path_manager.get_character_path(normalize_character_name(row.get("name", "")))
+            sheet = safe_json_load(sheet_path)
+            if isinstance(sheet, dict):
+                status = str(normalize_life_state_fields(sheet).get("status", status)).lower()
+        if status == "dead":
+            label, suffix = "Dead", ""
+        elif row.get("type") != "enemy" and status in ("unconscious", "defeated"):
+            label, suffix = "Party down", f" ({status})"
+        elif status == "defeated":
+            label = "Defeated, NOT dead"
+            suffix = {"surrendered": " (yielded)", "fled": " (fled)"}.get(row.get("defeatReason"), "")
+        elif status == "unconscious":
+            label, suffix = "Unconscious", ""
+        else:
+            continue
+        key = (base, suffix, base_names.count(base) > 1)
+        buckets[label][key] = buckets[label].get(key, 0) + 1
+    facts = [
+        f"{label}: " + ", ".join(
+            (f"{count} x {base}" if grouped else base) + suffix
+            for (base, suffix, grouped), count in members.items()
+        ) + "."
+        for label, members in buckets.items() if members
+    ]
+    if not facts:
+        return ""
+    return "Aftermath (final; overrides older room text such as 'Aggressive'): " + " ".join(facts)
+
+
+def _summary_player_text(content):
+    """Return what a player said from a combat user record, without mechanics."""
+    if "--- PLAYER ACTION ---" in content:
+        content = content.rsplit("--- PLAYER ACTION ---", 1)[1]
+        content = content.split("--- REQUIRED RESPONSE", 1)[0].split("\n=====", 1)[0]
+    elif content.startswith("Dungeon Master Note:") and "forcefully ended" not in content:
+        return ""
+    content = content.strip()
+    mechanical = ("[ALREADY_APPLIED]", "[System", "System:", "Enemies turn.")
+    if content.startswith(mechanical) or re.match(r"Round \d+ ends and Round", content):
+        return ""
+    return content
+
+
 def summarize_dialogue(conversation_history_param, location_data, party_tracker_data):
     debug("AI_CALL: Activating the third model...", category="ai_operations")
 
@@ -2057,9 +2117,13 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         if message.get("role") == "system":
             continue  # Skip system messages
         elif message.get("role") == "user":
-            clean_conversation.append(f"Player: {message.get('content', '')}")
+            spoken = _summary_player_text(message.get("content", ""))
+            if spoken:
+                clean_conversation.append(f"Player: {spoken}")
         elif message.get("role") == "assistant":
             content = message.get("content", "")
+            if content.startswith("COMBAT ROUND ") and '"deterministic": true' in content:
+                continue  # TABLETOP MODE: mechanical log digest, no narration
 
             # Check for the special "Combat Summary:" message format first
             if content.strip().startswith("Combat Summary:"):
@@ -2091,7 +2155,7 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
     clean_text = "\n\n".join(clean_conversation)
 
     dialogue_summary_prompt = [
-        {"role": "system", "content": "Your task is to create a vivid, colorful narrative summary of this combat encounter. Capture the dramatic highs and lows - critical hits, narrow misses, clever tactics, desperate moments, and heroic actions. Write it as an exciting story paragraph that captures the flow and feel of the battle. Include: the initial setup, key turning points, memorable moments, the final blow, total XP awarded, and what remains after combat (defeated foes, environmental changes). Write in past tense as a complete narrative summary, not a play-by-play. Make it engaging and memorable - this will be the permanent record of this battle."},
+        {"role": "system", "content": "Your task is to create a vivid, colorful narrative summary of this combat encounter. Capture the dramatic highs and lows - critical hits, narrow misses, clever tactics, desperate moments, and heroic actions. Write it as an exciting story paragraph that captures the flow and feel of the battle. Include: the initial setup, key turning points, memorable moments, the final blow, total XP awarded, and what remains after combat (defeated foes, environmental changes). Write in past tense as a complete narrative summary, not a play-by-play. Make it engaging and memorable - this will be the permanent record of this battle. Also record who was spared or yielded, and what was promised or threatened, and by whom, only if it happened."},
         {"role": "user", "content": clean_text}
     ]
 
@@ -2121,6 +2185,9 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
     except (json.JSONDecodeError, KeyError):
         # Not JSON or doesn't have narration field, use as-is
         pass
+
+    # TABLETOP MODE: Facts travel with the handoff only, not the area record.
+    handoff = "\n\n".join(filter(None, (dialogue_summary, _combat_aftermath_line(party_tracker_data))))
 
     current_location_id = party_tracker_data["worldConditions"]["currentLocationId"]
     debug(f"STATE_CHANGE: Current location ID: {current_location_id}", category="encounter_setup")
@@ -2169,7 +2236,7 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         area_data = safe_json_load(area_file)
         if not area_data:
             error(f"FILE_OP: Failed to load area file: {area_file}", category="file_operations")
-            return dialogue_summary
+            return handoff
 
         for i, loc in enumerate(area_data["locations"]):
             if loc["locationId"] == current_location_id:
@@ -2180,7 +2247,7 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
             error(f"FILE_OP: Failed to save area file: {area_file}", category="file_operations")
         debug(f"STATE_CHANGE: Encounter {encounter_id} added to {area_file}.", category="encounter_setup")
 
-        conversation_history_param.append({"role": "assistant", "content": f"Combat Summary: {dialogue_summary}"})
+        conversation_history_param.append({"role": "assistant", "content": f"Combat Summary: {handoff}"})
         conversation_history_param.append({"role": "user", "content": "The combat has concluded. What would you like to do next?"})
 
         debug(f"FILE_OP: Attempting to write to file: {conversation_history_file}", category="file_operations")
@@ -2191,7 +2258,7 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         info("SUCCESS: Conversation history updated with encounter summary.", category="combat_events")
     else:
         error(f"VALIDATION: Location {current_location_id} not found in location data or location data is incorrect.", category="combat_events")
-    return dialogue_summary
+    return handoff
 
 def merge_updates(original_data, updated_data):
     fields_to_update = ['hitPoints', 'equipment', 'attacksAndSpellcasting', 'experience_points']
@@ -2647,6 +2714,16 @@ def format_npc_for_combat(npc_data, npc_role=None):
     else:
         npc_skills_display = 'none'
 
+    # TABLETOP MODE: Companion to-hit comes from the sheet's attackBonus, as "+N to hit" when it is an integer.
+    npc_attack_entries = []
+    for attack in npc_data.get('attacksAndSpellcasting', []):
+        to_hit = attack.get('attackBonus')
+        to_hit_part = f"{to_hit:+d} to hit, " if isinstance(to_hit, int) and not isinstance(to_hit, bool) else ""
+        npc_attack_entries.append(
+            f"{attack['name']} ({attack.get('type', 'melee')}, {to_hit_part}"
+            f"{attack.get('damageDice', '1d4')} {attack.get('damageType', 'bludgeoning')})"
+        )
+
     # Build the formatted string (exactly matching conversation_utils format)
     formatted_data = f"""NPC: {npc_data.get('name', 'Unknown')}
 ROLE: {npc_role if npc_role else 'Adventurer'} | TYPE: {npc_data.get('character_type', 'npc').capitalize()} | LVL: {npc_data.get('level', 1)} | RACE: {npc_data.get('race', 'Unknown')} | CLASS: {npc_data.get('class', 'Unknown')} | ALIGN: {npc_data.get('alignment', 'neutral')[:2].upper()} | BG: {npc_data.get('background', 'None')}
@@ -2669,7 +2746,7 @@ FEATS: {', '.join([f['name'] for f in npc_data.get('feats', [])])}
 TEMP FX: {', '.join([e['name'] for e in npc_data.get('temporaryEffects', [])])}
 EQUIP: {equipment_str}
 AMMO: {', '.join([f"{a['name']} x{a['quantity']}" for a in npc_data.get('ammunition', [])])}
-ATK: {', '.join([f"{a['name']} ({a.get('type', 'melee')}, {a.get('damageDice', '1d4')} {a.get('damageType', 'bludgeoning')})" for a in npc_data.get('attacksAndSpellcasting', [])])}"""
+ATK: {', '.join(npc_attack_entries)}"""
 
     supernatural_summary = get_supernatural_state_summary(npc_data, include_effects=True)
     if supernatural_summary:
