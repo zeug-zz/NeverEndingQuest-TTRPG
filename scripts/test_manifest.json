@@ -4134,6 +4134,15 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_startup_fresh_setup.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_startup_module_scan_hygiene.py",
       "kind": "unittest",
       "tier": "core",
