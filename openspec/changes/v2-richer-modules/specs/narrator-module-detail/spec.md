@@ -25,6 +25,14 @@ Generation MUST ask for each person's `wants`, and MAY record `secret` only toge
 - **WHEN** a generated person has a `secret`
 - **THEN** `revealedWhen` accompanies it in the saved room and reaches the Narrator with it
 
+#### Scenario: Room rewritten after play
+- **WHEN** a room rewrite retains a person by exact name ignoring case but omits any of `wants`, `secret`, or `revealedWhen`
+- **THEN** the omitted fields are preserved, supplied values are not overwritten, and removed people are not restored
+
+#### Scenario: Player-facing data
+- **WHEN** a player receives a payload derived from a room containing these person fields
+- **THEN** the raw `wants`, `secret`, and `revealedWhen` are not exposed
+
 #### Scenario: Existing module
 - **WHEN** a published module has none of these fields
 - **THEN** its files are not rewritten and it validates as before

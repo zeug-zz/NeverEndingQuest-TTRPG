@@ -22,6 +22,13 @@ from utils.spatial_contract import build_location_aliases, build_tactical_grid
 from utils.toolkit_adaptation_output_safety import emit_adaptation_telemetry
 
 
+# TABLETOP MODE: Share person guidance across batch and field generation.
+_PERSON_GUIDANCE = """- Give each NPC a "wants" string describing a concrete current aim.
+- A "secret" string is optional. Include it only with a "revealedWhen" string stating what would bring it out in play; otherwise omit both.
+Wants and secrets are openings for the players, not a script.
+"""
+
+
 @dataclass
 class LocationPromptGuide:
     """Detailed prompts and examples for each location field"""
@@ -133,7 +140,8 @@ class LocationPromptGuide:
     {
         "name": "Grimtooth the Gatekeeper",
         "description": "A scarred hobgoblin veteran with a missing eye",
-        "attitude": "hostile"
+        "attitude": "hostile",
+        "wants": "Get his crew paid before dawn."
     }
     
     NPCs should:
@@ -142,7 +150,7 @@ class LocationPromptGuide:
     - Connect to plot/quests when possible
     
     Note: Your main.py will generate full stats when needed.
-    """
+    """ + _PERSON_GUIDANCE
 
     monsters: str = """
     Creatures that may be encountered here.
@@ -586,6 +594,8 @@ Each location must include ALL required fields from the location schema.
 - Include "accessibility" (describe how easily the location can be accessed)
 - Include "dangerLevel" (must be "Low", "Medium", "High", or "Very High")
 - Include "features" (array of objects with name and description)
+
+{_PERSON_GUIDANCE}
 
 DOOR STRUCTURE: Every door must have ALL these fields:
 - name (string): e.g., "North Door", "Secret Panel"

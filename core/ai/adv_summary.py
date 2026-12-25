@@ -129,6 +129,30 @@ def compare_and_update(original, updates):
                 changes[key] = value
     return changes
 
+
+def _restore_omitted_person_fields(original_npcs: object, rewritten_npcs: object) -> None:
+    # TABLETOP MODE: The rewrite owns roster membership and any values it supplies.
+    if not isinstance(original_npcs, list) or not isinstance(rewritten_npcs, list):
+        return
+
+    by_name: dict[str, dict[str, object] | None] = {}
+    for person in original_npcs:
+        if not isinstance(person, dict) or not isinstance(name := person.get("name"), str):
+            continue
+        key = name.casefold()
+        by_name[key] = None if key in by_name else person
+
+    for person in rewritten_npcs:
+        if not isinstance(person, dict) or not isinstance(name := person.get("name"), str):
+            continue
+        previous = by_name.get(name.casefold())
+        if previous is None:
+            continue
+        for field in ("wants", "secret", "revealedWhen"):
+            if field in previous:
+                person.setdefault(field, previous[field])
+
+
 def update_location_json(adventure_summary, location_info, current_area_id_from_main):
     debug_print(f"Updating location JSON for {location_info['name']} with all changes")
 
@@ -204,6 +228,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
         - Update 'adventureSummary' with a brief summary of what occurred at this location (2-3 sentences).
         - Modify 'description' if the location has changed significantly.
         - Update 'npcs', 'monsters', 'resourcesAvailable', 'plotHooks', etc., based on recent events. Be aware of any mispellings of NPCs or monsters and make sure to not create new entities if the player commands it, directs it, or mispells. For example, if the area started with an NPC called Mordenkainen, and the player refers to the NPC as Mordy, don't add Mordy to the NPC list in addition to Mordenkainen.
+        - Keep 'wants', 'secret', and 'revealedWhen' as they are unless play changed them (a want was met or abandoned, a secret is now known); if so, say so in the field.
         - Create a new 'encounter' entry for this update. The encounterId should be the location's locationId (e.g., 'R01', 'R02') appended with '-E' and then the next sequential number (e.g., if locationId is 'R01' and there are 2 existing encounters, the new encounterId should be 'R01-E3'). Do NOT include the area ID prefix.
         - Adjust 'dangerLevel' if applicable.
         - Update any other fields that may have changed due to the party's actions such as items removed or added, damage to the location, traps disabled, doors smashed, or anything else impacting the area.
@@ -263,6 +288,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
                     debug_print(f"Fixed empty encounter ID to: {encounter_id}")
 
             validate_location_json(updated_location, loca_single_item_schema)
+            _restore_omitted_person_fields(location_info.get("npcs"), updated_location.get("npcs"))
 
             debug_print(f"Getting area path for ID: {current_area_id_from_main}")
             # Get current module from party tracker for consistent path resolution
@@ -309,7 +335,8 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
                 if location.get("name") == location_info.get("name"): # Use .get for safety
                     debug_print(f"Found matching location at index {i}")
                     changes = compare_and_update(all_locations["locations"][i], updated_location)
-                    debug_print(f"Changes to apply: {json.dumps(changes) if changes else 'No changes'}")
+                    # TABLETOP MODE: Do not log room values that can contain Narrator-only fields.
+                    debug_print(f"Location fields to update: {', '.join(changes) or 'none'}")
                     deep_update(all_locations["locations"][i], changes)
                     found_and_updated = True
                     debug_print("Location updated successfully")

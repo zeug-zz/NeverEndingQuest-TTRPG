@@ -26,4 +26,4 @@ None.
 
 ## Impact
 
-First PR: `core/generators/location_generator.py`, `core/generators/area_generator.py` and focused tests, subject to the room rewrite and player projection trace. Later PR: `core/ai/conversation_utils.py`, focused tests and prompt goldens. Same path for 1-PC and multi-PC parties. No change to provider routing, outage behavior or mechanics.
+First PR: `core/ai/adv_summary.py` preserves omitted room person fields before the generator adds them in `core/generators/location_generator.py`; `core/generators/area_generator.py` stops writing filler. Check player payloads before enabling generation. Later PR: `core/ai/conversation_utils.py`, focused tests and prompt goldens. Same path for 1-PC and multi-PC parties. No change to provider routing, outage behavior or mechanics.
