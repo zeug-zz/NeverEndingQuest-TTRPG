@@ -258,7 +258,10 @@ def prepare_initial_combat_state(
         state_line += f", {player_condition}"
     if player_conditions:
         state_line += f", conditions: {','.join(player_conditions)}"
-    spellcasting = player_info.get("spellcasting", {})
+    # TABLETOP MODE: Never show another PC's slots just because it loaded last.
+    active_pc = getattr(inputs.multi_pc_manager, "current_pc_name", None)
+    own_sheet = not active_pc or active_pc == player_name_display
+    spellcasting = player_info.get("spellcasting", {}) if own_sheet else {}
     slot_parts = []
     if spellcasting and "spellSlots" in spellcasting:
         spell_slots = spellcasting["spellSlots"]
@@ -421,8 +424,13 @@ def assemble_combat_context(
         player_condition = player_info.get("condition", "none")
         player_conditions = player_info.get("condition_affected", [])
 
+    # TABLETOP MODE: The active PC's sheet is sent separately; never send
+    # another PC's features or slots just because that PC was loaded last.
+    active_pc = getattr(multi_pc_manager, "current_pc_name", None)
+    own_sheet = not active_pc or active_pc == player_name_display
+
     class_features_names = []
-    if fresh_player_data:
+    if fresh_player_data and own_sheet:
         class_features = fresh_player_data.get("classFeatures", [])
         class_features_names = [feature.get("name", "") for feature in class_features if feature.get("name")]
 
@@ -434,7 +442,7 @@ def assemble_combat_context(
     if player_conditions:
         state_line += f", conditions: {','.join(player_conditions)}"
 
-    spellcasting = player_info.get("spellcasting", {})
+    spellcasting = player_info.get("spellcasting", {}) if own_sheet else {}
     if spellcasting and "spellSlots" in spellcasting:
         spell_slots = spellcasting["spellSlots"]
         slot_parts = []

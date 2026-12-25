@@ -18,6 +18,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 from core.combat.debug_dumps import combat_debug_dumps_enabled
+from core.combat.request_context import with_combat_context
 import core.combat.validation as combat_validation
 from utils.combat_latency_trace import (
     build_work_unit_trace_context,
@@ -560,17 +561,19 @@ def prepare_combat_normal_turn(
             dependencies.save_json(inputs.conversation_history_file, conversation_history)
         return CombatNormalTurnResult("continue", session, encounter_data, party_tracker_data, conversation_history)
 
+    # TABLETOP MODE: Ground inventory on the active PC, not the last one loaded.
+    active_pc = getattr(multi_pc_manager, "current_pc_name", None)
     inventory_context = dependencies.enhance_inventory_context(
         InventoryContextInputs(
             user_input_text=user_input_text,
-            player_name_display=state.player_name_display,
+            player_name_display=active_pc or state.player_name_display,
             path_manager=state.path_manager,
             normalize_character_name=dependencies.normalize_character_name,
             safe_json_load=dependencies.safe_json_load,
             enhance_player_input_with_inventory=dependencies.enhance_player_input_with_inventory,
             party_tracker_data=party_tracker_data,
             debug=dependencies.debug,
-            preexisting_player_data=state.fresh_player_data,
+            preexisting_player_data=None if active_pc else state.fresh_player_data,
         )
     )
     user_input_text = inventory_context.user_input_text
@@ -930,6 +933,13 @@ def run_combat_provider_retry_stage(
             retry_request_history = conversation_history_for_prompt(conversation_history)
             if result.retry_feedback_note:
                 retry_request_history.append({"role": "user", "content": result.retry_feedback_note})
+            # TABLETOP MODE: Fresh, outbound-only active-PC and people context.
+            retry_request_history = with_combat_context(
+                retry_request_history,
+                encounter_data=encounter_data,
+                party_tracker_data=inputs.party_tracker_data,
+                multi_pc_manager=inputs.multi_pc_manager,
+            )
             result.retry_request_history = retry_request_history
 
             try:

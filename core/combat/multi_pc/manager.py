@@ -2044,15 +2044,15 @@ REQUIRED RESPONSE:
 ==============================================================================
 CURRENT PHASE: PC_PHASE | ACTIVE ACTOR: {actor_name}
 AWAITING /end COMMAND: YES (enemies cannot act yet)
-[BLOCKED] FORBIDDEN ACTORS (DO NOT NARRATE): {forbidden_str[:70]}
+[BLOCKED] FORBIDDEN ACTORS (MAY NOT ACT): {forbidden_str[:70]}
 REQUIRED RESPONSE:
 1. Narrate ONLY the result of {actor_name}'s declared action.
-2. FLAVOR TEXT: Treat shouts/battle cries as roleplay from {actor_name}.
+2. SPEECH (allowed besides rule 1): When a player speaks to, taunts, pleads with or offers terms to someone present who is not a PC, that one may answer in words or react in one sentence. Speech is not an action. NO movement, attack, damage, spell or state change for anyone but {actor_name}.
 3. STOP IMMEDIATELY after this single resolution.
-4. DO NOT narrate actions for other PCs. Await /end for enemy phase.
+4. DO NOT act or speak for other PCs. Await /end for enemy phase.
 5. DO NOT name or prompt the next PC. The facilitator controls turn order.
 6. Return structured JSON with plan, narration, combat_round, actions.
-[WARNING] VIOLATION = CRITICAL FAILURE: Narrating for forbidden actors will
+[WARNING] VIOLATION = CRITICAL FAILURE: Acting for forbidden actors will
 cause combat desync. Only [{actor_name}] has authority to act now.
 ==============================================================================
 """

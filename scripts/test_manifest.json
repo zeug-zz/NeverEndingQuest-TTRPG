@@ -912,6 +912,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_request_context.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_combat_resume_replay_guards.py",
       "kind": "unittest",
       "tier": "core",

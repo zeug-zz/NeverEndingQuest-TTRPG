@@ -478,6 +478,19 @@ class HeardTests(_TempCampaign):
                 '- mira said: "We burn the mill." (heard by: Malarok)'])
             self.assertIn("Players: I name the cat Biscuit.", request)
 
+    def test_resident_listed_as_npc_and_monster_heard_the_plan(self) -> None:
+        self._room()
+        path = Path("modules/Test_Module/areas/R01.json")
+        area = json.loads(path.read_text(encoding="utf-8"))
+        for key in ("npcs", "monsters"):
+            area["locations"][0][key].append({"name": "Gorvek"})
+        path.write_text(json.dumps(area), encoding="utf-8")
+        self._heard("We burn the mill.", ["Gorvek"])
+        for members in (SOLO, FOUR):
+            request = self._sent(members)[1]["content"]
+            self.assertEqual(request.partition(self.HEADER)[2].strip().splitlines(), [
+                '- mira said: "We burn the mill." (heard by: Gorvek)'])
+
     def test_nothing_heard_or_broken_memory_weaves_as_before(self) -> None:
         for members in (SOLO, FOUR):
             before = self._sent(members)  # No area and no memory at all.

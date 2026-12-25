@@ -515,7 +515,8 @@ def _exact_name(value: object) -> str:
     return value.strip().casefold() if isinstance(value, str) else ""
 
 
-def _room_people(place: dict[str, str]) -> list[str]:
+def _room_people(place: dict[str, str]) -> list[list[str]]:
+    """Names of the current room's npcs list and monsters list, kept apart."""
     area = safe_read_json(ModulePathManager(place["module"]).get_area_path(place["area"]))
     locations = area.get("locations") if isinstance(area, dict) else None
     if not isinstance(locations, list):
@@ -524,7 +525,7 @@ def _room_people(place: dict[str, str]) -> list[str]:
              and room.get("locationId") == place["location"]]
     if len(rooms) != 1:
         raise ValueError("missing or ambiguous current room")
-    people = []
+    lists = []
     for key in ("npcs", "monsters"):
         entries = rooms[0].get(key, [])
         if not isinstance(entries, list):
@@ -532,8 +533,8 @@ def _room_people(place: dict[str, str]) -> list[str]:
         names = [entry.get("name") if isinstance(entry, dict) else entry for entry in entries]
         if not all(map(_exact_name, names)):
             raise ValueError("invalid room person name")
-        people.extend(names)
-    return people
+        lists.append(names)
+    return lists
 
 
 def _spoken_hearing(
@@ -610,11 +611,14 @@ def build_people_heard_block(
         scope, place = get_campaign_instance_id(), departed or scene_place(tracker)
         if not scope or not place or not place["module"] or not place["area"]:
             raise ValueError("missing campaign or current room")
-        # Count entries, not distinct spellings, including across the two room lists.
         roster = list(party_character_names(tracker))
         players = {_exact_name(name) for name, role in roster if role == "player"}
-        people = _room_people(place)
-        room_counts = Counter(map(_exact_name, people))
+        # A repeat inside one room list is ambiguous; one person in npcs and monsters is one.
+        room_lists = _room_people(place)
+        room_counts: Counter[str] = Counter()
+        for names in room_lists:
+            room_counts |= Counter(map(_exact_name, names))  # Max per list, not a sum.
+        people = [name for names in room_lists for name in names]
         # TABLETOP MODE: whoever travelled on is not a resident of the departed room.
         travelling = {_exact_name(name) for name, _ in roster} if departed else set()
         locals_by_name = {_exact_name(name): name.strip() for name in people
