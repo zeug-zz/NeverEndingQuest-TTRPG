@@ -3373,6 +3373,19 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_player_lines_provider_hygiene.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [
+        "openai"
+      ],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_player_origin_binding.py",
       "kind": "unittest",
       "tier": "quarantine",
@@ -4259,6 +4272,15 @@
     {
       "path": "scripts/test_step_4_3_negative_archive_failure.py",
       "kind": "script",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_story_keeps_player_words.py",
+      "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
       "provider_network_markers": [],
