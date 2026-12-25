@@ -4658,6 +4658,14 @@ def run_game_loop():
         from utils.startup_wizard import initialize_game_files_from_bu
         initialize_game_files_from_bu()
 
+        # TABLETOP MODE: A companion that is never updated would otherwise keep
+        # a doubled weapon bonus forever.
+        from updates.update_character_info import correct_party_weapon_totals
+        try:
+            correct_party_weapon_totals()
+        except Exception as e:
+            error(f"FAILURE: Weapon bonus correction failed: {e}", category="character_updates")
+
         # Start the output sender thread
         output_thread = threading.Thread(target=send_output_to_clients, daemon=True)
         output_thread.start()
