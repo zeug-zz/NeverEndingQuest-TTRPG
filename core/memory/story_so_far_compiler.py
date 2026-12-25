@@ -15,14 +15,17 @@ import hashlib
 import json
 import os
 import sqlite3
-import textwrap
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH, init_memory_db
-from core.memory.session_diary import collect_player_lines_by_window
+from core.memory.session_diary import (
+    collect_player_lines_by_window,
+    format_credit_line,
+    parse_stored_contributions,
+)
 from model_config import DM_SUMMARIZATION_MODEL
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, error, warning
@@ -48,13 +51,28 @@ PAGE_MARGIN_X = 72
 PAGE_MARGIN_TOP = 740
 PAGE_MARGIN_BOTTOM = 72
 LINE_HEIGHT = 14
-CHARS_PER_LINE = 92
+PDF_FONT_SIZE = 12
+PAGE_TEXT_WIDTH = PAGE_WIDTH - 2 * PAGE_MARGIN_X  # 468 pt
+CHARS_PER_LINE = 80
+# TABLETOP MODE: Helvetica advance widths (1/1000 em) for codes 32-126 as WinAnsiEncoding
+# maps them (39 is quotesingle, 96 is grave), from the Adobe Helvetica AFM. Other glyphs count
+# as a full em, so a line is never measured narrower than it prints.
+HELVETICA_WIDTHS = dict(zip(range(32, 127), (
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
+    556, 556, 556, 556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556,
+    1015, 667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778,
+    667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278, 278, 278, 469, 556,
+    333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+)))
 PLAYED_STATUSES = ("completed", "in progress")
-CREDIT_VERBS = {"introduction": "introduced", "decision": "decided"}
 # TABLETOP MODE: A page players keep shows a few credits; the Diary keeps them all.
 MAX_CREDIT_LINES = 8
-# Bump when credit rendering changes, so cached PDFs are not served stale.
+# Bump when credit rendering changes, so cached chapters are not served stale.
 CREDIT_RENDERING_VERSION = 2
+# Bump when PDF layout or encoding changes, so cached PDFs are not served stale.
+PDF_LAYOUT_VERSION = 2
+DEFAULT_PDF_TITLE = "Story So Far"
 # TABLETOP MODE: One request writes one session's chapter.
 CHAPTER_INSTRUCTIONS = """
 
@@ -117,27 +135,14 @@ def _sanitize_story_text(story_text: str) -> str:
             text = text[:marker_index]
             break
 
-    text = _ascii_fold(text)
+    text = _plain_text(text)
     text = text.replace("?", "'") if "?s" in text or "?d" in text else text
     return text.strip()
 
 
-def _ascii_fold(text: str) -> str:
-    """Replace typographic punctuation and force ASCII."""
-    replacements = {
-        "\u2018": "'",
-        "\u2019": "'",
-        "\u201c": '"',
-        "\u201d": '"',
-        "\u2013": "--",
-        "\u2014": "--",
-        "\u2026": "...",
-        "\u00a0": " ",
-    }
-    for old, new in replacements.items():
-        text = text.replace(old, new)
-
-    return text.encode("ascii", "replace").decode("ascii")
+def _plain_text(text: str) -> str:
+    """Tidy whitespace; accents and typographic punctuation stay for the PDF encoder."""
+    return text.replace("\u00a0", " ").replace("\r", " ").replace("\t", " ")
 
 
 def _connect(db_path: str) -> sqlite3.Connection:
@@ -146,31 +151,6 @@ def _connect(db_path: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
-
-
-def _parse_contributions(raw: Any) -> List[Dict[str, str]]:
-    """Read one entry's contributions, dropping anything malformed."""
-    try:
-        items = json.loads(raw)
-        if not isinstance(items, list):
-            raise ValueError("contributions is not a list")
-    except (ValueError, TypeError, RecursionError) as parse_error:
-        warning(
-            f"STORY_SO_FAR: Contributions unreadable ({type(parse_error).__name__})",
-            category="memory_db",
-        )
-        return []
-
-    contributions = []
-    for item in items:
-        fields = item if isinstance(item, dict) else {}
-        values = {key: fields.get(key) for key in ("kind", "character", "words")}
-        valid = all(isinstance(value, str) and value.strip() for value in values.values())
-        if valid and values["kind"] in PLAYER_CONTRIBUTION_KINDS:
-            contributions.append(values)
-    if len(contributions) != len(items):
-        warning("STORY_SO_FAR: Malformed contributions skipped", category="memory_db")
-    return contributions
 
 
 def _entry_window(raw_counts: Any) -> Tuple[int, int]:
@@ -199,7 +179,7 @@ def _load_confirmed_entries(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
 
     entries: List[Dict[str, Any]] = []
     for row in rows:
-        contributions = _parse_contributions(row["contributions_json"])
+        contributions = parse_stored_contributions(row["contributions_json"])
         entries.append(
             {
                 "diary_id": row["diary_id"],
@@ -328,16 +308,10 @@ def _pick_credits(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
     return [items[index] for index in chosen]
 
 
-def _credit_line(item: Dict[str, str]) -> str:
-    # Collapsing whitespace keeps player words from forging further lines.
-    line = f"{item['character']} {CREDIT_VERBS[item['kind']]}: {item['words']}"
-    return _ascii_fold(" ".join(line.split()))
-
-
 def _credit_chapter(prose: str, entry: Dict[str, Any]) -> str:
     """Append Python-written credit lines, by character name, under one chapter."""
     lines = [prose] if prose else []
-    lines.extend(map(_credit_line, _pick_credits(entry.get("contributions", []))))
+    lines.extend(map(format_credit_line, _pick_credits(entry.get("contributions", []))))
     return "\n".join(lines)
 
 
@@ -507,7 +481,7 @@ def _chapter_heading(number: int, entry: Dict[str, Any]) -> str:
     location = str(entry["checkpoint"].get("location") or "").strip()
     if location and location != "Unknown Location":
         date = f"{location}, {date}"
-    return _ascii_fold(f"Chapter {number}: {date}")
+    return _plain_text(f"Chapter {number}: {date}")
 
 
 def _diary_notes(entry: Dict[str, Any]) -> str:
@@ -544,48 +518,89 @@ def _ensure_cache_dir() -> None:
     os.makedirs(_resolve_runtime_path(STORY_CACHE_DIR), exist_ok=True)
 
 
-def _escape_pdf_text(text: str) -> str:
-    """Escape text for a literal PDF text object."""
-    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+def _pdf_bytes(text: str) -> bytes:
+    """Encode for /WinAnsiEncoding: cp1252 as-is, else an ASCII equivalent, else '?'."""
+    encoded = bytearray()
+    for char in text:
+        try:
+            encoded += char.encode("cp1252")
+        except UnicodeEncodeError:
+            encoded += unicodedata.normalize("NFKD", char).encode("ascii", "ignore") or b"?"
+    return bytes(encoded)
 
 
-def _build_pdf_pages(story_text: str) -> List[List[str]]:
-    """Wrap story text into page-sized line buckets."""
-    paragraphs = story_text.split("\n")
-    pages: List[List[str]] = []
-    current_page: List[str] = []
-    max_lines_per_page = max(
-        1, int((PAGE_MARGIN_TOP - PAGE_MARGIN_BOTTOM) / LINE_HEIGHT)
-    )
+def _escape_pdf_text(data: bytes) -> bytes:
+    """Escape a PDF literal string's delimiters and backslashes."""
+    return data.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
-    for paragraph in paragraphs:
-        clean = paragraph.strip()
-        if not clean:
-            wrapped_lines = [""]
+
+def _pdf_text_width(text: str) -> float:
+    """Width in points of text set in Helvetica at PDF_FONT_SIZE."""
+    units = sum(HELVETICA_WIDTHS.get(ord(char), 1000) for char in text)
+    return units * PDF_FONT_SIZE / 1000
+
+
+def _fits_line(text: str) -> bool:
+    """True when a line stays within the character ceiling and the right margin."""
+    return len(text) <= CHARS_PER_LINE and _pdf_text_width(text) <= PAGE_TEXT_WIDTH
+
+
+def _break_word(word: str) -> List[str]:
+    """Split one word into pieces that each fit on a line."""
+    pieces: List[str] = []
+    piece = ""
+    for char in word:
+        if piece and not _fits_line(piece + char):
+            pieces.append(piece)
+            piece = ""
+        piece += char
+    pieces.append(piece)
+    return pieces
+
+
+def _pdf_wrap(paragraph: str) -> List[str]:
+    """Greedy word wrap by Helvetica width; a word too wide for one line is broken."""
+    lines: List[str] = []
+    current = ""
+    for word in paragraph.split():
+        if not _fits_line(word):
+            if current:
+                lines.append(current)
+                current = ""
+            *pieces, current = _break_word(word)
+            lines.extend(pieces)
+            continue
+        candidate = f"{current} {word}" if current else word
+        if _fits_line(candidate):
+            current = candidate
         else:
-            wrapped_lines = textwrap.wrap(clean, width=CHARS_PER_LINE) or [clean]
-
-        for line in wrapped_lines:
-            if len(current_page) >= max_lines_per_page:
-                pages.append(current_page)
-                current_page = []
-            current_page.append(line)
-
-        if len(current_page) >= max_lines_per_page:
-            pages.append(current_page)
-            current_page = []
-        current_page.append("")
-
-    if current_page:
-        pages.append(current_page)
-    if not pages:
-        pages.append([""])
-    return pages
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+    return lines
 
 
-def _build_pdf_bytes(story_text: str) -> bytes:
-    """Build a simple multi-page PDF from story text."""
-    pages = _build_pdf_pages(story_text)
+def _build_pdf_pages(title: str, story_text: str) -> List[List[str]]:
+    """Wrap the title and story into page-sized buckets, one blank line between paragraphs."""
+    title_lines = _pdf_wrap(title.strip()) or [DEFAULT_PDF_TITLE]
+    lines: List[str] = [*title_lines, ""]
+    for paragraph in story_text.split("\n"):
+        clean = paragraph.strip()
+        if clean:
+            lines.extend(_pdf_wrap(clean))
+        elif lines[-1]:
+            lines.append("")
+    while len(lines) > 1 and not lines[-1]:
+        lines.pop()
+
+    max_lines_per_page = max(1, int((PAGE_MARGIN_TOP - PAGE_MARGIN_BOTTOM) / LINE_HEIGHT))
+    return [lines[start:start + max_lines_per_page] for start in range(0, len(lines), max_lines_per_page)]
+
+
+def _build_pdf_bytes(story_text: str, title: str) -> bytes:
+    """Build a simple multi-page PDF from the title and story text."""
+    pages = _build_pdf_pages(title, story_text)
     objects: List[bytes] = []
 
     page_object_numbers: List[int] = []
@@ -603,30 +618,24 @@ def _build_pdf_bytes(story_text: str) -> bytes:
             "ascii"
         )
     )
-    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    objects.append(
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+    )
 
     for page_index, lines in enumerate(pages):
-        content_lines = [
-            "BT",
-            f"/F1 12 Tf",
-            f"{LINE_HEIGHT} TL",
-            f"{PAGE_MARGIN_X} {PAGE_MARGIN_TOP} Td",
+        content: List[bytes] = [
+            b"BT",
+            f"/F1 {PDF_FONT_SIZE} Tf".encode("ascii"),
+            f"{LINE_HEIGHT} TL".encode("ascii"),
+            f"{PAGE_MARGIN_X} {PAGE_MARGIN_TOP} Td".encode("ascii"),
         ]
-        first_line_written = False
-        for line in lines:
+        for index, line in enumerate(lines):
+            if index:
+                content.append(b"T*")
             if line:
-                escaped = _escape_pdf_text(line)
-                if not first_line_written:
-                    content_lines.append(f"({escaped}) Tj")
-                    first_line_written = True
-                else:
-                    content_lines.append("T*")
-                    content_lines.append(f"({escaped}) Tj")
-            else:
-                if first_line_written:
-                    content_lines.append("T*")
-        content_lines.append("ET")
-        stream_data = "\n".join(content_lines).encode("latin-1", errors="replace")
+                content.append(b"(" + _escape_pdf_text(_pdf_bytes(line)) + b") Tj")
+        content.append(b"ET")
+        stream_data = b"\n".join(content)
 
         page_object = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] "
@@ -698,6 +707,8 @@ def build_confirmed_story_text(
             return {"status": "confirm_required", "model_calls": pending}
 
         context = _get_current_campaign_context()
+        # TABLETOP MODE: The PDF title is the module name; an unknown module gets none.
+        title = "" if context["module_name"].lower() == "unknown" else context["campaign_name"]
         sections: List[str] = []
         previous = ""
         failed = 0
@@ -742,6 +753,7 @@ def build_confirmed_story_text(
             "status": "success",
             "db_path": db_path,
             "story_text": "\n\n".join(sections),
+            "title": title,
             "confirmed_count": len(entries),
             "fingerprint": _compute_confirmed_fingerprint(entries),
             "generation_mode": generation_mode,
@@ -763,11 +775,11 @@ def build_confirmed_story_text(
             conn.close()
 
 
-def render_story_pdf(story_text: str, output_path: str) -> Dict[str, Any]:
-    """Render story text to a simple PDF file."""
+def render_story_pdf(story_text: str, output_path: str, title: str = "") -> Dict[str, Any]:
+    """Render story text to a simple PDF file, headed by the campaign title."""
     try:
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
-        pdf_bytes = _build_pdf_bytes(story_text or "")
+        pdf_bytes = _build_pdf_bytes(story_text or "", title)
         with open(output_path, "wb") as handle:
             handle.write(pdf_bytes)
         return {
@@ -799,8 +811,11 @@ def get_or_build_story_pdf(
         return story_result
 
     # TABLETOP MODE: Keyed on the text, so a PDF with a failed chapter is never
-    # served once that chapter has been written.
-    fingerprint = hashlib.sha256(story_result["story_text"].encode("utf-8")).hexdigest()
+    # served once that chapter has been written; the layout version retires old PDFs.
+    title = str(story_result.get("title", ""))
+    fingerprint = hashlib.sha256(
+        json.dumps([PDF_LAYOUT_VERSION, title, story_result["story_text"]]).encode("utf-8")
+    ).hexdigest()
 
     _ensure_cache_dir()
     cache_path = os.path.join(
@@ -834,7 +849,7 @@ def get_or_build_story_pdf(
                 }
 
         render_result = render_story_pdf(
-            str(story_result.get("story_text", "")), cache_path
+            str(story_result.get("story_text", "")), cache_path, title
         )
         if render_result.get("status") != "success":
             return render_result

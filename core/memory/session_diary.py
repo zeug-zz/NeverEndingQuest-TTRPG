@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.memory.character_memory_identity import CharacterOwners
-from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
+from core.memory.committed_events import CREDIT_VERBS
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from model_config import DM_SUMMARIZATION_MODEL
@@ -1734,18 +1734,20 @@ def _load_player_contributions(conn: sqlite3.Connection) -> List[Dict[str, Any]]
         owners = CharacterOwners()
         if not owners.scope:
             return []
+        kinds = tuple(CREDIT_VERBS)
+        placeholders = ", ".join("?" * len(kinds))
         rows = conn.execute(
-            """
+            f"""
             SELECT ce.event_id, me.event_type, me.detail_json, e.opaque_id, e.display_name
             FROM committed_events AS ce
             JOIN memory_events AS me ON me.event_id = ce.event_id
             JOIN memory_links AS ml ON ml.event_id = ce.event_id AND ml.link_role = 'actor'
             JOIN entities AS e ON e.entity_id = ml.entity_id
             WHERE ce.campaign_scope = ? AND ce.source_kind = 'accepted_utterance'
-              AND me.event_type IN (?, ?)
+              AND me.event_type IN ({placeholders})
             ORDER BY ce.source_ts, ce.source_order, ce.rowid
             """,
-            (owners.scope, *PLAYER_CONTRIBUTION_KINDS),
+            (owners.scope, *kinds),
         ).fetchall()
         contributions = []
         for row in rows:
@@ -1770,6 +1772,41 @@ def _contributions_json(contributions: List[Dict[str, Any]]) -> str:
     """Serialize the diary column; chapter placement stays on the source event."""
     keys = ("event_id", "kind", "character", "words")
     return json.dumps([{key: item[key] for key in keys} for item in contributions])
+
+
+def parse_stored_contributions(raw: Any) -> List[Dict[str, str]]:
+    """Read one entry's stored contributions, dropping anything malformed."""
+    try:
+        items = json.loads(raw)
+        if not isinstance(items, list):
+            raise ValueError("contributions is not a list")
+    except (ValueError, TypeError, RecursionError) as parse_error:
+        warning(
+            f"STORY_SO_FAR: Contributions unreadable ({type(parse_error).__name__})",
+            category="memory_db",
+        )
+        return []
+
+    contributions = []
+    for item in items:
+        fields = item if isinstance(item, dict) else {}
+        values = {key: fields.get(key) for key in ("kind", "character", "words")}
+        valid = all(isinstance(value, str) and value.strip() for value in values.values())
+        if valid and values["kind"] in CREDIT_VERBS:
+            contributions.append(values)
+    if len(contributions) != len(items):
+        warning("STORY_SO_FAR: Malformed contributions skipped", category="memory_db")
+    return contributions
+
+
+def format_credit_line(item: Dict[str, str]) -> str:
+    """One credit line, whitespace collapsed so player words cannot forge further lines."""
+    return " ".join(f"{item['character']} {CREDIT_VERBS[item['kind']]}: {item['words']}".split())
+
+
+def _diary_credits(raw: Any) -> List[Dict[str, str]]:
+    """Stored credits for the Diary page, each with the line players see."""
+    return [{**item, "credit": format_credit_line(item)} for item in parse_stored_contributions(raw)]
 
 
 def _uncredited_contributions_json(conn: sqlite3.Connection) -> str:
@@ -3091,7 +3128,10 @@ def list_diary_entries(
                 (_safe_int(before_sort_key, 0), safe_limit),
             ).fetchall()
 
-        entries = [_serialize_diary_row(row) for row in confirmed_rows]
+        entries = [
+            {**_serialize_diary_row(row), "contributions": _diary_credits(row["contributions_json"])}
+            for row in confirmed_rows
+        ]
         next_before_sort_key = None
         if len(entries) >= safe_limit and entries:
             next_before_sort_key = entries[-1]["world"]["sort_key"]

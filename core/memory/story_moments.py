@@ -16,7 +16,7 @@ from typing import Callable, NamedTuple
 
 from core.memory.character_memory_identity import CharacterOwners, party_character_names
 from core.memory.committed_events import (
-    ACCEPTED_UTTERANCE_KINDS, PLAYER_CONTRIBUTION_KINDS, CommittedEventResult,
+    ACCEPTED_UTTERANCE_KINDS, CREDIT_VERBS, PLAYER_CONTRIBUTION_KINDS, CommittedEventResult,
     record_committed_event,
 )
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
@@ -192,7 +192,7 @@ def _deliver_moment(
         },
         subjects=subjects, actors=(speaker_id,), witnesses=witnesses,
         attribution="individual" if witnesses and not unresolved_hearers else "unresolved",
-        journal_position=source.journal_position if kind in PLAYER_CONTRIBUTION_KINDS else None,
+        journal_position=source.journal_position if kind in CREDIT_VERBS else None,
     )
 
 

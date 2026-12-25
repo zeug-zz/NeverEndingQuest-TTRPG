@@ -33,15 +33,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.memory.memory_db import init_memory_db
 from core.memory.story_so_far_compiler import (
+    _build_pdf_pages,
     _compute_confirmed_fingerprint,
+    _fits_line,
     _load_confirmed_entries,
     build_confirmed_story_text,
     get_or_build_story_pdf,
+    render_story_pdf,
 )
 
 LLM_CALL = "core.memory.story_so_far_compiler.llm.call"
 PARTY = ["Kira", "Acheron", "Lidda", "Borin"]
-CREDIT_LINE = re.compile(r"^\w+ (introduced|decided): ")
+CREDIT_LINE = re.compile(r"^\w+ (introduced|decided|swore): ")
 
 
 def _offer(character: str, words: str, kind: str = "introduction") -> dict:
@@ -319,7 +322,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
             "not json",
             "{}",
             "5",
-            json.dumps([None, "x", {}, {"kind": "oath", "character": "Kira", "words": "w"},
+            json.dumps([None, "x", {}, {"kind": "speech", "character": "Kira", "words": "w"},
                         {"kind": [], "character": "Kira", "words": "w"},
                         {"kind": "decision", "character": 7, "words": "w"},
                         {"kind": "decision", "character": "Kira", "words": "  "}]),
@@ -329,6 +332,61 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                 self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=raw)
                 result, _ = self._build("One unbroken tale.")
                 self.assertEqual(result["story_text"], "Chapter 1: Ches 24, 1492\n\nOne unbroken tale.")
+
+    def test_oaths_are_credited_under_their_chapter_for_one_and_four_pcs(self) -> None:
+        for party in (PARTY[:1], PARTY):
+            with self.subTest(party=len(party)):
+                self._reset_rows()
+                oaths = [_offer(name, f"{name} vows to hold the bridge.", "oath") for name in party]
+                self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=oaths)
+                result, _ = self._build("The river ran cold.")
+                lines = result["story_text"].split("\n")
+                for name in party:
+                    self.assertIn(f"{name} swore: {name} vows to hold the bridge.", lines)
+                self.assertEqual(len([line for line in lines if " swore: " in line]), len(party))
+
+    def test_pdf_pages_keep_one_blank_line_between_paragraphs(self) -> None:
+        pages = _build_pdf_pages("Test Module", "First.\n\n\n\nSecond line one.\nSecond line two.")
+        self.assertEqual(
+            pages, [["Test Module", "", "First.", "", "Second line one.", "Second line two."]]
+        )
+
+    def test_no_pdf_line_exceeds_the_character_or_width_limit(self) -> None:
+        story = "\n".join([
+            "The party crossed the Old Bridge at dusk and argued about the ferryman's price for a long time.",
+            "THE GREAT HALL OF THE WARDENS WAS BURNED BY MAGIC WHILE THE WATCH WAITED OUTSIDE NEAR WALLS",
+            "x" * 200 + " tail",
+        ])
+        lines = [line for page in _build_pdf_pages("Test Module", story) for line in page]
+        self.assertEqual([line for line in lines if not _fits_line(line)], [])
+
+    def _pdf_lines(self, path: str) -> list:
+        with open(path, "rb") as handle:
+            return [m.decode("cp1252") for m in re.findall(rb"\((.*)\) Tj", handle.read())]
+
+    def test_pdf_starts_with_the_campaign_title_and_keeps_the_session_date(self) -> None:
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
+        with mock.patch(LLM_CALL, return_value=""):
+            pdf = get_or_build_story_pdf(self.db_path)
+        shown = self._pdf_lines(pdf["pdf_path"])
+        self.assertEqual(shown[0], "Test Module")
+        self.assertIn("Chapter 1: Ches 24, 1492", shown)
+
+    def test_pdf_keeps_accents_and_typographic_punctuation(self) -> None:
+        # cp1252 holds the oe ligature; a CJK ideograph has no ASCII form, so it becomes '?'.
+        text = "Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s \u0101 \u4e2d \u0153"
+        output = os.path.join(self.temp_dir, "accents.pdf")
+        self.assertEqual(render_story_pdf(text, output, "Test Module")["status"], "success")
+        with open(output, "rb") as handle:
+            data = handle.read()
+        self.assertIn(b"/Encoding /WinAnsiEncoding", data)
+        self.assertIn("Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s".encode("cp1252"), data)
+        self.assertIn(b"a ? \x9c) Tj", data)
+
+    def test_chapter_text_keeps_accents_and_typographic_punctuation(self) -> None:
+        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1")
+        story = self._build(["Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s"])[0]["story_text"]
+        self.assertIn("Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s", story)
 
     def test_build_confirmed_story_text_excludes_draft_entries(self) -> None:
         self._insert_diary_row("confirmed", "Acheron sealed the pact at dawn.", 14920324091500, save_id="save_1")

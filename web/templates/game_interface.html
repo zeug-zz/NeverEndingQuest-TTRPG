@@ -4303,6 +4303,17 @@
             white-space: pre-wrap;
         }
 
+        .diary-entry-credits {
+            font-size: 0.85em;
+            font-style: italic;
+            color: #6b5b4b;
+            margin-top: 6px;
+        }
+
+        .diary-entry-credits p {
+            margin: 2px 0;
+        }
+
         .diary-markdown {
             font-size: 0.96em;
             line-height: 1.6;
@@ -10351,6 +10362,13 @@
             return `${journalEscapeHtml(world.month || 'Unknown Month')} ${journalEscapeHtml(world.day || 0)}, ${journalEscapeHtml(world.year || 0)} at ${journalEscapeHtml(world.time || '00:00:00')} -- ${journalEscapeHtml(locationStamp)}`;
         }
 
+        function renderDiaryCreditsHtml(entry) {
+            const credits = (entry.contributions || []);
+            if (credits.length === 0) return '';
+            const lines = credits.map(item => `<p>${journalEscapeHtml(item.credit || '')}</p>`).join('');
+            return `<div class="diary-entry-credits">${lines}</div>`;
+        }
+
         function renderDiaryEntryHtml(entry, isDraft) {
             const entryClass = isDraft ? 'diary-entry draft' : 'diary-entry';
             const titleHtml = isDraft
@@ -10361,6 +10379,7 @@
                     ${titleHtml}
                     <div class="diary-entry-meta">${formatDiaryWorldMeta(entry)}</div>
                     <div class="diary-entry-body">${journalEscapeHtml(entry.summary || '')}</div>
+                    ${renderDiaryCreditsHtml(entry)}
                 </div>
             `;
         }

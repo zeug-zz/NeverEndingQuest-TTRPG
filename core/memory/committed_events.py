@@ -23,6 +23,8 @@ from utils.enhanced_logger import warning
 # TABLETOP MODE: What a player character adds to the story, beside sworn oaths.
 PLAYER_CONTRIBUTION_KINDS = {"introduction": "introduced something", "decision": "made a decision"}
 ACCEPTED_UTTERANCE_KINDS = {"oath": "spoke an oath", **PLAYER_CONTRIBUTION_KINDS}
+# TABLETOP MODE: Spoken kinds the Diary and story credit, with the verb each credit uses.
+CREDIT_VERBS = {"oath": "swore", "introduction": "introduced", "decision": "decided"}
 
 
 class CommittedEventResult(NamedTuple):
