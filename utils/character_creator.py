@@ -482,6 +482,8 @@ def finalize_character_creation_candidate(
                 ),
                 "audit_result_type": audit_result.result_type,
                 "missing_paths": missing_paths,
+                # TABLETOP MODE: Field messages name what a required-field error omits.
+                "errors": list(getattr(audit_result, "errors", None) or []),
                 "error_message": "",
             }
 

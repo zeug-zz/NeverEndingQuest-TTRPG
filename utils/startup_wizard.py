@@ -24,6 +24,7 @@ from jsonschema import validate, ValidationError
 from core.generators.module_stitcher import ModuleStitcher
 
 import config
+from utils import pc_manager
 from utils.encoding_utils import safe_json_load, safe_json_dump
 from utils.pc_manager import update_party_tracker as update_canonical_party_tracker
 from utils.module_path_manager import ModulePathManager
@@ -852,6 +853,29 @@ def create_fallback_character(module):
         print(f"Error creating fallback character: {e}")
         return None
 
+# TABLETOP MODE: Automatic sheet corrections allowed before the player is asked.
+MAX_AUTOMATIC_CORRECTIONS = 3
+
+
+def _missing_sheet_sentence(audit_errors):
+    """One plain sentence naming what the character sheet still lacks."""
+    names = []
+    for entry in audit_errors:
+        path = re.sub(r"\[\d+\]|\$", "", str(entry.get("path", "")))
+        required = re.match(r"'(\w+)' is a required property", str(entry.get("message", "")))
+        if required:
+            path = f"{path}.{required.group(1)}"
+        words = " ".join(part for part in path.split(".") if part and not part.isdigit())
+        words = re.sub(r"(?<=[a-z])(?=[A-Z])|_", " ", words).lower()
+        if words and words not in names:
+            names.append(words)
+    listed = ", ".join(names[:5]) or "a complete, readable set of details"
+    return (
+        f"Your character sheet is still missing or has a problem with {listed}, "
+        "so please tell me about that in your reply."
+    )
+
+
 def ai_character_interview(conversation, module, retry_count=0):
     """AI-powered character creation interview using agentic approach"""
     
@@ -886,6 +910,7 @@ def ai_character_interview(conversation, module, retry_count=0):
         print("=" * 50)
         
         # Interactive conversation loop
+        corrections = 0
         while True:
             try:
                 # Get AI response
@@ -904,16 +929,13 @@ def ai_character_interview(conversation, module, retry_count=0):
                         print("\nDungeon Master: Character data received! Finalizing your hero...")
                         return character_data
 
-                    print("\nError: Character finalization returned invalid data. Retrying...")
-                    creation_conversation.append({"role": "assistant", "content": response})
-                    creation_conversation.append({
-                        "role": "user",
-                        "content": (
+                    finalize_status = "needs_retry"
+                    finalize_result = {
+                        "corrective_guidance": (
                             "Character finalization returned invalid data. "
                             "Please output a complete JSON object with all required fields."
                         ),
-                    })
-                    continue
+                    }
 
                 if finalize_status == "needs_retry":
                     corrective_note = str(finalize_result.get("corrective_guidance", "")).strip()
@@ -923,10 +945,14 @@ def ai_character_interview(conversation, module, retry_count=0):
                             "Please output one corrected JSON object with all required fields."
                         )
 
-                    print("\nDungeon Master: Character JSON needs corrections. Asking for a corrected final sheet...")
                     creation_conversation.append({"role": "assistant", "content": response})
-                    creation_conversation.append({"role": "user", "content": corrective_note})
-                    continue
+                    if corrections < MAX_AUTOMATIC_CORRECTIONS:
+                        corrections += 1
+                        print("\nDungeon Master: Character JSON needs corrections. Asking for a corrected final sheet...")
+                        creation_conversation.append({"role": "user", "content": corrective_note})
+                        continue
+                    # TABLETOP MODE: Stop calling the model and hand back to the player.
+                    print(f"\nDungeon Master: {_missing_sheet_sentence(finalize_result.get('errors', []))}")
 
                 if finalize_status == "error":
                     finalize_error = str(finalize_result.get("error_message", "unknown error")).strip()
@@ -934,14 +960,15 @@ def ai_character_interview(conversation, module, retry_count=0):
                     return None
 
                 if finalize_status != "not_candidate":
-                    print(f"\nError: Unexpected character finalization status: {finalize_status}")
-                    return None
+                    if finalize_status != "needs_retry":
+                        print(f"\nError: Unexpected character finalization status: {finalize_status}")
+                        return None
+                else:
+                    print(f"\nDungeon Master: {response}")
 
-                print(f"\nDungeon Master: {response}")
-                
-                # Add AI response to conversation immediately
-                creation_conversation.append({"role": "assistant", "content": response})
-                
+                    # Add AI response to conversation immediately
+                    creation_conversation.append({"role": "assistant", "content": response})
+
                 # === CORRECTED INPUT HANDLING LOGIC ===
                 user_input = None
                 while not user_input:
@@ -958,6 +985,7 @@ def ai_character_interview(conversation, module, retry_count=0):
                 
                 # Add valid user input to conversation
                 creation_conversation.append({"role": "user", "content": user_input})
+                corrections = 0
                 
             except KeyboardInterrupt:
                 print("\nError: Character creation cancelled.")
@@ -1660,6 +1688,14 @@ def update_party_tracker(module_name, character_name, startup_incomplete=None):
             new_members = list(character_name)
         else:
             new_members = [character_name]
+
+        # TABLETOP MODE: A new install has no party file and the canonical updater
+        # refuses to create one. Only setup creates it, and only when truly absent.
+        # It stays empty so the starting location is still chosen below.
+        with pc_manager._party_tracker_lock:
+            if not os.path.lexists(pc_manager.PARTY_TRACKER_FILE):
+                if pc_manager.replace_party_tracker_data({}) is None:
+                    return False
 
         initial_party = safe_json_load("party_tracker.json") or {}
         default_world_conditions = None
