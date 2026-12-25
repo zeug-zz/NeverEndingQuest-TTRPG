@@ -64,6 +64,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import zipfile
 import time
@@ -93,6 +94,7 @@ try:
         snapshot_memory_db,
         validate_memory_package,
     )
+    from core.memory.memory_ingest import backfill_memory_db_from_histories
     from core.memory.session_diary import confirm_diary_for_save
     MEMORY_PARITY_ENABLED = True
     SESSION_DIARY_ENABLED = True
@@ -103,6 +105,13 @@ except ImportError:
 
 # Restore context file for fork-on-first-save-after-restore behavior
 RESTORE_CONTEXT_FILE = "modules/conversation_history/restore_context.json"
+
+# TABLETOP MODE: The files memory is refilled from after a load without a memory package
+MEMORY_HISTORY_FILES = {
+    "journal_path": "journal.json",
+    "conversation_path": "modules/conversation_history/conversation_history.json",
+    "combat_history_path": "modules/conversation_history/combat_conversation_history.json",
+}
 
 # TABLETOP MODE: Root archive export directory for USB-portable campaign archives
 # Archives are exported here for easy external backup/transport
@@ -124,6 +133,7 @@ class SaveGameManager:
         self.current_module = None
         self.path_manager = None
         self._current_worldline: Optional[str] = None
+        self.last_save_path: Optional[str] = None
         self._initialize_module_context()
     
     def _initialize_module_context(self):
@@ -965,13 +975,65 @@ class SaveGameManager:
         self._save_restore_context(context)
         self._current_worldline = None
     
-    def create_save_game(self, description: str = "", save_mode: str = "essential") -> Tuple[bool, str]:
+    def _create_save_directory(self) -> str:
+        """TABLETOP MODE: A new folder; two saves in one second never share one."""
+        stem = f"{self.get_save_directory()}/save_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        os.makedirs(os.path.dirname(stem), exist_ok=True)
+        for number in range(100):
+            save_path = f"{stem}_{number}" if number else stem
+            try:
+                os.mkdir(save_path)
+                return save_path
+            except FileExistsError:
+                continue
+        raise OSError(f"No free save folder name for {stem}")
+
+    def _save_current_game_first(self, save_folder: str) -> Optional[str]:
+        """TABLETOP MODE: Keep a way back before a load that empties memory.
+
+        Returns None once a complete save exists, else why it does not.
+        """
+        self.last_save_path = None
+        success, message = self.create_save_game(f"Before loading {save_folder}", confirm_diary=False)
+        if success:
+            metadata = safe_read_json(f"{self.last_save_path}/save_metadata.json") or {}
+            complete = metadata.get("file_statistics", {}).get("files_failed") == 0
+            if os.path.exists(DEFAULT_MEMORY_DB_PATH):
+                complete = complete and metadata.get("memory_package", {}).get("status") == "success"
+            if complete:
+                return None
+            message = "the save is incomplete"
+
+        # A broken save must not pass for a way back, nor fill the disk.
+        if self.last_save_path:
+            shutil.rmtree(self.last_save_path, ignore_errors=True)
+        failure = f"Nothing was loaded: the current game could not be saved first ({message})"
+        error(f"FAILURE: {failure}", category="save_game")
+        return failure
+
+    def _refill_memory_from_histories(self) -> str:
+        """TABLETOP MODE: Read the restored histories into the clean memory DB."""
+        result = backfill_memory_db_from_histories(
+            db_path=DEFAULT_MEMORY_DB_PATH,
+            batch_size=100,
+            max_rows=sys.maxsize,
+            **MEMORY_HISTORY_FILES,
+        )
+        if result.get("status") != "success":
+            error(f"FAILURE: Memory refill failed: {result.get('message')}", category="save_game")
+            return f"Memory refill failed: {result.get('message')}"
+        return f"Memory refilled: {result.get('events_created', 0)} entries"
+
+    def create_save_game(
+        self, description: str = "", save_mode: str = "essential", *, confirm_diary: bool = True
+    ) -> Tuple[bool, str]:
         """
         Create a save game with the specified mode.
         
         Args:
             description: User description for the save
             save_mode: "essential" for minimal save, "full" for complete save
+            confirm_diary: False makes no Diary checkpoint, so no model call
             
         Returns:
             Tuple of (success: bool, message: str)
@@ -980,13 +1042,9 @@ class SaveGameManager:
             # TABLETOP MODE: Capture an existing legacy campaign's minted scope in the save.
             if os.path.exists(CAMPAIGN_FILE) and get_or_create_campaign_instance_id() is None:
                 return False, "Failed to persist campaign instance identity"
-            # Generate timestamp for save directory
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            save_dir = self.get_save_directory()
-            save_path = f"{save_dir}/save_{timestamp}"
-            
             # Create save directory
-            os.makedirs(save_path, exist_ok=True)
+            save_path = self._create_save_directory()
+            self.last_save_path = save_path
             info(f"FILE_OP: Created save directory: {save_path}", category="save_game")
             
             # Generate and save metadata
@@ -1015,6 +1073,7 @@ class SaveGameManager:
             metadata["file_statistics"] = {
                 "files_copied": len(copied_files),
                 "files_skipped": passed_over + failed_copies,
+                "files_failed": failed_copies,
                 "total_files_processed": len(selected_files) + passed_over,
             }
 
@@ -1032,7 +1091,10 @@ class SaveGameManager:
 
             # TABLETOP MODE: Confirm diary checkpoint only after save viability is established.
             # This keeps save failures from creating canon diary entries for aborted saves.
-            diary_checkpoint_result = self._confirm_session_diary_checkpoint(metadata)
+            if confirm_diary:
+                diary_checkpoint_result = self._confirm_session_diary_checkpoint(metadata)
+            else:
+                diary_checkpoint_result = {"status": "skipped"}
             metadata["session_diary"] = diary_checkpoint_result
 
             # TABLETOP MODE: Best-effort refresh of exported memory package after diary confirmation
@@ -1151,6 +1213,10 @@ class SaveGameManager:
             preflight = self._preflight_validate_memory_package(save_path)
             if preflight.get("status") == "error":
                 return False, f"Restore preflight failed: {preflight.get('message')}"
+            if preflight.get("status") == "legacy":
+                failure = self._save_current_game_first(save_folder)
+                if failure:
+                    return False, failure
 
             # Delegate to shared restore pipeline
             success, message = self._execute_restore_core(save_path, metadata)
@@ -1232,6 +1298,23 @@ class SaveGameManager:
         save_games.sort(key=lambda x: x.get("save_timestamp", ""), reverse=True)
         return save_games
 
+    def _describe_archive(self, zip_path: str) -> Dict[str, Any]:
+        """TABLETOP MODE: What the Load warning needs to know about an archive."""
+        try:
+            with zipfile.ZipFile(zip_path) as archive:
+                names = [name.split("/") for name in archive.namelist()]
+        except (OSError, zipfile.BadZipFile) as e:
+            warning(f"ARCHIVE_EXPORT: Could not read {zip_path}: {e}", category="save_game")
+            return {}
+        folders = [parts[0] for parts in names if parts[1:] == ["save_metadata.json"]]
+        if len(folders) != 1:
+            return {}
+        package = [folders[0], "memory_db_package"]
+        return {
+            "save_folder": folders[0],
+            "memory_package_present": any(parts[:2] == package for parts in names),
+        }
+
     def list_archive_exports(self) -> List[Dict[str, Any]]:
         """List archive zip artifacts from repo-root archive exports directory.
 
@@ -1268,6 +1351,7 @@ class SaveGameManager:
                         "bytes": os.path.getsize(item_path),
                         "modified_timestamp": datetime.fromtimestamp(modified_epoch).isoformat(),
                         "_sort_epoch": modified_epoch,
+                        **self._describe_archive(item_path),
                     })
                 except OSError as file_error:
                     warning(
@@ -1691,6 +1775,13 @@ class SaveGameManager:
                 if os.path.exists(diary_file):
                     os.remove(diary_file)
 
+            # TABLETOP MODE: memory is refilled from these files, so none from
+            # the game being left may remain (all are in the backup above).
+            if memory_result.get("status") == "legacy_fallback":
+                for history_file in MEMORY_HISTORY_FILES.values():
+                    if os.path.exists(history_file):
+                        os.remove(history_file)
+
             # IMPORTANT: Clean directories that need to be fully replaced
             # This prevents orphaned files from remaining after restore
             directories_to_clean = [
@@ -1802,6 +1893,7 @@ class SaveGameManager:
                 success_msg += f"\nMemory package: restored"
             elif memory_result.get("status") == "legacy_fallback":
                 success_msg += f"\nMemory package: legacy fallback (clean init)"
+                success_msg += f"\n{self._refill_memory_from_histories()}"
             elif memory_result.get("status") == "disabled":
                 success_msg += f"\nMemory package: parity disabled"
 
@@ -1857,6 +1949,11 @@ class SaveGameManager:
         preflight = self._preflight_validate_memory_package(save_path)
         if preflight.get("status") == "error":
             return False, f"Restore preflight failed: {preflight.get('message')}"
+        # TABLETOP MODE: the current module's game, so before switching modules
+        if preflight.get("status") == "legacy":
+            failure = self._save_current_game_first(save_folder)
+            if failure:
+                return False, failure
 
         # Step 4: Delegate to shared restore pipeline using selected module context
         original_module = self.current_module

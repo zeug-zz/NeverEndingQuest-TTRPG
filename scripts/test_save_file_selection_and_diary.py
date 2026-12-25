@@ -8,11 +8,15 @@
 import json
 import os
 import shutil
+import sqlite3
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
-from core.memory import players_diary
+from core.memory import players_diary, session_diary
+from core.memory.memory_db import init_memory_db
+from core.memory.memory_ingest import backfill_memory_db_from_histories
 from updates import save_game_manager
 
 MODULE = "Test_Mod"
@@ -238,6 +242,157 @@ class DiaryRestoreTests(SaveFixtureCase):
 
         # Empty markdown makes the Diary tab list the confirmed entries.
         self.assertEqual("", shown["markdown"])
+
+
+class LoadWithoutMemoryPackageTests(SaveFixtureCase):
+    """Loading an old save empties memory, so the player must be able to get back."""
+
+    PARTIES = DiaryRestoreTests.PARTIES
+    DB = "data/memory.db"
+    CONVERSATION = "modules/conversation_history/conversation_history.json"
+    COMBAT = "modules/conversation_history/combat_conversation_history.json"
+    HISTORIES = ("journal.json", CONVERSATION, COMBAT)
+
+    def setUp(self):
+        super().setUp()
+        for name in ("MEMORY_PARITY_ENABLED", "SESSION_DIARY_ENABLED"):
+            patcher = patch.object(save_game_manager, name, True)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        for target, name in ((session_diary.llm, "call"), (players_diary, "_generate_markdown_from_prompt")):
+            patcher = patch.object(target, name, return_value="from a model")
+            self.addCleanup(patcher.stop)
+            setattr(self, "model_" + name.strip("_"), patcher.start())
+
+    def histories(self, tag):
+        _write("journal.json", json.dumps({"entries": [{"summary": f"{tag} journal"}]}))
+        _write(self.CONVERSATION, json.dumps([{"role": "user", "content": f"{tag} talk"}]))
+        _write(self.COMBAT, json.dumps([{"role": "user", "content": f"{tag} fight"}]))
+
+    def remembered(self):
+        conn = sqlite3.connect(self.DB)
+        try:
+            return {row[0] for row in conn.execute("SELECT content FROM journal_entries")}
+        finally:
+            conn.close()
+
+    def old_save(self, pcs, lacks=()):
+        """A save with no memory package, then play that goes on past it."""
+        shutil.rmtree("modules", ignore_errors=True)
+        shutil.rmtree("data", ignore_errors=True)
+        self.build(pcs)
+        self.histories("saved")
+        with patch.object(save_game_manager, "MEMORY_PARITY_ENABLED", False), \
+                patch.object(save_game_manager, "SESSION_DIARY_ENABLED", False):
+            folder, _copied = self.save()
+        for path in lacks:
+            os.remove(f"{BASE}/saved_games/{folder}/{path}")
+        self.histories("NEWER")
+        self.assertTrue(init_memory_db(self.DB))
+        self.assertEqual("success", backfill_memory_db_from_histories(db_path=self.DB)["status"])
+        return folder
+
+    def load(self, folder):
+        return save_game_manager.SaveGameManager().restore_save_game_global(MODULE, folder)
+
+    def listed(self):
+        return {s["save_folder"]: s for s in save_game_manager.SaveGameManager().list_save_games_global()}
+
+    def test_current_game_is_saved_first_and_can_be_loaded_again(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                folder = self.old_save(pcs)
+                before = self.remembered()
+                self.assertEqual({"NEWER journal", "NEWER talk", "NEWER fight"}, before)
+
+                ok, message = self.load(folder)
+                self.assertTrue(ok, message)
+
+                self.assertEqual({"saved journal", "saved talk", "saved fight"}, self.remembered())
+                saves = self.listed()
+                added = [s for name, s in saves.items() if name != folder]
+                self.assertEqual([f"Before loading {folder}"], [s["description"] for s in added])
+                self.assertTrue(added[0]["memory_package_present"])
+
+                ok, message = self.load(added[0]["save_folder"])
+                self.assertTrue(ok, message)
+                self.assertEqual(before, self.remembered())
+                self.assertEqual(set(saves), set(self.listed()))
+        self.model_call.assert_not_called()
+        self.model_generate_markdown_from_prompt.assert_not_called()
+
+    def test_histories_the_save_lacks_do_not_keep_newer_play(self):
+        folder = self.old_save(("aria",), lacks=self.HISTORIES)
+
+        ok, message = self.load(folder)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(set(), self.remembered())
+        for path in self.HISTORIES:
+            self.assertFalse(os.path.exists(path), path)
+
+    def test_load_by_folder_name_alone_also_saves_first(self):
+        folder = self.old_save(("aria",))
+
+        ok, message = save_game_manager.SaveGameManager().restore_save_game(folder)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(2, len(self.listed()))
+
+    def test_archive_list_says_which_archive_lacks_memory(self):
+        self.build()
+        manager = save_game_manager.SaveGameManager()
+        for name, extra in (("old", []), ("new", ["save_1/memory_db_package/manifest.json"])):
+            os.makedirs("archive_exports", exist_ok=True)
+            with zipfile.ZipFile(f"archive_exports/{name}.zip", "w") as archive:
+                for entry in ["save_1/save_metadata.json", *extra]:
+                    archive.writestr(entry, "{}")
+
+        listed = {a["zip_name"]: a for a in manager.list_archive_exports()}
+
+        self.assertFalse(listed["old.zip"]["memory_package_present"])
+        self.assertTrue(listed["new.zip"]["memory_package_present"])
+        self.assertEqual("save_1", listed["old.zip"]["save_folder"])
+
+    def test_a_save_with_memory_gets_no_extra_save(self):
+        self.build()
+        self.histories("saved")
+        self.assertTrue(init_memory_db(self.DB))
+        folder, _copied = self.save()
+
+        ok, message = self.load(folder)
+
+        self.assertTrue(ok, message)
+        self.assertEqual([folder], list(self.listed()))
+
+    def assert_not_loaded(self, folder):
+        before = self.remembered()
+        on_disk = sorted(os.listdir(f"{BASE}/saved_games"))
+        ok, message = self.load(folder)
+        self.assertFalse(ok, message)
+        self.assertIn("Nothing was loaded", message)
+        self.assertIn("NEWER", _read("journal.json"))
+        self.assertEqual(before, self.remembered())
+        self.assertEqual([folder], list(self.listed()))
+        self.assertEqual(on_disk, sorted(os.listdir(f"{BASE}/saved_games")))
+
+    def test_nothing_is_loaded_when_the_first_save_fails(self):
+        folder = self.old_save(("aria",))
+        with patch.object(save_game_manager, "export_memory_db_package",
+                          return_value={"status": "error", "message": "disk full"}):
+            self.assert_not_loaded(folder)
+
+    def test_nothing_is_loaded_when_the_first_save_is_incomplete(self):
+        folder = self.old_save(("aria",))
+        real_copy = shutil.copy2
+
+        def copy(source, dest):
+            if source == "journal.json":
+                raise OSError("disk full")
+            return real_copy(source, dest)
+
+        with patch.object(save_game_manager.shutil, "copy2", side_effect=copy):
+            self.assert_not_loaded(folder)
 
 
 if __name__ == "__main__":
