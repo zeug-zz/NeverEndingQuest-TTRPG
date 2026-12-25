@@ -10,6 +10,7 @@ import re
 from functools import partial
 from typing import Any
 
+from core.managers import world_weaver
 from core.memory.narrator_continuity import (
     STORY_MOMENT_INSTRUCTION, build_continuity_block, build_people_heard_block, build_scene_cues,
 )
@@ -43,6 +44,43 @@ _SUMMARY_WRAPPER = re.compile(
 # The roster-layout Dungeon Master note; main.py already trims the other layout.
 _ROSTER_NOTE_START = "--- WORLD STATE ---"
 _NOTE_DATE = re.compile(r"Current date and time: ([^.\n]+)")
+# TABLETOP MODE: Exact starts of the failure notices our code stores as
+# "[SYSTEM] ..." system messages. Anything not listed here is kept.
+_FAILURE_NOTICE_STARTS = tuple(f"[SYSTEM] {text}" for text in (
+    "I could not process that turn right now.",
+    "No characters available for rest.",
+    "Resurrection failed: ",
+    "party_npc_",
+    "party NPC recruitment failed.",
+    "party NPC update failed",
+    "scene_follower_",
+    "scene follower update failed",
+    "scene_entity_helpless_resolution_failed: ",
+    "scene_entity_missing_combat_proxy: ",
+    "non_combat_valid_scene_entity: ",
+    "Scene-entity combat preflight failed: ",
+    "Combat is already active.",
+    "Combat could not start because another combat session is already active.",
+    "Combat encounter creation failed",
+    "Combat builder subprocess failed: ",
+    "Unexpected error during encounter creation: ",
+    "Encounter created with zero enemies.",
+    "Path Validation: ",
+    "Module Transition Required: ",
+    "Location transition failed.",
+    "Atomic tracked transfer failed.",
+    "Atomic transfer ",
+    "Character data not found.",
+    "System error during level up.",
+    "Character update failed",
+    "Character update exception for ",
+    "Could not safely apply ",
+    "Could not apply the structured character update exactly as written",
+    "Unknown error in ",
+))
+# TABLETOP MODE: Bounds, in characters, for finished-beat outcome lines.
+_OUTCOME_LINE_CHARS = 160
+_OUTCOME_TOTAL_CHARS = 960
 
 
 def compose_narrator_prompt(
@@ -65,6 +103,9 @@ def compose_narrator_prompt(
         ("milestones", partial(
             _append_milestones, party_tracker_data=party_tracker_data,
             validation_retry_count=validation_retry_count,
+        )),
+        ("world_threads", partial(
+            _insert_world_threads, party_tracker_data=party_tracker_data,
         )),
         ("retry_correction", partial(
             _append_retry_correction, transient_correction=transient_correction,
@@ -171,6 +212,24 @@ def _append_milestones(
             category="narrator_memory",
         )
     return messages_to_send, None
+
+
+def _insert_world_threads(
+    messages_to_send: Messages, *, party_tracker_data: dict[str, Any],
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Narrator-only threads for a place the party left. Placed
+    # before the latest player turn so the cached prompt prefix is unchanged.
+    block = world_weaver.outbound_block(party_tracker_data)
+    if not block:
+        return messages_to_send, None
+    index = next(
+        (i for i in reversed(range(len(messages_to_send)))
+         if messages_to_send[i].get("role") == "user"),
+        len(messages_to_send),
+    )
+    messages_to_send = list(messages_to_send)
+    messages_to_send.insert(index, {"role": "system", "content": block})
+    return messages_to_send, (index, 0)
 
 
 def _append_retry_correction(
@@ -298,6 +357,37 @@ def _trim_older_roster_notes(messages: Messages) -> Messages:
     return trimmed
 
 
+def _drop_stale_failure_notices(messages: Messages) -> Messages:
+    """Forget failures from before the latest player turn; stored history keeps them."""
+    latest = next(
+        (i for i in reversed(range(len(messages)))
+         if messages[i].get("role") == "user"
+         and "Player:" in str(messages[i].get("content", ""))),
+        0,
+    )
+    return [
+        message for i, message in enumerate(messages)
+        if i >= latest
+        or message.get("role") != "system"
+        or not str(message.get("content", "")).startswith(_FAILURE_NOTICE_STARTS)
+    ]
+
+
+def _finished_outcome_lines(beats: list[list[str]]) -> list[str]:
+    """One capped line per finished beat; the last listed win the total cap."""
+    kept: list[str] = []
+    used = 0
+    for title, impact in reversed(beats):
+        line = f"  - {title}: {impact}" if impact else f"  - {title}"
+        if len(line) > _OUTCOME_LINE_CHARS:
+            line = line[:_OUTCOME_LINE_CHARS - 3].rstrip() + "..."
+        used += len(line) + 1
+        if used > _OUTCOME_TOTAL_CHARS:
+            break
+        kept.append(line)
+    return kept[::-1]
+
+
 def _compact_plot_status_for_narrator(plot_content: str) -> str:
     """Compact completed plot prose while preserving active/upcoming pressure."""
     if (
@@ -319,16 +409,24 @@ def _compact_plot_status_for_narrator(plot_content: str) -> str:
 
     active_lines = []
     upcoming_lines = []
-    completed_count = 0
+    finished = []  # [title, impact] in plot order.
     current_bucket = None
+    in_finished = False
 
     for line in lines:
         stripped = line.strip()
 
         if stripped.startswith("[COMPLETED]:"):
-            completed_count += 1
+            title = stripped.removeprefix("[COMPLETED]:").rsplit(" (", 1)[0].strip()
+            finished.append([title, ""])
             current_bucket = None
+            in_finished = True
             continue
+        if in_finished and line.startswith("  - Impact:"):
+            finished[-1][1] = " ".join(line.removeprefix("  - Impact:").split())
+            continue
+        if stripped == "UPCOMING OBJECTIVES:" or (stripped.startswith("[") and "]:" in stripped):
+            in_finished = False
         if stripped.startswith("[ACTIVE]:"):
             current_bucket = active_lines
             current_bucket.append(line)
@@ -358,8 +456,9 @@ def _compact_plot_status_for_narrator(plot_content: str) -> str:
         "follow what the players chose."
     )
     compact_lines.append(
-        f"[COMPLETED]: {completed_count} prior plot beat(s) recorded. Details omitted for live narration."
+        f"[COMPLETED]: {len(finished)} prior plot beat(s) recorded. Details omitted for live narration."
     )
+    compact_lines.extend(_finished_outcome_lines(finished))
 
     if active_lines:
         compact_lines.extend(active_lines)
@@ -381,10 +480,9 @@ def _sanitize_narrator_payload(
     sanitized_messages = []
     past_entries = []
 
-    for message in messages_to_send:
-        if not isinstance(message, dict):
-            continue
-
+    for message in _drop_stale_failure_notices(
+        [item for item in messages_to_send if isinstance(item, dict)]
+    ):
         # TABLETOP MODE: stored summaries reach the Narrator as one past record,
         # never as assistant turns that could read as the present scene.
         if _is_historical_location_context_message(message):

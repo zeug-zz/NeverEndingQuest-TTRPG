@@ -21,6 +21,7 @@ import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from core.managers import world_weaver
 from utils.pc_manager import replace_party_tracker_data
 from core.memory.memory_portability import snapshot_memory_db
 from utils.character_state_hygiene import LIFE_TRANSITIONS_FIELD
@@ -404,6 +405,8 @@ def perform_reset_logic():
     """The core logic of the reset, without prompts or top-level error handling."""
     # Phase 1: Backup everything
     backup_dir = create_backup()
+    # TABLETOP MODE: away threads never survive a reset.
+    world_weaver.discard()
     
     # Phase 2: Reset all modules
     print(f"\n{CYAN}PHASE 2: Resetting all modules from backups...{RESET}")
@@ -415,6 +418,9 @@ def perform_reset_logic():
     
     # Phase 3: Reset global state
     reset_global_state()
+    # TABLETOP MODE: again, now that campaign identity is gone, in case the
+    # running game wrote between the first discard and here.
+    world_weaver.discard()
     
     # Phase 4: Clear all generated files
     clear_all_files()

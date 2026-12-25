@@ -10,7 +10,7 @@ r0.1.0 and the [release-line guidance](../../../plans/v2-narrative-overview.md#r
 
 ## 2. PR 2 - Departed room (planned only in PR 1)
 
-- [ ] 2.1 After the weaver and PR 1 integrate, add the departed room's hearing block and one knowledge-limited portrayal instruction to the existing weaver request. Preserve its current input, departure triggers and records, including older threads. Verify the addition without a new source reference, record marker or return filter.
+- [x] 2.1 After the weaver and PR 1 integrate, add the departed room's hearing block and one knowledge-limited portrayal instruction to the existing weaver request. Preserve its current input, departure triggers and records, including older threads. Verify the addition without a new source reference, record marker or return filter.
 
 ## 3. Integration and owner-approved live review
 

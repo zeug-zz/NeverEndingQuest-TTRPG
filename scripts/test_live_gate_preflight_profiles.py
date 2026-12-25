@@ -2401,6 +2401,7 @@ class TestPreflightStubAndSafety(unittest.TestCase):
             "dm_main",
             "adventure_summary",
             "dm_validation",
+            "world_weaver",
         }
         self.assertEqual(set(payload["responses"]), expected_tasks)
         self.assertEqual(payload["call_count"], len(expected_tasks) + 3)

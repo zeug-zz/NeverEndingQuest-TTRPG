@@ -1383,6 +1383,49 @@ class TestRouterCallContract(unittest.TestCase):
         self.assertEqual(raised.exception.terminal_kind, "quota")
 
 
+class TestRouterSingleAttempt(unittest.TestCase):
+    """allow_fallback=False: background calls never switch or notify."""
+
+    def _call(self, create_outcomes: List[Any], **kwargs: Any) -> Any:
+        import utils.ai_client_factory as factory
+        from utils.llm_router import llm
+
+        factory.reset_fallback_status()
+        factory._fallback_status["primary_provider"] = "openrouter"
+        factory._fallback_status["fallback_provider"] = "openai"
+        with mock.patch.object(factory, "_get_actual_provider", return_value=("openrouter", True)):
+            with mock.patch.object(factory, "create_chat_client", side_effect=create_outcomes) as create:
+                with mock.patch.object(
+                    factory, "handle_provider_error", wraps=factory.handle_provider_error
+                ) as classify:
+                    try:
+                        return llm.call("world_weaver", [], allow_fallback=False, **kwargs)
+                    finally:
+                        self.assertEqual(create.call_count, 1)
+                        classify.assert_not_called()
+                        self.assertIsNone(factory.get_fallback_notification())
+
+    def test_transport_error_reraises_after_one_attempt(self) -> None:
+        failure = RuntimeError("timeout")
+        client = SequenceProviderClient([failure])
+        with self.assertRaises(RuntimeError) as raised:
+            self._call([client])
+        self.assertIs(raised.exception, failure)
+        self.assertEqual(len(client.calls), 1)
+
+    def test_constructor_error_reraises_without_fallback(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "connection reset"):
+            self._call([RuntimeError("connection reset")])
+
+    def test_empty_response_is_not_retried(self) -> None:
+        from utils.provider_response_recovery import EmptyProviderResponseError
+
+        client = SequenceProviderClient([_response("")])
+        with self.assertRaises(EmptyProviderResponseError):
+            self._call([client])
+        self.assertEqual(len(client.calls), 1)
+
+
 class TestRouterUsageAccounting(unittest.TestCase):
     """Provider-free contracts for one-response, cache-aware accounting."""
 

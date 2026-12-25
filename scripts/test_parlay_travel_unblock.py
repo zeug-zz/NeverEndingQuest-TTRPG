@@ -1102,6 +1102,41 @@ class TestDMNoteFunctionalOutput(unittest.TestCase):
         self.assertNotIn("Resolved Hostile State:", dm_note,
                           "Invalid marker type should NOT show resolved guidance")
 
+    def test_four_pc_standard_note_threat_line_follows_listed_monsters(self):
+        """Four-PC standard note: threat line only when the room lists monsters."""
+        party_tracker_data = {
+            "partyMembers": ["Acheron", "Merisiel", "Kira", "Vitreol"],
+            "worldConditions": {"currentLocationId": self.location_id},
+        }
+        threat = "Monsters should be active threats per engagement rules"
+        for monsters_str, expect_threat in (
+            ("None listed", False),
+            ("Bloodshadow", True),
+        ):
+            with self.subTest(monsters_str=monsters_str):
+                dm_note = build_standard_dm_note(
+                    party_tracker_data=party_tracker_data,
+                    world_conditions=party_tracker_data["worldConditions"],
+                    date_time_str="1492 Springmonth 2, 7:25 AM",
+                    current_season="Spring",
+                    current_module_name="The_Pumpkin_Kings_Curse",
+                    current_location_name=self.location_name,
+                    current_location_id=self.location_id,
+                    current_area_name=self.area_name,
+                    party_stats_str="HP 17/17",
+                    party_npcs_str="None",
+                    plot_points_str="PP005: Seeking the Ember Gourd",
+                    side_quests_str="None",
+                    monsters_str=monsters_str,
+                    traps_str="None",
+                    connected_locations_str="V03 (Harvest Warden's Path)",
+                    module_creation_prompt="",
+                    should_inject_creation_prompt=False,
+                )
+                self.assertEqual(threat in dm_note, expect_threat)
+                self.assertIn("Plot points for this location:\nPP005", dm_note)
+                self.assertNotIn("Active plot points", dm_note)
+
 
 if __name__ == "__main__":
     unittest.main()

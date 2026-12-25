@@ -6298,7 +6298,7 @@ class CaptureDriveScenarioTests(unittest.TestCase):
                 npc_prompt = format_npc_for_combat(ally, "Ally")
                 self.assertIn("PROF: armor: none, weapons: simple weapons, martial weapons, tools: none", npc_prompt)
                 self.assertIn("EQUIP: longsword", npc_prompt)
-                self.assertIn("ATK: longsword (melee, 1d8 slashing)", npc_prompt)
+                self.assertIn("ATK: longsword (melee, +3 to hit, 1d8 slashing)", npc_prompt)
 
                 old_cwd = pathlib.Path.cwd()
                 os.chdir(sandbox)

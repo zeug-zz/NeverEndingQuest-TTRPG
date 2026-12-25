@@ -1,0 +1,573 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root.
+
+"""Provider-free tests for the world weaver (v2-world-weaver)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+sys.dont_write_bytecode = True
+
+# Imports create log directories relative to cwd, so leave the checkout first.
+_IMPORT_DIR = tempfile.mkdtemp(prefix="world_weaver_import_")
+_ORIGINAL_CWD = os.getcwd()
+os.chdir(_IMPORT_DIR)
+try:
+    import model_config
+    from core.ai import prompt_assembly
+    from core.managers import world_weaver
+    from core.memory import memory_db, story_moments
+    from updates import save_game_manager
+    from utils import llm_router, reset_campaign
+finally:
+    os.chdir(_ORIGINAL_CWD)
+
+SOLO = ["mira"]
+FOUR = ["mira", "thorin_oakenshield", "lyra", "bram"]
+GOOD = {"who": "The innkeeper", "wants": "a buyer", "sign": "a new notice",
+        "discover": "ask at the bar"}
+
+
+def _party(location: str, members: list[str] = SOLO, module: str = "Test Module",
+           time: str = "10:00:00", area: str = "R01") -> dict[str, Any]:
+    return {
+        "module": module,
+        "partyMembers": list(members),
+        "partyNPCs": [{"name": "Old Kessa"}],
+        "worldConditions": {"year": 1492, "month": "Springmonth", "day": 3,
+                            "time": time, "currentAreaId": area,
+                            "currentLocationId": location},
+    }
+
+
+def _history() -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": "SECRET SYSTEM TEXT"},
+        {"role": "user", "content": "Location transition: Road (A00) to Inn (A01)"},
+        {"role": "user", "content": "Dungeon Master Note: HIDDEN NOTE. Player: I name the cat Biscuit."},
+        {"role": "assistant", "content": json.dumps({"narration": "Biscuit purrs.", "actions": []})},
+        {"role": "user", "content": "Location transition: Inn (A01) to Yard (A02)"},
+        {"role": "assistant", "content": "ARRIVAL AT YARD"},
+    ]
+
+
+def _messages() -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": "rules"},
+        {"role": "assistant", "content": "earlier"},
+        {"role": "user", "content": "I look around."},
+    ]
+
+
+def _compose(party: dict[str, Any], retry: int = 1, correction: str | None = None):
+    return prompt_assembly.compose_narrator_prompt(_messages(), party, retry, correction)
+
+
+def _wire(value: Any) -> bytes:
+    return json.dumps(value).encode("utf-8")
+
+
+class _TempCampaign(unittest.TestCase):
+    def setUp(self) -> None:
+        previous = os.getcwd()
+        directory = tempfile.mkdtemp(prefix="world_weaver_")
+        self.addCleanup(shutil.rmtree, directory, True)
+        os.chdir(directory)
+        self.addCleanup(os.chdir, previous)
+        os.makedirs("modules")
+        self._campaign("campaign-a")
+        world_weaver._job = None
+        patcher = mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _campaign(self, campaign_id: str) -> None:
+        Path("modules/campaign.json").write_text(
+            json.dumps({"campaign_instance_id": campaign_id}), encoding="utf-8")
+
+    def _state(self) -> dict[str, Any]:
+        return json.loads(Path("modules/world_weaver.json").read_text(encoding="utf-8"))
+
+    def _seed(self, location: str = "A01", threads: list | None = None,
+              campaign_id: str = "campaign-a", jobs: int = 0) -> None:
+        Path("modules/world_weaver.json").write_text(json.dumps({
+            "campaignId": campaign_id, "jobsUsed": jobs,
+            "lastSeen": {"module": "Test_Module", "areaId": "R01",
+                         "locationId": location},
+            "records": {"Test_Module:R01:" + location: {
+                "departedAt": "then", "threads": threads or [GOOD]}},
+        }), encoding="utf-8")
+
+    def _fake_call(self, outcome: Any):
+        def call(*_args: Any, **_kwargs: Any) -> Any:
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        patcher = mock.patch.object(llm_router.llm, "call", side_effect=call)
+        fake = patcher.start()
+        self.addCleanup(patcher.stop)
+        return fake
+
+    def _depart(self, members: list[str] = SOLO) -> None:
+        """Observe A01, leave it for A02 and wait for the worker."""
+        world_weaver.on_turn_end(_party("A01", members), _history())
+        world_weaver.on_turn_end(_party("A02", members), _history())
+        if world_weaver._job is not None:
+            world_weaver._job.join(5)
+            self.assertFalse(world_weaver._job.is_alive())
+
+
+class NarratorBlockTests(_TempCampaign):
+    def test_no_record_and_switch_off_are_byte_identical(self) -> None:
+        for members in (SOLO, FOUR):
+            party = _party("A01", members)
+            with mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", False):
+                baseline = _wire(_compose(party))
+            self.assertEqual(_wire(_compose(party)), baseline)
+            self._seed()
+            with mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", False):
+                with mock.patch.object(world_weaver, "safe_read_json") as read:
+                    self.assertEqual(_wire(_compose(party)), baseline)
+                    world_weaver.on_turn_end(party, _history())
+                read.assert_not_called()
+            os.remove("modules/world_weaver.json")
+
+    def test_current_location_threads_reach_the_narrator(self) -> None:
+        self._seed()
+        for members in (SOLO, FOUR):
+            messages, boundaries = _compose(_party("A01", members))
+            index = boundaries["world_threads"][0]
+            block = messages[index]["content"]
+            self.assertEqual(messages[index]["role"], "system")
+            self.assertEqual(messages[index + 1], _messages()[-1])
+            with mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", False):
+                baseline, _ = _compose(_party("A01", members))
+            self.assertEqual(messages[:index] + messages[index + 1:], baseline)
+            for text in ("possibilities, not facts", "Narrator-only", "a new notice",
+                         "ask at the bar", "Party left: then", "Now: 1492 Springmonth 3"):
+                self.assertIn(text, block)
+            names = dict(prompt_assembly.narrator_named_block_bytes(
+                messages, boundaries, [len(m["content"]) for m in messages]))
+            self.assertEqual(names["world_threads"], len(block))
+            self.assertEqual(names["dm_note_and_player_input"], len("I look around."))
+
+    def test_compose_step_order_with_continuity_and_milestones(self) -> None:
+        self._seed()
+        messages = [{"role": "system", "content": "@DUNGEON_MASTER"}] + _messages()[1:]
+        with mock.patch.object(prompt_assembly, "build_continuity_block", return_value="local"), \
+                mock.patch("core.memory.memory_retrieval.build_campaign_milestones",
+                           return_value="deeds"):
+            _, boundaries = prompt_assembly.compose_narrator_prompt(
+                messages, _party("A01"), 0, "Try again.")
+        self.assertEqual(
+            [name for name in boundaries if name != "singularity"],
+            ["story_moment_instruction", "committed_continuity", "milestones",
+             "world_threads", "retry_correction"])
+
+    def test_retry_keeps_block_before_player_turn(self) -> None:
+        self._seed()
+        messages, boundaries = _compose(_party("A01"), 2, "Try again.")
+        self.assertIn("AWAY THREADS", messages[boundaries["world_threads"][0]]["content"])
+        self.assertEqual(messages[-1]["content"], "Try again.")
+
+    def test_foreign_or_broken_state_shows_nothing(self) -> None:
+        party = _party("A01")
+        baseline = _wire(_compose(party))
+        self._seed()
+        for other in (_party("A09"), _party("A01", module="Other")):
+            self.assertIsNone(world_weaver.outbound_block(other))
+        self._campaign("campaign-b")
+        self.assertEqual(_wire(_compose(party)), baseline)
+        before = self._state()
+        world_weaver.on_turn_end(_party("A05"), _history())
+        self.assertEqual(self._state(), before)
+        os.remove("modules/campaign.json")
+        self.assertEqual(_wire(_compose(party)), baseline)
+        self._campaign("campaign-a")
+        for bad in ("{not json", "[]", '{"campaignId": "campaign-a"}'):
+            Path("modules/world_weaver.json").write_text(bad, encoding="utf-8")
+            self.assertEqual(_wire(_compose(party)), baseline)
+        self._seed(threads=[{"who": 7}])
+        self.assertEqual(_wire(_compose(party)), baseline)
+
+    def test_block_is_bounded(self) -> None:
+        longest = {key: "x" * 200 for key in GOOD}
+        self._seed(threads=[longest] * 3)
+        block = world_weaver.outbound_block(_party("A01"))
+        self.assertLessEqual(len(block), 1200)
+        self.assertIn("- who: ", block)
+
+
+class WeaveTests(_TempCampaign):
+    def test_first_observation_and_same_place_make_no_call(self) -> None:
+        fake = self._fake_call(json.dumps({"threads": [GOOD]}))
+        world_weaver.on_turn_end(_party("A01"), _history())
+        world_weaver.on_turn_end(_party("A01", time="23:00:00"), _history())
+        self.assertIsNone(world_weaver._job)
+        fake.assert_not_called()
+
+    def test_departure_stores_threads_from_the_visit_only(self) -> None:
+        for members in (SOLO, FOUR):
+            fake = self._fake_call(
+                "```json\n" + json.dumps({"threads": [GOOD]}) + "\n```")
+            self._depart(members)
+            fake.assert_called_once()
+            args, kwargs = fake.call_args
+            self.assertEqual(args[0], "world_weaver")
+            self.assertEqual(kwargs, {"max_tokens": 700, "allow_fallback": False})
+            request = args[1][1]["content"]
+            self.assertIn("Players: I name the cat Biscuit.\nNarrator: Biscuit purrs.", request)
+            for hidden in ("SECRET", "HIDDEN", "ARRIVAL", "transition"):
+                self.assertNotIn(hidden, request)
+            record = self._state()["records"]["Test_Module:R01:A01"]
+            self.assertEqual(record["threads"], [GOOD])
+            self.assertEqual(self._state()["jobsUsed"], 1)
+            self.assertIn("a new notice", world_weaver.outbound_block(_party("A01", members)))
+            self.assertIsNone(world_weaver.outbound_block(_party("A02", members)))
+            os.remove("modules/world_weaver.json")
+
+    def test_reused_room_id_in_another_area_is_another_place(self) -> None:
+        for members in (SOLO, FOUR):
+            fake = self._fake_call(json.dumps({"threads": [GOOD]}))
+            other = _party("A01", members, area="R02")
+            world_weaver.on_turn_end(_party("A01", members), _history())
+            world_weaver.on_turn_end(other, _history())
+            world_weaver._job.join(5)
+            fake.assert_called_once()
+            self.assertEqual(list(self._state()["records"]), ["Test_Module:R01:A01"])
+            self.assertIsNone(world_weaver.outbound_block(other))
+            self.assertIn("a new notice",
+                          world_weaver.outbound_block(_party("A01", members)))
+            os.remove("modules/world_weaver.json")
+
+    def test_entries_without_an_area_are_ignored(self) -> None:
+        self._seed()
+        state = self._state()
+        state["lastSeen"] = {"module": "Test_Module", "locationId": "A01"}
+        state["records"] = {"Test_Module:A01": state["records"]["Test_Module:R01:A01"]}
+        Path("modules/world_weaver.json").write_text(json.dumps(state), encoding="utf-8")
+        self.assertIsNone(world_weaver.outbound_block(_party("A01")))
+        fake = self._fake_call('{"threads": []}')
+        world_weaver.on_turn_end(_party("A02"), _history())
+        fake.assert_not_called()
+        self.assertEqual(self._state()["lastSeen"]["areaId"], "R01")
+
+    def test_turn_end_does_not_wait_and_busy_job_skips(self) -> None:
+        started, release = threading.Event(), threading.Event()
+
+        def blocked(*_args: Any, **_kwargs: Any) -> str:
+            started.set()
+            release.wait(5)
+            return json.dumps({"threads": [GOOD]})
+
+        with mock.patch.object(llm_router.llm, "call", side_effect=blocked) as fake:
+            world_weaver.on_turn_end(_party("A01"), _history())
+            world_weaver.on_turn_end(_party("A02"), _history())
+            job = world_weaver._job
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertTrue(job.daemon)
+                world_weaver.on_turn_end(_party("A03"), _history())
+                self.assertIs(world_weaver._job, job)
+                self.assertTrue(job.is_alive())
+                self.assertEqual(self._state()["jobsUsed"], 1)
+            finally:
+                release.set()
+                job.join(5)
+        fake.assert_called_once()
+        self.assertIn("Test_Module:R01:A01", self._state()["records"])
+
+    def test_failures_keep_the_earlier_record(self) -> None:
+        too_long = dict(GOOD, sign="x" * 201)
+        outcomes = (
+            TimeoutError("timeout"), llm_router.GameLLMTerminalError("quota"),
+            "not json", "[]", None, '{"threads": "no"}',
+            json.dumps({"threads": [too_long]}),
+            json.dumps({"threads": [{"who": "x"}]}),
+        )
+        for outcome in outcomes:
+            self._seed()
+            fake = self._fake_call(outcome)
+            world_weaver.on_turn_end(_party("A02"), _history())
+            world_weaver._job.join(5)
+            fake.assert_called_once()
+            record = self._state()["records"]["Test_Module:R01:A01"]
+            self.assertEqual(record["threads"], [GOOD], repr(outcome))
+            self.assertEqual(record["departedAt"], "1492 Springmonth 3 10:00:00")
+            mock.patch.stopall()
+            mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True).start()
+
+    def test_earlier_threads_are_sent_and_empty_reply_drops_them(self) -> None:
+        self._seed()
+        fake = self._fake_call('{"threads": []}')
+        world_weaver.on_turn_end(_party("A02"), _history())
+        world_weaver._job.join(5)
+        self.assertIn(json.dumps([GOOD]), fake.call_args[0][1][1]["content"])
+        self.assertEqual(self._state()["records"], {})
+
+    def test_threads_develop_across_a_return(self) -> None:
+        first = dict(GOOD, who="The cat Biscuit", sign="a tuft of fur")
+        second = dict(first, sign="Biscuit wears a ribbon")
+        transition = "Location transition: %s to %s"
+        inn, yard = "Inn (A01)", "Yard (A02)"
+        # The first visit is compressed by the time the party has come back.
+        revisit = [
+            {"role": "user", "content": transition % ("Road (A00)", inn)},
+            {"role": "assistant",
+             "content": "=== LOCATION SUMMARY ===\n\nSTALE SUMMARY"},
+            {"role": "user", "content": transition % (inn, yard)},
+            {"role": "user", "content": "STALE YARD LINE"},
+            {"role": "user", "content": transition % (yard, inn)},
+            {"role": "user",
+             "content": "Dungeon Master Note: hidden. Player: Biscuit hates rain."},
+            {"role": "assistant",
+             "content": json.dumps({"narration": "Rain starts.", "actions": []})},
+            {"role": "user", "content": transition % (inn, yard)},
+        ]
+        for members in (SOLO, FOUR):
+            replies = [json.dumps({"threads": [first]}),
+                       json.dumps({"threads": [second]}), "not json"]
+            with mock.patch.object(llm_router.llm, "call",
+                                   side_effect=replies) as fake:
+                self._depart(members)
+                for _ in range(2):
+                    # Walking back: nothing said in the yard, so no call for it.
+                    world_weaver.on_turn_end(_party("A01", members), [])
+                    world_weaver.on_turn_end(_party("A02", members), revisit)
+                    world_weaver._job.join(5)
+            self.assertEqual(fake.call_count, 3)
+            for call, earlier in zip(fake.call_args_list[1:], (first, second)):
+                request = call[0][1][1]["content"]
+                self.assertIn("Earlier threads: " + json.dumps([earlier]), request)
+                self.assertIn("Players: Biscuit hates rain.\nNarrator: Rain starts.",
+                              request)
+                for absent in ("STALE", "hidden", "I name the cat"):
+                    self.assertNotIn(absent, request)
+            record = self._state()["records"]["Test_Module:R01:A01"]
+            self.assertEqual(record["threads"], [second])
+            self.assertIn("Biscuit wears a ribbon",
+                          world_weaver.outbound_block(_party("A01", members)))
+            os.remove("modules/world_weaver.json")
+            world_weaver._job = None
+
+    def test_party_member_threads_are_dropped(self) -> None:
+        threads = [dict(GOOD, who=name) for name in
+                   ("Thorin the dwarf", "old Kessa", "The miller")]
+        self._fake_call(json.dumps({"threads": threads}))
+        self._depart(FOUR)
+        record = self._state()["records"]["Test_Module:R01:A01"]
+        self.assertEqual([t["who"] for t in record["threads"]], ["The miller"])
+
+    def test_job_cap_stops_calls(self) -> None:
+        self.assertEqual(model_config.WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN, 500)
+        self._seed(jobs=500)
+        fake = self._fake_call(json.dumps({"threads": []}))
+        world_weaver.on_turn_end(_party("A02"), _history())
+        fake.assert_not_called()
+        self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["threads"], [GOOD])
+
+    def test_only_twenty_locations_are_kept(self) -> None:
+        self._seed()
+        state = self._state()
+        state["records"] = {
+            "Test_Module:R01:B%d" % i: {"departedAt": "then", "threads": [GOOD]}
+            for i in range(20)
+        }
+        Path("modules/world_weaver.json").write_text(json.dumps(state), encoding="utf-8")
+        self._fake_call(json.dumps({"threads": [GOOD]}))
+        world_weaver.on_turn_end(_party("A02"), _history())
+        world_weaver._job.join(5)
+        records = self._state()["records"]
+        self.assertEqual(len(records), 20)
+        self.assertIn("Test_Module:R01:A01", records)
+        self.assertNotIn("Test_Module:R01:B0", records)
+
+    def test_stale_job_cannot_publish(self) -> None:
+        for abandon in (world_weaver.discard, world_weaver.invalidate):
+            release = threading.Event()
+
+            def blocked(*_args: Any, **_kwargs: Any) -> str:
+                release.wait(5)
+                return json.dumps({"threads": [GOOD]})
+
+            with mock.patch.object(llm_router.llm, "call", side_effect=blocked):
+                world_weaver.on_turn_end(_party("A01"), _history())
+                world_weaver.on_turn_end(_party("A02"), _history())
+                abandon()
+                release.set()
+                world_weaver._job.join(5)
+            self.assertIsNone(world_weaver.outbound_block(_party("A01")))
+            if os.path.exists("modules/world_weaver.json"):
+                os.remove("modules/world_weaver.json")
+
+
+class HeardTests(_TempCampaign):
+    """v2-people-aims PR2: what the people of the departed room heard."""
+
+    HEADER = "=== WHAT THE PEOPLE HERE HAVE HEARD ==="
+    order = 0
+
+    def _room(self) -> None:
+        path = Path("modules/Test_Module/areas/R01.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"locations": [
+            {"locationId": "A01", "npcs": [{"name": "Innkeeper"}, {"name": "Old Kessa"}],
+             "monsters": [{"name": "Malarok"}]},
+            {"locationId": "A02", "npcs": [{"name": "Yard Boy"}]},
+        ]}), encoding="utf-8")
+
+    def _heard(self, words: str, hearers: list[str], scope: str = "campaign-a",
+               module: str = "Test Module") -> None:
+        """Record a decision through the real accepted-moment recorder."""
+        self.assertTrue(memory_db.init_memory_db())
+        os.makedirs("characters", exist_ok=True)
+        Path("characters/mira.json").write_text(json.dumps({
+            "name": "mira", "character_id": "mira", "character_type": "player",
+        }), encoding="utf-8")
+        self.order += 1
+        result = story_moments.deliver_story_moments(
+            {"narration": "So be it.", "story_moments": [{
+                "kind": "decision", "speaker": "mira", "words": words,
+                "about": [], "hearers": hearers,
+            }]},
+            "[mira]: " + words,
+            _party("A01", module=module),
+            story_moments.UtteranceSource(
+                "scene-%d" % self.order, scope,
+                "2026-01-02T00:00:%02dZ" % self.order, self.order),
+        )
+        self.assertEqual(result.deliveries[0].status, "recorded", result)
+
+    def _sent(self, members: list[str]) -> list[dict[str, str]]:
+        fake = self._fake_call(json.dumps({"threads": [GOOD]}))
+        self._depart(members)
+        fake.assert_called_once()
+        self.assertEqual(
+            self._state()["records"]["Test_Module:R01:A01"]["threads"], [GOOD])
+        os.remove("modules/world_weaver.json")
+        mock.patch.stopall()
+        mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True).start()
+        return fake.call_args[0][1]
+
+    def test_only_departed_residents_who_heard_are_reported(self) -> None:
+        self._room()
+        self._heard("We burn the mill.", ["Malarok", "Old Kessa", "Yard Boy"])
+        self._campaign("campaign-b")
+        self._heard("Other campaign.", ["Innkeeper"], scope="campaign-b")
+        self._campaign("campaign-a")
+        self._heard("Other module.", ["Innkeeper"], module="Elsewhere")
+        for members in (SOLO, FOUR):
+            system, request = [message["content"] for message in self._sent(members)]
+            self.assertIn("saw, heard or were told", system)
+            self.assertEqual(request.partition(self.HEADER)[2].strip().splitlines(), [
+                '- mira said: "We burn the mill." (heard by: Malarok)'])
+            self.assertIn("Players: I name the cat Biscuit.", request)
+
+    def test_resident_listed_as_npc_and_monster_heard_the_plan(self) -> None:
+        self._room()
+        path = Path("modules/Test_Module/areas/R01.json")
+        area = json.loads(path.read_text(encoding="utf-8"))
+        for key in ("npcs", "monsters"):
+            area["locations"][0][key].append({"name": "Gorvek"})
+        path.write_text(json.dumps(area), encoding="utf-8")
+        self._heard("We burn the mill.", ["Gorvek"])
+        for members in (SOLO, FOUR):
+            request = self._sent(members)[1]["content"]
+            self.assertEqual(request.partition(self.HEADER)[2].strip().splitlines(), [
+                '- mira said: "We burn the mill." (heard by: Gorvek)'])
+
+    def test_nothing_heard_or_broken_memory_weaves_as_before(self) -> None:
+        for members in (SOLO, FOUR):
+            before = self._sent(members)  # No area and no memory at all.
+            self.assertNotIn(self.HEADER, before[1]["content"])
+            self.assertEqual(before[0]["content"], world_weaver._INSTRUCTIONS)
+            self._room()
+            self.assertEqual(self._sent(members), before)
+            self._heard("Whisper.", ["Old Kessa"])
+            self.assertEqual(self._sent(members), before)
+            Path(memory_db.DEFAULT_MEMORY_DB_PATH).write_text("not SQLite")
+            self.assertEqual(self._sent(members), before)
+            os.remove(memory_db.DEFAULT_MEMORY_DB_PATH)
+            shutil.rmtree("modules/Test_Module")
+
+    def test_memory_is_read_off_the_game_thread(self) -> None:
+        readers: list[str] = []
+
+        def read(*_args: Any, **_kwargs: Any) -> str:
+            readers.append(threading.current_thread().name)
+            return ""
+
+        with mock.patch.object(world_weaver, "build_people_heard_block", read):
+            self._sent(SOLO)
+        self.assertEqual(readers, ["world-weaver"])
+
+
+class SaveRestoreResetTests(_TempCampaign):
+    def _restore(self, save_path: str) -> None:
+        manager = save_game_manager.SaveGameManager()
+        with mock.patch.object(manager, "_import_memory_package",
+                               return_value={"status": "disabled"}), \
+                mock.patch.object(manager, "_setup_restore_context"):
+            ok, message = manager._execute_restore_core(save_path, {})
+        self.assertTrue(ok, message)
+
+    def test_save_includes_the_state_file(self) -> None:
+        manager = save_game_manager.SaveGameManager()
+        for mode in ("essential", "full"):
+            self.assertTrue(manager.should_include_file("modules/world_weaver.json", mode))
+
+    def test_restore_without_the_file_leaves_none(self) -> None:
+        self._seed()
+        os.makedirs("save_empty")
+        generation = world_weaver._generation
+        self._restore("save_empty")
+        self.assertFalse(os.path.exists("modules/world_weaver.json"))
+        self.assertGreaterEqual(world_weaver._generation, generation + 2)
+
+    def test_restore_brings_back_the_saved_file(self) -> None:
+        self._seed(threads=[dict(GOOD, sign="saved sign")])
+        os.makedirs("save_one/modules")
+        shutil.copy2("modules/world_weaver.json", "save_one/modules/world_weaver.json")
+        self._seed(threads=[dict(GOOD, sign="future sign")])
+        self._restore("save_one")
+        block = world_weaver.outbound_block(_party("A01"))
+        self.assertIn("saved sign", block)
+        self.assertNotIn("future sign", block)
+
+    def test_reset_removes_the_file(self) -> None:
+        self._seed()
+        with mock.patch.object(reset_campaign, "create_backup"), \
+                mock.patch.object(reset_campaign, "discover_modules", return_value=[]), \
+                mock.patch.object(reset_campaign, "reset_global_state"), \
+                mock.patch.object(reset_campaign, "clear_all_files"):
+            reset_campaign.perform_reset_logic()
+        self.assertFalse(os.path.exists("modules/world_weaver.json"))
+
+
+class CallSiteTests(unittest.TestCase):
+    def test_main_calls_the_hook_once_before_compression(self) -> None:
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        hook = "world_weaver.on_turn_end(party_tracker_data, conversation_history)"
+        self.assertEqual(source.count(hook), 1)
+        compress = source.index(
+            "check_and_process_location_transitions(\n", source.index(hook))
+        self.assertLess(compress - source.index(hook), 300)
+
+
+if __name__ == "__main__":
+    unittest.main()

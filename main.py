@@ -116,6 +116,9 @@ from core.ai.conversation_utils import (
     update_conversation_history,
     update_character_data,
     build_active_pc_user_message,
+    # TABLETOP MODE: The DM note shares the plot block's beat filter.
+    _narrator_plot_points,
+    _plot_points,
 )
 # TABLETOP MODE: Outbound composition and shared history ordering.
 from core.ai import prompt_assembly
@@ -156,6 +159,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 
 # Import new manager modules
 from core.managers import location_manager
+from core.managers import world_weaver  # TABLETOP MODE
 from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai import action_handler
 from core.ai.cumulative_summary import (
@@ -185,7 +189,7 @@ from core.managers.status_manager import (
 # Import atomic file operations
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.module_path_manager import ModulePathManager
-from utils.authoritative_state_packet import build_authoritative_state_packet
+from utils.authoritative_state_packet import build_authoritative_state_packet, unique_companions
 from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
@@ -6695,6 +6699,8 @@ def main_game_loop():
         # Your essential cleanup script remains here, running every cycle.
         # Loop until all unprocessed location transitions are handled
         transitions_were_processed = False
+        # TABLETOP MODE: weave the place just left, before its visit is compressed.
+        world_weaver.on_turn_end(party_tracker_data, conversation_history)
         while True:
             original_length = len(conversation_history)
             conversation_history = check_and_process_location_transitions(
@@ -7070,7 +7076,10 @@ def main_game_loop():
             threat_guidance = (
                 "Resolved Hostile State: Hostile guardian at this location has been appeased. Do not re-initiate this threat unless the party provokes it. "
                 if is_resolved_here
+                # TABLETOP MODE: Only a room that lists monsters gets the threat line.
                 else "Monsters should be active threats per engagement rules. "
+                if location_data and location_data.get("monsters")
+                else ""
             )
 
             # --- INTER-MODULE CONNECTIVITY SECTION ---
@@ -7163,16 +7172,16 @@ def main_game_loop():
                     "FILE_OP: No plot data loaded - plot_data_for_note is None",
                     category="module_management",
                 )
-            current_plot_points = []
-            all_active_plot_points = []
-            if plot_data_for_note and "plotPoints" in plot_data_for_note:
-                plot_points = plot_data_for_note.get("plotPoints", [])
+            # TABLETOP MODE: One beat list, scoped like the Narrator plot block.
+            plot_points = _plot_points(plot_data_for_note)
+            plot_points_parts = []
+            if plot_points:
                 plot_status_by_id = {
                     str(point.get("id", "")).strip(): str(point.get("status", ""))
                     .strip()
                     .lower()
                     for point in plot_points
-                    if isinstance(point, dict) and point.get("id")
+                    if point.get("id")
                 }
 
                 # TABLETOP MODE: Hide prerequisite-locked plot points from DM notes
@@ -7189,58 +7198,33 @@ def main_game_loop():
                             return False
                     return True
 
-                # Get plot points for current location
-                current_plot_points = [
-                    point
-                    for point in plot_points
-                    if (
-                        point.get("location") == current_area_id
-                        and point.get("status") != "completed"
-                        and _is_plot_point_unlocked(point)
+                here = (current_location_id_note, current_area_id)
+                for point in _narrator_plot_points(plot_points, here):
+                    status = point.get("status")
+                    if status == "completed" or not _is_plot_point_unlocked(point):
+                        continue
+                    label = (
+                        "active" if status == "in progress"
+                        else "possible next, not a route"
                     )
-                ]
-                # Get ALL active plot points in the module
-                all_active_plot_points = [
-                    point
-                    for point in plot_points
-                    if point.get("status") != "completed"
-                    and _is_plot_point_unlocked(point)
-                ]
-
-            # Format plot points - show current location plots first, then other active plots
-            plot_points_parts = []
-            if current_plot_points:
-                plot_points_parts.append("At this location:")
-                plot_points_parts.extend(
-                    [
-                        f"- {point['id']}: {point['title']} [{point.get('status', 'active')}]"
-                        for point in current_plot_points
-                    ]
-                )
-
-            # Add other active plots from different locations
-            other_plots = [
-                p for p in all_active_plot_points if p not in current_plot_points
-            ]
-            if other_plots:
-                if plot_points_parts:  # Add separator if we have location plots
-                    plot_points_parts.append("\nActive elsewhere in module:")
-                plot_points_parts.extend(
-                    [
-                        f"- {point['id']}: {point['title']} [{point.get('status', 'active')}] @{point.get('location', 'Unknown')}"
-                        for point in other_plots
-                    ]
-                )
+                    place = (
+                        f" @{point.get('location', 'Unknown')}"
+                        if point.get("location") != current_area_id
+                        else ""
+                    )
+                    plot_points_parts.append(
+                        f"- {point['id']}: {point['title']} [{label}]{place}"
+                    )
 
             plot_points_str = (
                 "\n".join(plot_points_parts) if plot_points_parts else "None active"
             )
 
             side_quests = []
-            # Get ALL side quests from ALL plot points (not just current location)
-            for point in plot_data_for_note.get("plotPoints", []):
+            # TABLETOP MODE: Unstarted offers arrive in the room context instead.
+            for point in plot_points:
                 for quest in point.get("sideQuests", []):
-                    if quest["status"] != "completed":
+                    if quest.get("status") == "in progress":
                         location_info = (
                             f" [Location: {point.get('location', 'Unknown')}]"
                             if point.get("location") != current_area_id
@@ -7485,7 +7469,8 @@ def main_game_loop():
                     ", ".join(party_members_list) if party_members_list else "None"
                 )
 
-                party_npcs_list = party_tracker_data.get("partyNPCs", [])
+                # TABLETOP MODE: A companion stored twice by case is listed once.
+                party_npcs_list = unique_companions(party_tracker_data.get("partyNPCs", []))
                 party_npcs_formatted = []
                 for npc in party_npcs_list:
                     party_npcs_formatted.append(f"{npc['name']} ({npc['role']})")
@@ -7513,7 +7498,7 @@ def main_game_loop():
                         f"Accompanied by Party NPCs (DM Controlled): {party_npcs_str}. "
                         f"Party stats: {party_stats_str}.\n"
                         f"{place_note}{travel_hints}\n"
-                        f"Active plot points for this location:\n{plot_points_str}\n"
+                        f"Plot points:\n{plot_points_str}\n"
                         f"Active side quests for this location:\n{side_quests_str}\n"
                         f"Monsters in this location:\n{monsters_str}\n"
                         f"Traps in this location:\n{traps_str}\n"
@@ -7537,12 +7522,13 @@ def main_game_loop():
                     "transitionLocation should always be used when the player expresses a desire to move to a new location, "
                     "Always roleplay the NPC and NPC party rolls without asking the player. "
                     "Always ask the player character to roll for skill checks and other actions. "
-                    "Proactively narrate location NPCs, start conversations, and weave plot elements into the adventure. "
+                    # TABLETOP MODE: Follow the players; do not push the plot at them.
+                    "Build on what the player says and does, and let people in the scene speak up for their own reasons. "
                     "Use party NPCs to narrate if possible instead of always narrating from the DM's perspective, but don't overdo it. "
                     "Maintain immersive and engaging storytelling similar to an adventure novel while accurately managing game mechanics. "
                     "Update all relevant information immediately and confirm with the player before major actions. "
                     "Consider whether the party's action trigger traps in this location. "
-                    "Consider updating the plot elements on every action the player and NPCs take."
+                    "Update the plot when events in play change it."
                     f"{module_creation_prompt}"
                 )
         else:

@@ -861,12 +861,15 @@ class LLMRouter:
         empty_retry_limit: Optional[int] = None,
         json_contract: bool = False,
         g10_source_id: Optional[str] = None,
+        allow_fallback: bool = True,
         **kwargs: Any,
     ) -> Any:
         """Call the selected provider and account each response receipt once.
 
         ``g10_source_id`` is a capture-only allowlisted label; it is never sent
         to the provider and is ignored outside an identified G10 trace.
+        ``allow_fallback=False`` is for background work: one provider attempt,
+        and any failure raises without a fallback or a player notice.
         """
         if model_tier not in (None, "simple", "complex"):
             raise ValueError("model_tier must be 'simple', 'complex', or None")
@@ -902,6 +905,8 @@ class LLMRouter:
             # this default tied to the requested model in the resolved profile,
             # not just the configured transport provider.
             effective_empty_retry_limit = EMPTY_RESPONSE_RETRY_LIMIT
+        if not allow_fallback:
+            effective_empty_retry_limit = 0
         fallback_used = False
         profile = primary_profile
         empty_responses_for_provider = 0
@@ -921,6 +926,9 @@ class LLMRouter:
                 fallback=False, started_at=None, retry_tier=retry_tier,
                 error_type=type(exc).__name__,
             )
+            # TABLETOP MODE: classification below raises the player notice.
+            if not allow_fallback:
+                raise
             if not self._fallback_profile_or_raise(
                 exc,
                 task_id,
@@ -998,6 +1006,8 @@ class LLMRouter:
                 )
                 if self._quota_error(exc):
                     raise GameLLMTerminalError("quota") from exc
+                if not allow_fallback:
+                    raise
                 recovery = ai_client_factory.handle_provider_error(exc, context=task_id)
                 if recovery.get("should_fallback") and not fallback_used:
                     fallback_used = True
@@ -1053,7 +1063,7 @@ class LLMRouter:
                     attempts=empty_responses_for_provider,
                     context=task_id,
                 )
-                if not fallback_used:
+                if allow_fallback and not fallback_used:
                     recovery = ai_client_factory.handle_provider_error(
                         exhaustion_error,
                         context=task_id,

@@ -201,8 +201,11 @@ class TestAutoRouterCostTier(unittest.TestCase):
             "safety_review",
             "toolkit_adaptation_semantic_auditor",
         }
-        self.assertEqual(set(model_config.AUTO_ROUTER_TASK_COST_TIERS), expected | {"dm_main"})
-        self.assertEqual(set(model_config.AUTO_ROUTER_TASK_COST_TIERS.values()), {"medium"})
+        # v2-world-weaver: the one background task, pinned to the low tier.
+        tiers = dict(model_config.AUTO_ROUTER_TASK_COST_TIERS)
+        self.assertEqual(tiers.pop("world_weaver"), "low")
+        self.assertEqual(set(tiers), expected | {"dm_main"})
+        self.assertEqual(set(tiers.values()), {"medium"})
 
 
 if __name__ == "__main__":

@@ -71,6 +71,7 @@ _EXPECTED_LITERAL_TASKS = frozenset(
         "update_plot_hooks",
         "updates",
         "validation",
+        "world_weaver",
     }
 )
 _EXPECTED_CONSTANT_TASKS = frozenset(

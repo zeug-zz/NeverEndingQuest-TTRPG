@@ -626,6 +626,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_aftermath_handoff.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_combat_bootstrap.py",
       "kind": "unittest",
       "tier": "core",
@@ -1319,6 +1328,17 @@
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_dm_note_follows_players.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
@@ -5633,6 +5653,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_upgrade_rehearsal_fixes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_usage_rollups_debug_tab.py",
       "kind": "script",
       "tier": "core",
@@ -5827,6 +5856,15 @@
     },
     {
       "path": "scripts/test_world_narrative_db_path_containment.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_world_weaver.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],

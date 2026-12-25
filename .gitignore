@@ -396,6 +396,8 @@ modules/**/encounters/
 data/runtime/
 modules/world_registry.json
 modules/campaign.json
+# World weaver runtime state (user-local)
+modules/world_weaver.json
 
 # — 6. Public module catalog (committed) —
 !modules/published_modules.json

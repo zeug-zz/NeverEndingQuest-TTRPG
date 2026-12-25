@@ -71,6 +71,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 # Import our existing utilities
 from utils.file_operations import safe_write_json, safe_read_json
+from core.managers import world_weaver
 from utils.campaign_identity import CAMPAIGN_FILE, get_or_create_campaign_instance_id, restore_campaign_state
 from utils.pc_manager import (
     is_canonical_party_tracker_path,
@@ -260,6 +261,7 @@ class SaveGameManager:
             "modules/world_registry.json",
             "modules/effects_tracker.json",
             "modules/default/effects_tracker.json",
+            world_weaver.STATE_FILE,  # TABLETOP MODE: away threads
         ])
         
         # Campaign continuity files (CRITICAL for module transitions)
@@ -1660,6 +1662,10 @@ class SaveGameManager:
                         shutil.copy2(essential, backup_dest)
                         backed_up_files.append(essential)
 
+            # TABLETOP MODE: threads from the timeline being left must not
+            # survive; the copy loop below restores the saved file, if any.
+            world_weaver.discard()
+
             # IMPORTANT: Clean directories that need to be fully replaced
             # This prevents orphaned files from remaining after restore
             directories_to_clean = [
@@ -1751,6 +1757,9 @@ class SaveGameManager:
                     except Exception as e:
                         error(f"FAILURE: Failed to restore {dest_file}", exception=e, category="save_game")
                         failed_files.append(dest_file)
+
+            # TABLETOP MODE: a job started during the copy must not publish.
+            world_weaver.invalidate()
 
             if CAMPAIGN_FILE in failed_files:
                 self._put_memory_back(memory_backup)

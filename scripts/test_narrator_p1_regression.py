@@ -2460,6 +2460,94 @@ class TestSceneRecall(unittest.TestCase):
                 self.assertFalse(any(len(line) > 1024 for line in lines))
 
 
+class TestLookupRecall(unittest.TestCase):
+    """lookupMemory also returns committed events (v2-long-memory 3.1)."""
+
+    _prepare = TestNextNarratorRequest._prepare
+    _said = TestSceneRecall._said
+    _crowd = TestSceneRecall._crowd
+    INTRO = '- Acheron\'s player introduced: "The Grey Ferry is my uncle\'s."'
+
+    def _lookup(self, size, entities, timeline=None, setup=None):
+        from core.ai.action_handler import process_action
+        from core.memory import memory_retrieval
+
+        names = ["Acheron", "Kira", "Thorn", "Wren"][:size]
+        tracker = {"partyMembers": names, "module": "Ford", "worldConditions": {}}
+        with isolated_campaign():
+            self._prepare(tracker)
+            self._said(tracker, 1, "The Grey Ferry is my uncle's.", kind="introduction",
+                       speaker="Acheron", about=["the Grey Ferry"])
+            if setup:
+                setup(tracker)
+            rows = timeline() if timeline else []
+            with patch.object(memory_retrieval, "get_entity_timeline", return_value=rows):
+                result = process_action(
+                    {"action": "lookupMemory", "parameters": {"entities": entities}}, {}, {}, [])
+        return (result.get("response_data") or {}).get("memory_context", "").splitlines()[1:]
+
+    @staticmethod
+    def _committed_rows():
+        """Timeline-shaped rows for every stored event, plus one that is not committed."""
+        with closing(sqlite3.connect(memory_db.DEFAULT_MEMORY_DB_PATH)) as conn:
+            rows = conn.execute("SELECT event_id, summary FROM memory_events").fetchall()
+        rows.append(("legacy-1", "X" * 300))
+        return [{"event_id": event_id, "summary": summary, "event_ts": "2026-05-01",
+                 "retrieval_score": 50} for event_id, summary in rows]
+
+    def test_invented_name_with_no_sheet_is_found_with_attribution(self):
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lookup(size, ["grey_ferry"]), [self.INTRO])
+                self.assertEqual(self._lookup(size, ["the lantern"]), [])
+
+    def test_another_campaign_is_excluded_from_both_sources(self):
+        def setup(tracker):
+            campaign = safe_read_json("modules/campaign.json")
+            self.assertTrue(safe_write_json(
+                "modules/campaign.json", {**campaign, "campaign_instance_id": "other"}))
+            self._said(tracker, 2, "Brannoc is mine.", about=["Brannoc"], scope="other")
+            self.assertTrue(safe_write_json("modules/campaign.json", campaign))
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lookup(size, ["Brannoc"], setup=setup), [])
+                lines = self._lookup(size, ["Brannoc"], self._committed_rows, setup)
+                self.assertEqual(lines, [self.INTRO, "  [2026-05-01] " + "X" * 150])
+
+    def test_event_in_both_sources_appears_once_and_committed_come_first(self):
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lookup(size, ["Grey Ferry"], self._committed_rows)
+                self.assertEqual(lines, [self.INTRO, "  [2026-05-01] " + "X" * 150])
+
+    def test_eight_events_at_most_and_long_lines_stay_whole(self):
+        words = "The Grey Ferry " + "sails on. " * 30
+
+        def setup(tracker):
+            for order in range(2, 12):
+                self._said(tracker, order, f"{words}{order}", about=["Grey Ferry"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                lines = self._lookup(size, ["Grey Ferry"], self._committed_rows, setup)
+                self.assertEqual(lines, [
+                    f'- Mira swore an oath: "{words}{order}"' for order in range(4, 12)])
+
+    def test_one_distinctive_word_finds_the_invention(self):
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lookup(size, ["ferry"]), [self.INTRO])
+
+    def test_over_long_record_is_omitted_and_others_still_listed(self):
+        def setup(tracker):
+            self._said(tracker, 2, "Never " * 200, about=["Grey Ferry"])
+
+        for size in (1, 4):
+            with self.subTest(size=size):
+                self.assertEqual(self._lookup(size, ["Grey Ferry"], setup=setup), [self.INTRO])
+
+
 class TestPeopleHereHeard(unittest.TestCase):
     HEADER = "=== WHAT THE PEOPLE HERE HAVE HEARD ==="
     _request = TestNextNarratorRequest._request

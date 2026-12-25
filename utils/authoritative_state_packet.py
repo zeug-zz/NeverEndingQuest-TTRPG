@@ -31,6 +31,24 @@ def _safe_string(value: Any) -> str:
     return ""
 
 
+def unique_companions(entries: Any) -> Any:
+    """Party companions for reading: one per name ignoring case, first one wins."""
+    # TABLETOP MODE: Stored party data is not changed here.
+    if not isinstance(entries, list):
+        return entries
+    seen = set()
+    unique = []
+    for entry in entries:
+        name = entry.get("name") if isinstance(entry, dict) else entry
+        key = _safe_string(name).casefold()
+        if key in seen:
+            continue
+        if key:
+            seen.add(key)
+        unique.append(entry)
+    return unique
+
+
 def _safe_list_of_strings(items: Any) -> List[str]:
     """Return list of non-empty strings."""
     if not isinstance(items, list):
@@ -277,7 +295,7 @@ def build_authoritative_state_packet(
     party_members = _safe_list_of_strings(party_tracker_data.get("partyMembers", []))
     active_character = _safe_string(party_tracker_data.get("active_character", ""))
 
-    raw_party_npcs = party_tracker_data.get("partyNPCs", [])
+    raw_party_npcs = unique_companions(party_tracker_data.get("partyNPCs", []))
     if not isinstance(raw_party_npcs, list):
         raw_party_npcs = []
 

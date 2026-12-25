@@ -162,7 +162,7 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                 self._assert_unmarked(location)
                 self.assertEqual(
                     location["unstartedSideQuests"],
-                    [{"title": "OPEN_HERE", "description": "About OPEN_HERE."}],
+                    [{"id": "OPEN_HERE", "title": "OPEN_HERE", "description": "About OPEN_HERE."}],
                 )
 
     def test_return_keeps_hooks_and_marks_them(self):
@@ -173,6 +173,7 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                     location = self._location(party_size)
                     self.assertEqual(location["plotHooks"], ["MILL_HOOK"])
                     self.assertEqual(location["unstartedSideQuests"], [{
+                        "id": "OPEN_HERE",
                         "title": "OPEN_HERE",
                         MARK_KEY: "Already offered: use only if the players ask or act on it.",
                     }])
@@ -220,8 +221,9 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                 self.assertEqual(
                     location["unstartedSideQuests"],
                     [
-                        {"title": "AREA_QUEST", "description": "About AREA_QUEST."},
-                        {"title": "SPREAD_QUEST",
+                        {"id": "AREA_QUEST", "title": "AREA_QUEST",
+                         "description": "About AREA_QUEST."},
+                        {"id": "SPREAD_QUEST", "title": "SPREAD_QUEST",
                          MARK_KEY: "Already offered: use only if the players ask or act on it."},
                     ],
                 )
@@ -321,6 +323,31 @@ class TestHooksFollowThePlayers(unittest.TestCase):
                         self.assertNotIn("PP005", self._shown_beats(*place, early))
                         self.assertIn("PP005", self._shown_beats(
                             *place, {**early, "PP004": "completed"}))
+
+    def test_every_published_unstarted_side_quest_is_offered_with_its_id(self):
+        """Each unstarted side quest reaches a room of its module, with its id."""
+        plots = sorted(Path(PROJECT_ROOT, "modules").glob("*/module_plot_BU.json"))
+        self.assertTrue(plots)
+        for plot_path in plots:
+            module_dir = plot_path.parent
+            with self.subTest(module=module_dir.name):
+                points = json.loads(plot_path.read_text(encoding="utf-8"))["plotPoints"]
+                wanted = {
+                    quest["id"]
+                    for point in points
+                    for quest in point.get("sideQuests", [])
+                    if quest.get("status") == "not started"
+                }
+                offered = set()
+                for area_path in sorted((module_dir / "areas").glob("*_BU.json")):
+                    area_id = area_path.name[: -len("_BU.json")]
+                    rooms = json.loads(area_path.read_text(encoding="utf-8"))["locations"]
+                    for room in rooms:
+                        offers = conversation_utils._unstarted_side_quests(
+                            points, (room["locationId"], area_id), {}, set()
+                        )
+                        offered.update(offer["id"] for offer in offers)
+                self.assertEqual(wanted - offered, set())
 
     def test_completed_prerequisite_opens_a_branch(self):
         plot = _plot()

@@ -212,9 +212,11 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("main.py", "validate_ai_response"): "8fc9edc6a3c705e64e44b16a403ef4e7c154d723e1bcf8ba0c5f2ddc6fc7df5b",
     ("main.py", "generate_module_summary"): "9e4430f0a45b79ed20270f874a18f2ab12998092498cabcd6c259eed10f3b139",
     # FR-23: Pin the owner handoff and the relocated outbound composer together.
+    # Merge of v2-world-weaver and v2-long-memory 1.1: both compose-step changes;
+    # continuity receives the party tracker for scene cues.
     # v2-long-memory 1.1: the continuity step now receives the party tracker for scene cues.
     # v2-people-aims 1.1: the composer adds an optional hearing block.
-    ("main.py", "get_ai_response"): "8012f8570865ccb2e62c61f6cc8d26845b3b1868ab8c8a489055173e4fc3342e",
+    ("main.py", "get_ai_response"): "b827a025acfb0de662be38fa8f1702daf4ed2b1195ee0b61b746d475b0ce5a2f",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -223,7 +225,8 @@ PROMPT_ASSEMBLY_BASELINES = {
     # and per-attempt debug dump I/O is gated.
     ("core/combat/turn.py", "run_combat_provider_retry_stage"): "3197d733d73b14cbbf01fb428aa2f60129c3505d97299861e7607203394f1559",
     ("core/combat/validation.py", "validate_combat_response"): "89cae998836feccb96a14a8adb1e3bb40bcd0d12204f536ef28fd9c611b9ee48",
-    ("core/combat/combat_manager.py", "summarize_dialogue"): "17ce65e820abfc829d133d5ae90a0db3ef9fcb61242378973c020f93e27994b4",
+    # Aftermath ruling: input drops mechanics; prompt asks who was spared and what was sworn.
+    ("core/combat/combat_manager.py", "summarize_dialogue"): "b01c1063ee3b2111e293f95e15d25c6777694113cebfc72a78c0724327a5b76a",
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): "7decbcf854b892139d6060d3b53f9c1f717df7f4b3682089c4972c721b521f4a",
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): "f68aef2f99636ddcf64292d4b13b07ee9b51a75b642a1b2926179a497602a9a6",
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): "d35bf17e581c9f9a4ae48b95fc7b1f0e86ea2943c84e4583d6aeac4fad4c24e8",
@@ -250,6 +253,8 @@ NARRATOR_OUTBOUND_FUNCTIONS = (
     "_build_past_record",
     "_trim_older_roster_notes",
     "_is_full_module_world_atlas_message",
+    "_drop_stale_failure_notices",
+    "_finished_outcome_lines",
     "_compact_plot_status_for_narrator",
     "_apply_singularity",
     "_insert_system_block",
@@ -257,6 +262,7 @@ NARRATOR_OUTBOUND_FUNCTIONS = (
     "dedupe_main_system_prompt_messages",
     "_append_milestones",
     "_resolve_party_entity_ids",
+    "_insert_world_threads",
     "_append_retry_correction",
 )
 
