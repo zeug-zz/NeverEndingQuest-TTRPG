@@ -1209,6 +1209,105 @@ def _infer_weapon_equipment_fields(item_name: str) -> Optional[Dict[str, Any]]:
     }
 
 
+# TABLETOP MODE: attack_bonus is a magic bonus only when it can be one; some
+# sheets store the whole to-hit total there.
+def _weapon_magic_bonus(weapon: Dict[str, Any]) -> int:
+    """Return the weapon's magic bonus (0 when the stored value cannot be one)."""
+    try:
+        bonus = int(weapon.get("attack_bonus", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+    if not 1 <= bonus <= 3:
+        return 0
+    named = re.search(rf"\+{bonus}(?!\d)", str(weapon.get("item_name", "")))
+    return bonus if weapon.get("magical") is True or named else 0
+
+
+def _weapon_ability_modifier(
+    weapon: Dict[str, Any], character_data: Dict[str, Any]
+) -> Tuple[int, str]:
+    """Return the ability modifier and attack type used by a weapon."""
+    abilities = character_data.get("abilities", {})
+    str_mod = calculate_ability_modifier(abilities.get("strength", 10))
+    dex_mod = calculate_ability_modifier(abilities.get("dexterity", 10))
+    _, db_stats = _get_weapon_database_entry(str(weapon.get("item_name", "")))
+    properties = (db_stats or {}).get("properties", [])
+    weapon_type = str(weapon.get("weapon_type", "")).strip().lower()
+    is_ranged = weapon_type == "ranged" or "ammunition" in properties
+
+    if is_ranged and "thrown" not in properties:
+        return dex_mod, "ranged"
+    if "finesse" in properties:
+        return max(str_mod, dex_mod), "melee"
+    return str_mod, "melee"
+
+
+def _strip_counted_damage_modifier(
+    damage_dice: str, weapon: Dict[str, Any], mod: int
+) -> str:
+    """Drop a flat modifier from the dice only when damageBonus already holds it."""
+    match = re.fullmatch(r"(\d+d\d+)\+(\d+)", damage_dice)
+    if not match:
+        return damage_dice
+    flat = int(match.group(2))
+    magic = _weapon_magic_bonus(weapon)
+    marked = weapon.get("magical") is True or re.search(
+        r"\+\d", str(weapon.get("item_name", ""))
+    )
+    counted = flat in (magic, mod + magic) if magic else not marked and flat == mod
+    return match.group(1) if counted else damage_dice
+
+
+def _correct_doubled_weapon_totals(character_data: Dict[str, Any]) -> bool:
+    """Fix only attack entries that hold exactly the old double-counted values."""
+    attacks = {
+        str(attack.get("name", "")).strip().lower(): attack
+        for attack in character_data.get("attacksAndSpellcasting") or []
+        if isinstance(attack, dict)
+    }
+    proficiency = character_data.get("proficiencyBonus", 2)
+    changed = False
+    for weapon in character_data.get("equipment") or []:
+        if not isinstance(weapon, dict) or weapon.get("item_type") != "weapon":
+            continue
+        attack = attacks.get(str(weapon.get("item_name", "")).strip().lower())
+        stored = weapon.get("attack_bonus")
+        magic = _weapon_magic_bonus(weapon)
+        if not attack or not isinstance(stored, int) or stored == magic:
+            continue
+        mod, _ = _weapon_ability_modifier(weapon, character_data)
+        doubled = (mod + proficiency + stored, mod + stored)
+        if (attack.get("attackBonus"), attack.get("damageBonus")) != doubled:
+            continue
+        attack["attackBonus"] = mod + proficiency + magic
+        attack["damageBonus"] = mod + magic
+        changed = True
+    return changed
+
+
+def correct_party_weapon_totals() -> int:
+    """Correct doubled weapon totals on party sheets; return the number saved."""
+    party = safe_read_json("party_tracker.json") or {}
+    names = list(party.get("partyMembers") or [])
+    names += [npc.get("name") for npc in party.get("partyNPCs") or [] if isinstance(npc, dict)]
+    saved = 0
+    for name in names:
+        if not isinstance(name, str) or not name.strip():
+            continue
+        path = get_character_path(normalize_character_name(name))
+        character_data = safe_read_json(path)
+        if not isinstance(character_data, dict):
+            continue
+        if not _correct_doubled_weapon_totals(character_data):
+            continue
+        if not safe_write_json(path, character_data):
+            error(f"FAILURE: Could not save corrected weapon totals for {name}", category="character_updates")
+            continue
+        info(f"SYNC: Corrected doubled weapon bonuses for {name}", category="character_updates")
+        saved += 1
+    return saved
+
+
 def synchronize_weapons(character_data):
     """
     Keep equipment and attacksAndSpellcasting in sync for weapon-backed entries.
@@ -1228,9 +1327,6 @@ def synchronize_weapons(character_data):
         attacks = []
         character_data["attacksAndSpellcasting"] = attacks
 
-    abilities = character_data.get("abilities", {})
-    str_mod = calculate_ability_modifier(abilities.get("strength", 10))
-    dex_mod = calculate_ability_modifier(abilities.get("dexterity", 10))
     prof_bonus = character_data.get("proficiencyBonus", 2)
 
     weapon_items: List[Dict[str, Any]] = []
@@ -1301,26 +1397,8 @@ def synchronize_weapons(character_data):
         if not db_stats:
             db_stats = {"dice": "1d4", "type": "bludgeoning", "properties": []}
 
-        weapon_type_value = str(weapon.get("weapon_type", "")).strip().lower()
-        db_properties = db_stats.get("properties", [])
-        is_ranged = weapon_type_value == "ranged" or "ammunition" in db_properties
-        is_finesse = "finesse" in db_properties
-        is_thrown = "thrown" in db_properties
-
-        if is_ranged and not is_thrown:
-            mod = dex_mod
-            attack_type = "ranged"
-        elif is_finesse:
-            mod = max(str_mod, dex_mod)
-            attack_type = "melee"
-        else:
-            mod = str_mod
-            attack_type = "melee"
-
-        try:
-            weapon_attack_bonus = int(weapon.get("attack_bonus", 0) or 0)
-        except Exception:
-            weapon_attack_bonus = 0
+        mod, attack_type = _weapon_ability_modifier(weapon, character_data)
+        weapon_attack_bonus = _weapon_magic_bonus(weapon)
 
         attack_bonus = mod + prof_bonus + weapon_attack_bonus
         damage_bonus = mod + weapon_attack_bonus
@@ -1329,6 +1407,7 @@ def synchronize_weapons(character_data):
             db_stats.get("dice", "1d4"),
             db_stats.get("type", "bludgeoning"),
         )
+        damage_dice = _strip_counted_damage_modifier(damage_dice, weapon, mod)
 
         base_attack = copy.deepcopy(existing_attack_by_name.get(attack_name_key, {}))
         if not isinstance(base_attack, dict):

@@ -786,7 +786,7 @@ def create_fallback_character(module):
                     "magical": False,
                     "consumable": False,
                     "damage": "1d8",
-                    "attack_bonus": 4,
+                    "attack_bonus": 0,
                     "weapon_type": "melee",
                     "effects": []
                 }
