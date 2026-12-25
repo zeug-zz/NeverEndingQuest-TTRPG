@@ -710,7 +710,8 @@ def _unstarted_side_quests(points: list[dict], here: tuple, places: dict, depart
                 place_id in here for place_id in tied
             ):
                 continue
-            offer = {"title": quest.get("title", "")}
+            # TABLETOP MODE: updatePlot needs the quest id; the DM note no longer lists it.
+            offer = {"id": quest.get("id", ""), "title": quest.get("title", "")}
             # Leaving any tied place means the party has already had the offer.
             if any(departed & places.get(place_id, set()) for place_id in tied):
                 offer["offeredOnEarlierVisit"] = _OFFERED_QUEST_MARK

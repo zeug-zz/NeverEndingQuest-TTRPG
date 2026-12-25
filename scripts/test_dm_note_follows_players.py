@@ -109,9 +109,6 @@ class DmNoteFollowsPlayersTests(unittest.TestCase):
                 note = _note(size, "The_Thornwood_Watch", "RO01")
                 self.assertNotIn(ENDING, _beats(note))
 
-    # Known gap: PP005 sits in the opening town and the shared helper still
-    # treats it as local. Remove this marker when the helper's place rule lands.
-    @unittest.expectedFailure
     def test_keep_start_shows_no_ending_beat(self):
         for size in SIZES:
             self.assertNotIn(ENDING, _beats(_note(size, "Keep_of_Doom", "AE02")))
@@ -132,6 +129,16 @@ class DmNoteFollowsPlayersTests(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertNotIn(THREAT, _note(1, module, location_id))
                 self.assertIn(THREAT, _note(1, module, MONSTER_ROOMS[module]))
+
+    def test_four_pc_threat_line_and_plot_heading_follow_the_room(self):
+        for module, (_, location_id) in STARTS.items():
+            with self.subTest(module=module):
+                quiet = _note(4, module, location_id)
+                busy = _note(4, module, MONSTER_ROOMS[module])
+                self.assertNotIn(THREAT, quiet)
+                self.assertIn(THREAT, busy)
+                self.assertIn("Plot points:\n", busy)
+                self.assertNotIn("Active plot points", busy)
 
     def test_one_pc_instructions_follow_the_players(self):
         note = _note(1, "Keep_of_Doom", "AE02")

@@ -58,7 +58,7 @@
       "Kira (Lv1 Ranger) - HP 10/12, AC 14",
       "",
       "--- PLOT & QUESTS ---",
-      "Active plot points:",
+      "Plot points:",
       "- P1: Active pressure [active] @Unknown",
       "- P2: Upcoming lead [possible next, not a route] @Unknown",
       "Active side quests:",
@@ -69,7 +69,6 @@
       "None listed",
       "Traps:",
       "None listed",
-      "Monsters should be active threats per engagement rules.",
       "",
       "--- NARRATIVE RULES ---",
       "NARRATIVE GUIDANCE: - Address the Active PC [>] by name in THIRD PERSON ('Valor looks around...') - Track all party members; weave brief mentions of others when relevant - If player declares action for non-Active PC, acknowledge intent but clarify which PC acts - Always specify 'PC_NAME expends resource', never generic ('uses a slot') - When switching Active PC, seamlessly transition narrative perspective - HP values shown are AUTHORITATIVE from character sheets; NEVER hallucinate different HP - Long rest (8+ hours, uninterrupted): Restore ALL HP, spell slots, class features per 5e rules"

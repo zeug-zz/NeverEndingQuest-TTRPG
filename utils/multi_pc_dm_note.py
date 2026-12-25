@@ -508,6 +508,15 @@ def load_party_character_data(party_tracker_data: Dict[str, Any]) -> Dict[str, D
     return characters_data
 
 
+# TABLETOP MODE: monsters_str is "None listed" (or "None") when the room lists none.
+_NO_MONSTERS_LISTED = frozenset({"", "None", "None listed"})
+
+
+def _room_lists_monsters(monsters_str: str) -> bool:
+    """True when the room lists monsters, matching main.py's threat-line rule."""
+    return monsters_str.strip() not in _NO_MONSTERS_LISTED
+
+
 def build_multi_pc_dm_note(
     party_tracker_data: Dict[str, Any],
     location_data: Optional[Dict[str, Any]],
@@ -662,7 +671,7 @@ def build_multi_pc_dm_note(
     if not should_inject_creation_prompt:
         dm_note_parts.append("--- PLOT & QUESTS ---")
         if plot_points_str and plot_points_str != "None":
-            dm_note_parts.append(f"Active plot points:\n{plot_points_str}")
+            dm_note_parts.append(f"Plot points:\n{plot_points_str}")
         if side_quests_str and side_quests_str != "None":
             dm_note_parts.append(f"Active side quests:\n{side_quests_str}")
         dm_note_parts.append("")
@@ -681,7 +690,7 @@ def build_multi_pc_dm_note(
     
     if is_resolved_here:
         dm_note_parts.append("Resolved Hostile State: Hostile guardian at this location has been appeased. Do not re-initiate this threat unless the party provokes it.")
-    else:
+    elif _room_lists_monsters(monsters_str):
         dm_note_parts.append("Monsters should be active threats per engagement rules.")
     dm_note_parts.append("")
     
@@ -744,11 +753,15 @@ def build_standard_dm_note(
     resolved_map = world_conditions.get("resolvedHostilesByLocation", {})
     is_resolved_here = resolved_map.get(current_location_id, False) if isinstance(resolved_map, dict) else False
     
-    threat_guidance = (
-        "Resolved Hostile State: Hostile guardian at this location has been appeased. Do not re-initiate this threat unless the party provokes it. "
-        if is_resolved_here else
-        "Monsters should be active threats per engagement rules. "
-    )
+    # TABLETOP MODE: Only a room that lists monsters gets the threat line.
+    if is_resolved_here:
+        threat_guidance = (
+            "Resolved Hostile State: Hostile guardian at this location has been appeased. Do not re-initiate this threat unless the party provokes it. "
+        )
+    elif _room_lists_monsters(monsters_str):
+        threat_guidance = "Monsters should be active threats per engagement rules. "
+    else:
+        threat_guidance = ""
     
     if should_inject_creation_prompt:
         # Simplified DM note for module creation - no confusing plot/quest info
@@ -771,7 +784,7 @@ def build_standard_dm_note(
             f"Accompanied by Party NPCs (DM Controlled): {party_npcs_str}. "
             f"Party stats: {party_stats_str}. "
             f"Adjacent locations in this area: {connected_locations_str}.\n"
-            f"Active plot points for this location:\n{plot_points_str}\n"
+            f"Plot points for this location:\n{plot_points_str}\n"
             f"Active side quests for this location:\n{side_quests_str}\n"
             f"Monsters in this location:\n{monsters_str}\n"
             f"Traps in this location:\n{traps_str}\n"
