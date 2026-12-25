@@ -18,7 +18,9 @@ MUST NOT change.
 
 ### Requirement: A first visit SHALL offer that place's module side quests
 On a location the party has not departed, the location packet SHALL list the
-unstarted side quests that the module ties to it.
+unstarted side quests that the module ties to it. A quest is tied to a location
+by its location ID or area ID, and SHALL be marked as offered once the party has
+departed any location it is tied to, including any location of a tied area.
 
 #### Scenario: A side quest belongs to where the players went
 - **GIVEN** an unstarted side quest names the current location

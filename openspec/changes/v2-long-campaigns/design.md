@@ -92,8 +92,9 @@ In the current location packet only:
 
 - left before: keep `plotHooks`, marked by Python as already offered on an
   earlier visit (use only if the players ask or act on it);
-- this place's unstarted side quests (`involvedLocations`, title and
-  description) are listed, with the same mark on a return.
+- this place's unstarted side quests (`involvedLocations` naming this location
+  or its area; title and description) are listed, each marked once the party has
+  left any place it is tied to (for an area, any of its locations).
 
 In the compact plot block: recognise `UPCOMING OBJECTIVES:`, label it later
 beats and not a route, and add one line that hooks are offers. Module files and

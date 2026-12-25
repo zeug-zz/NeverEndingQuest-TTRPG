@@ -1090,7 +1090,7 @@ class PromptAssemblyMetricsTests(unittest.TestCase):
                     expected.extend([
                         ("world_state", 87),
                         ("campaign_chronicles", 156),
-                        ("plot_status", 414),
+                        ("plot_status", 494),
                         ("current_location", 221 if kind == "location_transition" else 218),
                         ("character_sheets", 638 if party_size == 1 else 2548),
                         ("derived_location_history", PAST_RECORD_BYTES),
