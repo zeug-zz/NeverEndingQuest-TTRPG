@@ -79,6 +79,7 @@ from utils.repo_paths import (
     safe_child_name,
 )
 from utils.web_boundary import resolve_socketio_origins, resolve_web_host
+from utils.player_lines import speaker_name  # TABLETOP MODE
 INSTALL_ROOT = repository_root()
 
 from openai import OpenAI
@@ -3502,7 +3503,7 @@ def handle_user_input(data):
     # In multi-PC mode, tag the input so the LLM knows who is acting.
     # Skip tagging during startup onboarding.
     if character_name and not startup_incomplete:
-        queued_input = f"[{character_name}]: {user_input}"
+        queued_input = f"[{speaker_name(character_name)}]: {user_input}"
     else:
         queued_input = user_input
     

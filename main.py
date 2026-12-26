@@ -96,6 +96,7 @@ from utils.encoding_utils import (
 from utils.session_cleanup import cleanup_history_files, remove_stale_resume_recaps
 from utils.combat_summary_history import build_historical_combat_summary_message
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
+from utils.player_lines import speaker_name  # TABLETOP MODE
 from utils.combat_latency_trace import trace_combat_exit_complete
 
 # Import token tracking
@@ -961,7 +962,7 @@ def create_module_validation_context(
             # First add party members from party tracker
             party_members = party_tracker_data.get("partyMembers", [])
             for member in party_members:
-                validation_context += f"- {member} (party member)\n"
+                validation_context += f"- {speaker_name(member)} (party member)\n"
 
             # Then add NPCs from codexes
             if valid_npcs:
@@ -996,7 +997,7 @@ def create_module_validation_context(
             # First add party members from party tracker
             party_members = party_tracker_data.get("partyMembers", [])
             for member in party_members:
-                validation_context += f"- {member} (party member)\n"
+                validation_context += f"- {speaker_name(member)} (party member)\n"
 
             # Then add NPCs from character files
             if valid_npcs:
@@ -1039,7 +1040,7 @@ def create_module_validation_context(
 CHARACTER NAME RULES FOR updateCharacterInfo:
 - ALWAYS use the FULL character name exactly as it appears in the party tracker or NPC lists
 - For party NPCs, use their complete name (e.g., "Scout Kira" not "kira", "Sir Aldric" not "aldric")
-- For party members, use the exact name from partyMembers list
+- For party members, use the exact name listed above
 - NEVER shorten or modify character names in action parameters
 - If a character has a title or descriptor, it MUST be included (e.g., "Scout Kira", "Knight Commander Marcus")
 
@@ -1522,7 +1523,7 @@ def normalize_character_names_in_response(response_text, party_tracker_data):
         error_msg = "NPC names not in party tracker: " + "; ".join(rejections)
         error_msg += f". Valid party NPCs: {[npc.get('name') for npc in party_tracker_data.get('partyNPCs', [])]}"
         error_msg += (
-            f". Valid party members: {party_tracker_data.get('partyMembers', [])}"
+            f". Valid party members: {[speaker_name(m) for m in party_tracker_data.get('partyMembers', [])]}"
         )
         return None, error_msg
 

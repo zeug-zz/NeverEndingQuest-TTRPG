@@ -6,14 +6,31 @@
 """The model is told sheet names, one companion per name, and the recorded place."""
 
 import copy
+import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from scripts.test_prompt_assembly_goldens import main
-from utils import multi_pc_dm_note
+from utils import multi_pc_dm_note, player_lines
 
 
 class TestPartyNamesAndPlace(unittest.TestCase):
+    def test_tag_takes_the_sheet_name_and_combat_reads_the_tracker_name(self):
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(folder)
+            Path("characters").mkdir()
+            Path("characters/jane_doe.json").write_text('{"name": "Jane Doe"}')
+            Path("characters/kit.json").write_text('{"name": "Someone Else"}')
+            self.assertEqual(player_lines.speaker_name("jane_doe"), "Jane Doe")
+            for unchanged in ("kit", "nobody"):
+                self.assertEqual(player_lines.speaker_name(unchanged), unchanged)
+            os.chdir("..")
+        for typed in ("Jane Doe", "jane_doe"):
+            self.assertEqual(player_lines.party_name(typed, ["jane_doe"]), "jane_doe")
+
     def test_duplicate_companions_collapse_without_losing_data(self):
         entries = [
             {"name": "scout kira", "role": "Rogue", "character_file_ref": "scout_kira"},

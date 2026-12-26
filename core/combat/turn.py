@@ -44,7 +44,7 @@ from core.combat.turn_commit import (
     conversation_history_for_prompt,
 )
 # TABLETOP MODE: Typed player lines survive compression and fast-lane logging.
-from utils.player_lines import attributed, is_tagged, keep_typed_lines, player_line
+from utils.player_lines import attributed, is_tagged, keep_typed_lines, party_name, player_line
 
 # TABLETOP MODE: Only authorized Capture_Arena copies may stop at commit boundaries.
 from core.combat.turn_fault_injection import maybe_inject_combat_turn_fault
@@ -373,7 +373,9 @@ def prepare_combat_normal_turn(
     if raw_input.startswith("[") and "]:" in raw_input:
         parts = raw_input.split("]:", 1)
         if len(parts) == 2:
-            input_actor_name = parts[0][1:].strip()
+            # TABLETOP MODE: Tags carry sheet names; combat keeps the tracker's.
+            input_actor_name = party_name(
+                parts[0][1:].strip(), party_tracker_data.get("partyMembers", []))
             clean_input = parts[1].strip()
     cmd = clean_input.lower()
 
@@ -1307,7 +1309,9 @@ def run_input_phase_gate(
     if raw_input.startswith("[") and "]:" in raw_input:
         parts = raw_input.split("]:", 1)
         if len(parts) == 2:
-            input_actor_name = parts[0][1:].strip()
+            # TABLETOP MODE: Tags carry sheet names; combat keeps the tracker's.
+            input_actor_name = party_name(
+                parts[0][1:].strip(), party_tracker_data.get("partyMembers", []))
             clean_input = parts[1].strip()
 
     # The usage report is observational. Bypass death-save, PC-focus, initiative,

@@ -20,6 +20,8 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
+from utils.player_lines import speaker_name  # TABLETOP MODE
+
 from .gateway import PlayerInputAdmission, PlayerInputCommand, PlayerSnapshot
 from .limits import MAX_PENDING_RUNTIME_INPUTS, MAX_PLAYER_INPUT_BYTES
 
@@ -135,7 +137,7 @@ class PlayerRuntimeGateway:
                 if admission_status is not None:
                     return PlayerInputAdmission(command.request_id, admission_status)
 
-                queued_input = f"[{command.character_name}]: {command.text}"
+                queued_input = f"[{speaker_name(command.character_name)}]: {command.text}"
                 message = {
                     "type": "user-input",
                     "content": command.text,
