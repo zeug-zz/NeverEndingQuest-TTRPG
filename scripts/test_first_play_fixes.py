@@ -10,6 +10,10 @@ model call per other module; it uses only the saved startingLocation.
 import ast
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from core.toolkit import image_model
 
 # Importing main through the prompt-assembly owner arms provider-free tripwires.
 from scripts.test_prompt_assembly_goldens import main
@@ -54,6 +58,38 @@ class TestTravelNoteNeverCallsModel(unittest.TestCase):
             if name == FORBIDDEN_CALL:
                 offending.append(node.lineno)
         self.assertEqual(offending, [], f"{FORBIDDEN_CALL} called at lines {offending}")
+
+
+class TestImageModelPinned(unittest.TestCase):
+    """Every image call uses the configured model; a missing model fails once."""
+
+    def test_model_pinned_and_missing_model_fails_once(self):
+        calls = []
+        failures = []
+
+        def generate(**kwargs):
+            calls.append(kwargs)
+            if failures:
+                raise RuntimeError(failures[0])
+            return "ok"
+
+        fake = SimpleNamespace(images=SimpleNamespace(generate=generate))
+        images = image_model.pin_image_client(fake).images
+        with mock.patch.object(image_model, "_model_missing", False):
+            images.generate(model="gpt-image-1", quality="auto", style="vivid")
+            self.assertEqual(
+                calls[0], {"model": "gpt-image-2.6-flare", "quality": "medium"}
+            )
+            failures.append("content_policy_violation")
+            with self.assertRaises(RuntimeError):
+                images.generate()
+            failures[0] = "The model 'x' does not exist"
+            for _ in range(2):
+                with self.assertRaisesRegex(
+                    image_model.ImageModelUnavailableError, "IMAGE_GENERATION_MODEL"
+                ):
+                    images.generate()
+            self.assertEqual(len(calls), 3)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,9 @@ except ImportError:
     OPENAI_API_KEY = None
     print("Warning: Could not import OPENAI_API_KEY from config.py")
 
+from core.toolkit.image_model import pin_image_client, sent_quality  # TABLETOP MODE:
+from model_config import IMAGE_GENERATION_MODEL
+
 try:
     from utils.openai_usage_tracker import track_image_cost, get_dalle3_cost_usd, get_gpt_image_1_cost_usd
 except ImportError:
@@ -45,15 +48,12 @@ class NPCGenerator:
         # Use provided key or fall back to config
         self.api_key = api_key or OPENAI_API_KEY
         if self.api_key and OPENAI_AVAILABLE:
-            self.client = OpenAI(api_key=self.api_key)
+            self.client = pin_image_client(OpenAI(api_key=self.api_key))
         else:
             self.client = None
         
         # Load style templates
         self.style_templates = self._load_style_templates()
-        
-        # Account validation cache
-        self._account_validated = None
         
     def _load_style_templates(self) -> Dict:
         """Load style templates"""
@@ -62,28 +62,6 @@ class NPCGenerator:
             with open(styles_path, 'r', encoding='utf-8') as f:
                 return json.load(f)
         return {"builtin": {}, "custom": {}}
-    
-    def validate_account_for_gpt_image(self) -> bool:
-        """Check if account is validated for GPT-Image model"""
-        if self._account_validated is not None:
-            return self._account_validated
-        
-        if not self.client:
-            self._account_validated = False
-            return False
-        
-        try:
-            # Try a minimal API call to check access
-            response = self.client.models.list()
-            available_models = [model.id for model in response.data]
-            
-            # Check for GPT-Image model availability
-            self._account_validated = 'gpt-image-1' in available_models or 'gpt-4' in available_models
-            return self._account_validated
-        except Exception as e:
-            print(f"Account validation failed: {e}")
-            self._account_validated = False
-            return False
     
     def build_prompt(self, npc_name: str, npc_description: str, style: str = "photorealistic") -> str:
         """Build a complete prompt for NPC portrait generation using a proven, modular structure."""
@@ -164,14 +142,8 @@ class NPCGenerator:
         else:
             style_data = {}
         
-        # Determine model to use
-        if model == "auto":
-            model = style_data.get("model_preference", "gpt-image-1")
-        
-        # Check account validation for GPT-Image
-        if model == "gpt-image-1" and not self.validate_account_for_gpt_image():
-            print(f"Account not validated for GPT-Image, falling back to DALL-E 3")
-            model = "dall-e-3"
+        # TABLETOP MODE: callers and style preferences cannot choose the image model
+        model = IMAGE_GENERATION_MODEL
         
         # Build prompt
         prompt = self.build_prompt(npc_name, npc_description, style)
@@ -185,24 +157,12 @@ class NPCGenerator:
         try:
             start_time = time.time()
             
-            # Generate image based on model
-            if model == "dall-e-3":
-                response = self.client.images.generate(
-                    model="dall-e-3",
-                    prompt=prompt[:4000],  # DALL-E has character limit
-                    size=model_settings.get("size", "1024x1024"),
-                    quality=model_settings.get("quality", "standard"),
-                    style=model_settings.get("style", "vivid"),
-                    n=1
-                )
-            else:  # gpt-image-1
-                response = self.client.images.generate(
-                    model="gpt-image-1",
-                    prompt=prompt[:4000],
-                    size=model_settings.get("size", "1024x1024"),
-                    quality=model_settings.get("quality", "auto"),
-                    n=1
-                )
+            response = self.client.images.generate(
+                prompt=prompt[:4000],
+                size=model_settings.get("size", "1024x1024"),
+                quality=model_settings.get("quality"),
+                n=1
+            )
             
             elapsed = time.time() - start_time
             
@@ -278,8 +238,8 @@ class NPCGenerator:
             try:
                 if track_image_cost and (get_dalle3_cost_usd or get_gpt_image_1_cost_usd):
                     size = model_settings.get("size", "1024x1024")
-                    quality = model_settings.get("quality", "auto")
-                    cost_usd = get_gpt_image_1_cost_usd(size, quality) if model == "gpt-image-1" else get_dalle3_cost_usd(size, quality)
+                    quality = sent_quality(model_settings.get("quality"))
+                    cost_usd = get_gpt_image_1_cost_usd(size, quality)
                     track_image_cost(
                         cost_usd=cost_usd,
                         size=size,

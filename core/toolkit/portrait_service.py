@@ -29,6 +29,8 @@ import requests
 
 from utils.ai_client_factory import create_image_client
 from utils.enhanced_logger import info, warning, error
+from core.toolkit.image_model import pin_image_client, sent_quality  # TABLETOP MODE:
+from model_config import IMAGE_GENERATION_MODEL
 from utils.openai_usage_tracker import track_image_cost, get_dalle3_cost_usd, get_gpt_image_1_cost_usd
 
 
@@ -566,11 +568,13 @@ def generate_and_save_portrait(
         prompt = build_character_portrait_prompt(character_data)
         result["prompt"] = prompt
         
+        # TABLETOP MODE: callers cannot choose the image model
+        model, quality = IMAGE_GENERATION_MODEL, sent_quality(quality)
         info(f"PORTRAIT_SERVICE: Generating portrait for {name} with {model}", category="portrait_generation")
         
         # Get image client
         try:
-            client = create_image_client()
+            client = pin_image_client(create_image_client())
         except Exception as client_error:
             error(f"PORTRAIT_SERVICE: Failed to create image client: {client_error}", category="portrait_generation")
             result["message"] = "Image service unavailable"
@@ -578,10 +582,7 @@ def generate_and_save_portrait(
             return result
         
         try:
-            gen_kwargs = dict(model=model, prompt=prompt[:4000], size=size, quality=quality, n=1)
-            if model == "dall-e-3":
-                gen_kwargs["style"] = "vivid"
-            response = client.images.generate(**gen_kwargs)
+            response = client.images.generate(prompt=prompt[:4000], size=size, quality=quality, n=1)
         except Exception as gen_error:
             error(f"PORTRAIT_SERVICE: Generation failed for {name}: {gen_error}", category="portrait_generation")
             result["message"] = "Portrait generation failed"
@@ -672,7 +673,7 @@ def generate_and_save_portrait(
         
         # Track image cost (fail-open)
         try:
-            cost_usd = get_gpt_image_1_cost_usd(size, quality) if model == "gpt-image-1" else get_dalle3_cost_usd(size, quality)
+            cost_usd = get_gpt_image_1_cost_usd(size, quality)
             track_image_cost(
                 cost_usd=cost_usd,
                 size=size,
