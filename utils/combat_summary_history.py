@@ -21,9 +21,12 @@ HISTORICAL_COMBAT_PREFIX = "[COMBAT CONCLUDED - HISTORICAL RECORD]"
 HISTORICAL_COMBAT_SUFFIX = (
     "[END OF COMBAT RECORD - Please continue the narrative after this combat]"
 )
+# TABLETOP MODE: The closing story must not replay the fight just played.
 HISTORICAL_COMBAT_REWARD_GUARD = (
     "IMPORTANT: All XP, treasure, currency, items, and other rewards mentioned "
-    "above have already been distributed by the combat system. Do NOT award them again."
+    "above have already been distributed by the combat system. Do NOT award them again. "
+    "The players have just played this fight, so in a few sentences tell only "
+    "what it leaves behind; do not retell the fight."
 )
 
 
