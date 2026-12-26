@@ -2168,13 +2168,18 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         track_usage=USAGE_TRACKING_AVAILABLE,
         api_log_before_tracker=True,
     )
-    dialogue_summary = llm.call(
-        task="combat_summary",
-        messages=dialogue_summary_prompt,
-        json_output=False,
-        temperature=TEMPERATURE,
-        observer=observer,
-    ).strip()
+    try:
+        dialogue_summary = llm.call(
+            task="combat_summary",
+            messages=dialogue_summary_prompt,
+            json_output=False,
+            temperature=TEMPERATURE,
+            observer=observer,
+        ).strip()
+    except Exception as exc:
+        # TABLETOP MODE: A summary failure must not leave the fight active.
+        error("COMBAT_SUMMARY_FAILED: ending without a summary", exception=exc, category="ai_operations")
+        dialogue_summary = "The fight is over."
 
     # Extract just the narration if the AI returned JSON
     try:
