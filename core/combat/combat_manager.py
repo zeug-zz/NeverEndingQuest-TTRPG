@@ -1309,17 +1309,20 @@ def _build_canonical_non_pc_attack_facts(
                     if isinstance(source_data, dict):
                         canonical_name = source_data.get("name")
                         canonical_type = source_data.get("monsterType")
-                        if any(
-                            isinstance(value, str) and value.strip().casefold() == monster_type.strip().casefold()
-                            for value in (canonical_name, canonical_type)
-                        ):
-                            source_status = "matched"
-                        elif canonical_name is None and canonical_type is None:
+                        # TABLETOP MODE: The file is found by monsterType, the same
+                        # file the creature was built from. Display names differ from
+                        # that slug ("Giant Spider", plural file names), so only a
+                        # different declared monsterType makes it another monster.
+                        wanted = re.sub(r"[^a-z0-9]+", "_", monster_type.casefold()).strip("_")
+                        if canonical_name is None and canonical_type is None:
                             source_status = "unknown"
                             source_data = None
-                        else:
+                        elif (isinstance(canonical_type, str)
+                              and re.sub(r"[^a-z0-9]+", "_", canonical_type.casefold()).strip("_") != wanted):
                             source_status = "stale_or_mismatched"
                             source_data = None
+                        else:
+                            source_status = "matched"
         except Exception:
             source_data = None
             source_status = "unknown"
@@ -1370,6 +1373,19 @@ def _build_canonical_non_pc_attack_facts(
             elif "attackBonus" in source_data:
                 record_field_status("attackBonus", "unknown_malformed")
 
+        attack_facts = {
+            "sourceField": source_attack_field,
+            source_attack_field: attack_records,
+            "fieldStatus": field_status,
+        }
+        top_bonus = source_data.get("attackBonus") if isinstance(source_data, dict) else None
+        # TABLETOP MODE: Monster files keep the bonus on each attack. A top-level
+        # null beside them reads to the validator as "this monster has none".
+        if is_finite_number(top_bonus):
+            attack_facts["attackBonus"] = top_bonus
+        elif not any("attackBonus" in record for record in attack_records):
+            attack_facts["attackBonus"] = None
+
         facts.append({
             "actor": {"name": actor_name, "type": creature_type, "eligible": eligible},
             "canonicalSource": {
@@ -1378,13 +1394,7 @@ def _build_canonical_non_pc_attack_facts(
                 "identity": source_identity or "unknown",
                 "sourceFile": os.path.basename(source_path)[:120] if isinstance(source_path, str) else "unknown",
             },
-            "attackFacts": {
-                "attackBonus": source_data.get("attackBonus") if isinstance(source_data, dict)
-                    and is_finite_number(source_data.get("attackBonus")) else None,
-                "sourceField": source_attack_field,
-                source_attack_field: attack_records,
-                "fieldStatus": field_status,
-            },
+            "attackFacts": attack_facts,
         })
     return facts
 
