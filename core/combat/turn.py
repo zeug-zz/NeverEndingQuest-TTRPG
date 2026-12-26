@@ -1533,31 +1533,24 @@ def stage_combat_turn_snapshot(
         if round_starts_with_before is not None
         else encounter_data.get("roundStartsWith", "pcGroup")
     )
-    dmgroup_round_start = False
+    pcgroup_round_start = False
     if enemy_batch_completed and phase_before == "ENEMY_PHASE":
         if opening_pending:
             if round_starts_with != "dmGroup":
                 raise ValueError("opening enemy batch phase markers are inconsistent")
             final_round = current_round
-            final_phase = "PC_PHASE"
-            final_opening_pending = False
-            pcgroup_round_start = False
         else:
+            # TABLETOP MODE: After the players, the next enemy batch is the new
+            # round's. Where enemies go first it has just run, so the players
+            # are up; no second batch is owed.
             final_round = current_round + 1
-            if round_starts_with == "dmGroup":
-                final_phase = "ENEMY_PHASE"
-                final_opening_pending = True
-                pcgroup_round_start = False
-                dmgroup_round_start = True
-            else:
-                final_phase = "PC_PHASE"
-                final_opening_pending = False
-                pcgroup_round_start = True
+            pcgroup_round_start = round_starts_with != "dmGroup"
+        final_phase = "PC_PHASE"
+        final_opening_pending = False
     else:
         final_round = current_round
         final_phase = phase_after
         final_opening_pending = opening_pending
-        pcgroup_round_start = False
 
     projection = copy.deepcopy(encounter_data)
     projection["combat_round"] = final_round

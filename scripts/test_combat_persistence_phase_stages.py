@@ -230,16 +230,14 @@ class CombatPersistencePhaseStageTests(unittest.TestCase):
                 )
                 self.assertEqual(result.encounter_data["combat_round"], 2)
                 self.assertEqual(result.encounter_data["current_round"], 2)
-                self.assertEqual(result.encounter_data["combat_phase"], "ENEMY_PHASE")
-                self.assertTrue(result.encounter_data["openingEnemyBatchPending"])
+                # TABLETOP MODE: That batch was the new round's enemy turn, so
+                # the players are up and no second batch is owed.
+                self.assertEqual(result.encounter_data["combat_phase"], "PC_PHASE")
+                self.assertFalse(result.encounter_data["openingEnemyBatchPending"])
                 self.assertTrue(result.round_advanced)
                 self.assertEqual(result.conversation_history, history[:1])
                 self.assertEqual(encounter["combat_round"], 1)
-                expected_events = (
-                    ["marker:dmGroup", "compress:2:1", "bind_history"]
-                    if party_size == 4 else ["compress:2:1", "bind_history"]
-                )
-                self.assertEqual(events, expected_events)
+                self.assertEqual(events, ["compress:2:1", "bind_history"])
                 if manager is not None:
                     self.assertEqual(manager.current_round, 1)
                     self.assertTrue(manager.pc_phase_complete)
