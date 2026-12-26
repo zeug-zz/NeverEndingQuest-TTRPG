@@ -895,6 +895,16 @@ class MultiPCCombatManager:
             # Weapon is everything after the roll (already collected in weapon_parts)
             weapon_name = " ".join(weapon_parts) if weapon_parts else None
 
+            # TABLETOP MODE: "/att rat 2" forgot the roll; 2 names the rat.
+            if self._turns.is_target_number(target_name, roll):
+                return (
+                    "Dungeon Master: [SYSTEM] Usage: /att [target] [roll] [weapon]. "
+                    f"Example: /att {target_name} {roll} 14",
+                    None,
+                    None,
+                    True,
+                )
+
             target = self.find_target(target_name, encounter_data)
             if not target:
                 # TABLETOP MODE: Name what can be hit; change nothing.

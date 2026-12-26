@@ -14,6 +14,7 @@ from core.combat.commands import FastCommandIO, run_fast_commands_stage
 from core.combat.display_tags import display_combatant_names
 from core.combat.multi_pc.manager import MultiPCCombatManager
 from core.combat.turn import CombatNormalTurnInputs, prepare_combat_normal_turn
+from web.extensions.player.projections import _project_combatant
 
 PARTIES = (["Acheron"], ["Acheron", "Merisiel", "Vitreol", "Sable"])
 ENEMIES = ("Giant Rat", "Giant Rat_2", "Giant Rat_3")
@@ -98,6 +99,33 @@ class BadCommandTest(unittest.TestCase):
                     deps.deterministic_command_stage.assert_not_called()
                     self.assertEqual((encounter, history), (before, []))
                     io.persist_encounter.assert_not_called()
+
+    def test_a_forgotten_roll_is_not_a_miss(self):
+        for party in PARTIES:
+            for text in ("/att rat 2", "/att giant rat 1 longsword"):
+                with self.subTest(size=len(party), text=text):
+                    manager, encounter = _fight(party)
+                    result, deps, io, history, shown = _turn(manager, encounter, text)
+                    self.assertEqual(result.control_action, "continue")
+                    self.assertIn("Usage: /att", shown)
+                    self.assertIn(" 14", shown)
+                    deps.assemble_context.assert_not_called()
+                    self.assertEqual((history, manager.pc_phase_event_ledger), ([], []))
+            for text, target in (
+                ("/att rat 17", "Giant Rat"), ("/att rat 2 14", "Giant Rat_2"),
+            ):
+                with self.subTest(size=len(party), text=text):
+                    manager, encounter = _fight(party)
+                    self.assertIn("Hit!", _turn(manager, encounter, text)[4])
+                    self.assertEqual(manager.last_target.name, target)
+        manager, encounter = _fight(PARTIES[0], ("Goblin",))
+        self.assertIn("Miss", _turn(manager, encounter, "/att goblin 1")[4])
+
+    def test_player_view_shows_a_space(self):
+        shown = _project_combatant(
+            {"name": "Giant Rat_2", "type": "enemy", "initiative": 3, "status": "alive"}
+        )
+        self.assertEqual(shown["name"], "Giant Rat 2")
 
     def test_numbered_targets(self):
         for party in PARTIES:

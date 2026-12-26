@@ -225,6 +225,17 @@ class TurnQueueManager:
             return None
         return min(pool, key=lambda entry: entry[1])[2]
 
+    def is_target_number(self, partial_name: str, number: int) -> bool:
+        """True when the number picks a numbered combatant of this name."""
+        query, typed_number = _split_target_name(partial_name)
+        if not query or typed_number is not None:
+            return False
+        named = [_split_target_name(c.name) for c in self.turn_queue]
+        groups = {base for base, index in named if index and query in base}
+        return any(
+            base in groups and (index or 1) == number for base, index in named
+        )
+
     def living_enemy_names(self) -> List[str]:
         """Return living enemy names as players read them."""
         return [
