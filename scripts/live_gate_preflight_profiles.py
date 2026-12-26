@@ -2037,11 +2037,11 @@ def _validate_adv_summary_child_evidence(
             raise ProfileValidationError(
                 "retained summary child area artifact is unavailable"
             )
+        # TABLETOP MODE: The summary child never writes journal.json.
         expected_write_counts = {
             "summary_dump.json": 1,
             "trimmed_summary_dump.json": 1,
             "dialogue_summary.json": 1,
-            "journal.json": 1,
             expected_area.as_posix().removeprefix("tmp/combat_capture/"): 2,
         }
         if not isinstance(internal_calls, list) or len(internal_calls) != 2:
@@ -2071,7 +2071,7 @@ def _validate_adv_summary_child_evidence(
             or record.get("provider_request_attempted") is not False
             or record.get("summary_output_persisted") is not True
             or not isinstance(writes, list)
-            or len(writes) != 6
+            or len(writes) != 5
             or any(
                 not isinstance(item, Mapping) or set(item) != write_fields
                 for item in writes
@@ -2222,37 +2222,12 @@ def _validate_adv_summary_child_evidence(
 
         summary_digest = internal_calls[0].get("response_sha256")
         try:
-            journal = json.loads(
-                latest_write_bytes["journal.json"].decode("utf-8"),
-                object_pairs_hook=_unique_object,
-                parse_constant=_reject_json_constant,
-            )
-            journal_entries = (
-                journal.get("entries") if isinstance(journal, Mapping) else None
-            )
             normalized_name = re.sub(
                 r"^Room\s+\d+\s*:\s*",
                 "",
                 leaving_name.strip(),
                 flags=re.IGNORECASE,
             )
-            latest_journal_entry = (
-                journal_entries[-1]
-                if isinstance(journal_entries, list) and journal_entries
-                else None
-            )
-            if (
-                not isinstance(latest_journal_entry, Mapping)
-                or latest_journal_entry.get("location") != normalized_name
-                or not isinstance(latest_journal_entry.get("summary"), str)
-                or hashlib.sha256(
-                    latest_journal_entry["summary"].encode("utf-8")
-                ).hexdigest()
-                != summary_digest
-            ):
-                raise ProfileValidationError(
-                    "summary child journal does not contain the stub response"
-                )
             area = json.loads(
                 latest_write_bytes[expected_area.as_posix().removeprefix(
                     "tmp/combat_capture/"
@@ -2514,30 +2489,11 @@ def _load_retained_summary_artifacts(
                     + source.name
                 )
             ).as_posix()
-            # journal.json is the only canonical write the host legitimately
-            # rewrites after the child exits; every other final output must
-            # match the child's own last recorded write exactly.
-            final_write_matches_last_write = artifact.get(
-                "final_write_matches_last_write"
-            )
-            if source_path == "tmp/combat_capture/journal.json":
-                if type(final_write_matches_last_write) is not bool:
-                    raise ProfileValidationError(
-                        "summary child retained output host-rewrite flag is malformed"
-                    )
-                expected_provenance = (
-                    "canonical_json_write_final_state_before_cleanup"
-                    if final_write_matches_last_write
-                    else "host_rewrote_after_child_final_state_before_cleanup"
+            if artifact.get("final_write_matches_last_write") is not True:
+                raise ProfileValidationError(
+                    "summary child retained output must match the child's last write"
                 )
-            else:
-                if final_write_matches_last_write is not True:
-                    raise ProfileValidationError(
-                        "summary child retained output must match the child's last write"
-                    )
-                expected_provenance = (
-                    "canonical_json_write_final_state_before_cleanup"
-                )
+            expected_provenance = "canonical_json_write_final_state_before_cleanup"
         else:
             raise ProfileValidationError(
                 "summary child retained artifact role is invalid"

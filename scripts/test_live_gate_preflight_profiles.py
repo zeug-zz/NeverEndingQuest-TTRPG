@@ -3062,6 +3062,7 @@ class TestPreflightStubAndSafety(unittest.TestCase):
             "core/ai/__init__.py",
             "core/ai/adv_summary.py",
             "core/managers/__init__.py",
+            "core/managers/after_move.py",
             "core/managers/status_manager.py",
             "schemas/loca_schema.json",
             "schemas/journal_schema.json",
@@ -3262,10 +3263,10 @@ class TestPreflightStubAndSafety(unittest.TestCase):
             self.assertFalse(record["provider_request_attempted"])
             self.assertEqual(record["router_call_count"], 2)
             self.assertEqual(record["discarded_json_writes"], [])
-            self.assertEqual(len(record["canonical_writes"]), 6)
+            self.assertEqual(len(record["canonical_writes"]), 5)
             self.assertEqual(
                 [write["sequence"] for write in record["canonical_writes"]],
-                [1, 2, 3, 4, 5, 6],
+                [1, 2, 3, 4, 5],
             )
             self.assertEqual(
                 {write["path"] for write in record["canonical_writes"]},
@@ -3273,7 +3274,6 @@ class TestPreflightStubAndSafety(unittest.TestCase):
                     "summary_dump.json",
                     "trimmed_summary_dump.json",
                     "dialogue_summary.json",
-                    "journal.json",
                     "modules/Capture_Arena/areas/%s.json" % area_id,
                 },
             )
@@ -3284,7 +3284,7 @@ class TestPreflightStubAndSafety(unittest.TestCase):
                         for write in record["canonical_writes"]
                     }
                 ),
-                6,
+                5,
             )
         record = child_records[-1]
         validator_args = {
@@ -3764,18 +3764,13 @@ class TestPreflightStubAndSafety(unittest.TestCase):
         )
         self.assertEqual(len(child_records), 1)
 
-        # Simulate the host's own in-process location-transition journal
-        # write (core/ai/cumulative_summary.py update_journal_with_summary)
-        # running after the child subprocess has already exited and
-        # recorded its own last write.
+        # The host writes the one journal entry for the visit after the
+        # child exits; that file is not part of the child's evidence.
         journal_path = sandbox / "journal.json"
-        original_journal = journal_path.read_bytes()
-        rewritten_journal = json.dumps(
-            {"entries": [{"source": "host_checkpoint_rewrite"}]},
-            ensure_ascii=True,
-        ).encode("ascii")
-        self.assertNotEqual(rewritten_journal, original_journal)
-        journal_path.write_bytes(rewritten_journal)
+        journal_path.write_text(
+            json.dumps({"entries": [{"source": "host_transition"}]}),
+            encoding="ascii",
+        )
 
         raw_evidence = child_evidence_path.read_bytes()
         profile_child_evidence = {
@@ -3799,35 +3794,15 @@ class TestPreflightStubAndSafety(unittest.TestCase):
         )
         self.assertIsInstance(retained_artifacts, dict)
 
-        journal_artifact = next(
-            item
-            for item in retained_artifacts["artifacts"]
-            if item.get("source_path") == "tmp/combat_capture/journal.json"
-        )
-        self.assertFalse(journal_artifact["final_write_matches_last_write"])
-        self.assertEqual(
-            journal_artifact["provenance"],
-            "host_rewrote_after_child_final_state_before_cleanup",
-        )
-        self.assertEqual(
-            journal_artifact["sha256"], hashlib.sha256(rewritten_journal).hexdigest()
-        )
-        self.assertNotEqual(
-            journal_artifact["sha256"], journal_artifact["last_write"]["sha256"]
-        )
-        other_final_outputs = [
+        final_outputs = [
             item
             for item in retained_artifacts["artifacts"]
             if item.get("role") == "final_output"
-            and item.get("source_path") != "tmp/combat_capture/journal.json"
         ]
-        self.assertTrue(other_final_outputs)
-        for item in other_final_outputs:
+        self.assertEqual(len(final_outputs), 4)
+        for item in final_outputs:
+            self.assertNotEqual(item["source_path"], "tmp/combat_capture/journal.json")
             self.assertTrue(item["final_write_matches_last_write"])
-            self.assertEqual(
-                item["provenance"],
-                "canonical_json_write_final_state_before_cleanup",
-            )
 
         guard_events = [
             json.loads(line)
@@ -3846,6 +3821,53 @@ class TestPreflightStubAndSafety(unittest.TestCase):
             evidence_directory=evidence_directory,
             retained_artifacts=retained_artifacts,
         )
+
+        # A journal.json write claimed by the child is rejected.
+        record = child_records[0]
+        journal_write = dict(record["canonical_writes"][0], path="journal.json")
+        for writes in (
+            record["canonical_writes"] + [dict(journal_write, sequence=6)],
+            [journal_write] + record["canonical_writes"][1:],
+        ):
+            tampered = (
+                json.dumps(dict(record, canonical_writes=writes)) + "\n"
+            ).encode("ascii")
+            child_evidence_path.write_bytes(tampered)
+            claimed = dict(
+                profile_child_evidence,
+                evidence_sha256=hashlib.sha256(tampered).hexdigest(),
+            )
+            with self.assertRaises(ProfileValidationError):
+                preflight_profiles._validate_adv_summary_child_evidence(
+                    PROJECT_ROOT,
+                    claimed,
+                    run_id=run_id,
+                    source_sha=source_sha,
+                    pythonpath=environment["PYTHONPATH"],
+                    worker_pid=wrapper_result["pid"],
+                    worker_interpreter=wrapper_result["launches"][0]["interpreter"],
+                    guard_events=guard_events,
+                    evidence_directory=evidence_directory,
+                    retained_artifacts=retained_artifacts,
+                )
+            with self.assertRaises(retained_evidence.RetainedEvidenceError):
+                retained_evidence.retain_summary_child_artifacts(
+                    sandbox,
+                    evidence_directory,
+                    run_id=run_id,
+                    summary_child=claimed,
+                )
+
+    def test_summary_child_cannot_target_journal_json(self) -> None:
+        with self.assertRaisesRegex(RouterStubError, "destination is invalid"):
+            with mock.patch.object(
+                preflight_stub, "_ADV_SUMMARY_CHILD_SANDBOX", PROJECT_ROOT / "tmp"
+            ), mock.patch.object(
+                preflight_stub,
+                "_ADV_SUMMARY_CHILD_EXPECTED_AREA_PATH",
+                "modules/Capture_Arena/areas/CTR001.json",
+            ):
+                preflight_stub._validated_child_json_destination("journal.json")
 
     def test_summary_child_subprocess_reconciliation_counts_canary_and_child(
         self,

@@ -163,13 +163,13 @@ def _retain_summary_child_artifacts(
             preferred_area, legacy_area, "summary child area"
         )
         write_items = record.get("canonical_writes")
-        if not isinstance(write_items, list) or len(write_items) != 6:
+        if not isinstance(write_items, list) or len(write_items) != 5:
             raise RetainedEvidenceError("summary child canonical writes are incomplete")
+        # TABLETOP MODE: The summary child never writes journal.json.
         expected_counts = {
             "tmp/combat_capture/summary_dump.json": 1,
             "tmp/combat_capture/trimmed_summary_dump.json": 1,
             "tmp/combat_capture/dialogue_summary.json": 1,
-            "tmp/combat_capture/journal.json": 1,
             area_source: 2,
         }
         observed_counts: dict[str, int] = {}
@@ -248,17 +248,13 @@ def _retain_summary_child_artifacts(
             provenance="sandbox_state_after_child_before_cleanup",
         )
     )
-    journal_source_path = (sandbox_relative / "journal.json").as_posix()
     for source_path, last_write in sorted(writes_by_source.items()):
         raw = _read_bounded_capture_file(source_path, "summary child final output")
         matches_last_write = (
             len(raw) == last_write["size_bytes"]
             and hashlib.sha256(raw).hexdigest() == last_write["sha256"]
         )
-        if not matches_last_write and source_path != journal_source_path:
-            # journal.json is the only canonical write the host legitimately
-            # rewrites after the child exits (checkpoint/location-transition
-            # journal updates); every other file here is child-exclusive.
+        if not matches_last_write:
             raise RetainedEvidenceError(
                 "summary child final output differs from last write"
             )
@@ -271,11 +267,6 @@ def _retain_summary_child_artifacts(
             / "final"
             / (source_hash + "-" + source_relative.name)
         ).as_posix()
-        provenance = (
-            "canonical_json_write_final_state_before_cleanup"
-            if matches_last_write
-            else "host_rewrote_after_child_final_state_before_cleanup"
-        )
         artifact = _copy_capture_artifact(
             raw,
             source_path=source_path,
@@ -283,10 +274,10 @@ def _retain_summary_child_artifacts(
             evidence_directory=evidence_directory_path,
             run_id=run_id,
             role="final_output",
-            provenance=provenance,
+            provenance="canonical_json_write_final_state_before_cleanup",
         )
         artifact["last_write"] = dict(last_write)
-        artifact["final_write_matches_last_write"] = matches_last_write
+        artifact["final_write_matches_last_write"] = True
         artifacts.append(artifact)
 
     return {
