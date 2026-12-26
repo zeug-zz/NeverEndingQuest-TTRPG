@@ -61,20 +61,22 @@ requests SHALL remain unchanged.
 ### Requirement: Validator Auto requests select the medium Auto Router cost tier
 
 Configured response-validator tasks SHALL request the `medium` cost tier only through the
-`auto-router` plugin on `openrouter/auto`. Configured tiers SHALL be validated before client
+`auto-router` plugin on `openrouter/auto`, or through the `jev-router` plugin for tasks listed in
+`AUTO_ROUTER_TASK_ALLOWED_MODELS` (which accepts only `low`, `medium`, and `high`). Configured tiers SHALL be validated before client
 construction or transport against `low`, `medium`, `high`, `xhigh`, and `max`. A caller-supplied
-`auto-router` plugin SHALL be preserved without duplication.
+`auto-router` or `jev-router` plugin SHALL be preserved without duplication.
 
 #### Scenario: Configured validator uses medium tier on Auto
 - **WHEN** a configured response-validator task resolves to `openrouter/auto` and has no
   caller-supplied `auto-router` plugin
-- **THEN** the request SHALL contain exactly one plugin with `id: "auto-router"` and
-  `cost_tier: "medium"`
+- **THEN** the request SHALL contain exactly one router plugin with `cost_tier: "medium"`, with
+  `id: "jev-router"` for a task listed in `AUTO_ROUTER_TASK_ALLOWED_MODELS` and
+  `id: "auto-router"` otherwise
 
 #### Scenario: Direct-OpenAI validator request has no Auto Router plugin
 - **WHEN** a configured response-validator task resolves to direct OpenAI, including an Auto
   fallback attempt
-- **THEN** the request SHALL contain no generated `auto-router` plugin or cost setting
+- **THEN** the request SHALL contain no generated `auto-router` or `jev-router` plugin or cost setting
 
 #### Scenario: Invalid configured tier fails before transport
 - **WHEN** a configured validator tier is not one of `low`, `medium`, `high`, `xhigh`, or `max`

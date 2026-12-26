@@ -19,6 +19,8 @@ Architecture:
   join() on another thread waits until the job has taken it.
 - Status updates from the job thread are dropped (see status_manager), so an
   open input never returns to "processing".
+- submit() runs a model call beside the job, at most four at once. Workers
+  only read and call; whoever waits for the result does the writing.
 """
 
 import atexit
@@ -27,12 +29,14 @@ import glob
 import shutil
 import subprocess
 import threading
+from concurrent.futures import Future
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List, Optional
 
 LIMIT_SECONDS = 120.0
 DEPARTURE_DIR = "modules/logs"
 DEPARTURE_PREFIX = "departure_"
+MAX_SIDE_BY_SIDE = 4
 
 
 class Abandoned(BaseException):
@@ -55,6 +59,7 @@ class _Deferred:
 
 
 _local = threading.local()
+_slots = threading.BoundedSemaphore(MAX_SIDE_BY_SIDE)
 _deferred: Optional[_Deferred] = None
 _job: Optional[_Job] = None
 _reload_due = False
@@ -103,6 +108,25 @@ def run_process(command: List[str]) -> None:
                     raise Abandoned()
         if child.returncode:
             raise subprocess.CalledProcessError(child.returncode, command, out, err)
+
+
+def submit(work: Callable[[], Any]) -> "Future[Any]":
+    """Run a model call beside the caller, sharing the caller's job."""
+    job = getattr(_local, "job", None)
+    future: "Future[Any]" = Future()
+
+    def run() -> None:
+        _local.job = job  # status drop and write refusal apply here too
+        with _slots:
+            try:
+                if job is not None and job.abandoned.is_set():
+                    raise Abandoned()
+                future.set_result(work())
+            except BaseException as e:  # handed to the thread that waits
+                future.set_exception(e)
+
+    threading.Thread(target=run, name="after-move-call", daemon=True).start()
+    return future
 
 
 def _run_logged(work: Callable[[], None], what: str) -> None:
@@ -177,7 +201,10 @@ def _wait(timeout: float) -> None:
     )
 
 
-def start(work: Callable[[], None]) -> None:
+def start(
+    work: Callable[[], None], early: Optional[Callable[[], None]] = None
+) -> None:
+    """Run work as the job; early only submits calls, so it goes first."""
     global _job, _reload_due, _deferred
     _wait(LIMIT_SECONDS)
     held = _deferred
@@ -186,6 +213,8 @@ def start(work: Callable[[], None]) -> None:
     def run() -> None:
         _local.job = job
         try:
+            if early is not None:
+                _run_logged(early, "Starting summary calls early")
             if held is not None:
                 _run_logged(held.work, "Cleanup of the place just left")
             _run_logged(work, "After-move summaries")

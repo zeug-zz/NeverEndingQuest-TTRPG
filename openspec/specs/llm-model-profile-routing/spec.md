@@ -14,7 +14,19 @@ Define configurable Auto and direct-OpenAI profiles, safe concrete defaults, ind
 
 - **WHEN** routing resolves `production-auto` for a complex task and a simple task
 - **THEN** each tier SHALL supply its own model, params, provider preferences, and pricing
-- **AND** both tiers SHALL default to `openrouter/auto` without a fixed downstream model allowlist
+- **AND** both tiers SHALL default to `openrouter/auto`, with no model allowlist in the profile data
+
+#### Scenario: Auto is steered per task
+
+- **WHEN** an `openrouter/auto` request is made for a task listed in `AUTO_ROUTER_TASK_ALLOWED_MODELS`
+- **THEN** its single generated plugin SHALL have id `jev-router` and carry that task's `allowed_models`, together with any configured `cost_tier`, and no `auto-router` plugin SHALL be generated
+- **AND** the id SHALL be `jev-router` because `openrouter/auto` was observed to ignore `allowed_models` sent under `auto-router`
+- **AND** the list is an include preference with fallback, not a hard allowlist, so the answering model MAY be outside it
+- **AND** a configured tier other than `low`, `medium`, or `high` on a listed task SHALL raise `ValueError` before transport
+- **AND** a caller's explicit `auto-router` or `jev-router` plugin SHALL be sent in place of the generated one, `auto-router` winning if both are present
+- **AND** each list SHALL name at least two models from different makers
+- **AND** an unlisted task, including narrator and travel prose the players read, SHALL send no `allowed_models`
+- **AND** direct-OpenAI and fallback requests, and explicit models, SHALL send none
 
 #### Scenario: Profile swap is config-only
 
@@ -106,7 +118,7 @@ Each resolved tier's `provider` block SHALL be transmitted as the OpenRouter `pr
 
 ### Requirement: Auto Settings Remain Configurable And Portable
 
-Auto profiles SHALL default to empty model-specific params and provider preferences. Optional Auto settings SHALL use the `auto-router` plugin under SDK-compatible `extra_body`; the router SHALL NOT maintain or periodically refresh its own downstream model list.
+Auto profiles SHALL default to empty model-specific params and provider preferences. Optional Auto settings SHALL use the `auto-router` plugin (`jev-router` for tasks listed in `AUTO_ROUTER_TASK_ALLOWED_MODELS`) under SDK-compatible `extra_body`; the only router-owned model preference SHALL be the config table `AUTO_ROUTER_TASK_ALLOWED_MODELS`, and the router SHALL NOT periodically refresh any model list.
 
 #### Scenario: Auto request uses the virtual model
 

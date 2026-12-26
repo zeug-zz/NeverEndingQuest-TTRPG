@@ -273,7 +273,15 @@ class CombatCompressionParamsTests(unittest.TestCase):
             {
                 "provider": {"order": ["vendor-a"]},
                 "thinking": {"type": "disabled"},
-                "plugins": [{"id": "cache-control"}],
+                "plugins": [
+                    {"id": "cache-control"},
+                    {
+                        "id": "jev-router",
+                        "allowed_models": list(
+                            model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS["compression"]
+                        ),
+                    },
+                ],
             },
         )
         self.assertEqual(request["top_p"], 1.0)

@@ -49,6 +49,7 @@
 # while respecting token limitations and performance requirements.
 # ============================================================================
 
+import functools
 import json
 import hashlib
 import re
@@ -699,22 +700,8 @@ def clean_old_summaries_from_conversation(conversation_history):
     return cleaned_history
 
 
-def compress_conversation_history_on_transition(
-    conversation_history, leaving_location_name
-):
-    """
-    Compress conversation history when transitioning out of a location.
-    Creates a summary of the location being left and removes those messages.
-    Uses location transition messages as markers.
-    Returns the compressed conversation history.
-    """
-    status_compressing_history()
-    debug_print(
-        f"Compressing conversation history when leaving {leaving_location_name}"
-    )
-    debug_print(f"Total messages in history: {len(conversation_history)}")
-
-    # First clean old summaries
+def _segment_to_compress(conversation_history):
+    """The cleaned history, the bounds of the visit just ended and its messages."""
     conversation_history = clean_old_summaries_from_conversation(conversation_history)
 
     # Find the most recent location transition message
@@ -730,7 +717,7 @@ def compress_conversation_history_on_transition(
 
     if transition_index is None:
         debug_print("No location transition found in conversation history")
-        return conversation_history
+        return conversation_history, None, None, []
 
     # Find the previous marker (transition, adventure history, or last system message)
     previous_marker_index = None
@@ -785,10 +772,52 @@ def compress_conversation_history_on_transition(
 
     debug_print(f"Found {len(messages_to_summarize)} messages to summarize")
 
+    return conversation_history, transition_index, previous_marker_index, messages_to_summarize
+
+
+def prefetch_transition_summaries(conversation_history, party_tracker_data, leaving_location_name):
+    """TABLETOP MODE: start a move's journal and history summaries side by side."""
+    ready = {
+        "journal": after_move.submit(functools.partial(
+            generate_enhanced_adventure_summary,
+            conversation_history, party_tracker_data, leaving_location_name,
+        ))
+    }
+    messages = _segment_to_compress(conversation_history)[3]
+    if messages:
+        ready["history"] = after_move.submit(
+            functools.partial(generate_location_summary, leaving_location_name, messages)
+        )
+    return ready
+
+
+def compress_conversation_history_on_transition(
+    conversation_history, leaving_location_name, ready_summary=None
+):
+    """
+    Compress conversation history when transitioning out of a location.
+    Creates a summary of the location being left and removes those messages.
+    Uses location transition messages as markers.
+    Returns the compressed conversation history.
+    """
+    status_compressing_history()
+    debug_print(
+        f"Compressing conversation history when leaving {leaving_location_name}"
+    )
+    debug_print(f"Total messages in history: {len(conversation_history)}")
+
+    conversation_history, transition_index, previous_marker_index, messages_to_summarize = (
+        _segment_to_compress(conversation_history)
+    )
+    if transition_index is None:
+        return conversation_history
+
     # Generate summary if we have messages to summarize
     if len(messages_to_summarize) > 0:
-        summary = generate_location_summary(
-            leaving_location_name, messages_to_summarize
+        summary = (
+            ready_summary.result()
+            if ready_summary
+            else generate_location_summary(leaving_location_name, messages_to_summarize)
         )
 
         if summary:
@@ -1295,8 +1324,16 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
         f"Found {len(missing_summaries)} location transitions missing summaries"
     )
 
+    # TABLETOP MODE: the calls read nothing of each other; written in order below.
+    pending = [
+        after_move.submit(functools.partial(
+            generate_location_summary, info["location_name"], info["messages"]
+        ))
+        for info in reversed(missing_summaries)
+    ]
+
     # Process missing summaries in reverse order to maintain indices
-    for summary_info in reversed(missing_summaries):
+    for summary_info, ready_summary in zip(reversed(missing_summaries), pending):
         try:
             location_name = summary_info["location_name"]
             messages = summary_info["messages"]
@@ -1306,7 +1343,7 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
             debug_print(f"Generating summary for {location_name}")
 
             # Generate the summary
-            summary = generate_location_summary(location_name, messages)
+            summary = ready_summary.result()
 
             if summary:
                 # Find where this location content ends (the next transition FROM this location)

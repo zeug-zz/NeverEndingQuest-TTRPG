@@ -174,6 +174,7 @@ from core.ai.cumulative_summary import (
     build_transition_checkpoint_metadata,
     compress_conversation_history_on_transition,
     check_and_compact_missing_summaries,
+    prefetch_transition_summaries,
 )
 from core.managers.status_manager import (
     status_manager,
@@ -2817,6 +2818,8 @@ def validate_ai_response(
                     inject_module_creation=False
                 )
 
+            compressor.cache_only = True  # TABLETOP MODE: no line waits for it
+
             # Compress using selected compressor
             validation_messages_to_send = compressor.process_conversation_history(
                 str(temp_file)
@@ -3206,17 +3209,9 @@ def _unprocessed_location_transition(conversation_history):
     return last_transition_content
 
 
-def check_and_process_location_transitions(
-    conversation_history, party_tracker_data, path_manager
-):
-    """
-    Check if there are any unprocessed location transitions in the conversation history
-    and process them to create summaries and compress the history.
-    """
-    last_transition_content = _unprocessed_location_transition(conversation_history)
-    if last_transition_content is None:
-        return conversation_history
-
+def _parse_leaving_location(last_transition_content):
+    """Name and ID (or None) of the place left, or None when unreadable."""
+    # TABLETOP MODE: shared by the summarizer and the early summary calls.
     # Extract the leaving location from the transition message
     # New format: "Location transition: [from_location] (ID) to [to_location] (ID)"
     # Old format: "Location transition: [from_location] to [to_location]"
@@ -3253,14 +3248,33 @@ def check_and_process_location_transitions(
                     "VALIDATION: Could not parse transition message format",
                     category="location_transitions",
                 )
-                return conversation_history
+                return None
     except Exception as e:
         error(
             f"FAILURE: Error parsing transition message",
             exception=e,
             category="location_transitions",
         )
+        return None
+
+    return leaving_location_name, leaving_location_id
+
+
+def check_and_process_location_transitions(
+    conversation_history, party_tracker_data, path_manager, ready=None
+):
+    """
+    Check if there are any unprocessed location transitions in the conversation history
+    and process them to create summaries and compress the history.
+    """
+    last_transition_content = _unprocessed_location_transition(conversation_history)
+    if last_transition_content is None:
         return conversation_history
+
+    leaving = _parse_leaving_location(last_transition_content)
+    if leaving is None:
+        return conversation_history
+    leaving_location_name, leaving_location_id = leaving
 
     debug(
         f"STATE_CHANGE: Processing transition from {leaving_location_name}",
@@ -3269,8 +3283,14 @@ def check_and_process_location_transitions(
 
     try:
         # Generate enhanced adventure summary
-        adventure_summary = generate_enhanced_adventure_summary(
-            conversation_history, party_tracker_data, leaving_location_name
+        ready = ready if ready is not None else {}
+        journal = ready.pop("journal", None)
+        adventure_summary = (
+            journal.result()
+            if journal
+            else generate_enhanced_adventure_summary(
+                conversation_history, party_tracker_data, leaving_location_name
+            )
         )
 
         if adventure_summary:
@@ -3290,7 +3310,7 @@ def check_and_process_location_transitions(
 
             # Compress conversation history
             compressed_history = compress_conversation_history_on_transition(
-                conversation_history, leaving_location_name
+                conversation_history, leaving_location_name, ready.pop("history", None)
             )
 
             # Check if chunked compression is needed after creating the location summary
@@ -4907,6 +4927,8 @@ def get_ai_response(
                     inject_module_creation=should_inject_creation_prompt
                 )
 
+            compressor.cache_only = True  # TABLETOP MODE: no line waits for it
+
             # Compress using selected compressor
             messages_to_send = compressor.process_conversation_history(str(temp_file))
 
@@ -5673,14 +5695,53 @@ def _opening_scene_messages(conversation_history: list, names: list[str]) -> lis
     return [*conversation_history, {"role": "user", "content": note}]
 
 
-def _summarize_transitions(conversation_history, party_tracker_data, path_manager):
+def _narrative_compressor(history, inject_module_creation=False):
+    """The shared compressor for this history, with its own cache file."""
+    # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+    if any(msg.get("active_pc") for msg in history if isinstance(msg, dict)):
+        from utils.compression.multi_pc_conversation_compressor import (
+            MultiPCConversationCompressor,
+        )
+
+        debug("Using multi-PC conversation compressor", category="compression")
+        return MultiPCConversationCompressor(inject_module_creation=inject_module_creation)
+    from utils.compression.conversation_compressor_parallel import (
+        ParallelConversationCompressor,
+    )
+
+    return ParallelConversationCompressor(inject_module_creation=inject_module_creation)
+
+
+def _warm_narrative_cache(history):
+    """TABLETOP MODE: compress new summaries now, not in front of a line."""
+    try:
+        from model_config import COMPRESSION_ENABLED
+
+        if COMPRESSION_ENABLED:
+            _narrative_compressor(history).warm_cache(json_file)
+    except Exception as e:
+        error("FAILURE: Compressing new summaries failed", exception=e,
+              category="conversation_management")
+
+
+def _prefetch_summaries(conversation_history, party_tracker_data, ready):
+    """TABLETOP MODE: start the move's summary calls before anything is written."""
+    content = _unprocessed_location_transition(conversation_history)
+    leaving = _parse_leaving_location(content) if content else None
+    if leaving:
+        ready.update(prefetch_transition_summaries(
+            conversation_history, party_tracker_data, leaving[0]
+        ))
+
+
+def _summarize_transitions(conversation_history, party_tracker_data, path_manager, ready=None):
     """Summarize and compress finished visits, saving the history."""
     # Loop until all unprocessed location transitions are handled
     transitions_were_processed = False
     while True:
         original_length = len(conversation_history)
         conversation_history = check_and_process_location_transitions(
-            conversation_history, party_tracker_data, path_manager
+            conversation_history, party_tracker_data, path_manager, ready
         )
         if len(conversation_history) == original_length:
             break  # No compression occurred, we're done
@@ -5714,6 +5775,8 @@ def _summarize_transitions(conversation_history, party_tracker_data, path_manage
     # DISABLED: Module summary insertion now handled by inject_campaign_summaries with separate system messages
     # conversation_history = check_and_process_module_transitions(conversation_history, party_tracker_data)
     save_conversation_history(conversation_history)
+    if after_move.in_job():  # TABLETOP MODE: see _warm_narrative_cache
+        _warm_narrative_cache(conversation_history)
     return conversation_history
 
 
@@ -6779,13 +6842,20 @@ def main_game_loop():
         else:
             # On disk first, so nothing is lost if the job never writes.
             safe_json_dump(conversation_history, json_file)
+            job_history = copy.deepcopy(conversation_history)
+            job_tracker = copy.deepcopy(party_tracker_data)
+            ready = {}  # TABLETOP MODE: summary calls started side by side
             after_move.start(
                 functools.partial(
                     _summarize_transitions,
-                    copy.deepcopy(conversation_history),
-                    copy.deepcopy(party_tracker_data),
+                    job_history,
+                    job_tracker,
                     path_manager,
-                )
+                    ready,
+                ),
+                early=functools.partial(
+                    _prefetch_summaries, job_history, job_tracker, ready
+                ),
             )
 
         # Check for expired temporary effects
