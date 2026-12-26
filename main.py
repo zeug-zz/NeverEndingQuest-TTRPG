@@ -314,7 +314,9 @@ def exit_game():
     exit()
 
 
-def check_and_inject_return_message(conversation_history, is_combat_active=False):
+def check_and_inject_return_message(
+    conversation_history, is_combat_active=False, place=""
+):
     """
     Checks if a startup recap message needs to be injected at startup.
 
@@ -399,6 +401,12 @@ def check_and_inject_return_message(conversation_history, is_combat_active=False
         "role": "user",
         "content": "Dungeon Master Note: SESSION RESUME RECAP ONLY. Provide a brief in-world recap so the table can continue immediately from current state. The party is already present at the current location. Do NOT narrate anyone returning, arriving, or being welcomed back. Do NOT include reunion dialogue, relief beats, or newcomer framing (for example, 'wanderer returns'). Summarize only: (1) where the party is, (2) what happened most recently, and (3) the most immediate unresolved objective or threat. Keep it concise (3-5 sentences), atmospheric, and grounded in existing conversation history and current world state. End with one forward prompt for action. IMPORTANT: Narration-only recap; do NOT emit gameplay actions. IMPORTANT: Do NOT use transitionLocation action - the party is already at their current location.",
     }
+    # TABLETOP MODE: The tracker says where the party is; older narration may not.
+    if place:
+        return_message["content"] += (
+            f" FACT: the party is at {place} now. "
+            "Do NOT infer the current place from older narration."
+        )
     conversation_history.append(return_message)
     debug(
         "STATE_CHANGE: Injected startup recap message at startup",
@@ -5950,7 +5958,11 @@ def main_game_loop():
         recap_unanswered = False  # TABLETOP MODE
         if not combat_was_resumed:
             conversation_history, was_injected = check_and_inject_return_message(
-                conversation_history, is_combat_active=False
+                conversation_history,
+                is_combat_active=False,
+                place=party_tracker_data.get("worldConditions", {}).get(
+                    "currentLocation", ""
+                ),
             )
             if was_injected:
                 save_conversation_history(conversation_history)
