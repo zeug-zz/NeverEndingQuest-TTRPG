@@ -81,6 +81,23 @@ class TestSkillListForm(unittest.TestCase):
         self.assertEqual(_rendered_skills(_sheet("Valor", [])), "")
 
 
+class TestAttackKindFromType(unittest.TestCase):
+    """Stored attack type selects the ATK kind; a stored melee keeps the heuristics."""
+
+    def test_attack_type_field_selects_kind(self):
+        character = _sheet("Kira", [])
+        character["attacksAndSpellcasting"] = [
+            {"name": "Fire Bolt", "type": "ranged", "description": "Cantrip, range 120."},
+            {"name": "Arcane Lance", "type": "spell", "description": "Arcane lance."},
+            {"name": "Light Crossbow", "type": "melee", "description": ""},
+            {"name": "Shortsword", "type": "melee", "description": ""},
+        ]
+        self.assertIn(
+            "ATK=[FireBolt:ranged:,ArcaneLance:spell:,LightCrossbow:ranged:,Shortsword:melee:];",
+            format_flatlist(character),
+        )
+
+
 class TestSkillDictFormUnchanged(unittest.TestCase):
     """Legacy sheets map skill names to bonuses; that form keeps its output."""
 

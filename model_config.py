@@ -585,24 +585,17 @@ DALLE3_PRICING_USD = {
     }
 }
 
-# GPT-Image-1 per-image pricing (USD) - used when provider cost metadata is unavailable
-# gpt-image-1 uses token-based pricing; these are approximate USD estimates per image
+# TABLETOP MODE: the only image generation model (see core/toolkit/image_model.py)
+IMAGE_GENERATION_MODEL = "gpt-image-2.6-flare"
+
+# GPT-Image per-image pricing (USD) - used when provider cost metadata is unavailable
+# Output estimates for gpt-image-2.6-flare; the historical name is kept
 GPT_IMAGE_1_PRICING_USD = {
-    "1024x1024": {
-        "low": 0.011,
-        "medium": 0.042,
-        "high": 0.167
+    "1024x1024": {"low": 0.025, "medium": 0.043, "high": 0.053},
+    **{
+        size: {"low": 0.020, "medium": 0.034, "high": 0.041}
+        for size in ("1536x1024", "1024x1536", "1792x1024", "1024x1792")
     },
-    "1024x1792": {
-        "low": 0.022,
-        "medium": 0.083,
-        "high": 0.333
-    },
-    "1792x1024": {
-        "low": 0.022,
-        "medium": 0.083,
-        "high": 0.333
-    }
 }
 
 # Feature Flags -- Toolkit LLM Classification

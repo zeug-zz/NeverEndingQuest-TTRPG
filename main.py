@@ -193,6 +193,7 @@ from utils.authoritative_state_packet import build_authoritative_state_packet, u
 from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
+from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -5676,6 +5677,31 @@ class _tts_block_scope:
         _emit_tts_scope(False)
 
 
+# TABLETOP MODE: Pure helper for the travel note; reads only the saved start.
+def _saved_start_text(module_info: dict) -> str:
+    """Return the saved starting-location note suffix, or "" when none is saved."""
+    start = module_info.get("startingLocation")
+    keys = ("locationId", "locationName", "areaId", "areaName")
+    if not isinstance(start, dict) or not all(start.get(key) for key in keys):
+        return ""
+    return (
+        f" (Starting location: {start['locationName']} [{start['locationId']}]"
+        f" in {start['areaName']} [{start['areaId']}])"
+    )
+
+
+# TABLETOP MODE: Pure helper for the opening scene; the note is never persisted.
+def _opening_scene_messages(conversation_history: list, names: list[str]) -> list:
+    """Return history plus a one-call opening note for a new game, else history unchanged."""
+    if not names or any(msg.get("role") == "user" for msg in conversation_history):
+        return conversation_history
+    note = (
+        "Dungeon Master Note: This is the opening scene of a new adventure. "
+        f"Speak to {', '.join(names)} by name, and end with something they can do right now."
+    )
+    return [*conversation_history, {"role": "user", "content": note}]
+
+
 def main_game_loop():
     global needs_conversation_history_update, should_inject_creation_prompt
 
@@ -6179,7 +6205,20 @@ def main_game_loop():
                 )
         else:
             # Normal startup - get initial AI response
-            initial_ai_response = get_ai_response(conversation_history)
+            # TABLETOP MODE: Name the party in the opening scene (this call only).
+            party_names = [
+                (
+                    safe_read_json(
+                        path_manager.get_character_path(normalize_character_name(slug))
+                    )
+                    or {}
+                ).get("name")
+                or slug.replace("_", " ").title()
+                for slug in (party_tracker_data or {}).get("partyMembers", [])
+            ]
+            initial_ai_response = get_ai_response(
+                _opening_scene_messages(conversation_history, party_names)
+            )
             # Ensure location_data passed here is the one loaded for the initial state
             process_ai_response(
                 initial_ai_response,
@@ -6791,8 +6830,6 @@ def main_game_loop():
             party_tracker_data.get("active_character")
             or party_tracker_data["partyMembers"][0]
         )
-        from updates.update_character_info import normalize_character_name
-
         player_name_normalized = normalize_character_name(player_name_actual)
         player_data_file = path_manager.get_character_path(player_name_normalized)
         player_data_current = load_json_file(player_data_file)
@@ -7114,22 +7151,8 @@ def main_game_loop():
                                 level_range = module_info.get("levelRange", {})
                                 level_str = f"Level {level_range.get('min', '?')}-{level_range.get('max', '?')}"
 
-                                # Get starting location for this module
-                                try:
-                                    (
-                                        start_location_id,
-                                        start_location_name,
-                                        start_area_id,
-                                        start_area_name,
-                                    ) = action_handler.get_module_starting_location(
-                                        module_name
-                                    )
-                                    starting_info = f" (Starting location: {start_location_name} [{start_location_id}] in {start_area_name} [{start_area_id}])"
-                                except Exception as e:
-                                    print(
-                                        f"Warning: Could not get starting location for {module_name}: {e}"
-                                    )
-                                    starting_info = ""
+                                # TABLETOP MODE: saved start only; no model call per module.
+                                starting_info = _saved_start_text(module_info)
 
                                 module_description = f"{module_name} [{level_str}]: {', '.join(module_areas[:3])}{starting_info}"
                                 other_module_areas.append(module_description)
@@ -7562,6 +7585,7 @@ def main_game_loop():
         # TABLETOP MODE: Retry de-looping state (Task 3.3)
         last_validation_reason = None
         repeated_reason_count = 0
+        last_reply_reason = ""  # TABLETOP MODE: the newest reply's own reason
 
         # TABLETOP MODE: Step 3.2 - Retry-local correction note (not persisted to conversation history)
         retry_correction_note = None
@@ -7572,6 +7596,7 @@ def main_game_loop():
         while retry_count < 5 and not valid_response_received:
             # Pass validation retry count for intelligent model escalation
             # Pass transient correction note if this is a retry
+            last_reply_reason = ""  # TABLETOP MODE
             try:
                 ai_response_content = get_ai_response(
                     conversation_history,
@@ -7584,6 +7609,7 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
                 break
 
@@ -7726,6 +7752,7 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
                 break
 
@@ -7924,6 +7951,7 @@ def main_game_loop():
 
             elif not is_valid and validation_reason:
                 # Validation failed with a reason
+                last_reply_reason = validation_reason  # TABLETOP MODE
                 debug(
                     f"VALIDATION: Validation failed. Reason: {validation_reason}",
                     category="ai_validation",
@@ -8018,7 +8046,8 @@ def main_game_loop():
 
                 # TABLETOP MODE: Step 3.2 - Store correction in retry-local variable (not persisted)
                 # Transient correction will be passed to next get_ai_response() call
-                retry_correction_note = correction_note
+                # TABLETOP MODE: A retry keeps the dice roll.
+                retry_correction_note = with_roll_note(correction_note, ai_response_content)
                 debug(
                     f"RETRY: Stored transient correction note (not persisted to history)",
                     category="ai_validation",
@@ -8059,9 +8088,11 @@ def main_game_loop():
             )
             # C1.A1: No code path executes invalid combat response as canonical progression
             # Add deterministic error instead of executing invalid response
-            error_message = get_validation_retry_exhaustion_message()
-            conversation_history.append({"role": "system", "content": error_message})
-            save_conversation_history(conversation_history)
+            # TABLETOP MODE: A turn never ends in silence.
+            show_exhausted_turn(
+                ai_response_content, last_reply_reason, conversation_history,
+                save_conversation_history, get_validation_retry_exhaustion_message(),
+            )
             # C1.A2: Encounter init failure does not continue normal combat narration flow
             # Abort turn processing - skip post-turn history update path
             status_ready()

@@ -834,7 +834,7 @@ class TestNarratorPromptRefactorContracts(unittest.TestCase):
         
         # First attempt: mentions off-location Maelo without action (FAILS)
         failed_response = {
-            "narration": "Scout Kira approaches. Meanwhile, Maelo waits at camp.",
+            "narration": "Scout Kira approaches. Meanwhile, Maelo arrives at camp.",
             "actions": [
                 {"action": "updatePartyNPCs", "parameters": {"add": ["Scout Kira"]}}
             ]

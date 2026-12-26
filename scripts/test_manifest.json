@@ -1406,6 +1406,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_first_play_fixes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_gameplay_sync.py",
       "kind": "unittest",
       "tier": "core",
@@ -3056,6 +3065,15 @@
     },
     {
       "path": "scripts/test_network_spike_fixture.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_no_silent_turns.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
@@ -5856,6 +5874,15 @@
     },
     {
       "path": "scripts/test_windows_safe_file_operations.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_word_check_false_rejections.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],

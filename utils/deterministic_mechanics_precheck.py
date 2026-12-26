@@ -15,6 +15,8 @@ updateCharacterInfo changes before LLM validation.
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from utils.narration_text import narrator_sentences
+
 
 CharacterLoader = Callable[[str], Optional[Dict[str, Any]]]
 
@@ -67,18 +69,70 @@ _BOOKKEEPING_OBJECT_PATTERN = re.compile(
     r"\b(currency|gold|silver|copper|gp|sp|cp|coin|coins|coin pouch|coin purse|pouch|purse|inventory|miscellaneous)\b",
     re.IGNORECASE,
 )
-_BOOKKEEPING_CORRECTION_CONTEXT_PATTERN = re.compile(
-    r"\b(correct(?:ion|ed)?|instead of|rather than|not miscellaneous|not misc|not inventory|reclassif(?:y|ied)|belongs in|should be tracked as|tracked as)\b",
-    re.IGNORECASE,
+_COUNT = (
+    r"(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"fifteen|twenty|fifty|hundred|some|several)"
 )
-_BOOKKEEPING_STATE_CLAIM_PATTERN = re.compile(
-    r"\b(you now have|now has|is now|are now|has been|have been|currently has|currently have|inventory remains organized)\b",
-    re.IGNORECASE,
+# An amount of money. "a silver bell" is not money, so a metal must end the phrase.
+_MONEY = (
+    rf"(?:\b(?:{_COUNT}|his|her|their|your)\s+(?:\w+\s+){{0,2}}?"
+    r"(?:gp|sp|cp|ep|pp|coins?|pouch|purse|(?:gold|silver|copper)"
+    r"(?=\s*(?:[.,;:!?)]|$|(?:pieces?|coins?|to|for|from|in|into|among|and|on|at|as|of|over|back|each|is|are)\b)))\b"
+    r"|\b\d+\s*(?:gp|sp|cp|ep|pp)\b)"
 )
-_BOOKKEEPING_TRANSACTION_PATTERN = re.compile(
-    r"\b(you pay|you paid|paid|received|gained|lost|found|refunded|deducted|split|divided|removed|added|moved|transferred)\b",
-    re.IGNORECASE,
+# A named item.
+_GOODS = (
+    rf"\b{_COUNT}\s+(?:\w+\s+){{0,2}}?"
+    r"(?:potions?|scrolls?|ropes?|keys?|maps?|swords?|daggers?|bows?|arrows?|bolts?|shields?|"
+    r"torch(?:es)?|lanterns?|rings?|amulets?|gems?|rations?|boots|kits?)\b"
 )
+# "move", "find" and "take" describe too much besides ownership to count for goods.
+_MONEY_VERB = (
+    r"(?:finds?|found|takes?|took|moves?|moved|splits?|divides?|divided|deducts?|deducted|"
+    r"spends?|spent|now\s+(?:have|has|carry|carries))"
+)
+_EXCHANGE_VERB = (
+    r"(?:pays?|paid|receives?|received|gains?|gained|loses?|lost|pockets?|pocketed|buys?|bought|"
+    r"sells?|sold|hands?\s+over|handed\s+over|gives?|gave|adds?|added|removes?|removed|"
+    r"transfers?|transferred|refunds?|refunded)"
+)
+# Verbs by which somebody else moves money or goods to a player character.
+_GIVE_VERB = r"(?:pays?|paid|hands?|handed|gives?|gave|refunds?|refunded|tosses|tossed|sells?|sold)"
+_ADVERBS = r"(?:(?:then|also|now|have|has|\w+ly)\s+){0,2}"
+
+
+# Offers, promises and conditions state no change.
+_NOT_YET_PATTERN = re.compile(
+    r"\b(?:if|unless|will|would|could|offers?|promises?)\b|'ll\b", re.IGNORECASE
+)
+
+
+def _own_bookkeeping_patterns(party_member_names: Optional[List[str]]) -> List["re.Pattern[str]"]:
+    """Patterns for a sentence stating that a PC's own money or goods changed."""
+    names = {"you"}
+    for member in party_member_names or []:
+        words = [word for word in str(member).replace("_", " ").split() if len(word) > 2]
+        if words:
+            names.update({" ".join(words), words[0]})
+    who = "(?:" + "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True)) + ")"
+    gap = r"[^.!?;]{0,40}?"
+    return [
+        re.compile(expression, re.IGNORECASE)
+        for expression in (
+            # "you pay 5 gp", "Vitreol hands over 3 silver"
+            rf"\b{who}\s+{_ADVERBS}{_EXCHANGE_VERB}\b{gap}(?:{_MONEY}|{_GOODS})",
+            rf"\b{who}\s+{_ADVERBS}{_MONEY_VERB}\b{gap}{_MONEY}",
+            # "the smith hands you a dagger"
+            rf"\b{_GIVE_VERB}\s+{who}\b{gap}(?:{_MONEY}|{_GOODS})",
+            # "the innkeeper refunded 5 copper to you"
+            rf"\b{_GIVE_VERB}\b{gap}(?:{_MONEY}|{_GOODS}){gap}\b(?:to|into)\s+(?:{who}\b|your\b)",
+            # "your gold is now stored in the coin purse"
+            rf"\byour\s+(?:\w+\s+){{0,2}}?(?:gold|silver|copper|coins?|money|purse|pouch|inventory)\s+"
+            r"(?:(?:is|are)\s+now|(?:has|have)\s+been)\b",
+        )
+    ]
+
+
 _BOOKKEEPING_UPDATE_VERB_PATTERN = re.compile(
     r"\b(add(?:ed)?|remove(?:d)?|increase(?:d)?|decrease(?:d)?|receive(?:d)?|pay(?:ment|ing|s|ed)?|spen(?:d|t)|refund(?:ed)?|deduct(?:ed)?|split|divid(?:e|ed)|move(?:d)?|transfer(?:red)?)\b",
     re.IGNORECASE,
@@ -251,31 +305,20 @@ def has_bookkeeping_update_action_coverage(response_json: Dict[str, Any]) -> boo
 def has_explicit_bookkeeping_correction_claim(
     response_json: Dict[str, Any],
     user_input: str = "",
+    party_member_names: Optional[List[str]] = None,
 ) -> bool:
-    """Return True for explicit committed bookkeeping correction/mutation claims.
+    """Return True when the narration states a PC's own money or goods changed.
 
-    This detector stays intentionally narrow. It targets narration that claims a
-    bookkeeping change already happened, not pure rules clarification.
+    One sentence outside quoted speech must say it, with a stated amount or a
+    named item. Prices, jokes, debts, offers and promises are not changes.
+    ``user_input`` is accepted for callers; only the narration states changes.
     """
-    narration = _normalize_whitespace(response_json.get("narration", ""))
-    user_text = _normalize_whitespace(user_input)
-    if not narration:
-        return False
-
-    combined = f"{user_text} {narration}".strip()
-    if not _BOOKKEEPING_OBJECT_PATTERN.search(combined):
-        return False
-
-    narration_has_object = bool(_BOOKKEEPING_OBJECT_PATTERN.search(narration))
-    if narration_has_object and _BOOKKEEPING_TRANSACTION_PATTERN.search(narration):
-        return True
-
-    if not _BOOKKEEPING_STATE_CLAIM_PATTERN.search(narration):
-        return False
-
-    if _BOOKKEEPING_CORRECTION_CONTEXT_PATTERN.search(combined):
-        return True
-
+    patterns = _own_bookkeeping_patterns(party_member_names)
+    for sentence in narrator_sentences(response_json.get("narration", "")):
+        if sentence.endswith("?") or _NOT_YET_PATTERN.search(sentence):
+            continue
+        if any(pattern.search(sentence) for pattern in patterns):
+            return True
     return False
 
 
@@ -412,15 +455,16 @@ def validate_deterministic_mechanics_precheck(
     This check is intentionally bounded. It only rejects explicit, parseable
     contradictions and fails open for ambiguous or unparseable text.
     """
-    del party_tracker_data
-
     actions = response_json.get("actions", [])
     if not isinstance(actions, list):
         return True, ""
 
     loader = character_loader or _default_character_loader
 
-    if has_explicit_bookkeeping_correction_claim(response_json, user_input=user_input):
+    party_members = (party_tracker_data or {}).get("partyMembers", [])
+    if has_explicit_bookkeeping_correction_claim(
+        response_json, user_input=user_input, party_member_names=party_members
+    ):
         if not has_bookkeeping_update_action_coverage(response_json):
             return False, (
                 "Deterministic mechanics precheck failed: Explicit bookkeeping correction claim "

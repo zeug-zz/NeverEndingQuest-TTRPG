@@ -526,11 +526,7 @@ def present_character_options(conversation, characters, module_name):
     """Show existing characters and option to create new one"""
     if not characters:
         # No existing characters
-        ai_prompt = f"""The player has chosen a module but there are no existing player characters. Let them know they'll need to create a new character for this adventure. Be encouraging and exciting about the character creation process!"""
-        
-        conversation.append({"role": "system", "content": ai_prompt})
-        response = get_ai_response(conversation)
-        print(f"Dungeon Master: {response}")
+        # TABLETOP MODE: no greeting here; ai_character_interview asks the first hero question.
         return "create_new"
     
     # Build character list
