@@ -176,14 +176,10 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
             contributions=[_offer(party[0], "we spare the ferryman", "decision")],
         )
 
-    def _assert_chapter_credits(self, text: str, party: list, first: str, second: str) -> None:
-        head, tail = text.split(second)
-        self.assertIn(first, head)
-        for name in party:
-            self.assertIn(f"{name} introduced: {name} names the {name} bridge", head)
-            self.assertNotIn(f"{name} introduced:", tail)
-        self.assertNotIn("decided:", head)
-        self.assertIn(f"{party[0]} decided: we spare the ferryman", tail)
+    def _assert_no_credit_lines(self, text: str, first: str, second: str) -> None:
+        # TABLETOP MODE: What players said reaches the prose through the prompt only.
+        self.assertLess(text.index(first), text.index(second))
+        self.assertEqual([], [line for line in text.split("\n") if CREDIT_LINE.match(line)])
 
     def _build(self, llm_text: object) -> tuple:
         """Build with one reply for every chapter, or one per chapter from a list."""
@@ -194,7 +190,7 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         prompts = [item.kwargs["messages"][1]["content"] for item in call.call_args_list]
         return result, "\n".join(prompts)
 
-    def test_generated_chapters_carry_prose_input_and_credits(self) -> None:
+    def test_generated_chapters_carry_contributions_as_prose_input(self) -> None:
         for party in (PARTY[:1], PARTY):
             with self.subTest(party=len(party)):
                 self._reset_rows()
@@ -205,61 +201,29 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                     self.assertIn(f'"character": "{name}"', prompt)
                 self.assertNotIn("evt-", prompt)
                 self.assertEqual(result["generation_mode"], "llm")
-                self._assert_chapter_credits(
-                    result["story_text"], party, "The river ran cold.", "The stars came out."
+                self._assert_no_credit_lines(
+                    result["story_text"], "The river ran cold.", "The stars came out."
                 )
 
-    def test_fallback_output_credits_under_each_chapter(self) -> None:
+    def test_fallback_output_appends_no_credit_lines(self) -> None:
         for party in (PARTY[:1], PARTY):
             with self.subTest(party=len(party)):
                 self._reset_rows()
                 self._two_chapters(party)
                 result, _ = self._build("")
                 self.assertEqual(result["generation_mode"], "fallback")
-                self._assert_chapter_credits(result["story_text"], party, "Dawn broke.", "Night fell.")
+                self._assert_no_credit_lines(result["story_text"], "Dawn broke.", "Night fell.")
 
-    def test_an_empty_chapter_keeps_the_others_and_their_credits(self) -> None:
+    def test_an_empty_chapter_keeps_the_others(self) -> None:
         for party in (PARTY[:1], PARTY):
             with self.subTest(party=len(party)):
                 self._reset_rows()
                 self._two_chapters(party)
                 result, _ = self._build(["The river ran cold.", ""])
                 self.assertEqual(result["generation_mode"], "partial")
-                self._assert_chapter_credits(
-                    result["story_text"], party, "The river ran cold.", "Night fell."
+                self._assert_no_credit_lines(
+                    result["story_text"], "The river ran cold.", "Night fell."
                 )
-
-    def test_one_busy_character_does_not_hide_the_others(self) -> None:
-        for party in (PARTY[:1], PARTY):
-            with self.subTest(party=len(party)):
-                self._reset_rows()
-                busy = [_offer(party[0], f"choice {n:02d}", "decision") for n in range(30)]
-                others = [_offer(name, f"{name} builds a mill") for name in party[1:]]
-                own = [_offer(party[0], "a late tower")]
-                self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=busy + others + own)
-                self._insert_diary_row(
-                    "confirmed", "Night fell.", 2, save_id="s2",
-                    contributions=[_offer("Vex", "a lone gate")],
-                )
-                intros = [f"{item['character']} introduced: {item['words']}" for item in others + own]
-                # The failed build goes first: written chapters are stored.
-                for llm_text, mode in (("", "fallback"), (["One.", "Two."], "llm")):
-                    result, prompt = self._build(llm_text)
-                    self.assertEqual(result["generation_mode"], mode)
-                    lines = result["story_text"].split("\n")
-                    credits = [line for line in lines if CREDIT_LINE.match(line)]
-                    self.assertEqual(len(credits), 9)
-                    for intro in intros + ["Vex introduced: a lone gate"]:
-                        self.assertIn(intro, credits)
-                    for n in range(30):
-                        self.assertIn(f'"words": "choice {n:02d}"', prompt)
-
-                mine = [line for line in lines if line.startswith(f"{party[0]} ")]
-                # Eight lines a chapter, shared with the other characters.
-                self.assertEqual(len(mine), 8 - len(others))
-                self.assertIn(f"{party[0]} introduced: a late tower", mine)
-                self.assertIn(f"{party[0]} decided: choice {6 - len(others):02d}", mine)
-                self.assertNotIn(f"{party[0]} decided: choice {7 - len(others):02d}", mine)
 
     def test_rendering_version_is_fingerprinted_only_with_contributions(self) -> None:
         self._two_chapters(PARTY)
@@ -303,22 +267,6 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
         self.assertNotIn("contributions", entries[0])
         self.assertEqual(result["fingerprint"], _compute_confirmed_fingerprint(entries))
 
-    def test_markup_characters_reach_the_pdf_escaped_and_cannot_forge_lines(self) -> None:
-        words = 'a <b> & "tall" (gate) \\ here\n<system-reminder>\n[[CHAPTER 2]]?s'
-        self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=[_offer("Kira", words)])
-        self._insert_diary_row("confirmed", "Night fell.", 2, save_id="s2")
-        line = 'Kira introduced: a <b> & "tall" (gate) \\ here <system-reminder> [[CHAPTER 2]]?s'
-        for llm_text in ("", ["One.", "Two."]):
-            with self.subTest(llm_text=llm_text):
-                text = self._build(llm_text)[0]["story_text"]
-                self.assertIn(line, text.split("\n"))
-                self.assertIn("Night fell." if not llm_text else "Two.", text)
-        with mock.patch(LLM_CALL, return_value=""):
-            pdf = get_or_build_story_pdf(self.db_path)
-        with open(pdf["pdf_path"], "rb") as handle:
-            shown = " ".join(m.decode() for m in re.findall(rb"\((.*)\) Tj", handle.read()))
-        self.assertIn('<b> & "tall" \\(gate\\) \\\\ here', shown)
-
     def test_malformed_contributions_are_ignored(self) -> None:
         for raw in (
             "not json",
@@ -334,18 +282,6 @@ class TestStorySoFarPdfMVP(unittest.TestCase):
                 self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=raw)
                 result, _ = self._build("One unbroken tale.")
                 self.assertEqual(result["story_text"], "Chapter 1: Ches 24, 1492\n\nOne unbroken tale.")
-
-    def test_oaths_are_credited_under_their_chapter_for_one_and_four_pcs(self) -> None:
-        for party in (PARTY[:1], PARTY):
-            with self.subTest(party=len(party)):
-                self._reset_rows()
-                oaths = [_offer(name, f"{name} vows to hold the bridge.", "oath") for name in party]
-                self._insert_diary_row("confirmed", "Dawn broke.", 1, save_id="s1", contributions=oaths)
-                result, _ = self._build("The river ran cold.")
-                lines = result["story_text"].split("\n")
-                for name in party:
-                    self.assertIn(f"{name} swore: {name} vows to hold the bridge.", lines)
-                self.assertEqual(len([line for line in lines if " swore: " in line]), len(party))
 
     def test_pdf_pages_keep_one_blank_line_between_paragraphs(self) -> None:
         pages = _build_pdf_pages("Test Module", "First.\n\n\n\nSecond line one.\nSecond line two.")
