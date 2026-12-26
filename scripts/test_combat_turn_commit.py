@@ -6,6 +6,7 @@
 """Provider-free identity and receipt model tests for committed combat turns."""
 
 import copy
+from dataclasses import replace
 import importlib
 import json
 import os
@@ -1660,6 +1661,46 @@ class CombatTurnPhaseCommitTests(unittest.TestCase):
         self.assertEqual(result.encounter_data["combat_round"], 1)
         self.assertEqual(result.encounter_data["combat_phase"], "PC_PHASE")
         self.assertEqual(encounter["combat_round"], 1)
+
+    def test_round_three_compression_keeps_the_accepted_turn_id(self):
+        combat_manager = _load_combat_manager_for_unit_tests()
+        history = [{"role": "system", "content": "rules"}]
+        for round_num in (1, 2):
+            for actor in ("Vitreol", "Acheron"):
+                history.append(build_accepted_input_record(
+                    "COMBAT ROUND %d - %s acts" % (round_num, actor),
+                    turn_id=FIXED_TURN_ID if (round_num, actor) == (2, "Acheron") else None,
+                ))
+                history.append({"role": "assistant", "content": "resolved"})
+        accepted_length = len(history) - 1
+        dependencies = replace(
+            self._transition_dependencies(),
+            compress_old_rounds=combat_manager.compress_old_combat_rounds,
+        )
+
+        with patch.object(
+            combat_manager, "_combat_round_summary_message",
+            return_value={"role": "assistant", "content": "COMBAT ROUND 1 SUMMARY:"},
+        ):
+            turn_id, result = combat_manager._stage_normal_turn_snapshot(
+                {"combat_round": 2, "creatures": []},
+                history,
+                accepted_length,
+                phase_before="ENEMY_PHASE",
+                phase_after="ENEMY_PHASE",
+                enemy_batch_completed=True,
+                opening_batch_pending_before=False,
+                dependencies=dependencies,
+            )
+
+        self.assertEqual(3, result.encounter_data["combat_round"])
+        self.assertLess(len(result.conversation_history), len(history))
+        self.assertEqual(FIXED_TURN_ID, turn_id)
+        self.assertIn(
+            FIXED_TURN_ID,
+            [message.get("turn_id") for message in result.conversation_history],
+        )
+        compute_applied_id(FIXED_ENCOUNTER_ID, turn_id)
 
     def test_end_and_enemy_phase_commit_python_owned_round_for_one_and_four_pcs(self):
         party_shapes = (
