@@ -66,6 +66,7 @@ def _resolve_gpt5_chat_profile(
         "summary" in normalized_task_id
         or "chronicle" in normalized_task_id
         or "diary" in normalized_task_id
+        or normalized_task_id == "location_summarizer"  # TABLETOP MODE
     ):
         reasoning_effort = "low"
         verbosity = "medium"
@@ -546,6 +547,11 @@ def finalize_chat_params(
             extra_body[extension_key] = extension_value
 
     if is_openrouter:
+        # TABLETOP MODE: less thinking for housekeeping; a caller's value wins.
+        from model_config import HOUSEKEEPING_REASONING, HOUSEKEEPING_TASKS
+
+        if task_id in HOUSEKEEPING_TASKS:
+            extra_body.setdefault("reasoning", dict(HOUSEKEEPING_REASONING))
         source.pop("temperature", None)
         source.pop("top_p", None)
         result: Dict[str, Any] = {"model": model}

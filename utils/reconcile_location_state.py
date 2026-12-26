@@ -17,6 +17,7 @@ from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.llm_router import llm
+from model_config import HOUSEKEEPING_REASONING  # TABLETOP MODE
 
 # Set script name for logging
 set_script_name("reconcile_location_state")
@@ -137,6 +138,8 @@ Based on the conversation, what is the final list of active, hostile monsters re
                 task="updates",
                 messages=messages,
                 json_output=False,
+                # TABLETOP MODE: after-move housekeeping under a shared task id.
+                reasoning=HOUSEKEEPING_REASONING,
             )
             raw_response = response.strip()
 

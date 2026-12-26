@@ -319,6 +319,16 @@ TASK_OVERRIDES = {
     # "validation": {"model": "anthropic/claude-3.5-sonnet"},  # Use Claude for validation
 }
 
+# TABLETOP MODE: housekeeping calls (summaries and compression, never the
+# narrator, validation or combat decisions) ask for little reasoning. "low" is
+# the lowest effort no current reasoning model rejects; OpenRouter maps it to
+# the nearest supported level and models without reasoning ignore it. Under
+# openrouter/auto it is a hint to the router.
+HOUSEKEEPING_TASKS = frozenset(
+    {"adventure_summary", "location_summarizer", "compression", "location_compression"}
+)
+HOUSEKEEPING_REASONING = {"effort": "low"}
+
 # --- Temperature Settings by Task Type ---
 # These match upstream temperature preferences
 TASK_TEMPERATURES = {
