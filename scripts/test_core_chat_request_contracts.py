@@ -1136,6 +1136,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     facade = _Facade(terminal_kind, owner)
                     status_events = []
                     processed = []
+                    lost_thread_lines = []
 
                     def invoke_generation(*args, **kwargs):
                         namespace = {
@@ -1184,6 +1185,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "last_validation_reason": None,
                             "error": lambda *a, **kw: None,
                             "status_ready": lambda: status_events.append("ready"),
+                            "show_lost_thread": lambda: lost_thread_lines.append("shown"),
                             "log_rejected_narrator_turn": lambda *a, **kw: (_ for _ in ()).throw(_ForbiddenPersistence("rejected-response write reached")),
                             "save_conversation_history": lambda *a, **kw: (_ for _ in ()).throw(_ForbiddenPersistence("history write reached")),
                             "process_ai_response": lambda content, *a: processed.append(content),
@@ -1239,6 +1241,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
 
                     run_vertical()
                     self.assertEqual(status_events, ["ready"])
+                    self.assertEqual(lost_thread_lines, ["shown"])
                     self.assertEqual(processed, ['{"narration":"fresh-next-input"}'])
                     if owner == "generation":
                         self.assertEqual((facade.generation_calls, facade.validation_calls), (2, 1))

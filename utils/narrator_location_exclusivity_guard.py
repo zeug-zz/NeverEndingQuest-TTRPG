@@ -17,6 +17,8 @@ Deterministic contradiction-class checks for narrator location truth:
 import re
 from typing import Any, Dict, List, Optional
 
+from utils.narration_text import narrator_sentences
+
 
 _THORNWOOD_MODULE_ALIASES = {
     "the_thornwood_watch",
@@ -59,25 +61,17 @@ _STRONG_PRESENT_MARKERS = [
     "faces you",
 ]
 
-_BLOCKER_PATTERNS = [
-    r"\bblocked\b",
-    r"\bimpassable\b",
-    r"\bsealed\b",
-    r"\bcannot\s+proceed\b",
-    r"\bcan\'?t\s+proceed\b",
-    r"\bno\s+(?:way|path|route|passage)\b",
-    r"\broute\s+is\s+closed\b",
-    r"\bpath\s+is\s+closed\b",
+_EXIT_NOUNS = [
+    "door", "doorway", "gate", "path", "road", "route", "passage", "exit",
+    "tunnel", "stair", "stairs", "way out", "way through",
 ]
 
-_ROUTE_CONTEXT_PATTERNS = [
-    r"\bpath\b",
-    r"\broute\b",
-    r"\bpassage\b",
-    r"\bexit\b",
-    r"\btunnel\b",
-    r"\bway\s+to\b",
-    r"\btoward(?:s)?\b",
+_EXIT_PREPOSITIONS = (
+    r"(?:by|near|at|beside|behind|before|outside|inside|from|of|in front of|next to)"
+)
+
+_HEARSAY_PATTERNS = [
+    r"\b(?:they say|rumou?rs?|word is|folk say|if|might|could|would)\b",
 ]
 
 _BLOCKER_METADATA_KEYS = {
@@ -608,29 +602,60 @@ def _has_authored_blocker_metadata(
     return False
 
 
+def _exit_alternation(adjacent_ids: List[str], location_data: Dict[str, Any]) -> str:
+    """Return a regex alternation naming exits: exit nouns, adjacent ids, and adjacent area names."""
+    names = location_data.get("areaConnectivity", [])
+    names = names if isinstance(names, list) else []
+    terms = [term for term in [*_EXIT_NOUNS, *adjacent_ids, *names] if isinstance(term, str)]
+    normalized = {_normalize_text(term) for term in terms} - {""}
+    return "|".join(re.escape(term) for term in sorted(normalized))
+
+
+def _sentence_blocks_exit(sentence: str, exits: str) -> bool:
+    """Return True when one Narrator sentence states that an exit of this room is blocked or gone."""
+    text = _normalize_text(sentence)
+    if _contains_any_pattern(text, _HEARSAY_PATTERNS):
+        return False
+    if re.search(r"\byou (?:cannot|can not|can t) (?:proceed|leave)\b", text):
+        return True
+    # People near an exit are not the exit: drop "by the door" before testing the subject.
+    text = re.sub(rf"\b{_EXIT_PREPOSITIONS}\s+(?:the|a|an)\s+(?:{exits})\b", " ", text)
+    if not re.search(rf"\b(?:{exits})\b", text):
+        return False
+    state = r"(?:blocked|sealed|impassable|gone)"
+    return _contains_any_pattern(
+        text,
+        [
+            # "<exit> ... is/are/was/lies (now) blocked", "<exit> ... has been sealed"
+            rf"\b(?:{exits})(?:\s+(?!(?:is|are|was|were|has|have|lies?|lay)\b)\w+){{0,5}}"
+            rf"\s+(?:(?:is|are|was|were|lies?|lay)|(?:has|have)\s+been)\s+(?:now\s+)?{state}\b",
+            # "a blocked passage", "the sealed door"
+            rf"\b(?:blocked|sealed|impassable)\s+(?:\w+\s+)?(?:{exits})\b",
+            # "there is no way out / through / past"
+            r"\bthere\s+(?:is|are|s)\s+no\s+(?:way|path|route|passage|exit)\b",
+        ],
+    )
+
+
 def evaluate_authored_exit_grounding_decision(
     response_json: Dict[str, Any],
     current_location_id: str,
     current_location_data: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """Reject unsupported route-block narration when authored adjacency allows travel."""
+    """Reject unsupported exit-block narration when authored adjacency allows travel.
+
+    Only sentences of the Narrator's own words count; quoted player speech is ignored.
+    """
     adjacent_ids = _extract_adjacent_location_ids(current_location_data)
-    if not adjacent_ids:
+    if not adjacent_ids or not isinstance(current_location_data, dict):
         return {"valid": True, "reason": "", "reconciliation": "none"}
 
-    narration = _normalize_text(response_json.get("narration", ""))
-    if not narration:
-        return {"valid": True, "reason": "", "reconciliation": "none"}
-
-    has_blocker_claim = _contains_any_pattern(narration, _BLOCKER_PATTERNS)
-    if not has_blocker_claim:
-        return {"valid": True, "reason": "", "reconciliation": "none"}
-
-    has_route_context = _contains_any_pattern(narration, _ROUTE_CONTEXT_PATTERNS)
-    adjacent_id_mentions = any(
-        location_id.lower() in narration for location_id in adjacent_ids
-    )
-    if not has_route_context and not adjacent_id_mentions:
+    exits = _exit_alternation(adjacent_ids, current_location_data)
+    narration = str(response_json.get("narration", "") or "")
+    if not any(
+        _sentence_blocks_exit(sentence, exits)
+        for sentence in narrator_sentences(narration)
+    ):
         return {"valid": True, "reason": "", "reconciliation": "none"}
 
     if _has_transition_to_adjacent(response_json, adjacent_ids):

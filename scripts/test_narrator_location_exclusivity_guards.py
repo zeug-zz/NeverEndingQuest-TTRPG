@@ -284,6 +284,56 @@ class TestAuthoredExitGroundingDecision(unittest.TestCase):
         self.assertIn("Authored-exit grounding violation", decision.get("reason", ""))
 
 
+class TestExitGroundingNarratorOwnWords(unittest.TestCase):
+    """Only the Narrator's own sentences can block an authored exit."""
+
+    location_data = {"locationId": "AE05", "connectivity": ["AE01", "AE03", "AE06"]}
+
+    def _decision(self, narration):
+        return evaluate_authored_exit_grounding_decision(
+            response_json={"narration": narration, "actions": []},
+            current_location_id="AE05",
+            current_location_data=self.location_data,
+        )
+
+    def test_quoted_player_no_way_and_toward_pass(self):
+        # Shortened from rejected_narrator_turns.jsonl line 1 (Keep_of_Doom, AE05, r2-1).
+        narration = (
+            "Vitreol stops just inside the common room and stares toward the hearth, "
+            "where the firelight catches a broad-shouldered man with grey at his temples "
+            "and a ferry rope coiled by his chair.\n\n"
+            "\"Oh no way - is that Tobbin Reed by the fire?\" Vitreol calls across the room, "
+            "loud enough that the stew steam seems to part around the words.\n\n"
+            "Nearby conversations falter. Rosa the halfling trader looks up from her coin. "
+            "The man by the fire lowers his mug and squints back, puzzled rather than welcoming."
+        )
+        self.assertTrue(self._decision(narration).get("valid"))
+
+    def test_narrator_exit_contradiction_still_fails(self):
+        for narration in (
+            "The door to the street is sealed shut.",
+            "The path to NC02 is blocked.",
+            "There is no way out of here.",
+        ):
+            with self.subTest(narration=narration):
+                decision = self._decision(narration)
+                self.assertFalse(decision.get("valid"))
+                self.assertIn("Authored-exit grounding violation", decision.get("reason", ""))
+
+    def test_rumour_and_exit_handling_pass(self):
+        for narration in (
+            "They say the door to the street is sealed shut.",
+            "Word is the path north is blocked by rubble.",
+            "You bar the door.",
+            "A man stands by the door, watching you.",
+            "Kira blocks the doorway with her shoulder.",
+            "The beggar by the door is gone.",
+            "The man near the gate is gone.",
+        ):
+            with self.subTest(narration=narration):
+                self.assertTrue(self._decision(narration).get("valid"))
+
+
 class TestMainIntegrationSourceGuards(unittest.TestCase):
     """Source guards to keep main validation integration wired."""
 

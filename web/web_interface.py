@@ -116,6 +116,8 @@ from utils.module_media_generator_report import write_module_media_generator_rep
 
 from updates.update_character_info import normalize_character_name
 from utils.image_response_payload import convert_image_response_payload
+from core.toolkit.image_model import pin_image_client  # TABLETOP MODE:
+from model_config import IMAGE_GENERATION_MODEL
 from core.managers.status_manager import set_status_callback, set_compression_callback
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import public_character_sheet
@@ -535,6 +537,12 @@ def add_to_message_cache(message):
     if message.get('type') in ['narration', 'user-input']:
         message_cache.append(message)
         save_message_cache()
+
+# TABLETOP MODE: Drop rolled-back transcript lines after a successful save restore.
+def _clear_message_cache():
+    """Empty the message cache and persist the empty list."""
+    message_cache.clear()
+    save_message_cache()
 
 
 # TABLETOP MODE: Browser preference helpers (used by startup auto-open)
@@ -3629,6 +3637,7 @@ def handle_action(data):
                 emit('restore_complete', {'message': 'Game restored successfully. Server restarting...'})
                 socketio.sleep(1)
                 print("INFO: Game restore successful. Server is shutting down for restart.")
+                _clear_message_cache()  # TABLETOP MODE: clear last so lines printed during the wait stay out
                 os._exit(0)
             else:
                 emit('error', {'message': f"Restore failed: {message}"})
@@ -3648,6 +3657,7 @@ def handle_action(data):
                 emit('restore_complete', {'message': 'Game restored successfully. Server restarting...'})
                 socketio.sleep(1)
                 print("INFO: Archive zip restore successful. Server is shutting down for restart.")
+                _clear_message_cache()  # TABLETOP MODE: clear last so lines printed during the wait stay out
                 os._exit(0)
             else:
                 emit('error', {'message': f"Restore failed: {message}"})
@@ -3670,10 +3680,7 @@ def handle_action(data):
     elif action_type == 'nuclearReset':
         try:
             reset_campaign.perform_reset_logic()
-            # Clear the message cache on campaign reset
-            global message_cache
-            message_cache.clear()
-            save_message_cache()
+            _clear_message_cache()
             emit('reset_complete', {'message': 'Campaign has been reset. Reloading...'})
             socketio.sleep(1)
             print("INFO: Campaign reset complete. Server is shutting down for restart.")
@@ -4274,12 +4281,11 @@ def handle_generate_image(data):
         from utils.file_operations import safe_read_json, safe_write_json
         
         # Initialize OpenAI client
-        client = OpenAI(api_key=config.OPENAI_API_KEY)
+        client = pin_image_client(OpenAI(api_key=config.OPENAI_API_KEY))
         
         # Try to generate image
         try:
             response = client.images.generate(
-                model="gpt-image-1",
                 prompt=prompt,
                 size="1024x1024",
                 quality="auto",
@@ -4292,7 +4298,6 @@ def handle_generate_image(data):
                 sanitized_prompt = sanitize_prompt(prompt)
                 
                 response = client.images.generate(
-                    model="gpt-image-1",
                     prompt=sanitized_prompt,
                     size="1024x1024",
                     quality="auto",
@@ -4382,12 +4387,12 @@ def handle_generate_image(data):
         # Track image cost (fail-open, after successful generation)
         try:
             if track_image_cost and (get_dalle3_cost_usd or get_gpt_image_1_cost_usd):
-                cost_usd = get_gpt_image_1_cost_usd("1024x1024", "auto") if get_gpt_image_1_cost_usd else get_dalle3_cost_usd("1024x1024", "standard")
+                cost_usd = get_gpt_image_1_cost_usd("1024x1024", "medium") if get_gpt_image_1_cost_usd else get_dalle3_cost_usd("1024x1024", "standard")
                 track_image_cost(
                     cost_usd=cost_usd,
                     size="1024x1024",
-                    quality="auto",
-                    model="gpt-image-1",
+                    quality="medium",
+                    model=IMAGE_GENERATION_MODEL,
                     context={
                         "endpoint": "web_interface",
                         "purpose": "generate_image_socket",

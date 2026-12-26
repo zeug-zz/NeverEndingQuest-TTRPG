@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root.
+# This software is subject to the terms of the Fair Source License.
+
+"""What the player sees, and what a retry is told, when a reply is rejected."""
+
+import json
+from typing import Callable, Optional
+
+from termcolor import colored
+
+from utils.encoding_utils import sanitize_text
+
+LOST_THREAD_LINE = "I lost the thread for a moment. Please say that again."
+ROLL_NOTE = (
+    "Keep the requestRoll action. Narrate only the attempt, end by asking that "
+    "character for the roll, and do not say whether it succeeds."
+)
+# The only rejections whose action-free narration is still safe to show.
+_SHOWABLE_REASONS = (
+    "explicit bookkeeping correction claim requires matching "
+    "updatecharacterinfo action coverage",
+    "npc arrival state sync failed",
+)
+
+
+def _parse(response: Optional[str]) -> dict:
+    """Return the reply object, or an empty one when it is not a JSON object."""
+    try:
+        data = json.loads(response or "")
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def showable_narration(response: Optional[str], reason: str) -> Optional[str]:
+    """Return the narration of a rejected reply that may still be shown."""
+    if not any(check in reason.casefold() for check in _SHOWABLE_REASONS):
+        return None
+    data = _parse(response)
+    narration = data.get("narration")
+    if data.get("actions") not in (None, []) or not isinstance(narration, str):
+        return None
+    return narration if narration.strip() else None
+
+
+def with_roll_note(correction_note: str, response: Optional[str]) -> str:
+    """Tell the retry to keep a dice roll the rejected reply asked for."""
+    actions = _parse(response).get("actions")
+    if not isinstance(actions, list):
+        return correction_note
+    if not any(
+        isinstance(action, dict) and action.get("action") == "requestRoll"
+        for action in actions
+    ):
+        return correction_note
+    return f"{correction_note} {ROLL_NOTE}"
+
+
+def _print_dm(text: str) -> None:
+    print(colored("Dungeon Master:", "blue"), colored(text, "blue"))
+
+
+def show_lost_thread() -> None:
+    """Tell the player, in one plain line, to repeat themselves."""
+    _print_dm(LOST_THREAD_LINE)
+
+
+def show_exhausted_turn(
+    response: Optional[str],
+    reason: str,
+    conversation_history: list,
+    save_history: Callable[[list], object],
+    system_message: str,
+) -> None:
+    """Show and record something for a turn whose attempts were all rejected.
+
+    No action in the rejected reply is ever run.
+    """
+    narration = showable_narration(response, reason)
+    if narration is None:
+        conversation_history.append({"role": "system", "content": system_message})
+        save_history(conversation_history)
+        show_lost_thread()
+        return
+    conversation_history.append({"role": "assistant", "content": response})
+    save_history(conversation_history)
+    _print_dm(sanitize_text(narration))

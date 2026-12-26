@@ -283,7 +283,18 @@ class TestRetryLoopBehavioralRegression(unittest.TestCase):
     def test_exhaustion_fail_closed_message_preserved(self):
         """
         Test 11: Exhaustion fail-closed messaging preserved (Task 5.2c).
+
+        main.py hands exhaustion to show_exhausted_turn with the exhaustion
+        message. For a rejected reply the helper appends only the system
+        message, saves, and shows the lost-thread line; the rejected reply is
+        never recorded or shown.
         """
+        import contextlib
+        import io
+        from unittest.mock import Mock
+
+        from utils.turn_fallback import LOST_THREAD_LINE, show_exhausted_turn
+
         main_py_path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             'main.py'
@@ -296,21 +307,57 @@ class TestRetryLoopBehavioralRegression(unittest.TestCase):
         exhaustion_section = content.split("if not valid_response_received:")[1]
         
         self.assertIn(
-            "error_message = get_validation_retry_exhaustion_message()",
+            "get_validation_retry_exhaustion_message()",
             exhaustion_section,
             "Should use exhaustion message function"
         )
         
         self.assertIn(
-            '{"role": "system", "content": error_message}',
+            "show_exhausted_turn(",
             exhaustion_section,
-            "Should append system error message on exhaustion"
+            "Should route exhaustion through the turn fallback helper"
         )
         
         self.assertIn(
             "continue",
             exhaustion_section,
             "Should skip turn processing on exhaustion (continue to next iteration)"
+        )
+
+        rejected_narration = "The door swings open onto the vault."
+        rejected_reply = json.dumps({
+            "narration": rejected_narration,
+            "actions": [{"action": "transitionLocation", "parameters": {}}],
+        })
+        history = [{"role": "user", "content": "I open the door."}]
+        save_history = Mock()
+        system_message = "EXHAUSTION MESSAGE"
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            show_exhausted_turn(
+                rejected_reply,
+                "rejected mechanics",
+                history,
+                save_history,
+                system_message,
+            )
+
+        self.assertEqual(
+            history[-1],
+            {"role": "system", "content": system_message},
+            "Exhaustion should append only the system error message",
+        )
+        self.assertNotIn(
+            rejected_reply,
+            [message.get("content") for message in history],
+            "A rejected reply must never enter conversation history",
+        )
+        save_history.assert_called_once_with(history)
+        self.assertIn(LOST_THREAD_LINE, output.getvalue())
+        self.assertNotIn(
+            rejected_narration,
+            output.getvalue(),
+            "A rejected reply's narration must not be shown",
         )
 
 
@@ -523,10 +570,16 @@ class TestNewPcCreationRetryRedirectContracts(unittest.TestCase):
             content.index(exhaustion_check),
             "Redirect continue check must run before generic exhaustion handling",
         )
+        exhaustion_handling = content[content.index(exhaustion_check):]
         self.assertIn(
-            "error_message = get_validation_retry_exhaustion_message()",
-            content,
+            "show_exhausted_turn(",
+            exhaustion_handling,
             "Generic exhaustion handling should remain available for non-redirect failures",
+        )
+        self.assertIn(
+            "get_validation_retry_exhaustion_message()",
+            exhaustion_handling,
+            "Generic exhaustion handling should supply the exhaustion message",
         )
 
 
