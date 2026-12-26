@@ -5715,7 +5715,7 @@ def main_game_loop():
 
     # Ensure debug directories and files exist
     import os
-
+    location_manager.finish_leftover_departures()  # TABLETOP MODE
     os.makedirs("debug/logs", exist_ok=True)
     os.makedirs("debug/api_captures", exist_ok=True)
     os.makedirs("debug/combat", exist_ok=True)

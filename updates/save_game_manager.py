@@ -1770,6 +1770,7 @@ class SaveGameManager:
             # TABLETOP MODE: threads from the timeline being left must not
             # survive; the copy loop below restores the saved file, if any.
             world_weaver.discard()
+            after_move.discard_departures()  # TABLETOP MODE
 
             # TABLETOP MODE: the Diary text from the game being left must not
             # survive (both files are in the backup above). A save without them
