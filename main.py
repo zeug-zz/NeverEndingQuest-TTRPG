@@ -2784,7 +2784,34 @@ def validate_ai_response(
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(validation_conversation, f, indent=2, ensure_ascii=False)
 
-            compressor = _narrative_compressor(validation_conversation)
+            # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+            use_multi_pc_compressor = any(
+                msg.get("active_pc")
+                for msg in validation_conversation
+                if isinstance(msg, dict)
+            )
+
+            if use_multi_pc_compressor:
+                # Use multi-PC aware compressor for tabletop mode
+                from utils.compression.multi_pc_conversation_compressor import (
+                    MultiPCConversationCompressor,
+                )
+
+                compressor = MultiPCConversationCompressor(inject_module_creation=False)
+                debug(
+                    "VALIDATION: Using multi-PC conversation compressor",
+                    category="ai_validation",
+                )
+            else:
+                # Use standard parallel compressor for single-PC mode
+                from utils.compression.conversation_compressor_parallel import (
+                    ParallelConversationCompressor,
+                )
+
+                compressor = ParallelConversationCompressor(
+                    inject_module_creation=False
+                )
+
             compressor.cache_only = True  # TABLETOP MODE: no line waits for it
 
             # Compress using selected compressor
@@ -4863,10 +4890,33 @@ def get_ai_response(
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(conversation_history, f, indent=2, ensure_ascii=False)
 
-            compressor = _narrative_compressor(
-                conversation_history,
-                inject_module_creation=should_inject_creation_prompt,
+            # TABLETOP MODE: Active-PC history selects the shared tabletop compressor.
+            use_multi_pc_compressor = any(
+                msg.get("active_pc")
+                for msg in conversation_history
+                if isinstance(msg, dict)
             )
+
+            if use_multi_pc_compressor:
+                # Use multi-PC aware compressor for tabletop mode
+                from utils.compression.multi_pc_conversation_compressor import (
+                    MultiPCConversationCompressor,
+                )
+
+                compressor = MultiPCConversationCompressor(
+                    inject_module_creation=should_inject_creation_prompt
+                )
+                debug("Using multi-PC conversation compressor", category="compression")
+            else:
+                # Use standard parallel compressor for single-PC mode
+                from utils.compression.conversation_compressor_parallel import (
+                    ParallelConversationCompressor,
+                )
+
+                compressor = ParallelConversationCompressor(
+                    inject_module_creation=should_inject_creation_prompt
+                )
+
             compressor.cache_only = True  # TABLETOP MODE: no line waits for it
 
             # Compress using selected compressor
