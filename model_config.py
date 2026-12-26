@@ -215,10 +215,12 @@ AUTO_ROUTER_TASK_COST_TIERS = {
     "world_weaver": "low",
 }
 
-# TABLETOP MODE: openrouter/auto may pick only these models for the listed
-# tasks (a hard restriction; no eligible model is a 404). Keep at least two
-# makers per task. First values, to be tuned after measurement. Unlisted tasks,
-# all player-read narration among them, stay unrestricted.
+# TABLETOP MODE: for the listed tasks openrouter/auto is asked to prefer these
+# models, through the jev-router plugin (the auto-router id ignores the list).
+# It is a preference with fallback, not a hard allowlist: if none can serve the
+# request, another model does. Keep at least two makers per task. First values,
+# to be tuned after measurement. Unlisted tasks, all player-read narration among
+# them, are not steered.
 _STEERED_MODELS = ("meta/muse-ember-1.1", "google/gemma-4-31b-it")
 AUTO_ROUTER_TASK_ALLOWED_MODELS = {
     "adventure_summary": _STEERED_MODELS,

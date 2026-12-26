@@ -276,7 +276,7 @@ class CombatCompressionParamsTests(unittest.TestCase):
                 "plugins": [
                     {"id": "cache-control"},
                     {
-                        "id": "auto-router",
+                        "id": "jev-router",
                         "allowed_models": list(
                             model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS["compression"]
                         ),

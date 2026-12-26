@@ -59,6 +59,8 @@ class LLMJSONError(GameLLMError):
 _UNKNOWN_MODEL = "unknown"
 _UNKNOWN_PROVIDER = "unknown"
 _AUTO_ROUTER_COST_TIERS = frozenset({"low", "medium", "high", "xhigh", "max"})
+# TABLETOP MODE: jev-router answers 400 to any other tier.
+_JEV_ROUTER_COST_TIERS = frozenset({"low", "medium", "high"})
 _USAGE_LOCK = threading.Lock()
 
 
@@ -675,18 +677,35 @@ class LLMRouter:
             if not (isinstance(plugin, Mapping) and plugin.get("id") == "auto-router")
         ]
         model = str(profile.get("model") or "")
+        has_jev_plugin = any(
+            isinstance(plugin, Mapping) and plugin.get("id") == "jev-router"
+            for plugin in merged_plugins
+        )
         if preserved_auto_plugin is not None:
+            merged_plugins = [
+                plugin
+                for plugin in merged_plugins
+                if not (isinstance(plugin, Mapping) and plugin.get("id") == "jev-router")
+            ]
             merged_plugins.append(preserved_auto_plugin)
             has_plugins = True
-        elif model == "openrouter/auto":
+        elif model == "openrouter/auto" and not has_jev_plugin:
             # TABLETOP MODE: one generated plugin carries both task policies.
+            # Listed tasks use jev-router because openrouter/auto ignores
+            # allowed_models sent under the auto-router id.
+            plugin_id = "auto-router"
             steering: Dict[str, Any] = {}
             if auto_router_cost_tier is not None:
                 steering["cost_tier"] = auto_router_cost_tier
             if auto_router_allowed_models is not None:
+                if steering and auto_router_cost_tier not in _JEV_ROUTER_COST_TIERS:
+                    raise ValueError(
+                        "jev-router cost tier must be one of low, medium, high"
+                    )
+                plugin_id = "jev-router"
                 steering["allowed_models"] = list(auto_router_allowed_models)
             if steering:
-                merged_plugins.append({"id": "auto-router", **steering})
+                merged_plugins.append({"id": plugin_id, **steering})
                 has_plugins = True
 
         configured_provider = profile.get("provider")

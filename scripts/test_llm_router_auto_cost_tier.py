@@ -202,10 +202,32 @@ class TestAutoRouterCostTier(unittest.TestCase):
 
         for task, models in model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS.items():
             with self.subTest(task=task):
-                expected = {"id": "auto-router", "allowed_models": list(models)}
+                expected = {"id": "jev-router", "allowed_models": list(models)}
                 if task == "combat_validation":
                     expected["cost_tier"] = "medium"
                 self.assertEqual(self._sent_plugins(task), [expected])
+
+    def test_callers_router_plugin_is_the_only_one_on_a_listed_task(self) -> None:
+        for plugin in (
+            {"id": "auto-router", "cost_tier": "high"},
+            {"id": "jev-router", "cost_tier": "low"},
+        ):
+            client = SequenceProviderClient([_response("ok")])
+            with self._configured_router([("openrouter", True)], [client]) as (llm, _p, _c):
+                llm.call("combat_validation", [], plugins=[dict(plugin)])
+            self.assertEqual(self._plugins(client), [plugin])
+
+    def test_listed_task_refuses_a_tier_jev_router_rejects(self) -> None:
+        import model_config
+
+        client = SequenceProviderClient([_response("ok")])
+        tiers = dict(model_config.AUTO_ROUTER_TASK_COST_TIERS, combat_validation="xhigh")
+        with self._configured_router(
+            [("openrouter", True)], [client], cost_tiers=tiers
+        ) as (llm, _p, _c):
+            with self.assertRaises(ValueError):
+                llm.call("combat_validation", [])
+        self.assertEqual(client.calls, [])
 
     def test_every_list_has_two_makers_and_no_prose_task_is_listed(self) -> None:
         import model_config
