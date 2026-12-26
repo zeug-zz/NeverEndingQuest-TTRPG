@@ -525,6 +525,7 @@ class EnemyTurnCheckTests(unittest.TestCase):
         self.assertNotIn("Giant Rat_3", prompt)
         self.assertIn("Giant Rat_1: STR:9", prompt)
         self.assertIn("d4: [3,2,4]", prompt)
+        self.assertEqual(1, prompt.count("rarely all on one"))
 
 
 class DownIsNotDeadTests(unittest.TestCase):
