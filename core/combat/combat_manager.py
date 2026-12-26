@@ -250,6 +250,12 @@ from core.combat.persistence import (
     stage_final_character_update,
     sync_multi_pc_character_state,
 )
+from core.combat.turn_recovery import (
+    TURN_FAILED_LINE,
+    TURN_NOT_RESTORED_LINE,
+    capture_turn_state,
+    restore_turn_state,
+)
 from core.combat.turn_commit import (
     COMBAT_TURN_COMMIT_MANIFEST_KEY,
     TurnCharacterEffect,
@@ -3897,77 +3903,82 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
            continue
        user_input_text = turn_iteration.user_input_text
 
-       normal_turn_dependencies = _build_normal_turn_dependencies(
-           initialization.module_path_manager_factory,
-           safe_json_load,
-           monster_templates,
-           preroll_generator,
-           preroll_random_int,
-       )
-       if (
-           should_consider_tactical_prefetch_replan(user_input_text, multi_pc_manager)
-           and callable(normal_turn_dependencies.submit_standing_orders)
-       ):
-           try:
-               normal_turn_dependencies.submit_standing_orders(
-                   encounter_data=encounter_data,
-                   encounter_id=encounter_id,
-                   multi_pc_manager=multi_pc_manager,
-                   path_manager=path_manager,
-                   party_tracker_data=party_tracker_data,
-                   location_info=location_info,
-                   replan=True,
-               )
-           except Exception:
-               # A state-change re-plan is optional and fail-open.
-               pass
-       if (
-           should_consider_ally_prefetch_replan(user_input_text, multi_pc_manager)
-           and callable(normal_turn_dependencies.submit_ally_prefetch)
-       ):
-           try:
-               normal_turn_dependencies.submit_ally_prefetch(
-                   encounter_data=encounter_data,
-                   encounter_id=encounter_id,
-                   multi_pc_manager=multi_pc_manager,
-                   path_manager=path_manager,
-                   party_tracker_data=party_tracker_data,
-                   location_info=location_info,
-                   npc_profiles=npc_templates,
-                   conversation_history=conversation_history,
-                   trigger="state_edge",
-               )
-           except Exception:
-               # State-edge ally re-planning is optional and fail-open.
-               pass
+       # TABLETOP MODE: A turn either commits or leaves the fight as it was.
+       turn_state = None
+       try:
+        turn_state = capture_turn_state(
+            json_file_path, path_manager, conversation_history, multi_pc_manager
+        )
+        normal_turn_dependencies = _build_normal_turn_dependencies(
+            initialization.module_path_manager_factory,
+            safe_json_load,
+            monster_templates,
+            preroll_generator,
+            preroll_random_int,
+        )
+        if (
+            should_consider_tactical_prefetch_replan(user_input_text, multi_pc_manager)
+            and callable(normal_turn_dependencies.submit_standing_orders)
+        ):
+            try:
+                normal_turn_dependencies.submit_standing_orders(
+                    encounter_data=encounter_data,
+                    encounter_id=encounter_id,
+                    multi_pc_manager=multi_pc_manager,
+                    path_manager=path_manager,
+                    party_tracker_data=party_tracker_data,
+                    location_info=location_info,
+                    replan=True,
+                )
+            except Exception:
+                # A state-change re-plan is optional and fail-open.
+                pass
+        if (
+            should_consider_ally_prefetch_replan(user_input_text, multi_pc_manager)
+            and callable(normal_turn_dependencies.submit_ally_prefetch)
+        ):
+            try:
+                normal_turn_dependencies.submit_ally_prefetch(
+                    encounter_data=encounter_data,
+                    encounter_id=encounter_id,
+                    multi_pc_manager=multi_pc_manager,
+                    path_manager=path_manager,
+                    party_tracker_data=party_tracker_data,
+                    location_info=location_info,
+                    npc_profiles=npc_templates,
+                    conversation_history=conversation_history,
+                    trigger="state_edge",
+                )
+            except Exception:
+                # State-edge ally re-planning is optional and fail-open.
+                pass
 
-       normal_turn = prepare_combat_normal_turn(
-           CombatNormalTurnInputs(
-               iteration=turn_iteration,
-               encounter_id=encounter_id,
-               json_file_path=json_file_path,
-               conversation_history_file=conversation_history_file,
-               location_info=location_info,
-           ),
-           normal_turn_dependencies,
-       )
-       if normal_turn.control_action == "continue":
-           continue
-       if normal_turn.control_action in ("return", "exit_requested"):
-           return normal_turn.return_value
-       session = normal_turn.session
-       encounter_data = normal_turn.encounter_data
-       party_tracker_data = normal_turn.party_tracker_data
-       conversation_history = normal_turn.conversation_history
-       context_result = normal_turn.context_result
-       player_info = context_result.player_info
-       player_file = context_result.player_file
-       path_manager = context_result.path_manager
-       fresh_player_data = context_result.fresh_player_data
-       current_hp = context_result.current_hp
-       max_hp = context_result.max_hp
-       user_input_text = context_result.user_input_text
-       if True:
+        normal_turn = prepare_combat_normal_turn(
+            CombatNormalTurnInputs(
+                iteration=turn_iteration,
+                encounter_id=encounter_id,
+                json_file_path=json_file_path,
+                conversation_history_file=conversation_history_file,
+                location_info=location_info,
+            ),
+            normal_turn_dependencies,
+        )
+        if normal_turn.control_action == "continue":
+            continue
+        if normal_turn.control_action in ("return", "exit_requested"):
+            return normal_turn.return_value
+        session = normal_turn.session
+        encounter_data = normal_turn.encounter_data
+        party_tracker_data = normal_turn.party_tracker_data
+        conversation_history = normal_turn.conversation_history
+        context_result = normal_turn.context_result
+        player_info = context_result.player_info
+        player_file = context_result.player_file
+        path_manager = context_result.path_manager
+        fresh_player_data = context_result.fresh_player_data
+        current_hp = context_result.current_hp
+        max_hp = context_result.max_hp
+        user_input_text = context_result.user_input_text
         user_input_with_note = context_result.user_prompt
         def _stage_encounter_action(update_id, changes, ops=None):
             return update_encounter.stage_encounter_update(
@@ -4032,6 +4043,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 party_tracker_data=party_tracker_data,
             )
            if isinstance(deterministic_batch, EnemyBatchExecution):
+                turn_state = None
                 if deterministic_batch.logical_turn is not None:
                     g3_logical_turn = deterministic_batch.logical_turn
                 encounter_data = deterministic_batch.encounter_data
@@ -4166,8 +4178,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 warning(f"FAILURE: Failed to write validation log", category="file_operations")
 
         if not ai_response:
-            error("FAILURE: Failed to get a valid AI response after multiple attempts", category="combat_events")
-            continue
+            raise ValueError("no usable model reply after every attempt")
 
         # Process the validated response
         try:
@@ -4193,7 +4204,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             debug(f"VALIDATION: JSON parsing error - {str(e)}", category="combat_events")
             debug("VALIDATION: Raw AI response:", category="combat_events")
             debug(ai_response, category="combat_events")
-            continue
+            raise
 
         # --- ACTION PROCESSING: CONSOLIDATE AND EXECUTE ---
         # This new block prevents race conditions by consolidating all character
@@ -4263,6 +4274,8 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             phase_before=phase_before_actions,
             phase_after=getattr(multi_pc_manager, "combat_phase", None)
                 if multi_pc_manager else encounter_data.get("combat_phase"),
+            # TABLETOP MODE: A reply used after the last retry has acted on the
+            # sheets, so it counts; otherwise the enemies would act twice.
             enemy_batch_completed=bool(
                 enemy_turn_input and phase_before_actions == "ENEMY_PHASE"
             ),
@@ -4272,8 +4285,6 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             dependencies=RoundTransitionDependencies(
                 apply_opening_batch_marker=apply_opening_batch_marker,
                 sync_available=COMBAT_STATE_SYNC_AVAILABLE,
-            # TABLETOP MODE: A reply used after the last retry has acted on the
-            # sheets, so it counts; otherwise the enemies would act twice.
                 save_json=save_json_file,
                 compress_old_rounds=compress_old_combat_rounds,
                 log_debug=debug,
@@ -4302,6 +4313,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 else None
             ),
         )
+        turn_state = None
         encounter_data = turn_commit.encounter_data
         sync_committed_combat_turn(encounter_data, multi_pc_manager, session)
         publish_combat_narration(
@@ -4359,6 +4371,21 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             save_json_file(conversation_history_file, conversation_history)
         # TABLETOP MODE: combat latency trace (Phase 0)
         trace_stage("turn_end", _turn_trace_start)
+       except Exception as exc:
+        # TABLETOP MODE: No failure may end the loop with the encounter active.
+        error("COMBAT_TURN_FAILED: turn abandoned", exception=exc, category="combat_events")
+        if turn_state is not None:
+            line = TURN_FAILED_LINE
+            try:
+                conversation_history = restore_turn_state(
+                    turn_state, conversation_history_file, multi_pc_manager
+                )
+                session.bind_history(conversation_history)
+            except Exception as restore_exc:
+                error("COMBAT_TURN_RESTORE_FAILED", exception=restore_exc, category="combat_events")
+                line = TURN_NOT_RESTORED_LINE
+            print(line)
+            sys.stdout.flush()
 
 def main():
     debug("INITIALIZATION: Starting main function in combat_manager", category="combat_events")
