@@ -3739,6 +3739,15 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_requested_roll_line.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_rest_action.py",
       "kind": "script",
       "tier": "quarantine",

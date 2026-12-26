@@ -155,6 +155,7 @@ from utils.character_creator import (
 )
 from utils import pc_manager
 from utils.save_roll_contract import calculate_concentration_dc
+from utils.roll_request_lines import missing_roll_lines  # TABLETOP MODE
 from model_config import NARRATOR_API_TIMEOUT_SECONDS
 from utils.llm_router import GameLLMTerminalError, llm
 from utils.llm_runtime import make_legacy_receipt_observer
@@ -4084,6 +4085,12 @@ def process_ai_response(
 
         # If not a transition or levelup, proceed with normal processing
         narration = parsed_response.get("narration", "")
+        # TABLETOP MODE: A requested roll is always shown, and kept in history.
+        roll_lines = missing_roll_lines(actions, narration)
+        if roll_lines:
+            narration = "\n\n".join(filter(None, [narration, "\n".join(roll_lines)]))
+            parsed_response["narration"] = narration
+            response = json.dumps(parsed_response, ensure_ascii=False)
         sanitized_narration = sanitize_text(narration)
 
         # TABLETOP MODE: 3.3 Defer narration emission until after action processing
