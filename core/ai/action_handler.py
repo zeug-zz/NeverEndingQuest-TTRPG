@@ -546,7 +546,9 @@ def update_party_npcs(party_tracker_data, operation, npc):
     elif operation == "remove":
         remove_name = npc.get("name") if isinstance(npc, dict) else npc
         party_tracker_data["partyNPCs"] = [
-            x for x in party_tracker_data["partyNPCs"] if x["name"] != remove_name
+            x for x in party_tracker_data["partyNPCs"]
+            # TABLETOP MODE: Companion names match ignoring case.
+            if x["name"].casefold() != str(remove_name).casefold()
         ]
 
     safe_json_dump(party_tracker_data, "party_tracker.json")

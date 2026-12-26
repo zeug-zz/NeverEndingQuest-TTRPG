@@ -3055,27 +3055,15 @@ def remove_duplicate_npcs(party_tracker_data):
         return party_tracker_data, False
 
     original_npcs = party_tracker_data["partyNPCs"]
-    seen_names = set()
-    unique_npcs = []
-    duplicates_removed = []
-
-    for npc in original_npcs:
-        npc_name = npc.get("name", "")
-        if npc_name not in seen_names:
-            seen_names.add(npc_name)
-            unique_npcs.append(npc)
-        else:
-            duplicates_removed.append(npc_name)
-
-    if duplicates_removed:
-        debug(
-            f"STATE_CHANGE: Removing duplicate NPCs: {duplicates_removed}",
-            category="npc_management",
-        )
-        party_tracker_data["partyNPCs"] = unique_npcs
-        return party_tracker_data, True
-
-    return party_tracker_data, False
+    # TABLETOP MODE: Names match ignoring case; a duplicate's data is kept.
+    unique_npcs = unique_companions(original_npcs)
+    if len(unique_npcs) == len(original_npcs):
+        return party_tracker_data, False
+    debug(
+        "STATE_CHANGE: Collapsed duplicate party NPCs", category="npc_management"
+    )
+    party_tracker_data["partyNPCs"] = unique_npcs
+    return party_tracker_data, True
 
 
 def process_conversation_history(history):
