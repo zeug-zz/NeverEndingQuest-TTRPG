@@ -1117,14 +1117,27 @@ class MultiPCCombatManager:
                 status_update = " [Bloodied]"
                 status_text = "bloodied"
 
-            # UPSTREAM ALIGNMENT: Queue character update for deferred persistence
+            # TABLETOP MODE: Damage to a party member goes on the sheet now.
             if target.type == CombatantType.PC:
-                damage_taken = previous_hp - target.hp
-                change_desc = f"took {damage_taken} damage from {actor_name}"
-                if status_text:
-                    change_desc += f", now {status_text}"
-                change_desc += f" (HP: {target.hp}/{target.max_hp})"
-                self._queue_character_update(target.name, change_desc)
+                from updates.update_character_info import update_character_info
+
+                sheet_path = f"characters/{_normalize_combat_identity(target.name)}.json"
+                previous_hp = (safe_json_load(sheet_path) or {}).get("hitPoints", previous_hp)
+                if not update_character_info(
+                    target.name, "", ops=[{"op": "hp_delta", "delta": -amount}]
+                ):
+                    target.hp = previous_hp
+                    return (
+                        f"Dungeon Master: [SYSTEM] The damage to {target.name} could not be saved. Try again.",
+                        None, None, True,
+                    )
+                sheet = safe_json_load(sheet_path)
+                target.hp, target.status = sheet["hitPoints"], sheet["status"]
+                self.update_pc_hp(target.name, target.hp)
+                for creature in encounter_data.get("creatures", []):
+                    if creature.get("name") == target.name:
+                        creature["currentHitPoints"] = target.hp
+                        creature["status"] = target.status
 
             # Sync enemy HP changes back to encounter_data for persistence
             # TABLETOP MODE: This ensures encounter file has updated HP when saved
@@ -1433,9 +1446,12 @@ class MultiPCCombatManager:
                 state.max_hp = max_hp
                 state.ac = armor_class
                 persisted_status = str(creature.get("status", "alive")).strip().lower()
+                # TABLETOP MODE: A sheet says "unconscious" for a stable PC too.
                 if persisted_status == "dead":
                     state.status = PCStatus.DEAD
-                elif persisted_status == "stable":
+                elif persisted_status == "stable" or (
+                    hp <= 0 and state.death_save_successes >= 3
+                ):
                     state.status = PCStatus.STABLE
                 elif hp <= 0 or persisted_status in {"unconscious", "incapacitated"}:
                     state.status = PCStatus.INCAPACITATED
@@ -1515,28 +1531,8 @@ class MultiPCCombatManager:
         """
         results = {}
 
-        if not self.pending_character_updates:
-            # No pending updates - still save current HP state
-            for pc_name, pc_state in self._state.pc_states.items():
-                try:
-                    # Import here to avoid circular dependencies
-                    from updates.update_character_info import update_character_info
-
-                    change_str = f"HP updated to {pc_state.current_hp} after combat"
-                    if pc_state.status == PCStatus.DEAD:
-                        change_str += ", status: dead"
-                    elif pc_state.status == PCStatus.INCAPACITATED:
-                        change_str += ", status: unconscious"
-                    elif pc_state.status == PCStatus.STABLE:
-                        change_str += ", status: stable"
-
-                    success = update_character_info(pc_name, change_str)
-                    results[pc_name] = success
-                except Exception as e:
-                    error(f"Failed to persist combat changes for {pc_name}: {e}", category="combat_persistence")
-                    results[pc_name] = False
-            return results
-
+        # TABLETOP MODE: Each turn already commits the sheets. With nothing
+        # queued there is nothing to write, and no model call to make.
         # Process consolidated updates
         for character_name, changes_list in self.pending_character_updates.items():
             try:

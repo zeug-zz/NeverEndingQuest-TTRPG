@@ -607,7 +607,6 @@ def _validated_child_json_destination(filepath: Any) -> str:
         relative_text = relative.as_posix()
         if (
             relative_text not in _SUMMARY_DUMP_NAMES
-            and relative_text != "journal.json"
             and relative_text != expected_area_path
         ):
             raise RouterStubError("summary child JSON destination is invalid")
@@ -908,7 +907,7 @@ def _child_summary_outputs_persisted(
     calls: Sequence[Mapping[str, Any]],
     writes: Sequence[Mapping[str, Any]],
 ) -> bool:
-    if len(calls) != 2 or len(writes) != 6:
+    if len(calls) != 2 or len(writes) != 5:
         return False
     if (
         [call.get("sequence") for call in calls] != [1, 2]
@@ -919,11 +918,11 @@ def _child_summary_outputs_persisted(
         return False
     try:
         expected_area = _child_expected_area_path(identity)
+        # TABLETOP MODE: The summary child never writes journal.json.
         expected_counts = {
             "summary_dump.json": 1,
             "trimmed_summary_dump.json": 1,
             "dialogue_summary.json": 1,
-            "journal.json": 1,
             expected_area: 2,
         }
         observed_counts: dict[str, int] = {}
@@ -968,25 +967,6 @@ def _child_summary_outputs_persisted(
         summary_digest = calls[0].get("response_sha256")
         if not isinstance(summary_digest, str) or _SHA.fullmatch(summary_digest) is None:
             return False
-        journal = json.loads(
-            _read_child_json_bytes(
-                sandbox / "journal.json", sandbox_root=sandbox
-            ).decode("utf-8")
-        )
-        entries = journal.get("entries") if isinstance(journal, Mapping) else None
-        if not isinstance(entries, list) or not entries:
-            return False
-        latest = entries[-1]
-        if (
-            not isinstance(latest, Mapping)
-            or latest.get("location")
-            != _normalize_child_location_name(identity["command"][4])
-            or not isinstance(latest.get("summary"), str)
-            or hashlib.sha256(latest["summary"].encode("utf-8")).hexdigest()
-            != summary_digest
-        ):
-            return False
-
         area = json.loads(
             _read_child_json_bytes(
                 sandbox / expected_area, sandbox_root=sandbox
@@ -1869,7 +1849,7 @@ def _validate_adv_summary_child_record(
         and record.get("provider_request_attempted") is False
         and record.get("summary_output_persisted") is True
         and isinstance(writes, list)
-        and len(writes) == 6
+        and len(writes) == 5
         and all(
             isinstance(item, Mapping)
             and set(item) == write_fields

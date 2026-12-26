@@ -3171,6 +3171,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_one_journal_entry.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_opentunnel_companion.py",
       "kind": "unittest",
       "tier": "core",
@@ -5879,6 +5888,15 @@
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
+    },
+    {
+      "path": "scripts/test_whole_fights.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
     },
     {
       "path": "scripts/test_windows_installer_runtime_backup_scope.py",

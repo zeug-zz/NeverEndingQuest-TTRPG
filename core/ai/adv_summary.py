@@ -510,42 +510,6 @@ Your writing should feel immersive, literary, and grounded-like a historical ent
         debug_print(f"ERROR: Failed to generate adventure summary. Error: {str(e)}")
         return None
 
-def update_journal(adventure_summary, party_tracker_data, location_name):
-    journal_schema = load_json_file("schemas/journal_schema.json")
-    journal_data = {"entries": []} # Default to empty journal
-
-    try:
-        journal_data = safe_json_load("journal.json")
-        if not journal_data or not isinstance(journal_data, dict) or "entries" not in journal_data or not isinstance(journal_data["entries"], list):
-            debug_print("journal.json has invalid structure, reinitializing.")
-            journal_data = {"module": "Keep_of_Doom", "entries": []}
-    except Exception as e:
-        debug_print(f"Error loading journal.json: {e}, creating new journal")
-        journal_data = {"module": "Keep_of_Doom", "entries": []}
-    
-    world_conditions = party_tracker_data.get('worldConditions', {}) # Use .get for safety
-    new_entry = {
-        "date": f"{world_conditions.get('year', 'N/A')} {world_conditions.get('month','N/A')} {world_conditions.get('day','N/A')}",
-        "time": world_conditions.get('time', 'N/A'),
-        "location": location_name,
-        "summary": adventure_summary
-    }
-    journal_data["entries"].append(new_entry)
-
-    try:
-        if journal_schema: # Only validate if schema was loaded
-            validate(instance=journal_data, schema=journal_schema)
-    except ValidationError as e:
-        debug_print(f"Error: Invalid journal entry structure. {e}")
-        return # Or handle error, e.g., don't save if invalid
-
-    try:
-        safe_json_dump(journal_data, "journal.json")
-        debug_print("Journal updated successfully")
-    except IOError as e:
-        debug_print(f"Error writing to journal.json: {e}")
-
-
 if __name__ == "__main__":
     if len(sys.argv) != 5:
         debug_print("Usage: python adv_summary.py <conversation_history_file> <current_location_file> <leaving_location_name> <current_area_id>")
@@ -569,7 +533,8 @@ if __name__ == "__main__":
         sys.exit(1)
     debug_print("Adventure Summary generated")
 
-    update_journal(adventure_summary_text, party_tracker_content, leaving_location_name_arg)
+    # TABLETOP MODE: journal.json gets one entry per visit, written by
+    # cumulative_summary; this summary only feeds the area-state update.
 
     # Load the full data for the area being updated
     # Get current module from party tracker for consistent path resolution

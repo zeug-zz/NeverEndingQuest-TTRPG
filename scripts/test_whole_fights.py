@@ -1,0 +1,711 @@
+# SPDX-FileCopyrightText: 2024 MoonlightByte
+# SPDX-License-Identifier: Fair-Source-1.0
+# License: See LICENSE file in the repository root.
+# This software is subject to the terms of the Fair Source License.
+
+"""Whole fights played through the real combat loop with a stub model.
+
+Typed lines go in through input(), the model is stubbed at the llm router, and
+every other part (commands, commit, round changes, files) is the real code in a
+temporary campaign under tmp/.
+"""
+
+import contextlib
+import io
+import json
+import os
+import re
+import signal
+import socket
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from core.combat import combat_manager
+from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
+from core.combat.persistence import PARTY_DOWN_LINE
+from core.combat.turn_recovery import TURN_FAILED_LINE
+from updates.save_game_manager import SaveGameManager
+from utils.llm_router import LLMRouter
+
+REPO = Path(__file__).resolve().parents[1]
+MODULE = "Fightbox"
+HERO_NAMES = ("Acheron", "Merisiel", "Kira", "Vitreol")
+
+
+class Stuck(BaseException):
+    """The loop wanted more input or more model calls than any fight needs."""
+
+
+def _dump(path, payload):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _load(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _character(name, hp):
+    return {
+        "character_role": "player", "character_type": "player", "name": name,
+        "type": "player", "size": "Medium", "level": 3, "race": "Human",
+        "class": "Fighter", "alignment": "neutral good", "background": "Soldier",
+        "status": "alive", "condition": "none", "condition_affected": [],
+        "hitPoints": hp, "maxHitPoints": hp, "armorClass": 15, "initiative": 2,
+        "speed": 30,
+        "abilities": dict.fromkeys(("strength", "dexterity", "constitution",
+                                    "intelligence", "wisdom", "charisma"), 12),
+        "savingThrows": [], "skills": {}, "proficiencyBonus": 2,
+        "senses": {"darkvision": 0, "passivePerception": 11},
+        "languages": ["Common"],
+        "proficiencies": {"armor": [], "weapons": [], "tools": []},
+        "damageVulnerabilities": [], "damageResistances": [],
+        "damageImmunities": [], "conditionImmunities": [], "classFeatures": [],
+        "racialTraits": [],
+        "backgroundFeature": {"name": "Rank", "description": "x", "source": "x"},
+        "temporaryEffects": [], "injuries": [], "equipment_effects": [],
+        "feats": [], "equipment": [], "attacksAndSpellcasting": [],
+        "spellcasting": {"ability": "intelligence", "spellSaveDC": 10,
+                         "spellAttackBonus": 2, "spells": {}, "spellSlots": {},
+                         "preparedSpells": []},
+        "currency": {"gold": 1, "silver": 0, "copper": 0},
+        "experience_points": 0, "exp_required_for_next_level": 900,
+        "personality_traits": "x", "ideals": "x", "bonds": "x", "flaws": "x",
+    }
+
+
+class NetworkBlocked(BaseException):
+    """BaseException, so no client retry or "except Exception" swallows it."""
+
+
+NETWORK_ATTEMPTS = []
+
+
+def _no_network(*args, **_kwargs):
+    NETWORK_ATTEMPTS.append(repr(args)[:200])
+    raise NetworkBlocked("this test module never uses the network: %r" % (args,))
+
+
+# Every way out of the process is shut for as long as this module's tests run.
+_NETWORK_BLOCK = [
+    patch.object(socket.socket, "connect", _no_network),
+    patch.object(socket.socket, "connect_ex", _no_network),
+    patch.object(socket.socket, "sendto", _no_network),
+    patch.object(socket, "create_connection", _no_network),
+    patch.object(socket, "getaddrinfo", _no_network),
+]
+
+
+def setUpModule():
+    for blocked in _NETWORK_BLOCK:
+        blocked.start()
+
+
+def tearDownModule():
+    for blocked in _NETWORK_BLOCK:
+        blocked.stop()
+
+
+def _router_stub(game):
+    return lambda _router, task, messages, *args, **kwargs: game.call(task, messages)
+
+
+class Campaign:
+    """A temporary campaign plus the typed lines and model replies for it."""
+
+    def __init__(self, pcs=1, hero_hp=30):
+        (REPO / "tmp").mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(prefix="fight-", dir=REPO / "tmp")
+        self.root = Path(self.temp.name)
+        self.names = list(HERO_NAMES[:pcs])
+        self.lines = []
+        self.seen = []
+        self.typed = ""
+        self.calls = []
+        self.batches = []
+        self.enemy_damage = 1
+        self.words = []
+        self.enemy_words = []
+        self.spread = False
+        self.refusals = 0
+        self.garbled = 0
+        self.summary_fails = False
+        self.out = io.StringIO()
+        self.fights = 0
+        (self.root / "modules" / "conversation_history").mkdir(parents=True)
+        for shared in ("schemas", "prompts", "data"):
+            os.symlink(REPO / shared, self.root / shared)
+        for name in self.names:
+            _dump(self.root / "characters" / (name.lower() + ".json"),
+                  _character(name, hero_hp))
+        _dump(self.root / "modules" / MODULE / "monsters" / "giant_rat.json",
+              {"name": "Giant Rat", "hitPoints": 7, "armorClass": 12, "challengeRating": 0.125,
+               "actions": [{"name": "Bite", "attackBonus": 4, "damageDice": "1d4"}]})
+        _dump(self.root / "modules" / MODULE / "areas" / "A01.json",
+              {"areaId": "A01", "locations": [self.location()]})
+        _dump(self.root / "party_tracker.json", {
+            "module": MODULE, "partyMembers": self.names, "partyNPCs": [],
+            "active_character": self.names[0],
+            "worldConditions": {
+                "year": 1492, "month": "Ches", "day": 1, "time": "08:00:00",
+                "currentLocationId": "A1", "currentAreaId": "A01",
+                "currentLocation": "Cellar", "currentArea": "Keep",
+                "activeCombatEncounter": "",
+            },
+        })
+
+    @staticmethod
+    def location():
+        return {"locationId": "A1", "name": "Cellar", "encounters": []}
+
+    def start_fight(self, rats=3, first="pcGroup", rat_hp=7):
+        self.fights += 1
+        self.encounter_id = "A1-E%d" % self.fights
+        creatures = [{
+            "name": name, "type": "player", "initiative": 15, "status": "alive",
+            "conditions": [], "actions": {"actionType": "", "target": ""},
+            "currentHitPoints": self.hero(name)["hitPoints"],
+            "maxHitPoints": self.hero(name)["maxHitPoints"], "armorClass": 15,
+        } for name in self.names]
+        creatures += [{
+            "name": "Giant Rat_%d" % (index + 1), "type": "enemy",
+            "monsterType": "Giant Rat", "initiative": 8 - index,
+            "status": "alive", "conditions": [], "actions": {"actionType": "", "target": ""},
+            "currentHitPoints": rat_hp, "maxHitPoints": rat_hp, "armorClass": 12,
+        } for index in range(rats)]
+        _dump(self.encounter_path(), {
+            "encounterId": self.encounter_id,
+            "encounterSummary": "Rats in the cellar", "creatures": creatures,
+            "initiativeRolls": {"dmGroup": 1 if first == "pcGroup" else 20},
+            "initiativeMode": "two_group_phase1", "awaitingPcGroupRoll": True,
+        })
+        tracker = self.tracker()
+        tracker["worldConditions"]["activeCombatEncounter"] = self.encounter_id
+        _dump(self.root / "party_tracker.json", tracker)
+
+    def encounter_path(self):
+        return self.root / "modules" / "encounters" / (
+            "encounter_%s.json" % self.encounter_id)
+
+    def encounter(self):
+        return _load(self.encounter_path())
+
+    def tracker(self):
+        return _load(self.root / "party_tracker.json")
+
+    def hero(self, name):
+        return _load(self.root / "characters" / (name.lower() + ".json"))
+
+    def history(self):
+        return _load(self.root / "modules" / "conversation_history" /
+                     "combat_conversation_history.json")
+
+    def creature(self, name):
+        return next(c for c in self.encounter()["creatures"] if c["name"] == name)
+
+    def living_rats(self):
+        return [c["name"] for c in self.encounter()["creatures"]
+                if c["type"] == "enemy" and c["status"] == "alive"]
+
+    def standing(self):
+        return [n for n in self.names if self.hero(n)["hitPoints"] > 0]
+
+    def shown(self):
+        return self.out.getvalue()
+
+    # ---- typed lines and the stub model ----
+
+    def read_input(self, prompt=""):
+        while self.lines:
+            line = self.lines.pop(0)
+            if callable(line):
+                line = line()
+                if not isinstance(line, str):
+                    continue
+            self.typed = line
+            self.seen.append(line)
+            return line
+        raise Stuck("loop asked for more input after %r" % self.seen[-5:])
+
+    def reply(self, narration, actions):
+        return json.dumps({
+            "plan": "resolve", "narration": narration,
+            "combat_round": self.encounter().get("combat_round", 1),
+            "actions": actions,
+        })
+
+    def enemy_batch_reply(self):
+        """What the enemy-phase prompt asks: every living rat acts, then stop."""
+        rats, targets = self.living_rats(), self.standing()
+        if self.enemy_words:
+            return self.reply(*self.enemy_words.pop(0))
+        if not rats:
+            # The required response once every enemy is down.
+            return self.reply("The last rat lies still.",
+                              [{"action": "exit", "parameters": {}}])
+        if not targets:
+            return self.reply("The rats swarm the fallen.", [])
+        bitten = {}
+        for index, rat in enumerate(rats):
+            target = targets[index % len(targets)] if self.spread else targets[0]
+            bitten.setdefault(target, []).append(rat)
+        narration = " ".join("%s bites %s." % (rat, target)
+                             for target, biters in bitten.items() for rat in biters)
+        return self.reply(narration, [
+            _op(target, "hp_delta", "rat bites",
+                delta=-self.enemy_damage * len(biters))
+            for target, biters in bitten.items()])
+
+    def words_reply(self):
+        """A PC-phase reply to typed words: only the speaker acts.
+
+        A test queues (narration, actions) for a turn that changes something.
+        """
+        narration, actions = self.words.pop(0) if self.words else (
+            "%s holds their ground." % self.names[0], [])
+        return self.reply(narration, actions)
+
+    def enemy_turn_asked(self):
+        """The last typed line made the loop ask for the enemies' turn."""
+        return self.typed.split("]:")[-1].strip().startswith(
+            ("/end", "end", "/init"))
+
+    def call(self, task, messages, *args, **kwargs):
+        """Stub for every model call the fight makes, at the router."""
+        self.calls.append(task)
+        if len(self.calls) > 400:
+            raise Stuck("model called more than 400 times")
+        if task == "combat_validation":
+            refuse = self.refusals > 0
+            self.refusals -= 1 if refuse else 0
+            return json.dumps({"valid": not refuse, "feedback": {
+                "positive": "ok", "negative": "Narration is inconsistent." if refuse else "",
+                "recommendation": "Try again."}})
+        if task == "combat_main":
+            if self.garbled:
+                self.garbled -= 1
+                return "the rats hiss"
+            if not self.enemy_turn_asked():
+                return self.words_reply()
+            cache = self.encounter()["preroll_cache"]
+            self.batches.append((self.typed, cache["preroll_id"], cache["rolls"]))
+            return self.enemy_batch_reply()
+        if task == "updates":
+            # The end-of-fight XP award is the one prose update in these fights.
+            award = re.search(r"awarded (\d+) experience", str(messages[-1]["content"]))
+            return json.dumps({"experience_points": int(award.group(1))} if award else {})
+        if task == "combat_summary" and self.summary_fails:
+            raise RuntimeError("summary model unavailable")
+        return "The fight is over." if task == "combat_summary" else "{}"
+
+    @contextlib.contextmanager
+    def stubbed(self):
+        """Stub model, no network, inside the temporary campaign."""
+        with contextlib.chdir(self.root), \
+                patch("builtins.input", self.read_input), \
+                patch.object(LLMRouter, "call", _router_stub(self)), \
+                contextlib.redirect_stdout(self.out):
+            yield
+
+    def run(self, lines):
+        """Play until the fight returns. Returns (summary, player)."""
+        self.lines = list(lines)
+
+        def alarm(_signum, _frame):
+            raise Stuck("fight hung")
+
+        old_handler = signal.signal(signal.SIGALRM, alarm)
+        signal.alarm(120)
+        try:
+            with self.stubbed():
+                return combat_manager.run_combat_simulation(
+                    self.encounter_id, self.tracker(), self.location())
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
+
+    def after_fight(self):
+        """What action_handler does once the loop returns."""
+        with self.stubbed():
+            cleanup_combat_manager()
+
+    def close(self):
+        self.after_fight()
+        self.temp.cleanup()
+
+
+def _op(name, target, changes, **op):
+    """An updateCharacterInfo or updateEncounter action, as the prompt asks."""
+    if name.startswith("Giant Rat"):
+        return {"action": "updateEncounter", "parameters": {
+            "changes": changes, "ops": [dict(op=target, creature=name, **op)]}}
+    return {"action": "updateCharacterInfo", "parameters": {
+        "characterName": name, "changes": changes,
+        "ops": [dict(op=target, **op)]}}
+
+
+class WholeFightTests(unittest.TestCase):
+    def setUp(self):
+        NETWORK_ATTEMPTS.clear()
+        self.addCleanup(lambda: self.assertEqual([], NETWORK_ATTEMPTS))
+
+    def test_network_is_blocked(self):
+        with self.assertRaises(NetworkBlocked):
+            socket.create_connection(("api.openai.com", 443))
+        with self.assertRaises(NetworkBlocked), socket.socket() as probe:
+            probe.connect(("127.0.0.1", 9))
+        NETWORK_ATTEMPTS.clear()
+
+    def campaign(self, **kwargs):
+        campaign = Campaign(**kwargs)
+        self.addCleanup(campaign.close)
+        return campaign
+
+    def save_line(self, rolls):
+        """Type this round's roll for whoever the fight is asking."""
+        def line():
+            name = get_combat_manager().get_next_pending_death_save_pc()
+            self.assertIsNotNone(name, "no death save is pending")
+            return "[%s]: %d" % (name, rolls[name])
+        return line
+
+    def check_round(self, game, round_number, phase="PC_PHASE"):
+        """The files agree with each other and with the stated round."""
+        encounter = game.encounter()
+        self.assertEqual(round_number, encounter.get("combat_round", 1), game.seen)
+        self.assertEqual(phase, encounter.get("combat_phase", "PC_PHASE"), game.seen)
+        self.assertFalse(encounter.get("openingEnemyBatchPending"), game.seen)
+        self.assertEqual(game.encounter_id,
+                         game.tracker()["worldConditions"]["activeCombatEncounter"])
+        for name in game.names:
+            self.assertEqual(game.hero(name)["hitPoints"],
+                             game.creature(name)["currentHitPoints"], name)
+        self.assertTrue(game.history())
+
+    def assert_over_and_next_fight_starts(self, game, result):
+        self.assertIsNotNone(result[0], game.shown()[-3000:])
+        self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
+        before = len(game.calls)
+        game.after_fight()
+        self.assertEqual(before, len(game.calls), "cleanup asked the model")
+        for name in game.names:
+            if game.hero(name)["hitPoints"] <= 0:
+                _dump(game.root / "characters" / (name.lower() + ".json"),
+                      _character(name, 30))
+        game.start_fight(rats=1, rat_hp=1)
+        second = game.run(["/init 20", "/att Giant Rat_1 18", "/dmg 9", "/end"])
+        self.assertIsNotNone(second[0], game.shown()[-3000:])
+        self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
+
+    def assert_fresh_dice(self, game):
+        """No enemy batch is offered prerolls that an earlier batch used."""
+        rolls = [batch[2] for batch in game.batches]
+        self.assertEqual(len(rolls), len(set(rolls)), [b[:2] for b in game.batches])
+
+    def test_one_pc_seven_rounds_won(self):
+        game = self.campaign()
+        game.start_fight(rats=3, rat_hp=7)
+        lines = ["/init 20"]
+        for round_number in range(1, 7):
+            rat = "Giant Rat_%d" % ((round_number + 1) // 2)
+            lines += ["/att %s 18" % rat, "/dmg 4", "/end",
+                      lambda r=round_number: self.check_round(game, r + 1)]
+        lines += [lambda: self.assertIn("SUMMARY:", json.dumps(game.history())),
+                  "/att Giant Rat_3 18", "/dmg 9", "/end"]
+        result = game.run(lines)
+        self.assertEqual([], game.living_rats())
+        self.assertLess(game.hero("Acheron")["hitPoints"], 30)
+        self.assert_fresh_dice(game)
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_four_pcs_down_death_save_healed_won(self):
+        game = self.campaign(pcs=4)
+        game.start_fight(rats=3, rat_hp=40)
+        everyone = []
+        for name in game.names:
+            everyone += ["[%s]: /att Giant Rat_1 18" % name, "[%s]: /dmg 1" % name]
+
+        def hit_hard(damage):
+            return lambda: setattr(game, "enemy_damage", damage)
+
+        def down():
+            self.check_round(game, 3)
+            self.assertEqual(0, game.hero("Acheron")["hitPoints"])
+
+        heal = ("Merisiel pours a potion into Acheron, who stirs.",
+                [_op("Acheron", "set_hp", "healed to 12", value=12)])
+        result = game.run(
+            ["/init 20"] + everyone + ["/end", lambda: self.check_round(game, 2),
+             hit_hard(10)] + everyone + ["/end", down, hit_hard(0),
+             "[Acheron]: 12", lambda: self.check_round(game, 3),
+             lambda: game.words.append(heal), "[Merisiel]: I feed Acheron a potion.",
+             lambda: self.assertEqual(12, game.hero("Acheron")["hitPoints"])]
+            + ["[Acheron]: /end", lambda: self.check_round(game, 4), hit_hard(1)]
+            + everyone + ["/end", lambda: self.check_round(game, 5)]
+            + everyone + ["/end", lambda: self.check_round(game, 6)]
+            + ["[Kira]: /att Giant Rat_1 18", "[Kira]: /dmg 99",
+               "[Kira]: /att Giant Rat_2 18", "[Kira]: /dmg 99",
+               "[Kira]: /att Giant Rat_3 18", "[Kira]: /dmg 99", "[Kira]: /end"])
+        self.assertIn("Acheron", game.shown())
+        self.assert_fresh_dice(game)
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_enemies_yield(self):
+        game = self.campaign()
+        game.start_fight(rats=2)
+        game.enemy_words.append(("The rats drop their scraps and scatter.", [
+            # One updateEncounter for all of them, as the loop insists.
+            {"action": "updateEncounter", "parameters": {"changes": "fled", "ops": [
+                {"op": "set_status", "creature": rat, "status": "defeated"}
+                for rat in ("Giant Rat_1", "Giant Rat_2")]}},
+            {"action": "exit", "parameters": {}}]))
+        result = game.run(["/init 20", "I stamp and roar at them!", "/end"])
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_party_flees_even_when_the_summary_fails(self):
+        game = self.campaign(pcs=4)
+        game.start_fight()
+        game.summary_fails = True
+        result = game.run(["/init 20", "We all run for the stairs!", "/end_combat"])
+        self.assertIn("/end_combat does", game.shown())
+        game.summary_fails = False
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_whole_party_down(self):
+        """The fight ends by itself once no one can ever act again."""
+        everyone_dies = [[1] * 4, [1] * 4]
+        everyone_stable = [[12] * 4] * 3
+        one_dies_first = [[1, 12, 12, 12], [1, 12, 12, 12], [None, 12, 12, 12]]
+        one_stable_first = [[12, 1, 1, 1], [12] * 4, [12] * 4, [None, 12, 12, 12]]
+        for rounds in (everyone_dies, everyone_stable, one_dies_first,
+                       one_stable_first):
+            with self.subTest(rounds=rounds):
+                game = self.campaign(pcs=4, hero_hp=3)
+                game.start_fight(rats=4)
+                game.spread = True
+                game.enemy_damage = 3
+                lines = ["/init 20", "/end",
+                         lambda: self.assertEqual([], game.standing())]
+                for number, rolls in enumerate(rounds):
+                    lines += ["/end"] if number else []
+                    lines += [self.save_line(dict(zip(game.names, rolls)))
+                              for roll in rolls if roll]
+                # Any further request for input raises Stuck.
+                result = game.run(lines)
+                self.assertEqual([], game.lines)
+                self.assertIn(PARTY_DOWN_LINE, game.shown())
+                for index, name in enumerate(game.names):
+                    dies = [r[index] for r in rounds].count(1) >= 2
+                    sheet = game.hero(name)
+                    self.assertEqual(0, sheet["hitPoints"], name)
+                    self.assertEqual("dead" if dies else "unconscious",
+                                     sheet["status"], name)
+                self.assertEqual("", game.tracker()["worldConditions"]
+                                 ["activeCombatEncounter"])
+                game.after_fight()
+                # A new fight with the same party ends at once, unasked.
+                game.start_fight(rats=1)
+                self.assertIsNotNone(game.run([])[0])
+                self.assertEqual("", game.tracker()["worldConditions"]
+                                 ["activeCombatEncounter"])
+
+    def test_monster_without_challenge_rating_can_be_beaten(self):
+        game = self.campaign()
+        monster = game.root / "modules" / MODULE / "monsters" / "giant_rat.json"
+        stats = _load(monster)
+        del stats["challengeRating"]
+        _dump(monster, stats)
+        game.start_fight(rats=1)
+        result = game.run(["/init 20", "/att Giant Rat_1 18", "/dmg 99", "/end"])
+        self.assertIsNotNone(result[0], game.shown()[-3000:])
+        self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
+        self.assertEqual(0, game.hero("Acheron")["experience_points"])
+
+    def test_the_last_kill_ends_the_fight_once(self):
+        """No extra /end once every enemy is down, by /dmg or by a turn."""
+        kill = ("The rat is crushed.", [
+            _op("Giant Rat_1", "hp_delta", "crushed", delta=-7),
+        ])
+        for path in ("/dmg", "turn"):
+            for pcs in (1, 4):
+                with self.subTest(path=path, pcs=pcs):
+                    game = self.campaign(pcs=pcs)
+                    game.start_fight(rats=1)
+                    lines = ["/att Giant Rat_1 18", "/dmg 99"]
+                    if path == "turn":
+                        game.words.append(kill)
+                        lines = ["I stamp on the rat."]
+                    # Any further request for input raises Stuck.
+                    result = game.run(["/init 20"] + lines)
+                    awards = game.calls.count("updates")
+                    self.assertEqual(pcs, awards)
+                    xp = [game.hero(n)["experience_points"] for n in game.names]
+                    self.assertTrue(all(value > 0 for value in xp), xp)
+                    self.assertEqual(1, game.calls.count("combat_summary"))
+                    self.assertEqual(path == "/dmg", "The fight is over." in game.shown())
+                    self.assert_over_and_next_fight_starts(game, result)
+
+    def test_sheets_hold_every_change_after_end_combat(self):
+        game = self.campaign(pcs=4)
+        game.start_fight(rats=1, rat_hp=30)
+
+        def saved(name, hp, status):
+            def check():
+                self.assertEqual((hp, status), (game.hero(name)["hitPoints"],
+                                                game.hero(name)["status"]), name)
+            return check
+
+        final = {}
+
+        def manager_state():
+            for name, state in get_combat_manager().pc_states.items():
+                final[name] = (state.current_hp, state.status.value)
+
+        result = game.run([
+            "/init 20", "/end", saved("Acheron", 29, "alive"),
+            "[Acheron]: /hp -4", saved("Acheron", 25, "alive"),
+            "[Acheron]: /att Merisiel 18", "[Acheron]: /dmg 5",
+            saved("Merisiel", 25, "alive"),
+            "[Acheron]: /att Kira 18", "[Acheron]: /dmg 99",
+            saved("Kira", 0, "unconscious"),
+            "[Acheron]: /end", saved("Kira", 0, "unconscious"),
+            "[Kira]: 12",
+            lambda: self.assertEqual(1, game.hero("Kira")["deathSaves"]["successes"]),
+            "[Kira]: /hp 3", saved("Kira", 3, "alive"),
+            manager_state, "[Kira]: /end_combat"])
+        before = len(game.calls)
+        game.after_fight()
+        self.assertEqual(before, len(game.calls), "cleanup asked the model")
+        self.assertIsNotNone(result[0])
+        for name in game.names:
+            hp, status = final[name]
+            sheet = game.hero(name)
+            self.assertEqual(hp, sheet["hitPoints"], name)
+            self.assertEqual({"dead": "dead", "incapacitated": "unconscious",
+                              "stable": "unconscious"}.get(status, "alive"),
+                             sheet["status"], name)
+
+    def test_save_load_and_fight_on(self):
+        game = self.campaign()
+        game.start_fight(rats=2, rat_hp=30)
+        turn = ["/att Giant Rat_1 18", "/dmg 4", "/end"]
+        result = game.run(["/init 20"] + turn + turn + ["/save"] + turn + ["/quit"])
+        self.assertEqual((None, None), result)
+        self.assertEqual(4, game.encounter()["combat_round"])
+        game.after_fight()
+        with game.stubbed():
+            manager = SaveGameManager()
+            saved = manager.list_save_games()
+            restored, message = manager.restore_save_game(saved[0]["save_folder"])
+        self.assertTrue(restored, message)
+        self.check_round(game, 3)
+        result = game.run(
+            turn + [lambda: self.check_round(game, 4),
+                    "/att Giant Rat_1 18", "/dmg 99",
+                    "/att Giant Rat_2 18", "/dmg 99", "/end"])
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_turns_ended_in_words(self):
+        game = self.campaign()
+        game.start_fight(rats=1, rat_hp=30)
+        result = game.run([
+            "/init 20", "end turn", lambda: self.check_round(game, 2),
+            "end", lambda: self.check_round(game, 3),
+            # A sentence is answered but does not end the turn (see report).
+            "That is my turn done.", lambda: self.check_round(game, 3),
+            # The last /dmg ends the fight; no further turn is asked for.
+            "/att Giant Rat_1 18", "/dmg 99"])
+        self.assertIn("holds their ground", game.shown())
+        self.assertEqual(2, len(game.batches))
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_enemies_go_first(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                game = self.campaign(pcs=pcs)
+                game.start_fight(rats=2, first="dmGroup", rat_hp=30)
+
+                def turn(round_number, batches):
+                    def check():
+                        self.check_round(game, round_number)
+                        self.assertEqual(batches, len(game.batches))
+                    return check
+
+                result = game.run([
+                    "/init 2", turn(1, 1), "/att Giant Rat_1 18", "/dmg 4", "/end",
+                    turn(2, 2), "I circle the rats.", turn(2, 2), "/end",
+                    turn(3, 3), "/att Giant Rat_1 18", "/dmg 99",
+                    "/att Giant Rat_2 18", "/dmg 99", "/end"])
+                self.assert_fresh_dice(game)
+                self.assert_over_and_next_fight_starts(game, result)
+
+    def test_reply_refused_twice_then_accepted(self):
+        game = self.campaign()
+        game.start_fight(rats=1, rat_hp=30)
+        result = game.run([
+            "/init 20", lambda: setattr(game, "refusals", 2), "/end",
+            lambda: self.check_round(game, 2),
+            lambda: self.assertEqual(29, game.hero("Acheron")["hitPoints"]),
+            # Refused on every try: the last reply is used and play goes on.
+            lambda: setattr(game, "refusals", 5), "/end",
+            lambda: self.check_round(game, 3),
+            # Never readable: nothing changes, the player is told and retries.
+            lambda: setattr(game, "garbled", 5), "/end",
+            lambda: self.check_round(game, 3),
+            lambda: self.assertIn(TURN_FAILED_LINE, game.shown()), "/end",
+            lambda: self.check_round(game, 4),
+            "/att Giant Rat_1 18", "/dmg 99", "/end"])
+        self.assert_over_and_next_fight_starts(game, result)
+
+    def test_failed_commit_leaves_the_fight_as_it_was(self):
+        real_write = combat_manager.safe_write_json
+        for failing in ("encounter", "history", "characters"):
+            with self.subTest(failing=failing):
+                game = self.campaign()
+                game.start_fight(rats=1, rat_hp=30)
+                armed = [False]
+                before = {}
+
+                def write(path, payload, *args, **kwargs):
+                    hit = armed[0] and {
+                        "encounter": "encounter_" in str(path)
+                        and "turn_receipts" in payload,
+                        "history": "combat_conversation" in str(path)
+                        and "combat_turn_commit" in json.dumps(payload),
+                        "characters": "characters" in str(path),
+                    }[failing]
+                    if hit:
+                        armed[0] = False
+                        return False
+                    return real_write(path, payload, *args, **kwargs)
+
+                def arm():
+                    armed[0] = True
+                    before.update(hero=game.hero("Acheron"),
+                                  encounter=game.encounter(),
+                                  history=game.history(),
+                                  shown=len(game.shown()))
+
+                def unchanged():
+                    self.assertFalse(armed[0], "the failure never fired")
+                    self.assertEqual(before["hero"], game.hero("Acheron"))
+                    self.assertEqual(before["encounter"], game.encounter())
+                    self.assertEqual(before["history"], game.history())
+                    self.assertEqual(
+                        1, game.shown()[before["shown"]:].count(TURN_FAILED_LINE))
+
+                with patch.object(combat_manager, "safe_write_json", write):
+                    result = game.run([
+                        "/init 20", arm, "/end", unchanged, "/end",
+                        lambda: self.check_round(game, 2),
+                        lambda: self.assertEqual(
+                            29, game.hero("Acheron")["hitPoints"]),
+                        "/att Giant Rat_1 18", "/dmg 99", "/end"])
+                self.assert_over_and_next_fight_starts(game, result)
+
+
+if __name__ == "__main__":
+    unittest.main()

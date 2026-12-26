@@ -368,6 +368,34 @@ class TestCombatPhaseIntegrityPrecheck(unittest.TestCase):
             expected = "forbidden actor" if "Acheron" in phase["forbidden_actors"] else "before enemy batch completion"
             self.assertIn(expected, reason)
 
+    def test_named_attack_declarations_cover_the_batch(self):
+        from utils.combat_phase_integrity_precheck import validate_combat_phase_integrity_precheck
+
+        phase = _base_phase_state(
+            current_phase="ENEMY_PHASE", pending_enemies=["Giant Spider", "Giant Rat_3"],
+            full_enemy_batch_intent=True, forbidden_actors=[], pc_phase_complete=True,
+            current_round=1,
+        )
+        done = _build_response(
+            plan="Giant Spider Bite misses Acheron. Giant Rat_3: Bite Attack[8]+4 vs AC 19.",
+            narration="Fangs snap at air. Acheron, what do you do?", combat_round=2,
+        )
+        self.assertEqual(
+            validate_combat_phase_integrity_precheck(done, _build_encounter(), phase), (True, ""))
+        for plan, pending in (
+            ("Giant Spider Bite misses Acheron.", ["Giant Spider", "Giant Rat_3"]),
+            ("Giant Spider has not yet used Attack[13].", ["Giant Spider"]),
+            ("Goblin Archer Bow misses.", ["Goblin", "Goblin Archer"]),
+            ("Giant Rat_2 Attack[20].", ["Giant Rat"]),
+        ):
+            with self.subTest(plan=plan):
+                response = _build_response(
+                    plan=plan, narration="Acheron, what do you do?", combat_round=2)
+                valid, reason = validate_combat_phase_integrity_precheck(
+                    response, _build_encounter(), dict(phase, pending_enemies=pending))
+                self.assertFalse(valid)
+                self.assertIn("before enemy batch completion", reason)
+
     def test_exit_while_hostiles_remain_fails(self):
         from utils.combat_phase_integrity_precheck import validate_combat_phase_integrity_precheck
 

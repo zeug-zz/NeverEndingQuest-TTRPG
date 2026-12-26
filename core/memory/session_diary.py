@@ -1237,7 +1237,9 @@ def _dedupe_source_beats(beats: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         current_entry_id = _safe_int(beat.get("entry_id"), 0)
         prev_index = title_last_index.get(title_key)
 
-        if prev_index is not None:
+        # TABLETOP MODE: one journal entry per visit, so only an adjacent
+        # same-title beat is a duplicate; a quick return (A, B, A) is kept.
+        if prev_index is not None and prev_index == len(deduped) - 1:
             previous = deduped[prev_index]
             prev_entry_id = _safe_int(previous.get("entry_id"), 0)
             if abs(current_entry_id - prev_entry_id) <= 3:

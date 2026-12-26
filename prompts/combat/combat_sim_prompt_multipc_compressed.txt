@@ -271,7 +271,8 @@
       "It is explicitly the Active PC's turn",
       "All other living creatures in the round have already acted"
     ],
-    enforcement: "Never prompt for action if monsters/NPCs have not finished their turns"
+    enforcement: "Never prompt for action if monsters/NPCs have not finished their turns",
+    after_enemy_batch: "A complete enemy batch hands the turn to the players: once every pending enemy has acted you may end by asking the next PC what they do, never before. In plan, begin each enemy's sentence with its exact name ('Giant Rat_3 uses Attack[8] ...')."
   },
   narrative_transitions: {
     when_ending_monster_turn: "Use vivid, sensory description without shifting control",

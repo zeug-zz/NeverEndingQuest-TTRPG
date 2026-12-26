@@ -35,16 +35,16 @@ EXPECTED_STATIC_ASSETS = {
         "byte_length": 74726,
     },
     ASSET_PATHS["compressed"]: {
-        "sha256": "0ee99cac7b7ccfa13511b201a0e9f31889aa2f87ee42fbd3ad7f14c8571fb172",
-        "byte_length": 36432,
+        "sha256": "93a19b4f6a91d13d1448046a79d773c97b59379f8d443bc2aefa7d59750af846",
+        "byte_length": 36702,
     },
 }
 EXPECTED_PROMPT_MESSAGES = {
     "first_system_message": (
         "first_system_message_sha256",
         "first_system_message_utf8_bytes",
-        "0ee99cac7b7ccfa13511b201a0e9f31889aa2f87ee42fbd3ad7f14c8571fb172",
-        36432,
+        "93a19b4f6a91d13d1448046a79d773c97b59379f8d443bc2aefa7d59750af846",
+        36702,
     ),
     "ordered_message_list": (
         "ordered_message_list_sha256",

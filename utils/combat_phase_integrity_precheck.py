@@ -176,6 +176,17 @@ def _declares_pending_actor_turn(clause: str, actor: str) -> bool:
     if not subject:
         return False
     tail = clause[subject.end():]
+    # TABLETOP MODE: "Giant Spider Bite misses" and "Rat_3: Bite Attack[8]" are
+    # declarations too; a refused full batch cost four more model calls.
+    if re.match(
+        r"\s+(?:[A-Z][A-Za-z'()-]*\s+){0,3}(?i:bites?|claws?|slams?|slashes|stabs?|misses|hits)\b",
+        tail,
+    ) or re.match(
+        r"(?!_)(?:(?!\b(?:not|yet|waits?|waiting|pending|next)\b)[^,]){0,40}?\battack\[\d+\]",
+        tail,
+        re.IGNORECASE,
+    ):
+        return True
     if re.match(
         r"\s+(?:attacks?|misses?|hits?|strikes?|shoots?|casts?|uses?|moves?|charges?)\b",
         tail,
@@ -232,7 +243,17 @@ def _complete_enemy_batch_actor_coverage(response_json: Dict[str, Any], pending_
         if not normalized_actor or normalized_actor in normalized_pending:
             return False
         normalized_pending.add(normalized_actor)
-        if any(_declares_pending_actor_turn(clause, actor) for clause in clauses):
+        # TABLETOP MODE: "Goblin Archer hits" is not Goblin's turn.
+        longer = [
+            other for other in pending_enemies
+            if isinstance(other, str) and other != actor
+            and _normalize_name_key(other).startswith(normalized_actor + "_")
+        ]
+        if any(
+            _declares_pending_actor_turn(clause, actor)
+            and not any(_declares_pending_actor_turn(clause, other) for other in longer)
+            for clause in clauses
+        ):
             covered.add(normalized_actor)
     return covered == normalized_pending
 

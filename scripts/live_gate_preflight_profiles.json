@@ -51,7 +51,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -64,8 +64,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-interior_tavern-1-startup",
-          "evidence_sha256": "e633fde3c27c643296ce99005f6428c3a6c52fae895feb2f48dc6f82f237128b"
+          "run_id": "sunday-20261226T085804Z-interior_tavern-1-startup",
+          "evidence_sha256": "e019afc594f762e7e8ff23b80c6a8a79d5abac390a73e66bfb062cf21588a734"
         }
       },
       "resume": {
@@ -96,7 +96,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -109,8 +109,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-interior_tavern-1-resume",
-          "evidence_sha256": "2a0c1b0bb925ae87c98de51743fb735c205ef607f05d2a71a6b4a6a28c315f1b"
+          "run_id": "sunday-20261226T085804Z-interior_tavern-1-resume",
+          "evidence_sha256": "719e432b4b6f355ed6fa3a4bc3c2248d6ee6e9a25a8a5fb00df46057ada8a20c"
         }
       }
     },
@@ -155,7 +155,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -168,8 +168,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-interior_tavern-4-startup",
-          "evidence_sha256": "deaab528734a7562557d964ce4359f5a6bbe8e027ac27b5c7539743539a87ac7"
+          "run_id": "sunday-20261226T085804Z-interior_tavern-4-startup",
+          "evidence_sha256": "ccfa924e82f754ebe2021ac8c2ef1dfd06ffd6e9ce736149d952415090ab0aac"
         }
       },
       "resume": {
@@ -200,7 +200,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -213,8 +213,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-interior_tavern-4-resume",
-          "evidence_sha256": "f2e2d1994604492bc3c6eaf610a1959b0f853a3cb5bba1fcc83d075c1ecc588a"
+          "run_id": "sunday-20261226T085804Z-interior_tavern-4-resume",
+          "evidence_sha256": "b4ec4363c148c73b5f82a26b353ef5ce70ec14902a297f6132d6b97ed9be17ea"
         }
       }
     },
@@ -256,7 +256,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -269,8 +269,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-landscape_village-1-startup",
-          "evidence_sha256": "d68d1afdcb7a159b65084b9d42c362450c546f0d5132cd40fb2c0e8920889c78"
+          "run_id": "sunday-20261226T085804Z-landscape_village-1-startup",
+          "evidence_sha256": "5bfa4683263bb4a6407f92f41ab6e2562a03348e4eff82c3d6d500fb91e6a8cb"
         }
       },
       "resume": {
@@ -301,7 +301,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -314,8 +314,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-landscape_village-1-resume",
-          "evidence_sha256": "abef61b61cd3123f2f78f038700e90f2b1dd99ce50d1320e5bb2ee2e81d3adb6"
+          "run_id": "sunday-20261226T085804Z-landscape_village-1-resume",
+          "evidence_sha256": "028c2423c52a3d895530d60855cf7008d937f99211e93b6f9510f4079dd20f04"
         }
       }
     },
@@ -360,7 +360,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -373,8 +373,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-landscape_village-4-startup",
-          "evidence_sha256": "97219fdd571b21670c14b30d1793781eb129005d7dc9d330e1c8d8a86dfd74fa"
+          "run_id": "sunday-20261226T085804Z-landscape_village-4-startup",
+          "evidence_sha256": "f25f9db009d229acd8fcc713d077d434f3da87e49b16f4e951d1458efe91f6cf"
         }
       },
       "resume": {
@@ -405,7 +405,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -418,8 +418,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-landscape_village-4-resume",
-          "evidence_sha256": "fd532e100036575484d9090546f87a96a379ce449036778298a6c9d9ea9849a3"
+          "run_id": "sunday-20261226T085804Z-landscape_village-4-resume",
+          "evidence_sha256": "7c6bff06c72949e5c6b8573a0277eedc0078b6722b6023502f51865f0535e303"
         }
       }
     },
@@ -461,7 +461,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -474,8 +474,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-transition_tower_approach-1-startup",
-          "evidence_sha256": "b503f68e893cbe5df27514ee8344763a28f206478364b0177f4df8ac4d5701c9"
+          "run_id": "sunday-20261226T085804Z-transition_tower_approach-1-startup",
+          "evidence_sha256": "eefc316aa8154688064e13ccd29a0bf5dceb09cf0f1847b8b24395ba659b8d36"
         }
       },
       "resume": {
@@ -506,7 +506,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -519,8 +519,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-transition_tower_approach-1-resume",
-          "evidence_sha256": "dfaeb972a5042b973b23213f3b99b244dc9124e3ee18915d8ab4160e9532b301"
+          "run_id": "sunday-20261226T085804Z-transition_tower_approach-1-resume",
+          "evidence_sha256": "bd25b44641ef2070b65c627619e130658825073c725fcf337eb3396eac52e115"
         }
       }
     },
@@ -565,7 +565,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -578,8 +578,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-transition_tower_approach-4-startup",
-          "evidence_sha256": "32c886a2c0d69f040f9a8e3f51e5ccd6e749c96fea3c0a2d5761cf03db729625"
+          "run_id": "sunday-20261226T085804Z-transition_tower_approach-4-startup",
+          "evidence_sha256": "f3df4d495844125bad574861864c0c489a35330ad6a69cfc60c80bb1e87f77c6"
         }
       },
       "resume": {
@@ -610,7 +610,7 @@
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -623,8 +623,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-transition_tower_approach-4-resume",
-          "evidence_sha256": "e9fbd28fd3b82d59ec53d50cef5eac6620e1c225914d7cb01b69a250ff2152fe"
+          "run_id": "sunday-20261226T085804Z-transition_tower_approach-4-resume",
+          "evidence_sha256": "0771425172ea9e433134ac062a00023d958fd3fa690530f9690c17635b1abda1"
         }
       }
     },
@@ -648,20 +648,20 @@
         "call_sites": [
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1463,
-            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
+            "source_line": 1481,
+            "source_file_sha256": "3088bb04c70d5a7bd50ede0a58057a6a8a3d7c6c9bc4ebc3bba043daa2914883",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1607,
-            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
+            "source_line": 1625,
+            "source_file_sha256": "3088bb04c70d5a7bd50ede0a58057a6a8a3d7c6c9bc4ebc3bba043daa2914883",
             "count": 1
           }
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -674,8 +674,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-combat_stage_tavern_zones-1-startup",
-          "evidence_sha256": "5a81c7e4d185e9452979cd016b131c77b3c3190487f874bc8b14d4ca8bde9820"
+          "run_id": "sunday-20261226T085804Z-combat_stage_tavern_zones-1-startup",
+          "evidence_sha256": "95ece30bd8634e096e3672736cf9f0fc5d083c0a9715a50aa299969532e43b07"
         }
       },
       "resume": {
@@ -704,20 +704,20 @@
         "call_sites": [
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1463,
-            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
+            "source_line": 1481,
+            "source_file_sha256": "3088bb04c70d5a7bd50ede0a58057a6a8a3d7c6c9bc4ebc3bba043daa2914883",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
-            "source_line": 1607,
-            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
+            "source_line": 1625,
+            "source_file_sha256": "3088bb04c70d5a7bd50ede0a58057a6a8a3d7c6c9bc4ebc3bba043daa2914883",
             "count": 1
           }
         ],
         "stub_sha256": {
           "path": "scripts/live_gate_preflight_stub.py",
-          "sha256": "d4f71acc244c444612aeb949608aaa42bd4c4f232c535718c85fec9b061ed657"
+          "sha256": "ff2e488274988a2c35312e04b194c90ac25da929034730da1fa6ffd9727e86ee"
         },
         "driver_sha256": [
           {
@@ -730,8 +730,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T072428Z-combat_stage_tavern_zones-4-startup",
-          "evidence_sha256": "dc028f8427296bd2f3e9789a04d9760de724c07650553ef3fe58a030d27e2a91"
+          "run_id": "sunday-20261226T085804Z-combat_stage_tavern_zones-4-startup",
+          "evidence_sha256": "062640b24b5ac96ca84f9f0c1eeb8b71df5bc756e633cf38260ce06fbeb8ffc4"
         }
       },
       "resume": {

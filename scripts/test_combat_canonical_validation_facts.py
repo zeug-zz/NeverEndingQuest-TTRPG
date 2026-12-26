@@ -6,9 +6,11 @@
 
 import ast
 import copy
+import glob
 import json
 import math
 import os
+import re
 import unittest
 from unittest.mock import patch
 
@@ -29,7 +31,7 @@ def _load_actual_builder(case):
             tree = ast.parse(handle.read())
         node = next(item for item in tree.body if isinstance(item, ast.FunctionDef)
                     and item.name == "_build_canonical_non_pc_attack_facts")
-        namespace = {"math": math, "os": os}
+        namespace = {"math": math, "os": os, "re": re}
         exec(compile(ast.Module(body=[node], type_ignores=[]), COMBAT_MANAGER_PATH, "exec"), namespace)
         provider_tripwire.assert_untouched(case)
     return namespace["_build_canonical_non_pc_attack_facts"]
@@ -187,6 +189,58 @@ class CanonicalValidationFactsTests(unittest.TestCase):
             self.assertEqual(facts[0]["canonicalSource"]["status"], "unknown")
             self.assertEqual(facts[0]["attackFacts"]["sourceField"], "actions")
             provider_tripwire.assert_untouched(self)
+
+    def _facts(self, monster_type, record):
+        class Paths:
+            def __init__(self, module):
+                pass
+            def get_monster_path(self, name):
+                return "tmp/monster.json"
+
+        return _load_actual_builder(self)(
+            {"creatures": [{"name": "Foe", "type": "enemy", "monsterType": monster_type}]},
+            path_manager_factory=Paths,
+            safe_json_loader=lambda path: {"module": "Demo"} if path == "party_tracker.json" else record,
+            npc_loader=lambda *args: (None, None),
+        )[0]
+
+    def test_every_monster_shape_keeps_its_attack_bonus(self):
+        bite = {"name": "Bite", "attackBonus": 5}
+        web = {"name": "Web", "attackBonus": 0}
+        for monster_type, name, actions in (
+            ("giant_spider", "Giant Spider", [bite, web]),
+            ("hungry_wolves", "Hungry Wolf", [bite]),
+            ("crawling_claws_2", "Crawling Claws", [bite, {"name": "Slam", "attackBonus": 3}]),
+        ):
+            facts = self._facts(monster_type, {"name": name, "actions": actions})
+            self.assertEqual(facts["canonicalSource"]["status"], "matched", name)
+            self.assertEqual([a["attackBonus"] for a in facts["attackFacts"]["actions"]],
+                             [a["attackBonus"] for a in actions])
+            # No empty top-level value may stand beside the listed bonuses.
+            self.assertNotIn("attackBonus", facts["attackFacts"])
+        top = self._facts("ogre", {"name": "Ogre", "attackBonus": 6, "actions": []})
+        self.assertEqual(top["attackFacts"]["attackBonus"], 6)
+        none = self._facts("ogre", {"name": "Ogre", "actions": [{"name": "Club"}]})
+        self.assertIsNone(none["attackFacts"]["attackBonus"])
+        self.assertEqual(none["attackFacts"]["fieldStatus"]["attackBonus"], "unknown_missing")
+        other = self._facts("ogre", {"name": "Ogre", "monsterType": "troll", "actions": [bite]})
+        self.assertEqual(other["canonicalSource"]["status"], "stale_or_mismatched")
+        self.assertIsNone(other["attackFacts"]["attackBonus"])
+
+    def test_every_shipped_monster_file_gives_its_bonuses(self):
+        seen = 0
+        for path in glob.glob("modules/**/monsters/*.json", recursive=True):
+            if any(part in path.lower() for part in ("save", "backup")):
+                continue
+            with open(path, "r", encoding="utf-8") as handle:
+                record = json.load(handle)
+            facts = self._facts(os.path.basename(path)[:-5], record)
+            self.assertEqual(facts["canonicalSource"]["status"], "matched", path)
+            self.assertEqual(
+                [a.get("attackBonus") for a in facts["attackFacts"]["actions"]],
+                [a.get("attackBonus") for a in record["actions"][:8]], path)
+            seen += 1
+        self.assertGreater(seen, 100)
 
 
 if __name__ == "__main__":

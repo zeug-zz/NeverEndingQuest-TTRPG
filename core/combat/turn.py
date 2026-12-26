@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core.combat.debug_dumps import combat_debug_dumps_enabled
 from core.combat.request_context import with_combat_context
 import core.combat.validation as combat_validation
+from utils.encoding_utils import safe_json_load
 from utils.combat_latency_trace import (
     build_work_unit_trace_context,
     trace_combat_observation,
@@ -503,6 +504,12 @@ def prepare_combat_normal_turn(
             state.path_manager, state.player_file, session, party_tracker_data
         ),
     )
+    # TABLETOP MODE: /hp changed a sheet; the turn state must not lag behind it.
+    if multi_pc_manager and cmd.startswith("/hp"):
+        name = party_tracker_data.get("active_character") or party_tracker_data["partyMembers"][0]
+        sheet = safe_json_load(state.path_manager.get_character_path(name))
+        if sheet:
+            multi_pc_manager.update_pc_hp(name, sheet["hitPoints"])
     if deterministic_command.control_action == "return":
         return CombatNormalTurnResult(
             "return", session, encounter_data, party_tracker_data, conversation_history,
@@ -564,6 +571,13 @@ def prepare_combat_normal_turn(
             dependencies.flush()
         if spoken_narration:
             dependencies.emit(display_combatant_names(spoken_narration))
+            dependencies.flush()
+        if parse_result.get("kind") == "movement":
+            # TABLETOP MODE: Movement never ends a fight, so say what does.
+            dependencies.emit(
+                "[skipTTS] Dungeon Master: [SYSTEM] Moving does not end the fight; "
+                "/end_combat does."
+            )
             dependencies.flush()
         if log_message:
             # TABLETOP MODE: The log replaces the typed words; keep them beside it.
@@ -1533,31 +1547,24 @@ def stage_combat_turn_snapshot(
         if round_starts_with_before is not None
         else encounter_data.get("roundStartsWith", "pcGroup")
     )
-    dmgroup_round_start = False
+    pcgroup_round_start = False
     if enemy_batch_completed and phase_before == "ENEMY_PHASE":
         if opening_pending:
             if round_starts_with != "dmGroup":
                 raise ValueError("opening enemy batch phase markers are inconsistent")
             final_round = current_round
-            final_phase = "PC_PHASE"
-            final_opening_pending = False
-            pcgroup_round_start = False
         else:
+            # TABLETOP MODE: After the players, the next enemy batch is the new
+            # round's. Where enemies go first it has just run, so the players
+            # are up; no second batch is owed.
             final_round = current_round + 1
-            if round_starts_with == "dmGroup":
-                final_phase = "ENEMY_PHASE"
-                final_opening_pending = True
-                pcgroup_round_start = False
-                dmgroup_round_start = True
-            else:
-                final_phase = "PC_PHASE"
-                final_opening_pending = False
-                pcgroup_round_start = True
+            pcgroup_round_start = round_starts_with != "dmGroup"
+        final_phase = "PC_PHASE"
+        final_opening_pending = False
     else:
         final_round = current_round
         final_phase = phase_after
         final_opening_pending = opening_pending
-        pcgroup_round_start = False
 
     projection = copy.deepcopy(encounter_data)
     projection["combat_round"] = final_round
@@ -1565,22 +1572,9 @@ def stage_combat_turn_snapshot(
         projection["current_round"] = final_round
     projection["combat_phase"] = final_phase
     projection["openingEnemyBatchPending"] = final_opening_pending
-
-    if dmgroup_round_start:
-        if dependencies.sync_available:
-            marker_enabled = dependencies.apply_opening_batch_marker(
-                projection, "dmGroup"
-            )
-            if marker_enabled is not True:
-                raise ValueError("round-start DM-group opening marker was not enabled")
-        dependencies.log_debug(
-            "STATE_CHANGE: Applied roundStartsWith=dmGroup -> ENEMY_PHASE start",
-            category="combat_events",
-        )
-        dependencies.log_debug(
-            "PHASE_MARKER: Set openingEnemyBatchPending=True via round-start dmGroup path",
-            category="combat_events",
-        )
+    if enemy_batch_completed:
+        # TABLETOP MODE: Those dice are spent; the next prompt rolls new ones.
+        projection.pop("preroll_cache", None)
 
     if pcgroup_round_start:
         dependencies.log_debug(
