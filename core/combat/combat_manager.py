@@ -4264,9 +4264,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             phase_after=getattr(multi_pc_manager, "combat_phase", None)
                 if multi_pc_manager else encounter_data.get("combat_phase"),
             enemy_batch_completed=bool(
-                valid_response
-                and enemy_turn_input
-                and phase_before_actions == "ENEMY_PHASE"
+                enemy_turn_input and phase_before_actions == "ENEMY_PHASE"
             ),
             opening_batch_pending_before=opening_batch_pending_before,
             authoritative_round_before=round_before_actions,
@@ -4274,6 +4272,8 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             dependencies=RoundTransitionDependencies(
                 apply_opening_batch_marker=apply_opening_batch_marker,
                 sync_available=COMBAT_STATE_SYNC_AVAILABLE,
+            # TABLETOP MODE: A reply used after the last retry has acted on the
+            # sheets, so it counts; otherwise the enemies would act twice.
                 save_json=save_json_file,
                 compress_old_rounds=compress_old_combat_rounds,
                 log_debug=debug,
