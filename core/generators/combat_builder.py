@@ -18,6 +18,7 @@ import shutil
 from utils.module_path_manager import ModulePathManager
 from utils.module_monster_authority import materialize_authorized_monster_file
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
+from utils.authoritative_state_packet import unique_companions
 
 # Set script name for logging
 set_script_name("combat_builder")
@@ -311,6 +312,45 @@ def load_or_create_npc(npc_name):
         print(f"[COMBAT_BUILDER] NPC loaded from file: {npc_name}")
     return npc_data
 
+def _split_enemy_label(label):
+    """'one-eyed veteran|Commoner' -> ('One-eyed veteran', 'Commoner')."""
+    # TABLETOP MODE: A named person fights under their own name with a stat block.
+    own_name, separator, stat_block = str(label or "").rpartition("|")
+    own_name, stat_block = own_name.strip(), stat_block.strip()
+    if not separator or not own_name:
+        return None, stat_block or label
+    return own_name[0].upper() + own_name[1:], stat_block
+
+def _same_person(name, full_name):
+    """True for the same name, or the closing words of it ('Kira', 'Scout Kira')."""
+    words = format_type_name(name).split("_")
+    full_words = format_type_name(full_name).split("_")
+    return bool(words[0]) and full_words[-len(words):] == words
+
+def _missing_companions(party_tracker, path_manager, present, enemy_names):
+    """Sheets of party companions who belong in the fight and are not in it yet."""
+    # TABLETOP MODE: partyNPCs is the presence record; leaving removes the entry.
+    # A missing sheet is skipped: adding a companion never calls a model.
+    sheets = []
+    entries = (party_tracker or {}).get("partyNPCs", [])
+    for entry in unique_companions(entries):
+        entry = entry if isinstance(entry, dict) else {"name": entry}
+        name = str(entry.get("name") or "").strip()
+        if not name or any(_same_person(enemy, name) for enemy in enemy_names):
+            continue
+        reference = entry.get("character_file_ref") or name
+        path = path_manager.get_character_path(format_type_name(reference))
+        sheet = load_json(path) if os.path.exists(path) else None
+        if not sheet:
+            warning(f"ROSTER_BACKFILL: No sheet for companion '{name}'", category="combat_builder")
+            continue
+        sheet_name = format_type_name(sheet.get("name"))
+        if sheet.get("status") == "dead" or sheet_name in present:
+            continue
+        present.add(sheet_name)
+        sheets.append((format_type_name(name), sheet))
+    return sheets
+
 def generate_encounter(encounter_data):
     print(f"[COMBAT_BUILDER] Starting encounter generation with data: player={encounter_data.get('player')}, npcs={encounter_data.get('npcs', [])}, monsters={encounter_data.get('monsters', [])}")
     location = get_current_location()
@@ -404,7 +444,9 @@ def generate_encounter(encounter_data):
 
     # Add monsters
     monster_counts = {}
-    for monster_type in encounter_data["monsters"]:
+    enemy_names = []
+    for monster_label in encounter_data["monsters"]:
+        own_name, monster_type = _split_enemy_label(monster_label)
         print(f"[COMBAT_BUILDER] Loading/creating monster: {monster_type} -> {format_type_name(monster_type)}")
         monster_resolution = load_or_create_monster(monster_type)
         if not monster_resolution:
@@ -413,6 +455,9 @@ def generate_encounter(encounter_data):
         monster_data = monster_resolution["monster_data"]
         canonical_monster_type = str(monster_resolution.get("canonical_monster_type") or format_type_name(monster_type))
         display_name = str(monster_resolution.get("display_name") or monster_data.get("name") or monster_type)
+        if own_name:
+            display_name = own_name
+            enemy_names.append(own_name)
         display_slug = format_type_name(display_name)
 
         monster_counts[display_slug] = monster_counts.get(display_slug, 0) + 1
@@ -439,12 +484,33 @@ def generate_encounter(encounter_data):
 
     # Add NPCs
     npc_counts = {}
+    companion_names = {
+        format_type_name(entry.get("name") if isinstance(entry, dict) else entry)
+        for entry in (party_tracker or {}).get("partyNPCs", [])
+    }
+    present_companions = set()
+    allies = []
     for npc_name in encounter_data.get("npcs", []):
-        formatted_npc_type = format_type_name(npc_name)
+        # TABLETOP MODE: One person, one side; the enemy list wins.
+        if any(_same_person(enemy, npc_name) for enemy in enemy_names):
+            continue
         npc_data = load_or_create_npc(npc_name)
         if not npc_data:
             return None
+        sheet_name = format_type_name(npc_data.get("name"))
+        if any(_same_person(enemy, npc_data.get("name")) for enemy in enemy_names):
+            continue
+        if sheet_name in companion_names or format_type_name(npc_name) in companion_names:
+            # TABLETOP MODE: A companion is listed once and never when dead.
+            if npc_data.get("status") == "dead" or sheet_name in present_companions:
+                continue
+            present_companions.add(sheet_name)
+        allies.append((format_type_name(npc_name), npc_data))
 
+    # TABLETOP MODE: Companions travelling with the party fight too.
+    allies += _missing_companions(party_tracker, path_manager, present_companions, enemy_names)
+
+    for formatted_npc_type, npc_data in allies:
         npc_counts[formatted_npc_type] = npc_counts.get(formatted_npc_type, 0) + 1
         
         if npc_counts[formatted_npc_type] > 1:

@@ -137,7 +137,10 @@ def evaluate_scene_entity_encounter_resolution(
     helpless_resolutions: List[Dict[str, Any]] = []
 
     for monster_label in monsters:
-        scene_record = resolve_scene_entity_monster_target(str(monster_label or ""), location_data)
+        # TABLETOP MODE: 'who|StatBlock' is looked up by who.
+        own_name, separator, _ = str(monster_label or "").rpartition("|")
+        target = own_name if separator else str(monster_label or "")
+        scene_record = resolve_scene_entity_monster_target(target, location_data)
         if not scene_record:
             resolved_monsters.append(monster_label)
             continue
@@ -167,7 +170,7 @@ def evaluate_scene_entity_encounter_resolution(
 
         if violence_policy != SCENE_POLICY_HELPLESS_KILL_ELSE_ESCALATE:
             if combat_proxy:
-                resolved_monsters.append(combat_proxy)
+                resolved_monsters.append(f"{own_name}|{combat_proxy}" if separator else combat_proxy)
                 continue
             return {
                 "status": "error",
@@ -194,7 +197,7 @@ def evaluate_scene_entity_encounter_resolution(
                 "scene_entity": scene_record,
             }
 
-        resolved_monsters.append(combat_proxy)
+        resolved_monsters.append(f"{own_name}|{combat_proxy}" if separator else combat_proxy)
 
     if helpless_resolutions and not resolved_monsters:
         return {
