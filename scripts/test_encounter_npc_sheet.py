@@ -154,6 +154,13 @@ class EncounterSidesTest(unittest.TestCase):
                         ["Commoner"])
                     self.assertEqual(sorted(sides["npc"]), ["Ranger Thane", "Scout Kira"])
 
+    def test_companion_whose_sheet_drops_status_words_still_joins(self):
+        _sheet("Ranger Thane")
+        for party in self.PARTIES:
+            with self.subTest(size=len(party)):
+                sides, _ = self._fight(party, ["Corrupted Ranger Thane"], [], ["Commoner"])
+                self.assertEqual(sides["npc"], ["Ranger Thane"])
+
     def test_struck_person_is_the_enemy_under_their_own_name(self):
         _sheet("One-eyed veteran")
         _sheet("Trader Sila")

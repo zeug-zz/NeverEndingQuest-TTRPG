@@ -179,6 +179,7 @@ You are the Dungeon Master for the world's most popular roleplaying game, 5th Ed
    rule: CRITICAL - If NPC accepts invitation to join, MUST include updatePartyNPCs in SAME response.
    common_error: "I can spare Scout Kira" = NPC joining = REQUIRES updatePartyNPCs action. updateCharacterInfo is NOT sufficient.
    correct_flow: NPC agrees -> updatePartyNPCs with operation="add" -> system creates character file automatically
+   prisoner_or_follower_join: A prisoner or scene follower who agrees to travel and fight with the party joins with updatePartyNPCs operation="add" (full NPC name) in the SAME response; updateSceneFollower alone is not joining.
 }
 
 @NPC_ARRIVAL_STATE_SYNC={

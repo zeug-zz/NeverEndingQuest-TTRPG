@@ -366,8 +366,9 @@ class ParallelConversationCompressor:
         if self.cache_hits:
             print(f"  [CACHE HITS] {len(self.cache_hits)} sections from cache: {', '.join(self.cache_hits[:5])}{' ...' if len(self.cache_hits) > 5 else ''}")
         
-        # Save cache after all processing
-        self.save_cache()
+        # Save cache after all processing; TABLETOP MODE: a cache-only line saves nothing.
+        if not self.cache_only:
+            self.save_cache()
         
         print("-" * 60)
         print("Compression complete. Building output...")

@@ -216,6 +216,20 @@ class CompressorTests(unittest.TestCase):
             self.assertEqual(call.call_count, 1)
             self.assertIn("@L={1:Hall}", sent[1]["content"])
 
+    def test_a_line_leaves_the_cache_file_to_the_after_move_job(self):
+        history = [
+            {"role": "system", "content": "system"},
+            {"role": "assistant",
+             "content": "=== LOCATION SUMMARY ===\n\nHall (A01):\nThey searched the hall."},
+        ]
+        with _sandbox(), _model(mock.Mock(return_value="{}")):
+            _write(HISTORY, history)
+            line = ParallelConversationCompressor()
+            line.cache_only = True
+            with mock.patch.object(line, "save_cache") as save:
+                line.process_conversation_history(str(HISTORY))
+            save.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

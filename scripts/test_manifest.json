@@ -126,6 +126,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_housekeeping_side_by_side.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_encounter_npc_sheet.py",
       "kind": "unittest",
       "tier": "core",
