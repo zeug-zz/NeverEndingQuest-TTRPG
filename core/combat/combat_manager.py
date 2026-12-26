@@ -274,6 +274,7 @@ from core.combat.enemy_batch_orchestrator import (
     submit_tactical_prefetch_for_enemy_batch,
     try_execute_deterministic_enemy_batch,
 )
+from core.combat.enemy_turn import with_deaths
 from core.combat.narration import publish_combat_narration, publish_combat_output
 from core.combat.commands import (
     CharacterStatCommandIO,
@@ -4377,6 +4378,9 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
         )
         encounter_data = round_result.encounter_data
         conversation_history = round_result.conversation_history
+
+        # TABLETOP MODE: Sheets are still unchanged here, so a new death is told.
+        narration = with_deaths(narration, encounter_data, actions)
 
         # TABLETOP MODE: Stage all final projections, then commit marked character
         # records before the single receipt-bearing encounter write.

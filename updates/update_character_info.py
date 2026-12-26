@@ -117,6 +117,7 @@ import time
 import re
 # Import model configuration from config.py
 from config import PLAYER_INFO_UPDATE_MODEL, NPC_INFO_UPDATE_MODEL
+from utils.character_state_hygiene import apply_hp_delta, is_massive_damage, is_mechanically_dead
 from utils.module_path_manager import ModulePathManager
 from utils.pc_manager import preserve_character_id, update_party_tracker
 from utils.file_operations import safe_write_json, safe_read_json
@@ -1927,8 +1928,8 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
             elif op_type == "hp_delta":
                 delta = _to_int(op.get("delta"), "delta", op_type)
                 current_hp = _to_int(updated_data.get("hitPoints", 0), "hitPoints", op_type)
-                max_hp = _to_int(updated_data.get("maxHitPoints", current_hp), "maxHitPoints", op_type)
-                updated_data["hitPoints"] = max(0, min(current_hp + delta, max_hp))
+                _to_int(updated_data.get("maxHitPoints", current_hp), "maxHitPoints", op_type)
+                apply_hp_delta(updated_data, delta)
                 _sync_death_save_state(updated_data)
 
             elif op_type == "spell_slot_delta":
@@ -2414,6 +2415,11 @@ def update_character_info(
                 if not save_result:
                     error(f"FAILURE: Could not persist deterministic ops update for {character_name}", category="file_operations")
                     return False
+                # TABLETOP MODE: Tell the table when damage kills outright.
+                if (is_mechanically_dead(updated_data) and not is_mechanically_dead(character_data)
+                        and any(_resolve_op_type(op) == "hp_delta" for op in normalized_ops)):
+                    print(f"Dungeon Master: [SYSTEM] {updated_data.get('name', character_name)} "
+                          "takes massive damage and dies.", flush=True)
 
                 try:
                     observer = get_world_observer()
@@ -2864,6 +2870,9 @@ Character Role: {character_role}
             
             # CRITICAL FIX: Prevent AI from setting negative HP in updates
             if 'hitPoints' in updates and updates['hitPoints'] < 0:
+                # TABLETOP MODE: The amount below zero is the leftover damage.
+                if is_massive_damage(0, updates['hitPoints'], character_data.get('maxHitPoints')):
+                    updates['status'] = "dead"
                 debug(f"HP_FIX: AI attempted to set negative HP ({updates['hitPoints']}) for {character_name}, clamping to 0", category="character_updates")
                 updates['hitPoints'] = 0
             

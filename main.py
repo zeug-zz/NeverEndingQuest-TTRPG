@@ -95,6 +95,7 @@ from utils.encoding_utils import (
 )
 from utils.session_cleanup import cleanup_history_files, remove_stale_resume_recaps
 from utils.combat_summary_history import build_historical_combat_summary_message
+from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
 from utils.combat_latency_trace import trace_combat_exit_complete
 
 # Import token tracking
@@ -6545,13 +6546,16 @@ def main_game_loop():
                 if char_data:
                     current_hp = char_data.get("hitPoints", 0)
                     max_hp = char_data.get("maxHitPoints", 0)
-                    new_hp = max(0, min(max_hp, current_hp + amount))
-                    char_data["hitPoints"] = new_hp
+                    # TABLETOP MODE: Massive damage and life state follow HP.
+                    apply_hp_delta(char_data, amount)
+                    char_data = normalize_life_state_fields(char_data)
+                    new_hp = char_data["hitPoints"]
 
                     safe_write_json(char_path, char_data)
 
                     action_str = "healed" if amount >= 0 else "damaged"
                     msg = f"Dungeon Master: [SYSTEM] {char_name} {action_str} by {abs(amount)}. HP: {current_hp} -> {new_hp}/{max_hp}"
+                    msg += " Dead." if char_data["status"] == "dead" else ""
                     print(colored(msg, "green"))
                     import sys
 

@@ -1134,6 +1134,9 @@ class MultiPCCombatManager:
                 sheet = safe_json_load(sheet_path)
                 target.hp, target.status = sheet["hitPoints"], sheet["status"]
                 self.update_pc_hp(target.name, target.hp)
+                # A death recorded on the sheet asks no more death saves.
+                if target.status == "dead":
+                    self.sync_pc_persistent_state(target.name, sheet)
                 for creature in encounter_data.get("creatures", []):
                     if creature.get("name") == target.name:
                         creature["currentHitPoints"] = target.hp

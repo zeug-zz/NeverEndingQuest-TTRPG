@@ -13,7 +13,7 @@ miss described as a hit without an HP change is not caught here.
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from utils.character_state_hygiene import is_mechanically_dead
+from utils.character_state_hygiene import is_massive_damage, is_mechanically_dead
 
 _DEAD = ("dead", "defeated")
 _CLAIMS_HP_LOSS = re.compile(
@@ -92,14 +92,35 @@ def down_facts(
     encounter: Mapping[str, Any], actions: Sequence[Any] = (),
     sheet_of: Optional[Callable[[str], Optional[Mapping[str, Any]]]] = None,
 ) -> List[str]:
-    """One sentence per party member who is down once these actions are applied.
+    """One sentence per party member who is down once these actions are applied."""
+    facts = []
+    for name, _sheet, dead in _down_party(encounter, actions, sheet_of):
+        state = "dead" if dead else "unconscious (not dead)"
+        facts.append("Python fact: %s is at 0 HP and %s. This is correct, even where "
+                     "a rule says 0 HP means dead." % (name, state))
+    return facts
+
+
+# TABLETOP MODE: A turn that kills says so in its own narration.
+def with_deaths(
+    narration: str, encounter: Mapping[str, Any], actions: Sequence[Any],
+    sheet_of: Optional[Callable[[str], Optional[Mapping[str, Any]]]] = None,
+) -> str:
+    """The narration, plus one sentence for each party member these actions kill."""
+    for name, sheet, dead in _down_party(encounter, actions, sheet_of):
+        if dead and not is_mechanically_dead(sheet):
+            narration += " %s takes massive damage and dies." % name
+    return narration
+
+
+def _down_party(encounter, actions, sheet_of):
+    """(name, sheet, dead) for each party member at 0 HP after these actions.
 
     Dead means recorded dead on the sheet, or damage left over after 0 HP of at
     least maximum HP. Hit points clamp at 0 as the sheet update clamps them.
     """
     if sheet_of is None:
         from utils.pc_manager import get_character_state as sheet_of
-    facts = []
     for creature in encounter.get("creatures", []):
         name = creature.get("name")
         if creature.get("type") == "enemy" or not name:
@@ -111,16 +132,12 @@ def down_facts(
         for op in _ops_for(name, actions):
             delta, value = op.get("delta"), op.get("value", op.get("hp"))
             if op.get("op") == "hp_delta" and isinstance(delta, int):
-                dead = dead or bool(delta < 0 and isinstance(max_hp, int)
-                                    and max_hp > 0 and -(hp + delta) >= max_hp)
+                dead = dead or is_massive_damage(hp, delta, max_hp)
                 hp = max(0, hp + delta)
             elif op.get("op") == "set_hp" and isinstance(value, int):
                 hp = max(0, value)
         if dead or hp <= 0:
-            state = "dead" if dead else "unconscious (not dead)"
-            facts.append("Python fact: %s is at 0 HP and %s. This is correct, even where "
-                         "a rule says 0 HP means dead." % (name, state))
-    return facts
+            yield name, sheet, dead
 
 
 def _ops_for(name: str, actions: Sequence[Any]) -> List[Mapping[str, Any]]:

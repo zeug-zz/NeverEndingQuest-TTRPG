@@ -9,7 +9,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
-from utils.character_state_hygiene import normalize_life_state_fields
+from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
 from core.combat.display_tags import (
     display_combatant_names,
     strip_already_applied_for_display,
@@ -547,14 +547,14 @@ def _handle_hp_command(cmd: str, io: DeterministicCommandIO, result: FastCommand
         if char_data:
             current_hp = char_data.get("hitPoints", 0)
             max_hp = char_data.get("maxHitPoints", 0)
-            new_hp = max(0, min(max_hp, current_hp + amount))
-            char_data["hitPoints"] = new_hp
+            apply_hp_delta(char_data, amount)
             # TABLETOP MODE: Status and death saves follow HP on the sheet.
             char_data = normalize_life_state_fields(char_data)
             new_hp = char_data["hitPoints"]
             io.write_json(char_path, char_data)
             action = "healed" if amount >= 0 else "damaged"
-            io.emit(f"Dungeon Master: [SYSTEM] {char_name} {action} by {abs(amount)}. HP: {current_hp} -> {new_hp}/{max_hp}")
+            dead = " Dead." if char_data["status"] == "dead" else ""
+            io.emit(f"Dungeon Master: [SYSTEM] {char_name} {action} by {abs(amount)}. HP: {current_hp} -> {new_hp}/{max_hp}{dead}")
             io.flush()
             io.sync_active_encounter(force=True)
         else:

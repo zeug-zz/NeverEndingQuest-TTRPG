@@ -70,6 +70,22 @@ def _normalize_conditions(raw_conditions: Any) -> List[str]:
     return normalized
 
 
+# TABLETOP MODE: SRD 5.2.1 massive damage, recorded where damage is applied.
+def is_massive_damage(hit_points: int, delta: int, max_hit_points: Any) -> bool:
+    """True when damage left over after 0 HP is at least the hit point maximum."""
+    return (delta < 0 and isinstance(max_hit_points, int) and max_hit_points > 0
+            and -(hit_points + delta) >= max_hit_points)
+
+
+def apply_hp_delta(sheet: Dict[str, Any], delta: int) -> None:
+    """Change a sheet's hit points, clamped to 0..maximum, recording a death."""
+    current = _coerce_int(sheet.get("hitPoints", 0), 0)
+    maximum = _coerce_int(sheet.get("maxHitPoints", current), current)
+    if is_massive_damage(current, delta, maximum):
+        sheet["status"] = "dead"
+    sheet["hitPoints"] = max(0, min(current + delta, maximum))
+
+
 def normalize_life_state_fields(character_data: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize HP, status, condition, and death-save coherence."""
     if not isinstance(character_data, dict):
