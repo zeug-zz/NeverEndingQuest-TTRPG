@@ -7572,9 +7572,10 @@ def main_game_loop():
         )
 
         # TABLETOP MODE: Tag applicable history regardless of party size.
-        conversation_history.append(
-            build_active_pc_user_message(user_input_with_note, party_tracker_data)
+        typed_message = build_active_pc_user_message(
+            user_input_with_note, party_tracker_data
         )
+        conversation_history.append(typed_message)
         save_conversation_history(conversation_history)
 
         retry_count = 0
@@ -7610,6 +7611,10 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                # TABLETOP MODE: Take back the typed line only while nothing follows it.
+                if conversation_history and conversation_history[-1] is typed_message:
+                    conversation_history.pop()
+                    save_conversation_history(conversation_history)
                 show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
                 break
@@ -7760,6 +7765,10 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                # TABLETOP MODE: Take back the typed line only while nothing follows it.
+                if conversation_history and conversation_history[-1] is typed_message:
+                    conversation_history.pop()
+                    save_conversation_history(conversation_history)
                 show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
                 break

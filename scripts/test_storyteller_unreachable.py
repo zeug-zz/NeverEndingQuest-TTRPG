@@ -36,7 +36,7 @@ from scripts.test_prompt_assembly_goldens import (
 import model_config
 from utils import location_path_finder
 from utils.llm_router import GameLLMTerminalError, LLMRouter
-from utils.turn_fallback import UNREACHABLE_LINE
+from utils.turn_fallback import LOST_THREAD_LINE, UNREACHABLE_LINE
 
 PLAYER = "I look around."
 OLD_REPLY = json.dumps({"narration": "Dust covers the old hall.", "actions": []})
@@ -100,6 +100,7 @@ class _Game:
         self.printed = []
         self.prompts = []
         self.before_failure = None
+        self.rejections = 0  # validator replies that ask for a retry first
 
     def call(self, *args, **kwargs):
         task = kwargs.get("task") or args[0]
@@ -107,6 +108,9 @@ class _Game:
         if task == self.task and self.calls[task] in self.failing_calls:
             self.before_failure = _state()
             raise self.failing_calls[self.calls[task]]()
+        if task == "dm_validation" and self.rejections:
+            self.rejections -= 1
+            return json.dumps({"valid": False, "reason": "Describe the hall."})
         return REPLY if task == "dm_main" else json.dumps({"valid": True})
 
     def show(self, *args, **_kwargs):
@@ -239,6 +243,36 @@ class StorytellerUnreachableTests(unittest.TestCase):
                         self.assertEqual(failed["state"], game.before_failure)
                         self.assertEqual(game.told(), 1)
                         self.assert_line_played_once(game)
+
+    def test_terminal_turn_takes_the_unanswered_line_back(self):
+        for task in ("dm_main", "dm_validation"):
+            for party_size in (1, 4):
+                for kind in ("quota", "refusal"):
+                    with self.subTest(task=task, party=party_size, kind=kind), \
+                            _campaign(party_size, resumed=False):
+                        failure = partial(GameLLMTerminalError, kind)
+                        game = _Game({2 if task == "dm_main" else 1: failure}, task)
+                        game.play([PLAYER, PLAYER])
+                        self.assert_line_taken_back(game)
+
+    def test_terminal_outcome_on_a_retry_takes_back_only_the_typed_line(self):
+        for party_size in (1, 4):
+            with self.subTest(party=party_size), _campaign(party_size, resumed=True):
+                # dm_main call 1 is the recap, 2 the turn, 3 its corrected retry.
+                game = _Game({3: partial(GameLLMTerminalError, "quota")})
+                game.rejections = 1
+                game.play([PLAYER, PLAYER])
+                self.assertEqual(game.calls["dm_validation"], 2)
+                self.assert_line_taken_back(game)
+
+    def assert_line_taken_back(self, game):
+        opened, failed = game.prompts[0], game.prompts[1]
+        self.assertEqual(failed["users"], opened["users"])
+        self.assertEqual(failed["assistants"], opened["assistants"])
+        self.assertEqual(failed["state"], game.before_failure)
+        self.assertEqual(sum(LOST_THREAD_LINE in line for line in game.printed), 1)
+        self.assertEqual(game.told(), 0)
+        self.assert_line_played_once(game)
 
     def test_failed_narration_after_a_resumed_fight_opens_the_input(self):
         fight = types.ModuleType("core.managers.combat_manager")

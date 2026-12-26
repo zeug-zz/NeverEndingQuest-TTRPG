@@ -1158,17 +1158,34 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                         exec(compile(ast.Module(body=[copy.deepcopy(validation_call_try)], type_ignores=[]), "<selected-validation-router-call>", "exec"), namespace)
                         return True, namespace["validation_response"]
 
+                    # The terminal path may write history once: the same history
+                    # without the unanswered typed line. Any other write fails.
+                    earlier = [
+                        {"role": "user", "content": "earlier input"},
+                        {"role": "assistant", "content": "earlier reply"},
+                    ]
+                    saves = []
+                    tracker = {"partyMembers": ["fixture"]}
+                    location = {"locationId": "fixture"}
+
+                    def save_only_the_removal(history):
+                        if saves or history != earlier:
+                            raise _ForbiddenPersistence("history write reached")
+                        saves.append(copy.deepcopy(history))
+
                     def run_vertical(remove_terminal_guard=False):
+                        saves.clear()
+                        typed = {"role": "user", "content": "fixture input"}
                         facade.generation_calls = 0
                         facade.validation_calls = 0
                         namespace = {
                             "GameLLMTerminalError": GameLLMTerminalError,
                             "get_ai_response": invoke_generation,
                             "validate_ai_response": invoke_validation,
-                            "conversation_history": [],
+                            "conversation_history": copy.deepcopy(earlier) + [typed],
+                            "typed_message": typed,
                             "user_input_text": "fixture input",
                             "validation_prompt_text": "fixture validation",
-                            "party_tracker_data": {},
                             "retry_correction_note": None,
                             "retry_count": 0,
                             "terminal_llm_failure": False,
@@ -1181,10 +1198,10 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "status_ready": lambda: status_events.append("ready"),
                             "show_lost_thread": lambda: lost_thread_lines.append("shown"),
                             "log_rejected_narrator_turn": lambda *a, **kw: (_ for _ in ()).throw(_ForbiddenPersistence("rejected-response write reached")),
-                            "save_conversation_history": lambda *a, **kw: (_ for _ in ()).throw(_ForbiddenPersistence("history write reached")),
+                            "save_conversation_history": save_only_the_removal,
                             "process_ai_response": lambda content, *a: processed.append(content),
-                            "party_tracker_data": {},
-                            "location_data": {},
+                            "party_tracker_data": copy.deepcopy(tracker),
+                            "location_data": copy.deepcopy(location),
                         }
                         loop_body = [
                             copy.deepcopy(generation_try),
@@ -1232,8 +1249,12 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                         module = ast.Module(body=[function_node], type_ignores=[])
                         exec(compile(ast.fix_missing_locations(module), "<bounded-main-input-vertical>", "exec"), namespace)
                         namespace["run"]()
+                        self.assertEqual(namespace["conversation_history"], earlier)
+                        self.assertEqual(namespace["party_tracker_data"], tracker)
+                        self.assertEqual(namespace["location_data"], location)
 
                     run_vertical()
+                    self.assertEqual(saves, [earlier])
                     self.assertEqual(status_events, ["ready"])
                     self.assertEqual(lost_thread_lines, ["shown"])
                     self.assertEqual(processed, ['{"narration":"fresh-next-input"}'])
