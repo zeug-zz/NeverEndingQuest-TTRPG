@@ -38,7 +38,7 @@ _LIVE_PROCEDURE = (
     "openspec/changes/v2-opentunnel-sharing-lifecycle/reports/"
     "n3-live-gate-procedure.md"
 )
-_LIVE_DIGEST = "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
+_LIVE_DIGEST = "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692"
 _OD6_DIGEST = "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648"
 _TEST_PATH = "scripts/test_network_operational_docs.py"
 

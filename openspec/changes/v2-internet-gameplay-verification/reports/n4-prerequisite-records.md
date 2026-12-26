@@ -44,8 +44,8 @@ top-level fields:
 | `source_sha` | Exactly 40 lowercase hexadecimal characters; must match the booking/current source SHA. |
 | `judged_at_utc` | Valid UTC timestamp with seconds, exactly `YYYY-MM-DDTHH:MM:SSZ`. |
 | `judging_ruling` | Non-placeholder printable ASCII text, at most 256 characters. |
-| `live_manifest_id` | Exact N3 v6 manifest ID `n3-live-lifecycle-v6`. |
-| `live_manifest_sha256` | Exact frozen N3 v6 manifest digest listed below. |
+| `live_manifest_id` | Exact N3 v7 manifest ID `n3-live-lifecycle-v7`. |
+| `live_manifest_sha256` | Exact frozen N3 v7 manifest digest listed below. |
 | `od6_preflight_manifest_sha256` | Exact frozen OD-6 preflight manifest digest listed below. |
 | `macos` | Exact macOS leg shape below, with platform `darwin-arm64`. |
 | `linux` | Exact Linux leg shape below, with platform `linux-arm64`. |
@@ -119,7 +119,7 @@ owner decisions are listed in
 | `n3_pass_record_invalid` | Missing, unsafe, malformed, duplicate-key, oversized, placeholder, wrong-schema, unknown-key, or otherwise invalid N3 record. |
 | `n3_pass_single_leg` | Exactly one required N3 platform leg is present. |
 | `n3_pass_sha_mismatch` | N3 record source SHA differs from the current exact SHA. |
-| `n3_pass_digest_mismatch` | N3 v6 manifest ID/digest or OD-6 preflight-manifest digest differs from the frozen source values. |
+| `n3_pass_digest_mismatch` | N3 v7 manifest ID/digest or OD-6 preflight-manifest digest differs from the frozen source values. |
 | `n3_pass_not_judged_pass` | Overall verdict is not PASS, a leg is not 10/10, or either packaging 6.1 hash is absent/invalid. |
 | `manifest_digest_mismatch` | Either manifest-bound CLI digest differs from the raw manifest SHA-256. |
 | `live_adapters_unavailable` | Prerequisites passed but booking-ID authorization is absent/non-identical, or PR-A2's `createRealPorts()` fail-closed stub refuses production activation. An authorization mismatch does not call the factory or modify evidence. |
@@ -204,8 +204,8 @@ bundle.
   "source_sha": "0000000000000000000000000000000000000000",
   "judged_at_utc": "2026-12-06T12:00:00Z",
   "judging_ruling": "EXAMPLE-ONLY",
-  "live_manifest_id": "n3-live-lifecycle-v6",
-  "live_manifest_sha256": "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9",
+  "live_manifest_id": "n3-live-lifecycle-v7",
+  "live_manifest_sha256": "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692",
   "od6_preflight_manifest_sha256": "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648",
   "macos": {
     "run_id": "n3-example-macos",

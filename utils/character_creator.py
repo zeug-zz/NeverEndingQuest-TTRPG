@@ -26,6 +26,7 @@ from typing import Dict, Any, Optional, List, Tuple
 from pathlib import Path
 
 # Import utilities
+from core.managers import after_move  # TABLETOP MODE
 from utils.file_operations import safe_write_json
 from utils.encoding_utils import safe_json_dump, safe_json_load
 from utils.enhanced_logger import debug, info, warning, error
@@ -601,6 +602,7 @@ def backup_conversation_history() -> bool:
     Returns:
         True if backup successful, False otherwise
     """
+    after_move.join()  # TABLETOP MODE
     try:
         if os.path.exists(CONVERSATION_HISTORY_FILE):
             # Check if we already have a backup (don't overwrite original narrative)
@@ -643,6 +645,7 @@ def restore_conversation_history() -> bool:
     Returns:
         True if restore successful, False otherwise
     """
+    after_move.join()  # TABLETOP MODE
     try:
         if os.path.exists(CONVERSATION_BACKUP_FILE):
             shutil.copy2(CONVERSATION_BACKUP_FILE, CONVERSATION_HISTORY_FILE)

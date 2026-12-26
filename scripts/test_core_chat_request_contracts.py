@@ -193,7 +193,6 @@ PROMPT_ASSEMBLY_TARGETS = {
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): ("prompt",),
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): ("api_messages",),
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): ("system_prompt", "user_prompt"),
-    ("core/ai/action_handler.py", "process_action"): ("transition_messages",),
     ("core/ai/action_handler.py", "get_ai_npc_movement_decision"): ("system_prompt", "user_prompt"),
 }
 PROMPT_ASSEMBLY_HELPERS = {
@@ -216,7 +215,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     # continuity receives the party tracker for scene cues.
     # v2-long-memory 1.1: the continuity step now receives the party tracker for scene cues.
     # v2-people-aims 1.1: the composer adds an optional hearing block.
-    ("main.py", "get_ai_response"): "b827a025acfb0de662be38fa8f1702daf4ed2b1195ee0b61b746d475b0ce5a2f",
+    ("main.py", "get_ai_response"): "7f846eaeef91674b9a6fd2c63123ad1511d902614e970941690e908618b69fdd",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -230,12 +229,11 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): "7decbcf854b892139d6060d3b53f9c1f717df7f4b3682089c4972c721b521f4a",
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): "f68aef2f99636ddcf64292d4b13b07ee9b51a75b642a1b2926179a497602a9a6",
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): "d35bf17e581c9f9a4ae48b95fc7b1f0e86ea2943c84e4583d6aeac4fad4c24e8",
-    ("core/ai/action_handler.py", "process_action"): "dcf6ab5ab021b73b44d0f1d77812083140232080dbbce51815d6412a7acf3dec",
     ("core/ai/action_handler.py", "get_ai_npc_movement_decision"): "cdd81c5e06e85c05fb7e9e8e5d98311a3977741bb6da540b1c292c75412d6a3a",
 }
 PROMPT_ASSET_BASELINES = {
     "prompts/combat/combat_sim_prompt.txt": "148d4211474c9189ec54b43ee5fa39eb505a3d1a8d284d7d42581e25ccc7e54b",
-    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "367d60558f9734592c5476d983dcfaa1eb854d6644030af4a9236c7f5cbc5fe0",
+    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "0ee99cac7b7ccfa13511b201a0e9f31889aa2f87ee42fbd3ad7f14c8571fb172",
     "prompts/initiative_tracker_compressed.txt": "de4692d2cbaa6d9dbe0cb252a1f5554582888ac0cbfd13dbca3fcec3f21bad1d",
     "prompts/combat/combat_validation_prompt.txt": "ca12e479668a623b124efa7aa1777554e2ef25b169bf34240e6fc797f7eb486a",
     "prompts/combat/combat_validation_prompt_compressed.txt": "18ac9069aea90e5d5225e4f2c40420c051d19ee378387e8a32f2ebe99e9c2dda",
@@ -269,7 +267,7 @@ NARRATOR_OUTBOUND_FUNCTIONS = (
 
 def _narrator_handoff_digest(owner):
     """Pin the ordered handoff and the full bodies of the relocated steps."""
-    handoff_names = {"conversation_history", "messages_to_send", "call_options", "model_tier"}
+    handoff_names = {"conversation_history", "messages_to_send", "call_options"}
     # Retain whole enclosing statements, not just assignments. This covers
     # the export, router kwargs, and mutations before or after the send.
     handoff = [
@@ -369,13 +367,11 @@ def _request_fixture_namespace(events):
         "NARRATOR_API_TIMEOUT_SECONDS": 41,
         "messages": fixture_messages,
         "messages_to_send": fixture_messages,
-        "model_tier": "complex",
         "call_options": {},
         "observe_main_attempt": lambda *args: None,
         "validation_conversation": fixture_messages,
         "narration_request_messages": fixture_messages,
         "validation_messages_to_send": fixture_messages,
-        "transition_messages": fixture_messages,
         "dialogue_summary_prompt": fixture_messages,
         "api_messages": fixture_messages,
         "system_prompt": "fixture system bytes",
@@ -392,7 +388,6 @@ def _request_fixture_namespace(events):
         "USAGE_TRACKING_AVAILABLE": True,
         "observer": lambda *args, **kwargs: None,
         "validation_receipt_observer": lambda *args, **kwargs: None,
-        "transition_observer": lambda *args, **kwargs: None,
         "get_chat_completion_params": lambda task, model, **kwargs: _params(events, task, model, **kwargs),
         "get_completion_params": lambda task, model, **kwargs: _params(events, task, model, **kwargs),
         "request_chat_completion_with_recovery": __import__(
@@ -730,8 +725,8 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             with self.subTest(changed=ast.dump(changed, include_attributes=False)):
                 self.assertNotEqual(baseline_digest, _assembly_digest_for_function(changed, {"messages"})[0])
 
-    def test_pre_migration_prompt_assembly_ast_and_asset_goldens_cover_all_15_owners(self):
-        self.assertEqual(len(PROMPT_ASSEMBLY_BASELINES), 15)
+    def test_pre_migration_prompt_assembly_ast_and_asset_goldens_cover_all_14_owners(self):
+        self.assertEqual(len(PROMPT_ASSEMBLY_BASELINES), 14)
         for key, expected in PROMPT_ASSEMBLY_BASELINES.items():
             with self.subTest(owner=key):
                 actual, node_count = _prompt_assembly_digest(*key)
@@ -743,7 +738,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                 actual = hashlib.sha256((ROOT / relative_path).read_bytes()).hexdigest()
                 self.assertEqual(actual, expected)
 
-    def test_all_15_actual_producer_requests_execute_with_fake_clients_and_task_params(self):
+    def test_all_14_actual_producer_requests_execute_with_fake_clients_and_task_params(self):
         operation_specs = [
             ("main.py", "generate_arrival_narration", 1),
             ("main.py", "generate_seamless_transition_narration", 1),
@@ -758,7 +753,6 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             ("core/combat/combat_manager.py", "generate_combat_round_summary", 1),
             ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker", 1),
             ("core/ai/action_handler.py", "_ai_analyze_starting_location", 1),
-            ("core/ai/action_handler.py", "process_action", 1),
             ("core/ai/action_handler.py", "get_ai_npc_movement_decision", 1),
         ]
         all_events = []
@@ -827,7 +821,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                 all_events.extend(events)
                 executed += 1
 
-        self.assertEqual(executed, 18)
+        self.assertEqual(executed, 17)
         observed_tasks = {event[1] for event in all_events if event[0] == "task"}
         observed_tasks.update(event[1]["task"] for event in all_events if event[0] == "router")
         self.assertTrue({"dm_main", "dm_validation", "summaries", "combat_main",
@@ -1143,7 +1137,6 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "llm": facade,
                             "GameLLMTerminalError": GameLLMTerminalError,
                             "messages_to_send": [{"role": "user", "content": "fixture"}],
-                            "model_tier": "complex",
                             "call_options": {},
                             "observe_main_attempt": lambda *a: None,
                         }
@@ -1251,33 +1244,14 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     with self.assertRaises(_ForbiddenPersistence):
                         run_vertical(remove_terminal_guard=True)
 
-    def test_main_tier_hint_preserves_predictor_and_forced_full_route_table(self):
+    def test_main_call_is_always_complex_and_legacy_family_options_hold(self):
         narrator = _owner_functions("main.py")["get_ai_response"]
-        tier_assignment = next(
-            node for node in ast.walk(narrator)
-            if isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "model_tier" for target in node.targets)
-        )
-        cases = (
-            (True, 0, False, False, "simple"),
-            (True, 0, False, True, "complex"),
-            (True, 1, False, False, "complex"),
-            (True, 2, False, True, "complex"),
-            (True, 3, False, False, "complex"),
-            (True, 4, False, False, "complex"),
-            (True, 0, True, False, "complex"),
-            (False, 0, False, False, "complex"),
-        )
-        for enabled, retry, module_prompt, requires_actions, expected in cases:
-            namespace = {
-                "ENABLE_INTELLIGENT_ROUTING": enabled,
-                "validation_retry_count": retry,
-                "has_module_creation_prompt": module_prompt,
-                "prediction": {"requires_actions": requires_actions},
-            }
-            _exec_statement(tier_assignment, namespace)
-            with self.subTest(case=(enabled, retry, module_prompt, requires_actions)):
-                self.assertEqual(namespace["model_tier"], expected)
+        tiers = [
+            ast.literal_eval(keyword.value)
+            for call in _calls(narrator) if _name(call) == "llm.call"
+            for keyword in call.keywords if keyword.arg == "model_tier"
+        ]
+        self.assertEqual(tiers, ["complex"])
 
         family_branch = next(
             node for node in narrator.body
@@ -1565,44 +1539,6 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
         self.assertEqual(sum(_name(call) == "llm.call" for call in _calls(movement)), 1)
         self.assertFalse(any(_name(call).endswith("chat.completions.create") for call in _calls(movement)))
         self.assertFalse(any(_name(call) == "create_chat_client" for call in _calls(movement)))
-
-    def test_actual_process_action_transition_block_preserves_request_history_and_save_order(self):
-        transition_owner = _owner_functions("core/ai/action_handler.py")["process_action"]
-        block = next(
-            node for node in ast.walk(transition_owner)
-            if isinstance(node, ast.Try)
-            and any(_name(call) == "llm.call" for call in _calls(node))
-        )
-        events = []
-        history = [{"role": "user", "content": "go north"}]
-
-        def fake_call(**kwargs):
-            events.append(("router", kwargs))
-            return "The party reaches the tower."
-
-        namespace = {
-            "llm": SimpleNamespace(call=fake_call),
-            "make_legacy_receipt_observer": lambda **kwargs: events.append(("observer", kwargs)) or "observer",
-            "USAGE_TRACKING_AVAILABLE": True,
-            "GameLLMTerminalError": RuntimeError,
-            "transition_prompt": "Exact transition prompt fixture.",
-            "new_location_name": "The Tower",
-            "conversation_history": history,
-            "save_conversation_history": lambda value: events.append(("save", copy.deepcopy(value))),
-            "debug": lambda *a, **k: None,
-            "info": lambda *a, **k: None,
-            "warning": lambda *a, **k: None,
-            "error": lambda *a, **k: None,
-        }
-        module = ast.Module(body=[block], type_ignores=[])
-        exec(compile(ast.fix_missing_locations(module), "<process-action-transition-block>", "exec"), namespace)
-        self.assertEqual(history[-1], {"role": "assistant", "content": "The party reaches the tower."})
-        self.assertEqual([event[0] for event in events], ["observer", "router", "save"])
-        request = events[1][1]
-        self.assertEqual(request["task"], "dm_main")
-        self.assertIs(request["json_output"], False)
-        self.assertEqual(request["temperature"], 0.7)
-        self.assertEqual(_message_digest(request["messages"]), "417d070c9a52f643b020e823d5e39f362bb7cb53146cf21d45fc055114a9e773")
 
     def test_tripwires_are_untouched_by_provider_free_selected_requests(self):
         _TRIPWIRES.assert_untouched(self)

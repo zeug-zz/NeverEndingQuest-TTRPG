@@ -862,7 +862,6 @@ def _validate_profile_checkpoint_evidence(
             "travel_action_responses",
             "gameplay_validation_responses",
             "transition_validation_responses",
-            "transition_narration_responses",
         }
         or any(
             type(count) is not int or count != 1
@@ -874,7 +873,6 @@ def _validate_profile_checkpoint_evidence(
             "travel_action",
             "transition_validation",
             "gameplay_validation",
-            "transition_narration",
         }
         or any(
             type(sequence) is not int or sequence < 1
@@ -886,13 +884,12 @@ def _validate_profile_checkpoint_evidence(
                 "travel_action",
                 "transition_validation",
                 "gameplay_validation",
-                "transition_narration",
             )
         ]
         != list(
             range(
                 min(travel["response_call_sequences"].values()),
-                min(travel["response_call_sequences"].values()) + 4,
+                min(travel["response_call_sequences"].values()) + 3,
             )
         )
         or not isinstance(attestation_record, Mapping)

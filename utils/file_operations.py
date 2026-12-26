@@ -66,6 +66,7 @@ from contextlib import ExitStack
 from typing import Any, Callable, Dict, Optional
 from pathlib import Path
 
+from core.managers import after_move  # TABLETOP MODE
 from utils.provider_log_safety import configure_provider_log_safety
 from utils.toolkit_adaptation_output_safety import is_adaptation_output_active
 
@@ -270,6 +271,7 @@ class AtomicFileWriter:
         if last_error:
             raise last_error
 
+    @after_move.guarded  # TABLETOP MODE
     def write_json(self, filepath: str, data: Any,
                    create_backup: bool = True, acquire_lock: bool = True,
                    json_kwargs: Optional[Dict[str, Any]] = None,

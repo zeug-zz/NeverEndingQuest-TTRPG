@@ -866,7 +866,7 @@ class MultiPCCombatManager:
         if command == "/att":
             # Syntax: /att [target] [roll] [optional: weapon]
             if len(args) < 2:
-                return "Dungeon Master: [SYSTEM] Usage: /att [target] [roll] [weapon]", None, None, False
+                return "Dungeon Master: [SYSTEM] Usage: /att [target] [roll] [weapon]", None, None, True
 
             # Check if optional weapon argument is present (last argument if not a number)
             # Standard args: target... roll
@@ -887,7 +887,7 @@ class MultiPCCombatManager:
                     weapon_parts.insert(0, args[i])
 
             if roll is None:
-                return "Dungeon Master: [SYSTEM] Invalid roll. Usage: /att [target] [roll] [weapon]", None, None, False
+                return "Dungeon Master: [SYSTEM] Invalid roll. Usage: /att [target] [roll] [weapon]", None, None, True
 
             # Target is everything before the roll
             target_name = " ".join(args[:roll_index])
@@ -895,15 +895,30 @@ class MultiPCCombatManager:
             # Weapon is everything after the roll (already collected in weapon_parts)
             weapon_name = " ".join(weapon_parts) if weapon_parts else None
 
-            # Store weapon for context carry-over
-            if weapon_name:
-                self.last_attack_weapon = weapon_name
-            else:
-                self.last_attack_weapon = None
+            # TABLETOP MODE: "/att rat 2" forgot the roll; 2 names the rat.
+            if self._turns.is_target_number(target_name, roll):
+                return (
+                    "Dungeon Master: [SYSTEM] Usage: /att [target] [roll] [weapon]. "
+                    f"Example: /att {target_name} {roll} 14",
+                    None,
+                    None,
+                    True,
+                )
 
             target = self.find_target(target_name, encounter_data)
             if not target:
-                return f"Dungeon Master: [SYSTEM] Target '{target_name}' not found.", None, None, False
+                # TABLETOP MODE: Name what can be hit; change nothing.
+                living = ", ".join(self._turns.living_enemy_names()) or "none"
+                return (
+                    f"Dungeon Master: [SYSTEM] Target '{target_name}' not found. "
+                    f"Living targets: {living}.",
+                    None,
+                    None,
+                    True,
+                )
+
+            # Store weapon for context carry-over
+            self.last_attack_weapon = weapon_name
 
             # Store as last target for /dmg command
             self.last_target = target
@@ -1065,12 +1080,12 @@ class MultiPCCombatManager:
         elif command == "/dmg":
             # Syntax: /dmg [amount] [flavor text...]
             if len(args) < 1:
-                return "[skipTTS] Dungeon Master: [SYSTEM] Usage: /dmg [amount] [optional flavor]", None, None, False
+                return "[skipTTS] Dungeon Master: [SYSTEM] Usage: /dmg [amount] [optional flavor]", None, None, True
 
             try:
                 amount = int(args[0])
             except ValueError:
-                return "[skipTTS] Dungeon Master: [SYSTEM] Invalid amount. Usage: /dmg [amount] [flavor]", None, None, False
+                return "[skipTTS] Dungeon Master: [SYSTEM] Invalid amount. Usage: /dmg [amount] [flavor]", None, None, True
 
             # Determine flavor text
             if len(args) > 1:
@@ -1086,7 +1101,7 @@ class MultiPCCombatManager:
             target = getattr(self, 'last_target', None)
 
             if not target:
-                return "[skipTTS] Dungeon Master: [SYSTEM] No target selected. Use /att first or specify target.", None, None, False
+                return "[skipTTS] Dungeon Master: [SYSTEM] No target selected. Use /att first or specify target.", None, None, True
 
             # Apply Damage
             previous_hp = target.hp

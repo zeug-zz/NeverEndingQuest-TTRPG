@@ -60,20 +60,29 @@ TEST_RUN_ID = "n3-20261111-test-run"
 TEST_BOOKING = "n3-booking-test"
 TEST_NOW = datetime(2026, 11, 11, 12, 0, tzinfo=timezone.utc)
 REAL_SOCKETIO_CLIENT = gate.socketio.Client
+# Attempt 22's ledger, reduced to the one-call startup budget.
 ATTEMPT22_PROVIDER_LEDGER_FIXTURE = """\
-{"budget":2,"event":"header","run_id":"n3-20261130-attempt22","schema_version":1}
-{"budget":2,"event":"activated","pid":50793,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:06:16Z","transport_guard":"httpx-client-single-request"}
-{"budget":2,"event":"reservation","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reservation_number":1,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:04Z"}
-{"budget":2,"event":"reservation","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reservation_number":2,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:07Z"}
-{"budget":2,"event":"activated","pid":51778,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:11Z","transport_guard":"httpx-client-single-request"}
-{"budget":2,"event":"refusal","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":51778,"reason":"budget_exhausted","reservation_number":3,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:11Z"}
-{"budget":2,"event":"refusal","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reason":"budget_exhausted","reservation_number":3,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:12Z"}
+{"budget":1,"event":"header","run_id":"n3-20261130-attempt22","schema_version":1}
+{"budget":1,"event":"activated","pid":50793,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:06:16Z","transport_guard":"httpx-client-single-request"}
+{"budget":1,"event":"reservation","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reservation_number":1,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:04Z"}
+{"budget":1,"event":"activated","pid":51778,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:11Z","transport_guard":"httpx-client-single-request"}
+{"budget":1,"event":"refusal","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":51778,"reason":"budget_exhausted","reservation_number":2,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:11Z"}
+{"budget":1,"event":"refusal","host":"[REDACTED]","method":"POST","path":"/api/v1/chat/completions","pid":50793,"reason":"budget_exhausted","reservation_number":2,"run_id":"n3-20261130-attempt22","schema_version":1,"timestamp_utc":"2026-11-30T07:07:12Z"}
 """
 RECORDED_ATTEMPT11_STARTUP_TELEMETRY_FIXTURE = (
     Path(__file__).resolve().parent
     / "fixtures"
     / "n3_attempt11_startup_telemetry.jsonl"
 )
+
+
+def _recorded_attempt11_narration_telemetry() -> bytes:
+    """The recorded startup telemetry without the removed prediction call."""
+    recorded = RECORDED_ATTEMPT11_STARTUP_TELEMETRY_FIXTURE.read_bytes()
+    return b"".join(
+        line for line in recorded.splitlines(keepends=True)
+        if b"action_prediction" not in line
+    )
 
 
 class FakePortInspector:
@@ -1166,7 +1175,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                         stream.write(json.dumps(reservation, sort_keys=True) + "\n")
             if use_recorded_fixture_receipts:
                 with usage_path.open("ab") as stream:
-                    stream.write(RECORDED_ATTEMPT11_STARTUP_TELEMETRY_FIXTURE.read_bytes())
+                    stream.write(_recorded_attempt11_narration_telemetry())
                 if startup_events:
                     client.trigger("game_started")
                     client.trigger("game_output", "narration must not be retained")
@@ -2733,14 +2742,14 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         self.assertFalse(clients[0].connect_kwargs["retry"])
         self.assert_single_start_game_emission(clients[0])
         self.assertEqual(clients[0].disconnect_calls, 1)
-        self.assertEqual(result.observed["provider_attempts_in_startup_window"], 2)
-        self.assertEqual(result.observed["startup_task_receipt_count"], 2)
+        self.assertEqual(result.observed["provider_attempts_in_startup_window"], 1)
+        self.assertEqual(result.observed["startup_task_receipt_count"], 1)
         self.assertEqual(
             result.observed["startup_task_receipt_order"],
-            ["action_prediction", "dm_main"],
+            ["dm_main"],
         )
         self.assertEqual(result.observed["startup_narration_receipt_count"], 1)
-        self.assertEqual(result.observed["startup_provider_cost_usd"], 0.02)
+        self.assertEqual(result.observed["startup_provider_cost_usd"], 0.01)
         self.assertEqual(
             result.observed["startup_narration_requested_model"],
             "openai/gpt-6-luna",
@@ -3201,7 +3210,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         missing_clients = self.prepare_l03_startup(
             missing_context,
             missing_api,
-            receipt_tasks=("action_prediction",),
+            receipt_tasks=(),
         )
         with patch.object(gate, "HOST_RUNTIME_STARTUP_TIMEOUT_SECONDS", 1.0):
             missing = gate.L03PublicAccessExecutor().execute(missing_context)
@@ -3214,21 +3223,9 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         invalid_cases = (
             (
                 "duplicate",
-                ("action_prediction", "action_prediction"),
-                False,
-                "startup_provider_task_sequence_invalid",
-            ),
-            (
-                "extra",
-                ("action_prediction", "dm_main", "dm_main"),
+                ("dm_main", "dm_main"),
                 False,
                 "startup_provider_receipt_count_invalid",
-            ),
-            (
-                "reversed",
-                ("dm_main", "action_prediction"),
-                False,
-                "startup_provider_task_sequence_invalid",
             ),
             (
                 "outside-list",
@@ -3258,9 +3255,9 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                 self.assertEqual(result.reason, expected_reason)
                 self.assert_single_start_game_emission(clients[0])
 
-        for label, receipt_options in (
-            ("incomplete-cost", {"receipt_cost_completes": (False, True)}),
-            ("inconsistent-priced-cost", {"receipt_entry_costs": (0.02, 0.01)}),
+        for label, receipt_options, verdict, reason in (
+            ("incomplete-cost", {"receipt_cost_completes": (False,)}, "BLOCKED", "startup_observation_unavailable"),
+            ("inconsistent-priced-cost", {"receipt_entry_costs": (0.02,)}, "BLOCKED", "startup_observation_unavailable"),
         ):
             with self.subTest(case=label):
                 api = LifecycleFakeApi()
@@ -3269,10 +3266,8 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                     context, api, **receipt_options
                 )
                 result = gate.L03PublicAccessExecutor().execute(context)
-                self.assertEqual(result.verdict, "FAIL")
-                self.assertEqual(
-                    result.reason, "startup_narration_receipt_invalid"
-                )
+                self.assertEqual(result.verdict, verdict)
+                self.assertEqual(result.reason, reason)
                 self.assert_single_start_game_emission(clients[0])
 
         outside_window_api = LifecycleFakeApi()
@@ -3329,7 +3324,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                     result.observed["provider_refusal_ownership_labels"],
                     [expected_label],
                 )
-                self.assertEqual(result.observed["receipt_count"], 2)
+                self.assertEqual(result.observed["receipt_count"], 1)
                 self.assert_single_start_game_emission(clients[0])
                 self.assertFalse(
                     any(
@@ -3389,7 +3384,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         self.prepare_l03_startup(
             high_cost_context,
             high_cost_api,
-            receipt_costs=(0.04, 0.02),
+            receipt_costs=(0.06,),
         )
         high_cost = gate.L03PublicAccessExecutor().execute(high_cost_context)
         self.assertEqual(high_cost.verdict, "FAIL")
@@ -3397,14 +3392,14 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         self.assertTrue(high_cost.observed["game_started_event_observed"])
         self.assertTrue(high_cost.observed["local_runtime_ready"])
         self.assertEqual(high_cost.observed["startup_provider_cost_usd"], 0.06)
-        self.assertEqual(high_cost.observed["startup_narration_cost_usd"], 0.02)
+        self.assertEqual(high_cost.observed["startup_narration_cost_usd"], 0.06)
 
         cumulative_api = LifecycleFakeApi()
         cumulative_context = self.make_row_context(api=cumulative_api)
         self.prepare_l03_startup(
             cumulative_context,
             cumulative_api,
-            receipt_costs=(0.02, 0.02),
+            receipt_costs=(0.02,),
             baseline_cost=0.99,
         )
         cumulative = gate.L03PublicAccessExecutor().execute(cumulative_context)
@@ -3433,7 +3428,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         extra_receipt_clients = self.prepare_l03_startup(
             extra_receipt_context,
             extra_receipt_api,
-            receipt_tasks=("action_prediction", "dm_main", "dm_main"),
+            receipt_tasks=("dm_main", "dm_main"),
         )
         extra_receipt = gate.L03PublicAccessExecutor().execute(
             extra_receipt_context
@@ -3469,7 +3464,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
                 "game_started_event": True,
                 "game_output_count": 1,
                 "runtime_alive": False,
-                "receipt_count": 2,
+                "receipt_count": 1,
             },
         )
         serialized = json.dumps(result.observed)
@@ -3530,7 +3525,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         """The telemetry preserved verbatim from live N3 attempt 11 (real
         provider-reported costs for n3-luna) decodes through the driver's
         real _read_usage_snapshot/_usage_receipts_after/_startup_receipt_is_valid
-        path into exactly the two ordered, valid, bounded-cost receipts the
+        path into exactly the one valid, bounded-cost dm_main receipt the
         startup wait requires."""
         context = self.make_row_context()
         sandbox = context.sandbox_root
@@ -3538,13 +3533,11 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
         if usage_path.exists():
             usage_path.unlink()
         baseline = gate._read_usage_snapshot(sandbox)
-        usage_path.write_bytes(
-            RECORDED_ATTEMPT11_STARTUP_TELEMETRY_FIXTURE.read_bytes()
-        )
+        usage_path.write_bytes(_recorded_attempt11_narration_telemetry())
         current = gate._read_usage_snapshot(sandbox)
         receipts = gate._usage_receipts_after(baseline, current)
 
-        self.assertEqual(len(receipts), 2)
+        self.assertEqual(len(receipts), 1)
         self.assertEqual(
             tuple(receipt.task for receipt in receipts), gate.STARTUP_TASKS
         )
@@ -3558,7 +3551,7 @@ class N3LiveLifecycleGateTests(unittest.TestCase):
             (receipt.cost_usd for receipt in receipts), Decimal("0")
         )
         self.assertLessEqual(total_cost, Decimal("0.05"))
-        dm_main_receipt = receipts[1]
+        dm_main_receipt = receipts[0]
         self.assertEqual(dm_main_receipt.task, "dm_main")
         self.assertEqual(dm_main_receipt.cost_provenance, "actual")
         self.assertEqual(dm_main_receipt.cost_source, "provider_reported")
@@ -6321,7 +6314,7 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(gate.FROZEN_CAPS["companion_serve_launches"], 4)
         self.assertEqual(gate.FROZEN_CAPS["companion_up_invocations"], 1)
         self.assertEqual(gate.FROZEN_CAPS["relay_tunnel_creations"], 2)
-        self.assertEqual(gate.FROZEN_CAPS["provider_attempts"], 2)
+        self.assertEqual(gate.FROZEN_CAPS["provider_attempts"], 1)
         self.assertEqual(gate.FROZEN_CAPS["automatic_retries"], 0)
         manifest = gate.live_manifest()
         self.assertTrue(
@@ -6362,11 +6355,11 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertFalse(
             manifest["verdict_policy"]["overall_n3_pass"]["automated_roll_up"]
         )
-        self.assertEqual(manifest["provider_budget_ceiling"], 2)
-        self.assertEqual(manifest["manifest_id"], "n3-live-lifecycle-v6")
+        self.assertEqual(manifest["provider_budget_ceiling"], 1)
+        self.assertEqual(manifest["manifest_id"], "n3-live-lifecycle-v7")
         self.assertEqual(
             gate.FROZEN_MANIFEST_SHA256,
-            "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9",
+            "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692",
         )
         self.assertEqual(
             preflight_gate.SCENARIO_MANIFEST_SHA256,
@@ -6394,7 +6387,7 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(manifest["startup_narration"]["resolved_model"], "openai/gpt-6-luna")
         self.assertEqual(
             [task["task"] for task in manifest["startup_tasks"]],
-            ["action_prediction", "dm_main"],
+            ["dm_main"],
         )
         self.assertTrue(
             all(
@@ -6406,8 +6399,8 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertTrue(
             all(task["fallbacks_allowed"] is False for task in manifest["startup_tasks"])
         )
-        self.assertEqual(manifest["startup_narration"]["max_task_receipts"], 2)
-        self.assertEqual(manifest["startup_narration"]["max_provider_attempts"], 2)
+        self.assertEqual(manifest["startup_narration"]["max_task_receipts"], 1)
+        self.assertEqual(manifest["startup_narration"]["max_provider_attempts"], 1)
         self.assertEqual(manifest["startup_narration"]["max_combined_cost_usd"], 0.05)
         self.assertEqual(manifest["caps"]["provider_cost_cap_usd"], 0.05)
         self.assertEqual(manifest["caps"]["cumulative_narration_cost_cap_usd"], 1.0)
@@ -6430,11 +6423,11 @@ ACTIVE_PROFILE = "n3-luna"
             "companion_not_installed_in_capture_root",
         )
         self.assertEqual(
-            plan["manifest"]["manifest_id"], "n3-live-lifecycle-v6"
+            plan["manifest"]["manifest_id"], "n3-live-lifecycle-v7"
         )
         self.assertEqual(
             plan["manifest_sha256"],
-            "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9",
+            "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692",
         )
         self.assertTrue(
             {
@@ -8172,7 +8165,7 @@ ACTIVE_PROFILE = "n3-luna"
                 "is_gate_pass",
             }.issubset(summary_record)
         )
-        self.assertEqual(summary_record["manifest_id"], "n3-live-lifecycle-v6")
+        self.assertEqual(summary_record["manifest_id"], "n3-live-lifecycle-v7")
         self.assertEqual(summary_record["manifest_sha256"], gate.FROZEN_MANIFEST_SHA256)
         self.assertEqual(
             run_record["preflight_manifest_sha256"],
@@ -9715,10 +9708,10 @@ ACTIVE_PROFILE = "n3-luna"
             + runner.recovery_attempts,
             gate.FROZEN_CAPS["relay_tunnel_creations"],
         )
-        self.assertEqual(gate.FROZEN_CAPS["provider_attempts"], 2)
+        self.assertEqual(gate.FROZEN_CAPS["provider_attempts"], 1)
         self.assertEqual(
             [task["task"] for task in gate.live_manifest()["startup_tasks"]],
-            ["action_prediction", "dm_main"],
+            ["dm_main"],
         )
 
     def test_provider_attempt_outside_l03_startup_window_is_fail(self) -> None:
@@ -9745,7 +9738,7 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(result["verdict"], "FAIL")
         self.assertEqual(result["reservation_count"], 1)
 
-    def test_provider_ledger_accepts_exactly_two_attempts_in_startup_window(self) -> None:
+    def test_provider_ledger_accepts_exactly_one_attempt_in_startup_window(self) -> None:
         sandbox = self.root / gate.CAPTURE_RELATIVE
         state = self.root / gate.EVIDENCE_BASE / self.run_id / "state"
         ledger = Path(
@@ -9778,15 +9771,6 @@ ACTIVE_PROFILE = "n3-luna"
                 "pid": 444,
                 "timestamp_utc": (TEST_NOW + timedelta(seconds=2)).isoformat(),
             },
-            {
-                "event": "reservation",
-                "schema_version": 1,
-                "budget": gate.PROVIDER_BUDGET,
-                "run_id": self.run_id,
-                "reservation_number": 2,
-                "pid": 444,
-                "timestamp_utc": (TEST_NOW + timedelta(seconds=3)).isoformat(),
-            },
         ]
         ledger.write_text(
             "".join(json.dumps(item, sort_keys=True) + "\n" for item in records),
@@ -9803,7 +9787,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         self.assertEqual(accepted["verdict"], "PASS")
         self.assertTrue(accepted["startup_window_verified"])
-        self.assertEqual(accepted["attempt_count"], 2)
+        self.assertEqual(accepted["attempt_count"], 1)
 
         records[-1]["timestamp_utc"] = (
             TEST_NOW - timedelta(seconds=1)
@@ -9852,7 +9836,7 @@ ACTIVE_PROFILE = "n3-luna"
                 TEST_NOW + timedelta(seconds=5),
             ),
         )
-        self.assertEqual(repeated_attempt["attempt_count"], 3)
+        self.assertEqual(repeated_attempt["attempt_count"], 2)
         self.assertEqual(repeated_attempt["verdict"], "FAIL")
         self.assertFalse(repeated_attempt["startup_window_verified"])
         self.assertEqual(repeated_attempt["refusal_count"], 1)
@@ -9940,7 +9924,7 @@ ACTIVE_PROFILE = "n3-luna"
                 "row_id": "L03",
                 "verdict": "PASS",
                 "reason": "row_passed_before_final_ledger_check",
-                "observed": {"startup_task_receipt_count": 2},
+                "observed": {"startup_task_receipt_count": 1},
             }
         )
 
@@ -9958,7 +9942,7 @@ ACTIVE_PROFILE = "n3-luna"
         self.assertEqual(
             observed["provider_refusal_ownership_labels"], ["child_process"]
         )
-        self.assertEqual(observed["startup_task_receipt_count"], 2)
+        self.assertEqual(observed["startup_task_receipt_count"], 1)
         self.assertEqual(runner.infrastructure_failures, [])
         self.assertEqual(
             runner.semantic_failures, ["row_assertion_failed:L03"]
@@ -10039,7 +10023,7 @@ ACTIVE_PROFILE = "n3-luna"
         )
         refusal = gate._l03_provider_refusal_result(refusal_window)
         self.assertEqual(refusal_window["verdict"], "FAIL")
-        self.assertEqual(refusal_window["reservation_count"], 2)
+        self.assertEqual(refusal_window["reservation_count"], 1)
         self.assertEqual(refusal_window["refusal_count"], 2)
         self.assertEqual(refusal.verdict, "FAIL")
         self.assertEqual(
@@ -10153,7 +10137,7 @@ ACTIVE_PROFILE = "n3-luna"
                 "row_id": "L03",
                 "verdict": "PASS",
                 "reason": "startup_completed",
-                "observed": {"startup_task_receipt_count": 2},
+                "observed": {"startup_task_receipt_count": 1},
             }
         )
 
@@ -10928,7 +10912,7 @@ class L03ProviderRefusalContractTests(unittest.TestCase):
                 "row_id": "L03",
                 "verdict": "PASS",
                 "reason": "row_passed_before_final_ledger_check",
-                "observed": {"startup_task_receipt_count": 2},
+                "observed": {"startup_task_receipt_count": 1},
             }
         ]
         runner.semantic_failures = []

@@ -21,6 +21,7 @@ import shutil
 import sqlite3
 from datetime import datetime
 from pathlib import Path
+from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver
 from utils.pc_manager import replace_party_tracker_data
 from core.memory.memory_portability import snapshot_memory_db
@@ -403,6 +404,7 @@ def clear_campaign_memory():
 
 def perform_reset_logic():
     """The core logic of the reset, without prompts or top-level error handling."""
+    after_move.join()  # TABLETOP MODE
     # Phase 1: Backup everything
     backup_dir = create_backup()
     # TABLETOP MODE: away threads never survive a reset.

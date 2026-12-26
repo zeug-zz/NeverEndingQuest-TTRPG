@@ -72,6 +72,7 @@ except:
 from utils.module_path_manager import ModulePathManager
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.encoding_utils import sanitize_text, safe_json_load, safe_json_dump
+from core.managers import after_move  # TABLETOP MODE
 from core.managers.status_manager import (
     status_generating_summary,
     status_updating_journal,
@@ -996,12 +997,14 @@ def update_journal_with_summary(
                     try:
                         import subprocess
 
-                        result = subprocess.run(
-                            [sys.executable, "scripts/memory_management/compress_memories.py"],
-                            capture_output=True,
-                            text=True,
-                            timeout=5,
-                        )
+                        # TABLETOP MODE: an abandoned job starts no writer.
+                        with after_move.writing():
+                            result = subprocess.run(
+                                [sys.executable, "scripts/memory_management/compress_memories.py"],
+                                capture_output=True,
+                                text=True,
+                                timeout=5,
+                            )
                         if result.returncode == 0:
                             debug_print("Compressed memories for AI consumption")
                     except Exception as compress_error:

@@ -73,7 +73,6 @@ _ALLOWED_RAW_CALLS = {
 
 _REQUIRED_PRODUCTION_FILES = frozenset(
     {
-        "utils/action_predictor.py",
         "web/web_interface.py",
         "core/generators/area_generator.py",
         "scripts/run_critical_narrative_repair.py",
@@ -81,7 +80,6 @@ _REQUIRED_PRODUCTION_FILES = frozenset(
 )
 
 _MIXED_PURPOSE_FUNCTIONS = {
-    "utils/action_predictor.py": ("predict_actions_required",),
     "web/web_interface.py": (
         "fetch_npc_descriptions.generate_descriptions",
         "_generate_toolkit_npc_description",

@@ -14,6 +14,8 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
+from core.combat.display_tags import display_combatant_names
+
 from .limits import (
     MAX_COMBATANTS,
     MAX_PLAYER_TEXT_BYTES,
@@ -502,7 +504,8 @@ def _project_combatant(value: object) -> dict[str, object]:
     ):
         raise ProjectionError("canonical combatant fields are invalid")
     return {
-        "name": render_safe_markdown(name) or "",
+        # TABLETOP MODE: Display only; the player view sends no name back.
+        "name": render_safe_markdown(display_combatant_names(name)) or "",
         "kind": kind,
         "initiative": initiative,
         "status": status,

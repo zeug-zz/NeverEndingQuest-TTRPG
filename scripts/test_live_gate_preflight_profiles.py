@@ -1703,13 +1703,11 @@ class TestLiveGatePreflightProfiles(unittest.TestCase):
                 "travel_action_responses": 1,
                 "gameplay_validation_responses": 1,
                 "transition_validation_responses": 1,
-                "transition_narration_responses": 1,
             },
             "response_call_sequences": {
                 "travel_action": 2,
                 "transition_validation": 3,
                 "gameplay_validation": 4,
-                "transition_narration": 5,
             },
             "complete": True,
         }
@@ -2396,7 +2394,6 @@ class TestPreflightStubAndSafety(unittest.TestCase):
         expected_tasks = {
             "travel_narration",
             "safety_review",
-            "action_prediction",
             "combat_main",
             "dm_main",
             "adventure_summary",
@@ -2440,8 +2437,6 @@ class TestPreflightStubAndSafety(unittest.TestCase):
         )
         self.assertIsInstance(responses["safety_review"]["safe"], bool)
         self.assertIsInstance(responses["safety_review"]["reason"], str)
-        self.assertIsInstance(responses["action_prediction"]["requires_actions"], bool)
-        self.assertIsInstance(responses["action_prediction"]["reason"], str)
         self.assertEqual(
             set(responses["dm_main"]), {"narration", "actions"}
         )
@@ -7326,7 +7321,6 @@ class TestProfileCharacterizationRunner(unittest.TestCase):
                                     "travel_action_responses": 1,
                                     "gameplay_validation_responses": 1,
                                     "transition_validation_responses": 1,
-                                    "transition_narration_responses": 1,
                                 },
                                 "complete": True,
                             },
@@ -8619,13 +8613,11 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
                 "travel_action_responses": 1,
                 "gameplay_validation_responses": 1,
                 "transition_validation_responses": 1,
-                "transition_narration_responses": 1,
             },
             "response_call_sequences": {
                 "travel_action": 2,
                 "transition_validation": 3,
                 "gameplay_validation": 4,
-                "transition_narration": 5,
             },
             "complete": True,
         }
@@ -8664,20 +8656,17 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
             ("safety_review", "core/generators/module_stitcher.py"),
             ("travel_narration", "core/generators/module_stitcher.py"),
             ("safety_review", "core/generators/module_stitcher.py"),
-            ("action_prediction", "utils/action_predictor.py"),
             ("dm_main", "main.py"),
             ("dm_validation", "core/ai/action_handler.py"),
-            ("action_prediction", "utils/action_predictor.py"),
             ("dm_main", "main.py"),
             ("dm_main", "core/ai/transition_validator.py"),
             ("dm_validation", "main.py"),
-            ("dm_main", "core/ai/action_handler.py"),
             ("adventure_summary", "core/ai/cumulative_summary.py"),
             ("adventure_summary", "core/ai/cumulative_summary.py"),
             ("adventure_summary", "core/ai/cumulative_summary.py"),
         )
         call_kwargs = {
-            6: {
+            5: {
                 "messages": [
                     {
                         "role": "user",
@@ -8685,12 +8674,12 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
                     }
                 ]
             },
-            9: {
+            7: {
                 "messages": [
                     {"role": "user", "content": turn["utterance"]}
                 ]
             },
-            10: {
+            8: {
                 "messages": [
                     {
                         "role": "user",
@@ -8700,25 +8689,23 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
                     }
                 ]
             },
-            11: {"messages": [{"role": "assistant", "content": response}]},
+            9: {"messages": [{"role": "assistant", "content": response}]},
         }
         resolved = [
             resolver(task, source_file, (), call_kwargs.get(sequence, {}))
             for sequence, (task, source_file) in enumerate(call_pairs, start=1)
         ]
+        self.assertIsNone(resolved[4])
         self.assertIsNone(resolved[5])
-        self.assertIsNone(resolved[6])
-        self.assertEqual(resolved[8], response)
-        self.assertIsNotNone(resolved[9])
-        self.assertIsNotNone(resolved[10])
-        self.assertIsNotNone(resolved[11])
+        self.assertEqual(resolved[6], response)
+        self.assertIsNotNone(resolved[7])
+        self.assertIsNotNone(resolved[8])
         self.assertEqual(
             resolver.proof()["response_call_sequences"],
             {
-                "travel_action": 9,
-                "transition_validation": 10,
-                "gameplay_validation": 11,
-                "transition_narration": 12,
+                "travel_action": 7,
+                "transition_validation": 8,
+                "gameplay_validation": 9,
             },
         )
         calls = [
@@ -8746,10 +8733,9 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
         )
         expected_proof = self._travel_proof(turn)
         expected_proof["response_call_sequences"] = {
-            "travel_action": 9,
-            "transition_validation": 10,
-            "gameplay_validation": 11,
-            "transition_narration": 12,
+            "travel_action": 7,
+            "transition_validation": 8,
+            "gameplay_validation": 9,
         }
         self.assertEqual(proof, expected_proof)
 
@@ -8757,13 +8743,13 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
             **result,
             "calls": [dict(call) for call in result["calls"]],
         }
-        out_of_order["calls"][9]["task"], out_of_order["calls"][9]["source_file"] = (
-            out_of_order["calls"][10]["task"],
-            out_of_order["calls"][10]["source_file"],
+        out_of_order["calls"][7]["task"], out_of_order["calls"][7]["source_file"] = (
+            out_of_order["calls"][8]["task"],
+            out_of_order["calls"][8]["source_file"],
         )
-        out_of_order["calls"][10]["task"], out_of_order["calls"][10]["source_file"] = (
-            result["calls"][9]["task"],
-            result["calls"][9]["source_file"],
+        out_of_order["calls"][8]["task"], out_of_order["calls"][8]["source_file"] = (
+            result["calls"][7]["task"],
+            result["calls"][7]["source_file"],
         )
         with self.assertRaisesRegex(
             CharacterizationError, "checkpoint_travel_call_order_mismatch"
@@ -8776,9 +8762,9 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
             **result,
             "calls": [
                 *[dict(call) for call in result["calls"]],
-                {"sequence": 16, "task": "dm_main", "source_file": "main.py"},
+                {"sequence": 13, "task": "dm_main", "source_file": "main.py"},
             ],
-            "call_count": 16,
+            "call_count": 13,
         }
         with self.assertRaisesRegex(
             CharacterizationError, "checkpoint_travel_call_path_mismatch"
@@ -8792,7 +8778,7 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
             "calls": [
                 {**call, "sequence": sequence}
                 for sequence, call in enumerate(
-                    (call for call in result["calls"] if call["sequence"] != 9),
+                    (call for call in result["calls"] if call["sequence"] != 7),
                     start=1,
                 )
             ],
@@ -8811,7 +8797,7 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
                 **result["checkpoint_travel"],
                 "response_call_sequences": {
                     **result["checkpoint_travel"]["response_call_sequences"],
-                    "travel_action": 6,
+                    "travel_action": 5,
                 },
             },
         }
@@ -8823,8 +8809,8 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
             )
 
         old_wrong_shape_calls = [dict(call) for call in result["calls"]]
-        old_wrong_shape_calls[6]["task"] = "dm_validation"
-        old_wrong_shape_calls[6]["source_file"] = "main.py"
+        old_wrong_shape_calls[5]["task"] = "dm_validation"
+        old_wrong_shape_calls[5]["source_file"] = "main.py"
         old_wrong_shape = {
             **result,
             "calls": old_wrong_shape_calls,
@@ -8894,7 +8880,6 @@ class TestCheckpointTravelPreparation(unittest.TestCase):
                 "travel_action_responses": 1,
                 "gameplay_validation_responses": 0,
                 "transition_validation_responses": 0,
-                "transition_narration_responses": 0,
             },
         )
 
@@ -10230,13 +10215,11 @@ class TestCheckpointProfileEvidenceValidation(unittest.TestCase):
                 "travel_action_responses": 1,
                 "gameplay_validation_responses": 1,
                 "transition_validation_responses": 1,
-                "transition_narration_responses": 1,
             },
             "response_call_sequences": {
                 "travel_action": 2,
                 "transition_validation": 3,
                 "gameplay_validation": 4,
-                "transition_narration": 5,
             },
             "complete": True,
         }
@@ -10348,7 +10331,6 @@ class TestCheckpointProfileEvidenceValidation(unittest.TestCase):
                     "travel_action": 2,
                     "transition_validation": 2,
                     "gameplay_validation": 4,
-                    "transition_narration": 5,
                 }
             }
         )

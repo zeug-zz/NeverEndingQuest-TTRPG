@@ -1,7 +1,7 @@
 # N3 Linux arm64 owner sheet
 
 ## What this is / is not
-- This is the booked, owner-run Linux arm64 live leg; it can expose a public tunnel and make exactly two paid provider attempts.
+- This is the booked, owner-run Linux arm64 live leg; it can expose a public tunnel and make exactly one paid provider attempt.
 - A provider-free rehearsal never counts as a live leg or N3 PASS. Docker Desktop on a Mac is rehearsal-only, never `run`.
 - Never mount, copy, print, or send the owner's real `config.py`; the runner creates a minimal ephemeral config from the selected provider key.
 - Keep that key in a private file outside the checkout. Never send it.

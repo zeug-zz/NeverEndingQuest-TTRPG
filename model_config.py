@@ -8,9 +8,6 @@ DM_MAIN_MODEL = OPENAI_FALLBACK_MODEL
 DM_SUMMARIZATION_MODEL = OPENAI_FALLBACK_MODEL
 DM_VALIDATION_MODEL = OPENAI_FALLBACK_MODEL
 
-# --- Action Prediction Model (used in action_predictor.py) ---
-ACTION_PREDICTION_MODEL = OPENAI_FALLBACK_MODEL  # Use full model for accurate action prediction
-
 # --- Combat Simulation Models (used in combat_manager.py) ---
 COMBAT_MAIN_MODEL = OPENAI_FALLBACK_MODEL
 # COMBAT_SCHEMA_UPDATER_MODEL - This was defined but not directly used.
@@ -38,7 +35,6 @@ DM_MINI_MODEL = OPENAI_FALLBACK_MODEL              # Used for simple conversatio
 DM_FULL_MODEL = OPENAI_FALLBACK_MODEL                   # Used for complex actions requiring JSON operations
 
 # --- Model Routing Settings ---
-ENABLE_INTELLIGENT_ROUTING = True                        # Enable/disable action-based model routing
 MAX_VALIDATION_RETRIES = 1                              # Retry with full model after this many validation failures
 
 # Client-level timeout policy is owned by utils.ai_client_factory; callers must
@@ -298,7 +294,6 @@ COMPLEX_TASKS = [
     "dm_main",              # Main DM responses
     "dm_validation",        # Response validation
     "combat_main",          # Combat simulation
-    "action_prediction",    # Action prediction
     "character_validator",  # Character validation
     "npc_builder",          # NPC generation
     "monster_builder",      # Monster generation
@@ -330,7 +325,6 @@ TASK_TEMPERATURES = {
     "dm_main": 0.7,
     "dm_validation": 0.1,  # Low temp for validation
     "combat_main": 0.7,
-    "action_prediction": 0.7,
     "validation": 0.3,     # Low temp for analytical tasks
     "summaries": 0.8,
     "updates": 0.7,
@@ -349,10 +343,6 @@ TASK_POLICY_SAMPLING = {
     "world_weaver": {
         "reasoning": {"family": "reasoning"},
         "non_reasoning": {"family": "non_reasoning", "temperature": 0.8},
-    },
-    "action_prediction": {
-        "reasoning": {"family": "reasoning"},
-        "non_reasoning": {"family": "non_reasoning", "temperature": 0.7},
     },
     "adventure_summary": {
         "reasoning": {"family": "reasoning"},

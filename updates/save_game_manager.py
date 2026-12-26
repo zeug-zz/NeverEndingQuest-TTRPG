@@ -74,6 +74,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 # Import our existing utilities
 from utils.file_operations import safe_write_json, safe_read_json
+from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver
 from utils.campaign_identity import CAMPAIGN_FILE, get_or_create_campaign_instance_id, restore_campaign_state
 from utils.pc_manager import (
@@ -1038,6 +1039,7 @@ class SaveGameManager:
         Returns:
             Tuple of (success: bool, message: str)
         """
+        after_move.join()  # TABLETOP MODE
         try:
             # TABLETOP MODE: Capture an existing legacy campaign's minted scope in the save.
             if os.path.exists(CAMPAIGN_FILE) and get_or_create_campaign_instance_id() is None:
@@ -1196,6 +1198,7 @@ class SaveGameManager:
         Returns:
             Tuple of (success: bool, message: str)
         """
+        after_move.join()  # TABLETOP MODE
         try:
             save_dir = self.get_save_directory()
             save_path = f"{save_dir}/{save_folder}"
@@ -1932,6 +1935,7 @@ class SaveGameManager:
         Returns:
             Tuple of (success: bool, message: str)
         """
+        after_move.join()  # TABLETOP MODE
         # Step 1: Validate target (Step 2.1 validator)
         is_valid, result = self._validate_restore_target(module, save_folder)
         if not is_valid:

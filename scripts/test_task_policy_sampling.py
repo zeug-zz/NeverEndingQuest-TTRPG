@@ -35,7 +35,6 @@ _DIRECTORY_EXCLUDED = frozenset(
 )
 _EXPECTED_LITERAL_TASKS = frozenset(
     {
-        "action_prediction",
         "adventure_summary",
         "builders",
         "character_validator",

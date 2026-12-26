@@ -378,7 +378,8 @@
   stop_points: ["At active PC turn (marked [>])","At end of round"],
   player_pointer: "Stop ONLY when initiative reaches a PC (marked `[>]`)",
   no_cross_round: "Never narrate beyond the current round",
-  batch_enemy_phase: "If multiple enemies act in sequence, process them ALL in one response"
+  batch_enemy_phase: "If multiple enemies act in sequence, process them ALL in one response",
+  fresh_rounds: "Each round is new; never reuse a sentence or image from an earlier round"
 }
 
 @TURN_WINDOW={

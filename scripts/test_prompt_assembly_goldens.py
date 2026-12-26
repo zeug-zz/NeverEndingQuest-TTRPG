@@ -53,7 +53,6 @@ def _make_config_stub():
     config.DM_FULL_MODEL = "fixture-full"
     config.MAX_VALIDATION_RETRIES = 2
     config.MULTIPLAYER_MODE = True
-    config.ENABLE_INTELLIGENT_ROUTING = False
     config.USE_GPT5_MODELS = False
     config.GPT5_MINI_MODEL = "fixture-gpt-mini"
     config.GPT5_FULL_MODEL = "fixture-gpt-full"
@@ -64,17 +63,6 @@ def _make_config_stub():
 
     config.__getattr__ = fallback_config_value
     return config
-
-
-def _action_predictor_stub():
-    predictor = types.ModuleType("utils.action_predictor")
-    predictor.predict_actions_required = lambda _user_input: {
-        "requires_actions": False,
-        "reason": "fixture",
-    }
-    predictor.extract_actual_actions = lambda _content: []
-    predictor.log_prediction_accuracy = lambda *_args, **_kwargs: None
-    return predictor
 
 
 def _import_main_owner():
@@ -577,7 +565,6 @@ def _run_narrator_case(party_size: int, kind: str, setup=None) -> Dict[str, Any]
 
             config_stubs = {
                 "config": config_stub,
-                "utils.action_predictor": _action_predictor_stub(),
                 "core.managers.campaign_manager": campaign_module,
                 "core.memory.memory_retrieval": memory_module,
             }

@@ -1133,17 +1133,10 @@ def _checkpoint_travel_response_resolver(
         ensure_ascii=True,
         separators=(",", ":"),
     )
-    transition_narration = (
-        "The party follows the open route and reaches "
-        + str(turn["target_location_name"])
-        + "."
-    )
-
     return _CheckpointTravelResponseResolver(
         turn=turn,
         gameplay_response=gameplay_response,
         transition_approval=transition_approval,
-        transition_narration=transition_narration,
     )
 
 
@@ -1166,7 +1159,6 @@ def _validate_checkpoint_travel_exchange(
             "travel_action_responses": 1,
             "gameplay_validation_responses": 1,
             "transition_validation_responses": 1,
-            "transition_narration_responses": 1,
         },
         "complete": True,
     }
@@ -1208,19 +1200,17 @@ def _validate_checkpoint_travel_exchange(
         ("dm_main", "main.py"),
         ("dm_main", "core/ai/transition_validator.py"),
         ("dm_validation", "main.py"),
-        ("dm_main", "core/ai/action_handler.py"),
     )
     path_keys = (
         "travel_action",
         "transition_validation",
         "gameplay_validation",
-        "transition_narration",
     )
     # The host performs one startup dm_main/main.py response before the
     # scripted travel turn. Only that one call site repeats; the
-    # transition_validator, gameplay-validation, and action_handler call
-    # sites each occur exactly once, during the scripted travel turn.
-    expected_site_counts = (2, 1, 1, 1)
+    # transition_validator and gameplay-validation call sites each occur
+    # exactly once, during the scripted travel turn.
+    expected_site_counts = (2, 1, 1)
     observed_site_sequences: list[list[int]] = []
     for pair, expected_count in zip(expected_path, expected_site_counts):
         matches = [
@@ -1292,22 +1282,18 @@ class _CheckpointTravelResponseResolver:
         turn: Mapping[str, Any],
         gameplay_response: str,
         transition_approval: str,
-        transition_narration: str,
     ) -> None:
         self.turn = dict(turn)
         self.gameplay_response = gameplay_response
         self.transition_approval = transition_approval
-        self.transition_narration = transition_narration
         self.travel_action_responses = 0
         self.gameplay_validation_responses = 0
         self.transition_validation_responses = 0
-        self.transition_narration_responses = 0
         self.call_sequence = 0
         self.response_call_sequences: dict[str, int | None] = {
             "travel_action": None,
             "transition_validation": None,
             "gameplay_validation": None,
-            "transition_narration": None,
         }
 
     def __call__(
@@ -1412,16 +1398,6 @@ class _CheckpointTravelResponseResolver:
             self.transition_validation_responses += 1
             return self.transition_approval
 
-        if task == "dm_main" and source_file == "core/ai/action_handler.py":
-            if (
-                self.transition_validation_responses != 1
-                or self.gameplay_validation_responses != 1
-                or self.transition_narration_responses != 0
-            ):
-                raise RouterStubError("transition narration call is out of sequence")
-            self.response_call_sequences["transition_narration"] = call_sequence
-            self.transition_narration_responses += 1
-            return self.transition_narration
         return None
 
     def proof(self) -> dict[str, Any]:
@@ -1429,7 +1405,6 @@ class _CheckpointTravelResponseResolver:
             "travel_action_responses": self.travel_action_responses,
             "gameplay_validation_responses": self.gameplay_validation_responses,
             "transition_validation_responses": self.transition_validation_responses,
-            "transition_narration_responses": self.transition_narration_responses,
         }
         return {
             "step_id": self.turn.get("step_id"),
@@ -1498,7 +1473,6 @@ def _retain_moved_resume_checkpoint(
             "travel_action_responses": 1,
             "gameplay_validation_responses": 1,
             "transition_validation_responses": 1,
-            "transition_narration_responses": 1,
         }
         or travel_proof.get("step_id") != travel_turn.get("step_id")
         or travel_proof.get("source_location_id")
@@ -6016,14 +5990,6 @@ def _characterization_stub_responses(fixture_id: str) -> dict[str, str]:
             {
                 "safe": True,
                 "reason": "Provider-free characterization stub; not a safety verdict.",
-            },
-            ensure_ascii=True,
-            separators=(",", ":"),
-        ),
-        "action_prediction": json.dumps(
-            {
-                "requires_actions": True,
-                "reason": "Use the conservative action-routing path in preflight.",
             },
             ensure_ascii=True,
             separators=(",", ":"),

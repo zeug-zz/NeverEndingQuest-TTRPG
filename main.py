@@ -68,6 +68,8 @@ See LICENSE file for full terms.
 # clear information architecture that prevents AI confusion.
 # ============================================================================
 
+import copy  # TABLETOP MODE
+import functools  # TABLETOP MODE
 import json
 import subprocess
 import os
@@ -153,12 +155,14 @@ from utils.character_creator import (
 )
 from utils import pc_manager
 from utils.save_roll_contract import calculate_concentration_dc
+from utils.roll_request_lines import missing_roll_lines  # TABLETOP MODE
 from model_config import NARRATOR_API_TIMEOUT_SECONDS
 from utils.llm_router import GameLLMTerminalError, llm
 from utils.llm_runtime import make_legacy_receipt_observer
 
 # Import new manager modules
 from core.managers import location_manager
+from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver  # TABLETOP MODE
 from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai import action_handler
@@ -3150,13 +3154,8 @@ def truncate_dm_notes(conversation_history):
     return conversation_history
 
 
-def check_and_process_location_transitions(
-    conversation_history, party_tracker_data, path_manager
-):
-    """
-    Check if there are any unprocessed location transitions in the conversation history
-    and process them to create summaries and compress the history.
-    """
+def _unprocessed_location_transition(conversation_history):
+    """Return the text of the latest transition still to be summarized, or None."""
     # Find the most recent transition that hasn't been processed yet
     last_transition_index = None
     last_transition_content = None
@@ -3172,14 +3171,14 @@ def check_and_process_location_transitions(
 
     if last_transition_index is None:
         # No transitions found
-        return conversation_history
+        return None
 
     # Check if this transition has already been processed (has a summary right before it)
     if last_transition_index > 0:
         prev_msg = conversation_history[last_transition_index - 1]
         if "=== LOCATION SUMMARY ===" in prev_msg.get("content", ""):
             # This transition has already been processed
-            return conversation_history
+            return None
 
     # Check if there's already a summary after this transition
     # If there are regular conversation messages after the transition, we should process it
@@ -3196,6 +3195,20 @@ def check_and_process_location_transitions(
 
     if not has_conversation_after:
         # No conversation after the transition yet, wait for next round
+        return None
+
+    return last_transition_content
+
+
+def check_and_process_location_transitions(
+    conversation_history, party_tracker_data, path_manager
+):
+    """
+    Check if there are any unprocessed location transitions in the conversation history
+    and process them to create summaries and compress the history.
+    """
+    last_transition_content = _unprocessed_location_transition(conversation_history)
+    if last_transition_content is None:
         return conversation_history
 
     # Extract the leaving location from the transition message
@@ -4072,6 +4085,12 @@ def process_ai_response(
 
         # If not a transition or levelup, proceed with normal processing
         narration = parsed_response.get("narration", "")
+        # TABLETOP MODE: A requested roll is always shown, and kept in history.
+        roll_lines = missing_roll_lines(actions, narration)
+        if roll_lines:
+            narration = "\n\n".join(filter(None, [narration, "\n".join(roll_lines)]))
+            parsed_response["narration"] = narration
+            response = json.dumps(parsed_response, ensure_ascii=False)
         sanitized_narration = sanitize_text(narration)
 
         # TABLETOP MODE: 3.3 Defer narration emission until after action processing
@@ -4778,18 +4797,7 @@ def get_ai_response(
     global should_inject_creation_prompt
     status_processing_ai()
 
-    # Import action predictor and config
-    from utils.action_predictor import (
-        predict_actions_required,
-        extract_actual_actions,
-        log_prediction_accuracy,
-    )
-    from config import (
-        ENABLE_INTELLIGENT_ROUTING,
-        DM_MINI_MODEL,
-        DM_FULL_MODEL,
-        MAX_VALIDATION_RETRIES,
-    )
+    from config import DM_FULL_MODEL, MAX_VALIDATION_RETRIES
     from config import USE_GPT5_MODELS, GPT5_MINI_MODEL, GPT5_FULL_MODEL
 
     from utils.ai_client_factory import get_fallback_notification
@@ -4799,7 +4807,7 @@ def get_ai_response(
     # Load current scene state for payload hygiene and routing decisions.
     party_tracker_data = load_json_file("party_tracker.json") or {}
 
-    # Get the last user message for action prediction
+    # The last user message, for the quality-control logs below.
     user_input = ""
     for msg in reversed(conversation_history):
         if msg.get("role") == "user":
@@ -4811,51 +4819,7 @@ def get_ai_response(
         "You are a master storyteller, cartographer of myth" in user_input
     )
 
-    # Predict if actions will be required (unless we're in a validation retry or module creation prompt)
-    if validation_retry_count == 0 and not has_module_creation_prompt:
-        prediction = predict_actions_required(user_input)
-    elif has_module_creation_prompt:
-        # Force full model when module creation prompt is present
-        prediction = {
-            "requires_actions": True,
-            "reason": "Module creation prompt detected - using full model",
-        }
-    else:
-        # On validation retry, force full model and skip prediction
-        prediction = {
-            "requires_actions": True,
-            "reason": "Validation retry - using full model",
-        }
-
-    # Determine which model to use based on intelligent routing and validation retry
-    if (
-        ENABLE_INTELLIGENT_ROUTING
-        and validation_retry_count == 0
-        and not has_module_creation_prompt
-    ):
-        # Use prediction to determine model (Phase 2 of token optimization)
-        selected_model = (
-            DM_MINI_MODEL if not prediction["requires_actions"] else DM_FULL_MODEL
-        )
-
-        # Log the routing decision
-        routing_info = (
-            "MINI MODEL" if not prediction["requires_actions"] else "FULL MODEL"
-        )
-        print(
-            f"DEBUG: MODEL ROUTING - Selected: {routing_info} (Prediction: {prediction['requires_actions']}, Reason: {prediction['reason']})"
-        )
-    else:
-        # Use full model (default behavior or validation retry)
-        selected_model = DM_FULL_MODEL
-        if validation_retry_count > 0:
-            print(
-                f"DEBUG: MODEL ROUTING - VALIDATION RETRY {validation_retry_count}: Using FULL MODEL"
-            )
-        else:
-            print(
-                f"DEBUG: MODEL ROUTING - Intelligent routing disabled, using FULL MODEL"
-            )
+    selected_model = DM_FULL_MODEL
 
     # Track model selection decision for quality control
     print(
@@ -4866,18 +4830,9 @@ def get_ai_response(
         model_selection_record = {
             "timestamp": datetime.now().isoformat(),
             "user_input": user_input[:200],  # First 200 chars
-            "prediction": prediction
-            if validation_retry_count == 0 and not has_module_creation_prompt
-            else None,
             "legacy_selected_model_hint": selected_model,
-            "routing_reason": prediction.get(
-                "reason", "Validation retry or module creation"
-            )
-            if validation_retry_count == 0
-            else f"Validation retry {validation_retry_count}",
             "validation_retry_count": validation_retry_count,
             "has_module_creation_prompt": has_module_creation_prompt,
-            "intelligent_routing_enabled": ENABLE_INTELLIGENT_ROUTING,
         }
 
         # Append to model selection log
@@ -5034,17 +4989,6 @@ def get_ai_response(
                 pass
         legacy_observer(receipt, raw_response)
 
-    # This approved tier hint replaces the competing legacy raw-model override.
-    # Predictor/retry/module-creation choices are retained as simple/complex;
-    # profiles and direct TASK_OVERRIDES remain the authoritative model policy.
-    model_tier = (
-        "simple"
-        if ENABLE_INTELLIGENT_ROUTING
-        and validation_retry_count == 0
-        and not has_module_creation_prompt
-        and not prediction["requires_actions"]
-        else "complex"
-    )
     try:
         # TABLETOP MODE: The main DM action envelope is parsed by the downstream handler.
         content = llm.call(
@@ -5053,7 +4997,7 @@ def get_ai_response(
             json_output=False,
             json_contract=True,
             empty_retry_limit=2,
-            model_tier=model_tier,
+            model_tier="complex",
             observer=observe_main_attempt,
             **call_options,
         )
@@ -5070,12 +5014,7 @@ def get_ai_response(
             messages_to_send.append({"role": "system", "content": fallback_msg})
     content = content.strip()
 
-    # Extract actual actions from the response for accuracy tracking (only on initial attempt)
     if validation_retry_count == 0:
-        actual_actions = extract_actual_actions(content)
-        # Log prediction accuracy
-        log_prediction_accuracy(user_input, prediction, actual_actions)
-
         # Track model selection result for quality control
         try:
             # Update the model selection record with actual outcome
@@ -5096,10 +5035,6 @@ def get_ai_response(
                 "cost_usd": observed_receipts[-1]["cost_usd"] if observed_receipts else None,
                 "cost_provenance": observed_receipts[-1]["cost_provenance"] if observed_receipts else "unpriced",
                 "cost_complete": observed_receipts[-1]["cost_complete"] if observed_receipts else False,
-                "prediction": prediction,
-                "actual_actions": actual_actions,
-                "prediction_correct": bool(actual_actions)
-                == prediction["requires_actions"],
                 "response_length": len(content),
             }
 
@@ -5700,6 +5635,50 @@ def _opening_scene_messages(conversation_history: list, names: list[str]) -> lis
         f"Speak to {', '.join(names)} by name, and end with something they can do right now."
     )
     return [*conversation_history, {"role": "user", "content": note}]
+
+
+def _summarize_transitions(conversation_history, party_tracker_data, path_manager):
+    """Summarize and compress finished visits, saving the history."""
+    # Loop until all unprocessed location transitions are handled
+    transitions_were_processed = False
+    while True:
+        original_length = len(conversation_history)
+        conversation_history = check_and_process_location_transitions(
+            conversation_history, party_tracker_data, path_manager
+        )
+        if len(conversation_history) == original_length:
+            break  # No compression occurred, we're done
+        else:
+            transitions_were_processed = True  # Mark that we did actual work
+    save_conversation_history(conversation_history)
+
+    # Only check for chunked compression if we actually processed transitions
+    if transitions_were_processed:
+        try:
+            from core.ai.chunked_compression_integration import (
+                check_and_perform_chunked_compression,
+            )
+
+            if check_and_perform_chunked_compression():
+                debug(
+                    "SUCCESS: Chunked compression performed after processing old transitions",
+                    category="conversation_management",
+                )
+                # Reload the compressed history
+                conversation_history = (
+                    load_json_file(json_file) or conversation_history
+                )
+        except Exception as e:
+            error(
+                f"FAILURE: Chunked compression check failed",
+                exception=e,
+                category="conversation_management",
+            )
+
+    # DISABLED: Module summary insertion now handled by inject_campaign_summaries with separate system messages
+    # conversation_history = check_and_process_module_transitions(conversation_history, party_tracker_data)
+    save_conversation_history(conversation_history)
+    return conversation_history
 
 
 def main_game_loop():
@@ -6736,47 +6715,24 @@ def main_game_loop():
             needs_conversation_history_update = False
 
         # Your essential cleanup script remains here, running every cycle.
-        # Loop until all unprocessed location transitions are handled
-        transitions_were_processed = False
         # TABLETOP MODE: weave the place just left, before its visit is compressed.
         world_weaver.on_turn_end(party_tracker_data, conversation_history)
-        while True:
-            original_length = len(conversation_history)
-            conversation_history = check_and_process_location_transitions(
+        # TABLETOP MODE: a move's summaries finish behind an open input.
+        if _unprocessed_location_transition(conversation_history) is None:
+            conversation_history = _summarize_transitions(
                 conversation_history, party_tracker_data, path_manager
             )
-            if len(conversation_history) == original_length:
-                break  # No compression occurred, we're done
-            else:
-                transitions_were_processed = True  # Mark that we did actual work
-        save_conversation_history(conversation_history)
-
-        # Only check for chunked compression if we actually processed transitions
-        if transitions_were_processed:
-            try:
-                from core.ai.chunked_compression_integration import (
-                    check_and_perform_chunked_compression,
+        else:
+            # On disk first, so nothing is lost if the job never writes.
+            safe_json_dump(conversation_history, json_file)
+            after_move.start(
+                functools.partial(
+                    _summarize_transitions,
+                    copy.deepcopy(conversation_history),
+                    copy.deepcopy(party_tracker_data),
+                    path_manager,
                 )
-
-                if check_and_perform_chunked_compression():
-                    debug(
-                        "SUCCESS: Chunked compression performed after processing old transitions",
-                        category="conversation_management",
-                    )
-                    # Reload the compressed history
-                    conversation_history = (
-                        load_json_file(json_file) or conversation_history
-                    )
-            except Exception as e:
-                error(
-                    f"FAILURE: Chunked compression check failed",
-                    exception=e,
-                    category="conversation_management",
-                )
-
-        # DISABLED: Module summary insertion now handled by inject_campaign_summaries with separate system messages
-        # conversation_history = check_and_process_module_transitions(conversation_history, party_tracker_data)
-        save_conversation_history(conversation_history)
+            )
 
         # Check for expired temporary effects
         try:
@@ -6867,6 +6823,12 @@ def main_game_loop():
             user_input_text = input(f"{stats_display} {player_name_display}: ")
         else:
             user_input_text = input("User: ")
+
+        # TABLETOP MODE: nothing below may run beside the after-move job.
+        if after_move.running():
+            status_processing_ai()
+        if after_move.take_reload():
+            conversation_history = load_json_file(json_file) or conversation_history
 
         # Skip processing if input is empty or only whitespace
         if not user_input_text or not user_input_text.strip():

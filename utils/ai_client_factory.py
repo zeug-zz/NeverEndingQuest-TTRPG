@@ -56,7 +56,7 @@ def _resolve_gpt5_chat_profile(
     """Resolve GPT-5 reasoning and verbosity settings for a task family."""
     normalized_task_id = (task_id or "default").lower()
 
-    if "validation" in normalized_task_id or normalized_task_id in {"action_prediction", "updates"}:
+    if "validation" in normalized_task_id or normalized_task_id == "updates":
         reasoning_effort = "low"
         verbosity = "low"
     elif "compression" in normalized_task_id:
