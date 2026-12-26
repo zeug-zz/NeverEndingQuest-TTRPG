@@ -6992,7 +6992,8 @@ def main_game_loop():
             if member_data_iter:
                 stats = {
                     "name": member_name_iter,  # Keep original case to match file names
-                    "display_name": member_name_iter.capitalize(),  # For display purposes
+                    # TABLETOP MODE: The model reads the sheet's name.
+                    "display_name": member_data_iter.get("name") or member_name_iter.capitalize(),
                     "level": member_data_iter.get("level", "N/A"),
                     "xp": member_data_iter.get("experience_points", "N/A"),
                     "hp": member_data_iter.get("hitPoints", "N/A"),
@@ -7020,9 +7021,7 @@ def main_game_loop():
                 if npc_data_iter:
                     stats = {
                         "name": npc_info_iter["name"],
-                        "display_name": npc_info_iter[
-                            "name"
-                        ].capitalize(),  # For display purposes
+                        "display_name": npc_data_iter.get("name") or npc_info_iter["name"],
                         "level": npc_data_iter.get(
                             "level", npc_info_iter.get("level", "N/A")
                         ),
@@ -7493,8 +7492,9 @@ def main_game_loop():
                     build_authoritative_state_packet(party_tracker_data)["place"]
                 )
                 # Format party members and NPCs for standard single-PC DM note
+                shown = {s["name"]: s["display_name"] for s in party_members_stats}
                 party_members_str = (
-                    ", ".join(party_members_list) if party_members_list else "None"
+                    ", ".join(shown.get(m, m) for m in party_members_list) or "None"
                 )
 
                 # TABLETOP MODE: A companion stored twice by case is listed once.

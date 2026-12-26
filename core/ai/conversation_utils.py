@@ -1302,7 +1302,8 @@ BACKSTORY: {member_data.get('backstory', 'N/A')[:120] if member_data.get('backst
                     supernatural_summary = get_supernatural_state_summary(member_data, include_effects=True)
                     if supernatural_summary:
                         formatted_data += f"SUPERNATURAL: {supernatural_summary}\n"
-                    character_message = f"Here's the updated character data for {name}:\n{formatted_data}\n"
+                    # TABLETOP MODE: Head the sheet with its name, not the file slug.
+                    character_message = f"Here's the updated character data for {member_data['name']}:\n{formatted_data}\n"
                     character_data.append({"role": "system", "content": character_message})
             except FileNotFoundError:
                 print(f"{member_file} not found. Skipping JSON data for {name}.")

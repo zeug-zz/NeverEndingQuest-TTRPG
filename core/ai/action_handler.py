@@ -3700,6 +3700,7 @@ def _process_character_rest(
             )
             return {
                 "character": character_name,
+                "name": character_data.get("name"),
                 "rest_type": rest_type,
                 "skipped": True,
                 "skip_reason": "dead",
@@ -3711,6 +3712,7 @@ def _process_character_rest(
 
         results = {
             "character": character_name,
+            "name": character_data.get("name"),  # TABLETOP MODE: for the model
             "rest_type": rest_type,
             "hp_restored": 0,
             "spell_slots_restored": 0,
@@ -3866,7 +3868,7 @@ def _format_rest_summary(rest_results: list, rest_type: str) -> str:
 
     # Character details
     for result in rest_results:
-        char_name = result.get("character", "Unknown")
+        char_name = result.get("name") or result.get("character", "Unknown")
         hp = result.get("hp_restored", 0)
         slots = result.get("spell_slots_restored", 0)
         features = result.get("features_reset", [])
