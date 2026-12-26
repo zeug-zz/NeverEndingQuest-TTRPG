@@ -254,6 +254,66 @@ class DepartureTests(unittest.TestCase):
             self.assertTrue(job.done.wait(WAIT))
 
 
+def _abandoned_move() -> None:
+    """A move whose job is abandoned before the cleanup can write."""
+    _move("A01", "A02", defer=True)
+    with mock.patch.object(location_manager.reconcile_location_state, "run",
+                           side_effect=after_move.Abandoned()):
+        after_move.start(lambda: None)
+        after_move.join(WAIT)
+
+
+class LeftoverTests(unittest.TestCase):
+    def test_an_abandoned_cleanup_is_finished_at_the_next_start(self):
+        sync = _Model()
+        with _sandbox(), _model(sync):
+            _move("A01", "A02", defer=False)
+            _arrive()
+            expected = _read(AREA)
+        later = _Model()
+        with _sandbox(), _model(later):
+            _abandoned_move()
+            _arrive()
+            self.assertEqual(len(_snapshots()), 1)
+            location_manager.finish_leftover_departures()
+            self.assertEqual(_read(AREA), expected)
+            self.assertEqual(_snapshots(), [])
+        self.assertEqual(later.prompts, sync.prompts)
+
+    def test_unusable_leftovers_never_stop_startup(self):
+        with _sandbox(), _model(_Model()):
+            for name, text in (("departure_broken", "{"), ("departure_list", "[]"),
+                               ("departure_bare", None)):
+                folder = Path("modules/logs") / name
+                folder.mkdir()
+                if text is not None:
+                    (folder / "finish_args.json").write_text(text, encoding="utf-8")
+            location_manager.finish_leftover_departures()
+            self.assertEqual(_snapshots(), [])
+
+    def test_restore_and_reset_drop_leftovers(self):
+        import updates.save_game_manager as saves
+        import utils.reset_campaign as reset
+
+        def restore() -> None:
+            _write(Path("save/save_metadata.json"), {})
+            saves.SaveGameManager()._execute_restore_core("save", {})
+
+        def wipe() -> None:
+            with mock.patch.object(reset, "create_backup", return_value="b"), \
+                    mock.patch.object(reset, "discover_modules", return_value=[]), \
+                    mock.patch.object(reset, "reset_global_state"), \
+                    mock.patch.object(reset, "clear_all_files"):
+                reset.perform_reset_logic()
+
+        for replace in (restore, wipe):
+            with self.subTest(replace=replace.__name__), _sandbox(), _model(_Model()):
+                _abandoned_move()
+                self.assertEqual(len(_snapshots()), 1)
+                replace()
+                self.assertEqual(_snapshots(), [])
+
+
 class ReplyOrderTests(unittest.TestCase):
     def test_arrival_text_first_and_other_actions_after_the_cleanup(self):
         reply = {"narration": "You arrive.", "actions": [

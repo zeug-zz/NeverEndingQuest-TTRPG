@@ -409,6 +409,7 @@ def perform_reset_logic():
     backup_dir = create_backup()
     # TABLETOP MODE: away threads never survive a reset.
     world_weaver.discard()
+    after_move.discard_departures()  # TABLETOP MODE
     
     # Phase 2: Reset all modules
     print(f"\n{CYAN}PHASE 2: Resetting all modules from backups...{RESET}")

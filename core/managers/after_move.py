@@ -23,12 +23,16 @@ Architecture:
 
 import atexit
 import functools
+import glob
+import shutil
 import subprocess
 import threading
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator, List, Optional
 
 LIMIT_SECONDS = 120.0
+DEPARTURE_DIR = "modules/logs"
+DEPARTURE_PREFIX = "departure_"
 
 
 class Abandoned(BaseException):
@@ -197,6 +201,17 @@ def start(work: Callable[[], None]) -> None:
         # Cleared only now, so a waiter always sees the work or the job.
         _deferred = None
         held.taken.set()
+
+
+def departure_snapshots() -> List[str]:
+    """Folders of departure cleanups that have not finished."""
+    return glob.glob(f"{DEPARTURE_DIR}/{DEPARTURE_PREFIX}*")
+
+
+def discard_departures() -> None:
+    """Drop unfinished cleanups of a game state that is being replaced."""
+    for snapshot in departure_snapshots():
+        shutil.rmtree(snapshot, ignore_errors=True)
 
 
 def take_reload() -> bool:

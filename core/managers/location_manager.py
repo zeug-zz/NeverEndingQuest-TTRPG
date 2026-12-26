@@ -74,6 +74,8 @@ from utils.encoding_utils import (
 )
 from utils.enhanced_logger import debug, info, warning, error, game_event, set_script_name
 
+_DEPARTURE_ARGS = "finish_args.json"
+
 # Set script name for logging
 set_script_name(__name__)
 
@@ -294,25 +296,67 @@ def _clean_up_departure(area_id: str, room: dict, module: str, from_name: str,
         snapshot = None
         try:
             os.makedirs("modules/logs", exist_ok=True)
-            snapshot = tempfile.mkdtemp(prefix="departure_", dir="modules/logs")
+            snapshot = tempfile.mkdtemp(prefix=after_move.DEPARTURE_PREFIX,
+                                        dir=after_move.DEPARTURE_DIR)
             history_copy = os.path.join(snapshot, "conversation_history.json")
             tracker_copy = os.path.join(snapshot, "party_tracker.json")
             shutil.copyfile(history_file, history_copy)
             shutil.copyfile("party_tracker.json", tracker_copy)
+            # What a later start needs if this job never finishes.
+            if not safe_write_json(os.path.join(snapshot, _DEPARTURE_ARGS), {
+                **finish.keywords, "area_id": area_id, "room": room,
+                "module": module, "history_segment": history_segment,
+            }, create_backup=False):
+                raise OSError("departure arguments were not written")
         except OSError as e:
             warning(f"FILE_OP: No departure snapshot, cleaning up now: {e}", category="file_operations")
             if snapshot:
                 shutil.rmtree(snapshot, ignore_errors=True)
         else:
             def finish_from_snapshot() -> None:
-                try:
-                    finish(history_copy, tracker_copy)
-                finally:
-                    shutil.rmtree(snapshot, ignore_errors=True)
+                finish(history_copy, tracker_copy)
+                # Kept when abandoned or failed, for the next start.
+                shutil.rmtree(snapshot, ignore_errors=True)
 
             after_move.defer(finish_from_snapshot)
             return
     finish(history_file, None)
+
+
+def _replay_departure(snapshot: str) -> None:
+    """Finish one leftover cleanup, then drop it, whether or not it worked."""
+    try:
+        args_file = os.path.join(snapshot, _DEPARTURE_ARGS)
+        if os.path.exists(args_file):
+            with open(args_file, encoding="utf-8") as handle:
+                args = json.load(handle)
+            _finish_departure(
+                **args,
+                history_file=os.path.join(snapshot, "conversation_history.json"),
+                tracker_file=os.path.join(snapshot, "party_tracker.json"),
+            )
+    except Exception as e:
+        error(f"FAILURE: Leftover departure cleanup failed: {snapshot}", exception=e,
+              category="file_operations")
+    shutil.rmtree(snapshot, ignore_errors=True)
+
+
+def _departure_age(snapshot: str) -> float:
+    try:
+        return os.path.getmtime(os.path.join(snapshot, _DEPARTURE_ARGS))
+    except OSError:
+        return 0.0
+
+
+def finish_leftover_departures() -> None:
+    """TABLETOP MODE: at game start, finish cleanups that never completed."""
+    after_move.join()  # no live snapshot may be taken for a leftover
+    leftovers = sorted(after_move.departure_snapshots(), key=_departure_age)
+    if not leftovers:
+        return
+    # As an after-move job: time limit, and save/load/reset wait for it.
+    after_move.start(lambda: [_replay_departure(snapshot) for snapshot in leftovers])
+    after_move.join()
 
 
 def handle_location_transition(
