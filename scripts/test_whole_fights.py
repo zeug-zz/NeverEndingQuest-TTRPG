@@ -617,6 +617,54 @@ class CompanionAttackTests(unittest.TestCase):
                         self.assertEqual("Giant Rat_1 hp_delta -7",
                                          action["parameters"]["changes"])
 
+    def harm(self, pcs, plan, changes="Takes 5 damage.", conditions=(), sheet=None):
+        turn = _Turn()
+        turn.encounter["creatures"] = [
+            c for c in turn.encounter["creatures"]
+            if c["type"] == "enemy" or c["name"] in ("Acheron", "Merisiel")[:pcs]]
+        turn.encounter["creatures"] += [
+            {"name": "Scout Kira", "type": "npc", "status": "alive",
+             "conditions": list(conditions)},
+            {"name": "Dryad Sylara", "type": "npc", "status": "alive"}]
+        hurt = _op("Acheron", "hp_delta", "x", delta=-5)
+        hurt["parameters"]["changes"] = changes
+        reply = {"plan": plan, "narration": "x", "combat_round": 2, "actions": [hurt]}
+        with patch("utils.pc_manager.get_character_state", lambda _name: sheet):
+            return check_enemy_reply(reply, turn.encounter, turn.definitions, turn)[0]
+
+    def test_a_companion_never_harms_their_own_side(self):
+        for pcs in (1, 4):
+            for plan, changes in (
+                    ("Scout Kira attacks Acheron.", "Takes 5 damage."),
+                    (["Giant Rat_1 attacks Acheron", "Scout Kira attacks Acheron"], "x"),
+                    ("Scout Kira attacks Dryad Sylara.", "Takes 5 damage."),
+                    ("Scout Kira attacks Giant Rat_1.", "Takes 5 damage from Scout Kira."),
+                    ("", "Scout Kira's arrow strikes Acheron for 5 damage")):
+                with self.subTest(pcs=pcs, plan=plan, changes=changes):
+                    self.assertIn("Scout Kira is a companion", self.harm(pcs, plan, changes))
+
+    def test_an_enemy_hit_beside_a_companion_still_applies(self):
+        for plan in ("Giant Rat_1 attacks Acheron. Scout Kira attacks Giant Rat_1.",
+                     "Giant Rat_1 attacks Acheron. Scout Kira attacks Acheron's attacker.",
+                     "Scout Kira does not attack Acheron; Scout Kira shouts."):
+            self.assertIsNone(self.harm(1, plan, "Takes 5 damage from Giant Rat_1."), plan)
+
+    def test_a_turned_companion_may_strike_their_own_side(self):
+        plan = "Scout Kira attacks Acheron."
+        self.assertIsNone(self.harm(1, plan, conditions=["charmed"]))
+        for sheet in ({"condition_affected": ["confused"]},
+                      {"temporaryEffects": [{"name": "Dominate Person"}]}):
+            self.assertIsNone(self.harm(4, plan, sheet=sheet), sheet)
+
+    def test_the_brawl_line_is_sent_once_and_only_with_an_acting_ally(self):
+        turn = _Turn()
+        line = "pull them apart or speak"
+        self.assertNotIn(line, build_enemy_prompt(turn.encounter, turn.definitions, turn, []))
+        turn.encounter["creatures"].append({"name": "Scout Kira", "type": "npc"})
+        turn.get_remaining_enemies_for_round = lambda: ["Giant Rat_1", "Scout Kira"]
+        prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+        self.assertEqual(1, prompt.count(line))
+
     def test_a_change_to_a_hero_told_only_there_is_still_refused(self):
         texts = (
             "%s takes 5 damage",
