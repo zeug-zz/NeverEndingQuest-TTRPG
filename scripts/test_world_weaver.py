@@ -229,7 +229,7 @@ class WeaveTests(_TempCampaign):
             fake.assert_called_once()
             args, kwargs = fake.call_args
             self.assertEqual(args[0], "world_weaver")
-            self.assertEqual(kwargs, {"max_tokens": 700, "allow_fallback": False})
+            self.assertEqual(kwargs, {"allow_fallback": False})
             request = args[1][1]["content"]
             self.assertIn("Players: I name the cat Biscuit.\nNarrator: Biscuit purrs.", request)
             for hidden in ("SECRET", "HIDDEN", "ARRIVAL", "transition"):

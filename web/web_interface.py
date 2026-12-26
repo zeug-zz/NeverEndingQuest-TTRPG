@@ -6494,7 +6494,6 @@ def _generate_toolkit_npc_description(
                 {"role": "user", "content": ai_prompt},
             ],
             json_output=False,
-            max_tokens=300,
         )
         description = response_text.strip()
         if not description:

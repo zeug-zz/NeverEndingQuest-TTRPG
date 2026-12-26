@@ -1378,16 +1378,14 @@ class RemainingCallsiteContracts(unittest.TestCase):
         request = fake.calls[0]
         self.assertEqual(request["task"], "location_summarizer")
         self.assertEqual(_message_digest(request["messages"]), PRE_MIGRATION_MESSAGE_DIGESTS["location_summarizer"])
-        self.assertEqual(request["max_tokens"], 650)
+        self.assertNotIn("max_tokens", request)
         self.assertFalse({"model", "temperature", "timeout", "client"}.intersection(request))
 
         failing = _FakeFacade(failure=RuntimeError("provider down"))
-        with mock.patch.object(llm_router.llm, "call", side_effect=failing), mock.patch.object(
-            location_summarizer.time, "sleep", return_value=None
-        ):
-            result = summarizer._generate_ai_chronicle("Start", "End", [], {}, [])
-        self.assertIsNone(result)
-        self.assertEqual(len(failing.calls), 3)
+        with mock.patch.object(llm_router.llm, "call", side_effect=failing):
+            with self.assertRaises(RuntimeError):
+                summarizer._generate_ai_chronicle("Start", "End", [], {}, [])
+        self.assertEqual(len(failing.calls), 1)
 
     def test_generator_initializers_do_not_create_provider_clients(self) -> None:
         scratch_modules = ROOT / "tmp" / "router-rollout" / "g6" / "modules"
@@ -3287,7 +3285,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
             canonical = npc_name_canonicalizer.call_mini_model_for_name("Sir Aldric Stoneheart")
         self.assertEqual(canonical, "Aldric")
         self._assert_utility_request(
-            fake.calls[0], "npc_name_canonicalizer", "npc_name_canonicalizer", {"max_tokens": 20}
+            fake.calls[0], "npc_name_canonicalizer", "npc_name_canonicalizer", {}
         )
         self.assertEqual(len(fake.calls), 1)
         create_client.assert_not_called()
@@ -3302,7 +3300,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
         self.assertEqual(fallback, "Aldric")
         self.assertEqual(len(failing.calls), 1)
         self._assert_utility_request(
-            failing.calls[0], "npc_name_canonicalizer", "npc_name_canonicalizer", {"max_tokens": 20}
+            failing.calls[0], "npc_name_canonicalizer", "npc_name_canonicalizer", {}
         )
 
     def test_npc_reconciler_router_confirmation_and_fail_closed(self) -> None:
@@ -3826,7 +3824,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
         )
         self.assertEqual(
             {key: value for key, value in request.items() if key not in {"task", "messages"}},
-            {"json_output": False, "max_tokens": 300},
+            {"json_output": False},
         )
         self.assertFalse(
             {"model", "temperature", "top_p", "timeout", "client", "extra_body", "observer"}.intersection(request)
