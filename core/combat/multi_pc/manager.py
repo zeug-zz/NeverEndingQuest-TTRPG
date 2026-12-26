@@ -1117,14 +1117,27 @@ class MultiPCCombatManager:
                 status_update = " [Bloodied]"
                 status_text = "bloodied"
 
-            # UPSTREAM ALIGNMENT: Queue character update for deferred persistence
+            # TABLETOP MODE: Damage to a party member goes on the sheet now.
             if target.type == CombatantType.PC:
-                damage_taken = previous_hp - target.hp
-                change_desc = f"took {damage_taken} damage from {actor_name}"
-                if status_text:
-                    change_desc += f", now {status_text}"
-                change_desc += f" (HP: {target.hp}/{target.max_hp})"
-                self._queue_character_update(target.name, change_desc)
+                from updates.update_character_info import update_character_info
+
+                sheet_path = f"characters/{_normalize_combat_identity(target.name)}.json"
+                previous_hp = (safe_json_load(sheet_path) or {}).get("hitPoints", previous_hp)
+                if not update_character_info(
+                    target.name, "", ops=[{"op": "hp_delta", "delta": -amount}]
+                ):
+                    target.hp = previous_hp
+                    return (
+                        f"Dungeon Master: [SYSTEM] The damage to {target.name} could not be saved. Try again.",
+                        None, None, True,
+                    )
+                sheet = safe_json_load(sheet_path)
+                target.hp, target.status = sheet["hitPoints"], sheet["status"]
+                self.update_pc_hp(target.name, target.hp)
+                for creature in encounter_data.get("creatures", []):
+                    if creature.get("name") == target.name:
+                        creature["currentHitPoints"] = target.hp
+                        creature["status"] = target.status
 
             # Sync enemy HP changes back to encounter_data for persistence
             # TABLETOP MODE: This ensures encounter file has updated HP when saved

@@ -523,6 +523,46 @@ class WholeFightTests(unittest.TestCase):
         self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
         self.assertEqual(0, game.hero("Acheron")["experience_points"])
 
+    def test_sheets_hold_every_change_after_end_combat(self):
+        game = self.campaign(pcs=4)
+        game.start_fight(rats=1, rat_hp=30)
+
+        def saved(name, hp, status):
+            def check():
+                self.assertEqual((hp, status), (game.hero(name)["hitPoints"],
+                                                game.hero(name)["status"]), name)
+            return check
+
+        final = {}
+
+        def manager_state():
+            for name, state in get_combat_manager().pc_states.items():
+                final[name] = (state.current_hp, state.status.value)
+
+        result = game.run([
+            "/init 20", "/end", saved("Acheron", 29, "alive"),
+            "[Acheron]: /hp -4", saved("Acheron", 25, "alive"),
+            "[Acheron]: /att Merisiel 18", "[Acheron]: /dmg 5",
+            saved("Merisiel", 25, "alive"),
+            "[Acheron]: /att Kira 18", "[Acheron]: /dmg 99",
+            saved("Kira", 0, "unconscious"),
+            "[Acheron]: /end", saved("Kira", 0, "unconscious"),
+            "[Kira]: 12",
+            lambda: self.assertEqual(1, game.hero("Kira")["deathSaves"]["successes"]),
+            "[Kira]: /hp 3", saved("Kira", 3, "alive"),
+            manager_state, "[Kira]: /end_combat"])
+        before = len(game.calls)
+        game.after_fight()
+        self.assertEqual(before, len(game.calls), "cleanup asked the model")
+        self.assertIsNotNone(result[0])
+        for name in game.names:
+            hp, status = final[name]
+            sheet = game.hero(name)
+            self.assertEqual(hp, sheet["hitPoints"], name)
+            self.assertEqual({"dead": "dead", "incapacitated": "unconscious",
+                              "stable": "unconscious"}.get(status, "alive"),
+                             sheet["status"], name)
+
     def test_save_load_and_fight_on(self):
         game = self.campaign()
         game.start_fight(rats=2, rat_hp=30)

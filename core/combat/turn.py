@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core.combat.debug_dumps import combat_debug_dumps_enabled
 from core.combat.request_context import with_combat_context
 import core.combat.validation as combat_validation
+from utils.encoding_utils import safe_json_load
 from utils.combat_latency_trace import (
     build_work_unit_trace_context,
     trace_combat_observation,
@@ -503,6 +504,12 @@ def prepare_combat_normal_turn(
             state.path_manager, state.player_file, session, party_tracker_data
         ),
     )
+    # TABLETOP MODE: /hp changed a sheet; the turn state must not lag behind it.
+    if multi_pc_manager and cmd.startswith("/hp"):
+        name = party_tracker_data.get("active_character") or party_tracker_data["partyMembers"][0]
+        sheet = safe_json_load(state.path_manager.get_character_path(name))
+        if sheet:
+            multi_pc_manager.update_pc_hp(name, sheet["hitPoints"])
     if deterministic_command.control_action == "return":
         return CombatNormalTurnResult(
             "return", session, encounter_data, party_tracker_data, conversation_history,
