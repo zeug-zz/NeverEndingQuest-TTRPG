@@ -621,6 +621,7 @@ class CombatRetryStageTests(unittest.TestCase):
                     "multi_pc_manager": None,
                     "user_input_text": source_inputs.user_input_text,
                     "temperature_used": None,
+                    "monster_templates": {},
                     "len": len,
                     "session": SimpleNamespace(bind_history=lambda value: forbidden("history")),
                     "initial_conversation_length": len(source_inputs.conversation_history),

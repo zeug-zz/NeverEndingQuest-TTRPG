@@ -18,6 +18,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 from core.combat.debug_dumps import combat_debug_dumps_enabled
+# TABLETOP MODE: Python checks an enemy turn before the model validator.
+from core.combat.enemy_turn import check_enemy_reply
 from core.combat.request_context import with_combat_context
 import core.combat.validation as combat_validation
 from utils.encoding_utils import safe_json_load
@@ -843,6 +845,7 @@ class CombatRetryInputs:
     diagnostic_temperature: Optional[float] = None
     retry_feedback_note: Optional[str] = None
     max_retries: int = 5
+    monster_templates: Optional[Dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -1067,6 +1070,33 @@ def run_combat_provider_retry_stage(
             result.parsed_response = json.loads(result.ai_response)
             result.narration = result.parsed_response["narration"]
             result.actions = result.parsed_response["actions"]
+            # TABLETOP MODE: Repair or refuse an enemy turn before any model check.
+            manager = inputs.multi_pc_manager
+            if (inputs.user_input_text.strip() == "Enemies turn." and manager is not None
+                    and manager.combat_phase == "ENEMY_PHASE"):
+                refusal, repairs = check_enemy_reply(
+                    result.parsed_response, encounter_data,
+                    inputs.monster_templates or {}, manager)
+                for repair in repairs:
+                    dependencies.debug(f"ENEMY_TURN_REPAIR: {repair}", category="combat_validation")
+                if refusal:
+                    dependencies.emit(f"[COMBAT_MANAGER] Enemy turn refused: {refusal}")
+                    result.validation_attempts.append({
+                        "attempt": attempt + 1, "assistant_response": result.ai_response,
+                        "validation_error": refusal, "error_type": "enemy_turn_check",
+                        "temperature_used": result.temperature_used,
+                    })
+                    if attempt < max_retries - 1:
+                        result.retry_feedback_note = refusal
+                        continue
+                    # A reply proven wrong is never applied; the turn is abandoned.
+                    result.ai_response = result.parsed_response = None
+                    result.actions = []
+                    break
+                if repairs:
+                    result.actions = result.parsed_response["actions"]
+                    result.ai_response = json.dumps(result.parsed_response)
+                    retry_validation_history[-1]["content"] = result.ai_response
             if dependencies.check_multiple_update_encounter(result.actions):
                 cap_reached = record_deterministic_failure()
                 dependencies.debug(
@@ -1337,7 +1367,10 @@ def run_input_phase_gate(
                     )
 
     cmd = clean_input.lower()
-    if multi_pc_manager and encounter_data.get("awaitingPcGroupRoll", False):
+    # TABLETOP MODE: A rolled-back opening enemy turn waits for /init again, and
+    # its failure line names /end_combat, so that command must get through.
+    if (multi_pc_manager and encounter_data.get("awaitingPcGroupRoll", False)
+            and cmd not in ("/end_combat", "\\end_combat", "exit combat")):
         observations_enabled = trace_enabled()
         initiative_before = ({
             "winner": encounter_data.get("initiativeWinner"),

@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.combat.cover import cover_label, effective_ac_for_creature
+# TABLETOP MODE: The enemy turn has its own short prompt.
+from core.combat.enemy_turn import build_enemy_prompt
 
 
 def _extract_tracker_json_fence(tracker_text: str) -> Tuple[str, Optional[str]]:
@@ -779,6 +781,21 @@ def assemble_combat_context(
             required_response=required_response,
         )
     )
+    user_prompt = prompt_result.user_prompt
+    # TABLETOP MODE: An enemy turn gets its own short prompt.
+    if (multi_pc_manager and not all_monsters_defeated
+            and str(user_input_text).strip() == "Enemies turn."
+            and multi_pc_manager.combat_phase == "ENEMY_PHASE"
+            and multi_pc_manager.get_remaining_enemies_for_round()):
+        definitions = {}
+        for creature in encounter_data.get("creatures", []):
+            monster_type = creature.get("monsterType")
+            if creature.get("type") == "enemy" and monster_type not in definitions:
+                definitions[monster_type] = dependencies.safe_json_load(
+                    path_manager.get_monster_path(monster_type)) or {}
+        user_prompt = build_enemy_prompt(
+            encounter_data, definitions, multi_pc_manager, dm_controlled_parts, ac_block)
+
     return CombatPromptResult(
         return_early=False,
         encounter_data=encounter_data,
@@ -806,7 +823,7 @@ def assemble_combat_context(
         required_response=required_response,
         multi_pc_context=multi_pc_context,
         user_input_text=user_input_text,
-        user_prompt=prompt_result.user_prompt,
+        user_prompt=user_prompt,
     )
 
 
