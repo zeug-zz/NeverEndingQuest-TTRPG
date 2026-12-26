@@ -5,6 +5,7 @@
 
 """Provider-free identity and receipt model tests for committed combat turns."""
 
+import ast
 import copy
 from dataclasses import replace
 import importlib
@@ -1682,10 +1683,9 @@ class CombatTurnPhaseCommitTests(unittest.TestCase):
             combat_manager, "_combat_round_summary_message",
             return_value={"role": "assistant", "content": "COMBAT ROUND 1 SUMMARY:"},
         ):
-            turn_id, result = combat_manager._stage_normal_turn_snapshot(
+            result = stage_combat_turn_snapshot(
                 {"combat_round": 2, "creatures": []},
                 history,
-                accepted_length,
                 phase_before="ENEMY_PHASE",
                 phase_after="ENEMY_PHASE",
                 enemy_batch_completed=True,
@@ -1693,14 +1693,38 @@ class CombatTurnPhaseCommitTests(unittest.TestCase):
                 dependencies=dependencies,
             )
 
+        # Compression shortens history, so the accepted position goes stale.
         self.assertEqual(3, result.encounter_data["combat_round"])
-        self.assertLess(len(result.conversation_history), len(history))
-        self.assertEqual(FIXED_TURN_ID, turn_id)
+        self.assertLessEqual(len(result.conversation_history), accepted_length - 1)
         self.assertIn(
             FIXED_TURN_ID,
             [message.get("turn_id") for message in result.conversation_history],
         )
-        compute_applied_id(FIXED_ENCOUNTER_ID, turn_id)
+
+        # So the owner must read the turn identity before staging the round.
+        tree = ast.parse(
+            Path(combat_manager.__file__).read_text(encoding="utf-8")
+        )
+        owner = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_run_combat_simulation_internal"
+        )
+        identity_line = next(
+            node.lineno for node in ast.walk(owner)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "turn_id"
+                for target in node.targets
+            )
+        )
+        stage_line = next(
+            node.lineno for node in ast.walk(owner)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "stage_combat_turn_snapshot"
+        )
+        self.assertLess(identity_line, stage_line)
 
     def test_end_and_enemy_phase_commit_python_owned_round_for_one_and_four_pcs(self):
         party_shapes = (

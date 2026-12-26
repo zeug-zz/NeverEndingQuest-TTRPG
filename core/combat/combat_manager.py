@@ -3630,23 +3630,6 @@ def _commit_normal_combat_turn(
     )
 
 
-def _stage_normal_turn_snapshot(
-    encounter_data, conversation_history, initial_conversation_length, **transition
-):
-    """Read the accepted turn identity, then stage the round transition."""
-    # TABLETOP MODE: Round compression shortens history, so the positional
-    # turn record index is only valid before the transition runs.
-    turn_record_index = initial_conversation_length - 1
-    turn_record = (
-        conversation_history[turn_record_index]
-        if 0 <= turn_record_index < len(conversation_history) else None
-    )
-    turn_id = turn_record.get("turn_id") if isinstance(turn_record, dict) else None
-    return turn_id, stage_combat_turn_snapshot(
-        encounter_data, conversation_history, **transition
-    )
-
-
 def run_combat_simulation(encounter_id, party_tracker_data, location_info):
     """Run combat simulation with single-session ownership safeguards."""
     effective_encounter_id = str(encounter_id).strip()
@@ -4299,10 +4282,17 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
 
         # TABLETOP MODE: Derive the final counter/phase snapshot from Python's
         # accepted turn boundary; model-reported combat_round is not authority.
-        turn_id, round_result = _stage_normal_turn_snapshot(
+        # TABLETOP MODE: Round compression shortens history, so read the accepted
+        # turn identity while its positional index is still valid.
+        turn_record_index = initial_conversation_length - 1
+        turn_record = (
+            conversation_history[turn_record_index]
+            if 0 <= turn_record_index < len(conversation_history) else None
+        )
+        turn_id = turn_record.get("turn_id") if isinstance(turn_record, dict) else None
+        round_result = stage_combat_turn_snapshot(
             encounter_data,
             conversation_history,
-            initial_conversation_length,
             phase_before=phase_before_actions,
             phase_after=getattr(multi_pc_manager, "combat_phase", None)
                 if multi_pc_manager else encounter_data.get("combat_phase"),
