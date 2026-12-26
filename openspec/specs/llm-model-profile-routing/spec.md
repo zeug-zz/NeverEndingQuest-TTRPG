@@ -14,7 +14,15 @@ Define configurable Auto and direct-OpenAI profiles, safe concrete defaults, ind
 
 - **WHEN** routing resolves `production-auto` for a complex task and a simple task
 - **THEN** each tier SHALL supply its own model, params, provider preferences, and pricing
-- **AND** both tiers SHALL default to `openrouter/auto` without a fixed downstream model allowlist
+- **AND** both tiers SHALL default to `openrouter/auto`, with no model allowlist in the profile data
+
+#### Scenario: Auto is steered per task
+
+- **WHEN** an `openrouter/auto` request is made for a task listed in `AUTO_ROUTER_TASK_ALLOWED_MODELS`
+- **THEN** its single `auto-router` plugin SHALL carry that task's `allowed_models`, together with any configured `cost_tier`
+- **AND** each list SHALL name at least two models from different makers
+- **AND** an unlisted task, including narrator and travel prose the players read, SHALL send no `allowed_models`
+- **AND** direct-OpenAI and fallback requests, and explicit models, SHALL send none
 
 #### Scenario: Profile swap is config-only
 
@@ -106,7 +114,7 @@ Each resolved tier's `provider` block SHALL be transmitted as the OpenRouter `pr
 
 ### Requirement: Auto Settings Remain Configurable And Portable
 
-Auto profiles SHALL default to empty model-specific params and provider preferences. Optional Auto settings SHALL use the `auto-router` plugin under SDK-compatible `extra_body`; the router SHALL NOT maintain or periodically refresh its own downstream model list.
+Auto profiles SHALL default to empty model-specific params and provider preferences. Optional Auto settings SHALL use the `auto-router` plugin under SDK-compatible `extra_body`; the only router-owned model restriction SHALL be the config table `AUTO_ROUTER_TASK_ALLOWED_MODELS`, and the router SHALL NOT periodically refresh any model list.
 
 #### Scenario: Auto request uses the virtual model
 

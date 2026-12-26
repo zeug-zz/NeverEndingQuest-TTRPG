@@ -273,7 +273,16 @@ class CombatCompressionParamsTests(unittest.TestCase):
             {
                 "provider": {"order": ["vendor-a"]},
                 "thinking": {"type": "disabled"},
-                "plugins": [{"id": "cache-control"}],
+                "plugins": [
+                    {"id": "cache-control"},
+                    {
+                        "id": "auto-router",
+                        "allowed_models": list(
+                            model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS["compression"]
+                        ),
+                    },
+                ],
+                "reasoning": model_config.HOUSEKEEPING_REASONING,
             },
         )
         self.assertEqual(request["top_p"], 1.0)

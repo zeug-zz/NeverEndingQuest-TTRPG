@@ -424,6 +424,29 @@ class LLMRouter:
             )
         return cost_tier
 
+    @staticmethod
+    def _auto_router_task_allowed_models(task_id: str) -> Optional[list]:
+        """Return a detached, validated per-task model list, if configured."""
+        import model_config as config
+
+        table = getattr(config, "AUTO_ROUTER_TASK_ALLOWED_MODELS", {})
+        if not isinstance(table, Mapping):
+            raise ValueError("AUTO_ROUTER_TASK_ALLOWED_MODELS must be a mapping")
+        if task_id not in table:
+            return None
+        models = table[task_id]
+        if (
+            not isinstance(models, (list, tuple))
+            or not models
+            or not all(isinstance(item, str) and item.strip() for item in models)
+        ):
+            raise ValueError(
+                "invalid Auto Router allowed models for task "
+                + task_id
+                + "; expected a non-empty list of model ids"
+            )
+        return list(models)
+
     def resolve_profile(
         self,
         task: str,
@@ -607,6 +630,7 @@ class LLMRouter:
         messages: Any,
         *,
         auto_router_cost_tier: Optional[str],
+        auto_router_allowed_models: Optional[list] = None,
         json_output: bool,
         json_contract: bool,
         temperature: Optional[float],
@@ -654,11 +678,16 @@ class LLMRouter:
         if preserved_auto_plugin is not None:
             merged_plugins.append(preserved_auto_plugin)
             has_plugins = True
-        elif model == "openrouter/auto" and auto_router_cost_tier is not None:
-            merged_plugins.append(
-                {"id": "auto-router", "cost_tier": auto_router_cost_tier}
-            )
-            has_plugins = True
+        elif model == "openrouter/auto":
+            # TABLETOP MODE: one generated plugin carries both task policies.
+            steering: Dict[str, Any] = {}
+            if auto_router_cost_tier is not None:
+                steering["cost_tier"] = auto_router_cost_tier
+            if auto_router_allowed_models is not None:
+                steering["allowed_models"] = list(auto_router_allowed_models)
+            if steering:
+                merged_plugins.append({"id": "auto-router", **steering})
+                has_plugins = True
 
         configured_provider = profile.get("provider")
         if isinstance(configured_provider, Mapping):
@@ -879,6 +908,7 @@ class LLMRouter:
         # Tier configuration is validated before profile/client construction,
         # so invalid settings cannot create a provider client or reach transport.
         auto_router_cost_tier = self._auto_router_task_cost_tier(task_id)
+        auto_router_allowed_models = self._auto_router_task_allowed_models(task_id)
         # Validate task policy before profile/client construction so a missing
         # configuration cannot create a provider client or reach transport.
         ai_client_factory.get_task_sampling_policy(task_id)
@@ -964,6 +994,7 @@ class LLMRouter:
                 profile,
                 messages,
                 auto_router_cost_tier=auto_router_cost_tier,
+                auto_router_allowed_models=auto_router_allowed_models,
                 json_output=json_output,
                 json_contract=json_contract,
                 temperature=temperature,

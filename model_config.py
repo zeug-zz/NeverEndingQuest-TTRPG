@@ -215,6 +215,22 @@ AUTO_ROUTER_TASK_COST_TIERS = {
     "world_weaver": "low",
 }
 
+# TABLETOP MODE: openrouter/auto may pick only these models for the listed
+# tasks (a hard restriction; no eligible model is a 404). Keep at least two
+# makers per task. First values, to be tuned after measurement. Unlisted tasks,
+# all player-read narration among them, stay unrestricted.
+_STEERED_MODELS = ("meta/muse-ember-1.1", "google/gemma-4-31b-it")
+AUTO_ROUTER_TASK_ALLOWED_MODELS = {
+    "adventure_summary": _STEERED_MODELS,
+    "location_summarizer": _STEERED_MODELS,
+    "compression": _STEERED_MODELS,
+    "location_compression": _STEERED_MODELS,
+    "combat_main": _STEERED_MODELS,
+    "combat_validation": _STEERED_MODELS,
+    "combat_summary": _STEERED_MODELS,
+    "encounter_update": _STEERED_MODELS,
+}
+
 # --- OpenRouter Settings ---
 # Get your API key at: https://openrouter.ai/keys
 OPENROUTER_API_KEY = ""  # Set in config.py (not model_config.py)
