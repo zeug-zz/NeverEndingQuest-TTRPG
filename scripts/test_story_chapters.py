@@ -338,7 +338,7 @@ class TestStoryChapters(unittest.TestCase):
                 self.assertEqual(self._build()["story_text"], story)
                 self.assertEqual(len(self.requests), 1)
 
-    def test_a_sitting_is_one_call_and_credits_all_its_entries(self) -> None:
+    def test_a_sitting_is_one_call_and_appends_no_credit_lines(self) -> None:
         self._campaign(4, 22)
         self._save_times(*(f"2026-01-{n // 2 + 1:02d}T00:00:00Z" for n in range(22)))
         asked = compiler.build_confirmed_story_text(DB, call_limit=10)
@@ -353,7 +353,8 @@ class TestStoryChapters(unittest.TestCase):
                 )
         story = self._build(call_limit=10)["story_text"]
         self.assertEqual(len(self.requests), 1)
-        self.assertEqual(story.count("SAID-"), compiler.MAX_CREDIT_LINES)
+        self.assertNotIn("SAID-", story)
+        self.assertIn("SAID-9", self.requests[0])
         self.failing = "SESSION-21"
         self._change(21)
         notes = self._build()["story_text"]

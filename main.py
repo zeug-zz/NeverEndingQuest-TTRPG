@@ -95,6 +95,8 @@ from utils.encoding_utils import (
 )
 from utils.session_cleanup import cleanup_history_files, remove_stale_resume_recaps
 from utils.combat_summary_history import build_historical_combat_summary_message
+from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
+from utils.player_lines import party_name, speaker_name  # TABLETOP MODE
 from utils.combat_latency_trace import trace_combat_exit_complete
 
 # Import token tracking
@@ -199,6 +201,7 @@ from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared pl
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
+from utils.turn_fallback import show_encounter_failed  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -313,7 +316,9 @@ def exit_game():
     exit()
 
 
-def check_and_inject_return_message(conversation_history, is_combat_active=False):
+def check_and_inject_return_message(
+    conversation_history, is_combat_active=False, place=""
+):
     """
     Checks if a startup recap message needs to be injected at startup.
 
@@ -398,6 +403,12 @@ def check_and_inject_return_message(conversation_history, is_combat_active=False
         "role": "user",
         "content": "Dungeon Master Note: SESSION RESUME RECAP ONLY. Provide a brief in-world recap so the table can continue immediately from current state. The party is already present at the current location. Do NOT narrate anyone returning, arriving, or being welcomed back. Do NOT include reunion dialogue, relief beats, or newcomer framing (for example, 'wanderer returns'). Summarize only: (1) where the party is, (2) what happened most recently, and (3) the most immediate unresolved objective or threat. Keep it concise (3-5 sentences), atmospheric, and grounded in existing conversation history and current world state. End with one forward prompt for action. IMPORTANT: Narration-only recap; do NOT emit gameplay actions. IMPORTANT: Do NOT use transitionLocation action - the party is already at their current location.",
     }
+    # TABLETOP MODE: The tracker says where the party is; older narration may not.
+    if place:
+        return_message["content"] += (
+            f" FACT: the party is at {place} now. "
+            "Do NOT infer the current place from older narration."
+        )
     conversation_history.append(return_message)
     debug(
         "STATE_CHANGE: Injected startup recap message at startup",
@@ -952,7 +963,7 @@ def create_module_validation_context(
             # First add party members from party tracker
             party_members = party_tracker_data.get("partyMembers", [])
             for member in party_members:
-                validation_context += f"- {member} (party member)\n"
+                validation_context += f"- {speaker_name(member)} (party member)\n"
 
             # Then add NPCs from codexes
             if valid_npcs:
@@ -987,7 +998,7 @@ def create_module_validation_context(
             # First add party members from party tracker
             party_members = party_tracker_data.get("partyMembers", [])
             for member in party_members:
-                validation_context += f"- {member} (party member)\n"
+                validation_context += f"- {speaker_name(member)} (party member)\n"
 
             # Then add NPCs from character files
             if valid_npcs:
@@ -1030,7 +1041,7 @@ def create_module_validation_context(
 CHARACTER NAME RULES FOR updateCharacterInfo:
 - ALWAYS use the FULL character name exactly as it appears in the party tracker or NPC lists
 - For party NPCs, use their complete name (e.g., "Scout Kira" not "kira", "Sir Aldric" not "aldric")
-- For party members, use the exact name from partyMembers list
+- For party members, use the exact name listed above
 - NEVER shorten or modify character names in action parameters
 - If a character has a title or descriptor, it MUST be included (e.g., "Scout Kira", "Knight Commander Marcus")
 
@@ -1156,9 +1167,14 @@ def normalize_character_names_in_response(response_text, party_tracker_data):
                 )
 
                 # Try to normalize the name
+                # TABLETOP MODE: Answer with the sheet spelling the validator is shown.
                 normalized_name, match_type = normalize_npc_name_for_action(
-                    original_name, party_tracker_data, debug_print=True
+                    party_name(str(original_name), party_tracker_data.get("partyMembers", [])),
+                    party_tracker_data,
+                    debug_print=True,
                 )
+                if normalized_name is not None:
+                    normalized_name = speaker_name(normalized_name)
 
                 if normalized_name is None:
                     # Could not resolve name - reject
@@ -1513,7 +1529,7 @@ def normalize_character_names_in_response(response_text, party_tracker_data):
         error_msg = "NPC names not in party tracker: " + "; ".join(rejections)
         error_msg += f". Valid party NPCs: {[npc.get('name') for npc in party_tracker_data.get('partyNPCs', [])]}"
         error_msg += (
-            f". Valid party members: {party_tracker_data.get('partyMembers', [])}"
+            f". Valid party members: {[speaker_name(m) for m in party_tracker_data.get('partyMembers', [])]}"
         )
         return None, error_msg
 
@@ -3054,27 +3070,15 @@ def remove_duplicate_npcs(party_tracker_data):
         return party_tracker_data, False
 
     original_npcs = party_tracker_data["partyNPCs"]
-    seen_names = set()
-    unique_npcs = []
-    duplicates_removed = []
-
-    for npc in original_npcs:
-        npc_name = npc.get("name", "")
-        if npc_name not in seen_names:
-            seen_names.add(npc_name)
-            unique_npcs.append(npc)
-        else:
-            duplicates_removed.append(npc_name)
-
-    if duplicates_removed:
-        debug(
-            f"STATE_CHANGE: Removing duplicate NPCs: {duplicates_removed}",
-            category="npc_management",
-        )
-        party_tracker_data["partyNPCs"] = unique_npcs
-        return party_tracker_data, True
-
-    return party_tracker_data, False
+    # TABLETOP MODE: Names match ignoring case; a duplicate's data is kept.
+    unique_npcs = unique_companions(original_npcs)
+    if len(unique_npcs) == len(original_npcs):
+        return party_tracker_data, False
+    debug(
+        "STATE_CHANGE: Collapsed duplicate party NPCs", category="npc_management"
+    )
+    party_tracker_data["partyNPCs"] = unique_npcs
+    return party_tracker_data, True
 
 
 def process_conversation_history(history):
@@ -4152,7 +4156,8 @@ def process_ai_response(
         party_character_names = []
         for party_member in party_tracker_data.get("partyMembers", []):
             if isinstance(party_member, str) and party_member.strip():
-                party_character_names.append(party_member)
+                # TABLETOP MODE: Actions carry sheet names by this point.
+                party_character_names.append(speaker_name(party_member))
         for party_npc in party_tracker_data.get("partyNPCs", []):
             npc_name = ""
             if isinstance(party_npc, dict):
@@ -4453,6 +4458,9 @@ def process_ai_response(
                     }
                 )
                 save_conversation_history(conversation_history)
+                # TABLETOP MODE: A failed fight setup must never end in silence.
+                if action.get("action") == "createEncounter":
+                    show_encounter_failed()
                 return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
 
             # Check for pending archive flag from module transitions
@@ -5961,7 +5969,11 @@ def main_game_loop():
         recap_unanswered = False  # TABLETOP MODE
         if not combat_was_resumed:
             conversation_history, was_injected = check_and_inject_return_message(
-                conversation_history, is_combat_active=False
+                conversation_history,
+                is_combat_active=False,
+                place=party_tracker_data.get("worldConditions", {}).get(
+                    "currentLocation", ""
+                ),
             )
             if was_injected:
                 save_conversation_history(conversation_history)
@@ -6545,13 +6557,16 @@ def main_game_loop():
                 if char_data:
                     current_hp = char_data.get("hitPoints", 0)
                     max_hp = char_data.get("maxHitPoints", 0)
-                    new_hp = max(0, min(max_hp, current_hp + amount))
-                    char_data["hitPoints"] = new_hp
+                    # TABLETOP MODE: Massive damage and life state follow HP.
+                    apply_hp_delta(char_data, amount)
+                    char_data = normalize_life_state_fields(char_data)
+                    new_hp = char_data["hitPoints"]
 
                     safe_write_json(char_path, char_data)
 
                     action_str = "healed" if amount >= 0 else "damaged"
                     msg = f"Dungeon Master: [SYSTEM] {char_name} {action_str} by {abs(amount)}. HP: {current_hp} -> {new_hp}/{max_hp}"
+                    msg += " Dead." if char_data["status"] == "dead" else ""
                     print(colored(msg, "green"))
                     import sys
 
@@ -6988,7 +7003,8 @@ def main_game_loop():
             if member_data_iter:
                 stats = {
                     "name": member_name_iter,  # Keep original case to match file names
-                    "display_name": member_name_iter.capitalize(),  # For display purposes
+                    # TABLETOP MODE: The model reads the sheet's name.
+                    "display_name": member_data_iter.get("name") or member_name_iter.capitalize(),
                     "level": member_data_iter.get("level", "N/A"),
                     "xp": member_data_iter.get("experience_points", "N/A"),
                     "hp": member_data_iter.get("hitPoints", "N/A"),
@@ -7016,9 +7032,7 @@ def main_game_loop():
                 if npc_data_iter:
                     stats = {
                         "name": npc_info_iter["name"],
-                        "display_name": npc_info_iter[
-                            "name"
-                        ].capitalize(),  # For display purposes
+                        "display_name": npc_data_iter.get("name") or npc_info_iter["name"],
                         "level": npc_data_iter.get(
                             "level", npc_info_iter.get("level", "N/A")
                         ),
@@ -7489,8 +7503,9 @@ def main_game_loop():
                     build_authoritative_state_packet(party_tracker_data)["place"]
                 )
                 # Format party members and NPCs for standard single-PC DM note
+                shown = {s["name"]: s["display_name"] for s in party_members_stats}
                 party_members_str = (
-                    ", ".join(party_members_list) if party_members_list else "None"
+                    ", ".join(shown.get(m, m) for m in party_members_list) or "None"
                 )
 
                 # TABLETOP MODE: A companion stored twice by case is listed once.

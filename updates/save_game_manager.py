@@ -127,6 +127,16 @@ _PORTRAIT_PATH = re.compile(
 # Set script name for logging
 set_script_name(__name__)
 
+# TABLETOP MODE: installed-module record kept by the module stitcher
+MODULE_REGISTRY_FILE = "modules/world_registry.json"
+
+
+def _has_registered_modules(path: str) -> bool:
+    """True when the registry on disk is readable and lists a module."""
+    registry = safe_read_json(path)
+    return isinstance(registry, dict) and bool(registry.get("modules"))
+
+
 class SaveGameManager:
     """Manages save and restore operations for the Dungeon Master system"""
     
@@ -1855,6 +1865,12 @@ class SaveGameManager:
                         dest_dir = os.path.dirname(dest_file)
                         if dest_dir:
                             os.makedirs(dest_dir, exist_ok=True)
+
+                        # TABLETOP MODE: the registry lists what is installed on this
+                        # machine, not campaign progress. An older save's copy would
+                        # make the stitcher integrate installed modules again.
+                        if dest_file == MODULE_REGISTRY_FILE and _has_registered_modules(dest_file):
+                            continue
 
                         if is_canonical_party_tracker_path(dest_file):
                             # TABLETOP MODE: Restore canonical party state through revision-aware replacement.

@@ -31,6 +31,7 @@ from core.combat.turn_recovery import TURN_FAILED_LINE
 from core.generators import generate_prerolls as generate_prerolls_module
 from core.generators.generate_prerolls import count_monster_attacks
 from updates.save_game_manager import SaveGameManager
+from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
 from utils.llm_router import LLMRouter
 
 REPO = Path(__file__).resolve().parents[1]
@@ -331,6 +332,11 @@ class Campaign:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old_handler)
 
+    def run_until_stuck(self, lines):
+        """Play the typed lines; the fight may end or ask for more."""
+        with contextlib.suppress(Stuck):
+            self.run(lines)
+
     def after_fight(self):
         """What action_handler does once the loop returns."""
         with self.stubbed():
@@ -577,11 +583,105 @@ class DownIsNotDeadTests(unittest.TestCase):
             self.assertIsNotNone(turn.check(_prose("Acheron is dead"))[0])
 
 
+class CompanionAttackTests(unittest.TestCase):
+    """A companion or player striking an enemy is not a change to the striker."""
+
+    def check(self, pcs, text, *extra):
+        turn = _Turn()
+        turn.encounter["creatures"] = [
+            c for c in turn.encounter["creatures"]
+            if c["type"] == "enemy" or c["name"] in ("Acheron", "Merisiel")[:pcs]]
+        turn.encounter["creatures"].append(
+            {"name": "Scout Kira", "type": "npc", "status": "alive"})
+        action = _enemy_op("Giant Rat_1", -7)
+        action["parameters"]["changes"] = text
+        return turn.check(action, *extra)
+
+    def test_an_attack_on_an_enemy_passes_and_keeps_only_its_ops(self):
+        texts = (
+            "%s's arrow strikes Giant Rat_1, dealing 7 damage",
+            "%s hits Giant Rat_1 for 7 piercing damage",
+            "%s attacks the Giant Rat_1 with a shortbow for 7 damage",
+            "%s deals 7 damage to Giant Rat_1",
+            "Giant Rat_1 HP 7->0 from %s",
+            "Giant Rat_1 takes 7 damage from %s and dies",
+            "%s shoots Giant Rat_1, which dies",
+        )
+        for pcs in (1, 4):
+            for name in ("Scout Kira", "Acheron"):
+                for text in texts:
+                    with self.subTest(pcs=pcs, text=text % name):
+                        refusal, reply = self.check(pcs, text % name)
+                        self.assertIsNone(refusal)
+                        action, = reply["actions"]
+                        self.assertEqual("Giant Rat_1 hp_delta -7",
+                                         action["parameters"]["changes"])
+
+    def test_a_change_to_a_hero_told_only_there_is_still_refused(self):
+        texts = (
+            "%s takes 5 damage",
+            "%s takes 5 damage from Giant Rat_1",
+            "Giant Rat_1 hits %s for 5 damage",
+            "Giant Rat_1 deals 5 damage to %s",
+            "%s hits Giant Rat_1 and takes 5 damage",
+            "%s hits Giant Rat_1 for 7 damage and falls prone",
+            "%s is hit by Giant Rat_1 for 5 damage",
+            "%s HP 9->4 from Giant Rat_1",
+        )
+        for pcs in (1, 4):
+            for name in ("Scout Kira", "Acheron"):
+                for text in texts:
+                    with self.subTest(pcs=pcs, text=text % name):
+                        refusal, _reply = self.check(pcs, text % name)
+                        self.assertIn("Take %s's name out" % name, refusal or "")
+
+    def test_a_companions_recorded_hurt_passes(self):
+        hurt = _op("Scout Kira", "hp_delta", "bite", delta=-5)
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                refusal, reply = self.check(pcs, "Scout Kira takes 5 damage", hurt)
+                self.assertIsNone(refusal)
+                self.assertIn(hurt, reply["actions"])
+
+
 def _file_attacks(*names, **extra):
     """A monster file whose named actions all roll to hit and deal damage."""
     return dict(actions=[{"name": n, "attackBonus": 0 if n == "Multiattack" else 4,
                           "damageDice": "0d0" if n == "Multiattack" else "1d6"}
                          for n in names], **extra)
+
+
+class MassiveDamageTests(unittest.TestCase):
+    """Python records the death where the damage is applied to the sheet."""
+
+    def test_leftover_of_maximum_kills_and_one_less_does_not(self):
+        for delta, status in ((-31, "unconscious"), (-32, "dead")):
+            sheet = {"hitPoints": 10, "maxHitPoints": 22, "status": "alive"}
+            apply_hp_delta(sheet, delta)
+            self.assertEqual(0, sheet["hitPoints"])
+            self.assertEqual(status, normalize_life_state_fields(sheet)["status"])
+
+    def test_killed_player_is_told_and_asked_no_death_save(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                game = Campaign(pcs=pcs, hero_hp=3)
+                self.addCleanup(game.close)
+                game.start_fight(rats=1)
+                game.enemy_damage = 6
+                # One PC: the fight ends by itself. Four: the others fight on.
+                game.run_until_stuck(["/init 20", "/end"])
+                self.assertEqual("dead", game.hero("Acheron")["status"])
+                self.assertIn("Acheron takes massive damage and dies.", game.shown())
+                self.assertNotIn("death saving throw", game.shown())
+                self.assertEqual(pcs == 1, PARTY_DOWN_LINE in game.shown())
+
+    def test_hp_command_kills_a_party_member_outright(self):
+        game = Campaign(pcs=4, hero_hp=10)
+        self.addCleanup(game.close)
+        game.start_fight()
+        game.run_until_stuck(["/init 20", "[Acheron]: /hp -20"])
+        self.assertEqual("dead", game.hero("Acheron")["status"])
+        self.assertIn("Dead.", game.shown())
 
 
 class AttackCountTests(unittest.TestCase):
@@ -845,7 +945,7 @@ class WholeFightTests(unittest.TestCase):
             "[Acheron]: /hp -4", saved("Acheron", 25, "alive"),
             "[Acheron]: /att Merisiel 18", "[Acheron]: /dmg 5",
             saved("Merisiel", 25, "alive"),
-            "[Acheron]: /att Kira 18", "[Acheron]: /dmg 99",
+            "[Acheron]: /att Kira 18", "[Acheron]: /dmg 40",
             saved("Kira", 0, "unconscious"),
             "[Acheron]: /end", saved("Kira", 0, "unconscious"),
             "[Kira]: 12",

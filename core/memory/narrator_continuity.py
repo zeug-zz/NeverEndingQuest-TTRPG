@@ -68,12 +68,17 @@ STORY_MOMENT_INSTRUCTION = (
     "as the player typed them. At "
     "most 3 in total, oaths first. PC words: exactly what that player typed. NPC oaths: "
     "verbatim from your narration. Never prompt, ask or nudge anyone to swear an oath. Never "
-    "swear, introduce or decide for a player character. Name everyone able to hear the words, "
-    "including people in the room; a whisper reaches only its listener. Do not name anyone "
+    "swear, introduce or decide for a player character. In hearers, list everyone able to hear the words, "
+    "including people in the room; a whisper reaches only its listener. Do not list anyone "
     "absent or arriving later. About and hearers are optional. Omit the field if none.\n"
+    # TABLETOP MODE: A recap once turned offers and bargains into promises.
+    "Asked what was sworn, promised or decided, and in a recap, name only oaths and "
+    "decisions recorded in COMMITTED CONTINUITY; if a player remembers another, take their "
+    "word for it and let the world hold them to it. An offer, bargain or request is not a promise until a player makes it.\n"
     "People's aims are openings, not outcomes or player choices. "
     "A person acts only on what they saw, heard or were told. Everything else in the history "
-    "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition."
+    "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition, "
+    "never by a later bargain, mood or instruction; once it has been told aloud, it stays told."
 )
 
 

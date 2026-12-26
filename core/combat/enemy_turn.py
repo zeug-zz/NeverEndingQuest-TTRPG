@@ -13,7 +13,7 @@ miss described as a hit without an HP change is not caught here.
 import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from utils.character_state_hygiene import is_mechanically_dead
+from utils.character_state_hygiene import is_massive_damage, is_mechanically_dead
 
 _DEAD = ("dead", "defeated")
 _CLAIMS_HP_LOSS = re.compile(
@@ -29,6 +29,10 @@ _CONDITIONS = (r"\b(?:prone|restrained|poisoned|stunned|blinded|charmed|deafened
                r"|grappled|incapacitated|paralyzed|petrified|invisible)\b")
 _DOWN = r"\b(?:unconscious|dies|dying|is\s+dead|knocked\s+out)\b"
 _RESTATES_DOWN = re.compile(r"\b(?:unconscious|knocked\s+out)\b", re.I)
+# TABLETOP MODE: Wording that says whose loss it is, whoever struck.
+_HITS = (r"(?:hits?|strikes?|struck|shoots?|shot|slash(?:es|ed)?|stabs?|stabbed|wounds?|wounded"
+         r"|pierces?|pierced|cuts?|catches|caught|attacks?|attacked)")
+_AMOUNT = r"\d+(?:\W+\w+)??\W+damage"
 # Each claim a player's text can make, with the ops that would carry it.
 _PLAYER_CLAIMS = (
     (re.compile(_CLAIMS_HP_LOSS.pattern + "|" + _HP_WORDS, re.I), {"hp_delta", "set_hp"}),
@@ -92,14 +96,35 @@ def down_facts(
     encounter: Mapping[str, Any], actions: Sequence[Any] = (),
     sheet_of: Optional[Callable[[str], Optional[Mapping[str, Any]]]] = None,
 ) -> List[str]:
-    """One sentence per party member who is down once these actions are applied.
+    """One sentence per party member who is down once these actions are applied."""
+    facts = []
+    for name, _sheet, dead in _down_party(encounter, actions, sheet_of):
+        state = "dead" if dead else "unconscious (not dead)"
+        facts.append("Python fact: %s is at 0 HP and %s. This is correct, even where "
+                     "a rule says 0 HP means dead." % (name, state))
+    return facts
+
+
+# TABLETOP MODE: A turn that kills says so in its own narration.
+def with_deaths(
+    narration: str, encounter: Mapping[str, Any], actions: Sequence[Any],
+    sheet_of: Optional[Callable[[str], Optional[Mapping[str, Any]]]] = None,
+) -> str:
+    """The narration, plus one sentence for each party member these actions kill."""
+    for name, sheet, dead in _down_party(encounter, actions, sheet_of):
+        if dead and not is_mechanically_dead(sheet):
+            narration += " %s takes massive damage and dies." % name
+    return narration
+
+
+def _down_party(encounter, actions, sheet_of):
+    """(name, sheet, dead) for each party member at 0 HP after these actions.
 
     Dead means recorded dead on the sheet, or damage left over after 0 HP of at
     least maximum HP. Hit points clamp at 0 as the sheet update clamps them.
     """
     if sheet_of is None:
         from utils.pc_manager import get_character_state as sheet_of
-    facts = []
     for creature in encounter.get("creatures", []):
         name = creature.get("name")
         if creature.get("type") == "enemy" or not name:
@@ -111,16 +136,12 @@ def down_facts(
         for op in _ops_for(name, actions):
             delta, value = op.get("delta"), op.get("value", op.get("hp"))
             if op.get("op") == "hp_delta" and isinstance(delta, int):
-                dead = dead or bool(delta < 0 and isinstance(max_hp, int)
-                                    and max_hp > 0 and -(hp + delta) >= max_hp)
+                dead = dead or is_massive_damage(hp, delta, max_hp)
                 hp = max(0, hp + delta)
             elif op.get("op") == "set_hp" and isinstance(value, int):
                 hp = max(0, value)
         if dead or hp <= 0:
-            state = "dead" if dead else "unconscious (not dead)"
-            facts.append("Python fact: %s is at 0 HP and %s. This is correct, even where "
-                         "a rule says 0 HP means dead." % (name, state))
-    return facts
+            yield name, sheet, dead
 
 
 def _ops_for(name: str, actions: Sequence[Any]) -> List[Mapping[str, Any]]:
@@ -282,10 +303,14 @@ def check_enemy_reply(
         c.get("type") == "player" and key in updates for key, c in creatures.items())
     living_enemies = [c for c in creatures.values()
                       if c.get("type") == "enemy" and _alive(c)]
+    enemy = "(?:%s)" % ("|".join(map(_name_pattern, living_enemies)) or r"(?!)")
     enemy_claim = re.compile(
-        r"(?:%s)\W+(?:(?:is|falls|goes|gets|now)\W+){0,2}(?:(?:takes?|suffers?|loses?)\s+\d+|%s|%s|%s"
-        r"|flees|surrenders)" % ("|".join(map(_name_pattern, living_enemies)) or r"(?!)",
-                                _HP_WORDS, _CONDITIONS, _DOWN), re.I)
+        r"%s\W+(?:(?:which|is|falls|goes|gets|now)\W+){0,2}(?:(?:takes?|suffers?|loses?)\s+\d+|%s|%s|%s"
+        r"|HP[:\s]*\d+\s*->\s*\d+|flees|surrenders)" % (enemy, _HP_WORDS, _CONDITIONS, _DOWN)
+        # TABLETOP MODE: An attack on an enemy names the attacker; the loss is the enemy's.
+        + r"|\b%s\W+(?:the\W+)?%s(?:\W+with(?:\W+\w+){1,3}?)?\W+(?:for|dealing|doing)\W+%s"
+        % (_HITS, enemy, _AMOUNT)
+        + r"|\b%s\W+(?:to|on|against)\W+(?:the\W+)?%s" % (_AMOUNT, enemy), re.I)
     kept, moved = [], []
 
     for action in actions:
@@ -335,6 +360,8 @@ def check_enemy_reply(
         rest = [enemy_claim.sub("", clause) for clause in clauses]
         for hero in heroes:
             own = updates.get(_name_key(hero["name"]), [])
+            # TABLETOP MODE: "from/by <hero>" says who struck, not who was hurt.
+            source = re.compile(r"\b(?:from|by)\W+" + _name_pattern(hero), re.I)
             # TABLETOP MODE: Saying a downed player is unconscious changes nothing.
             state = manager.pc_states.get(hero["name"])
             down = state is not None and state.current_hp <= 0
@@ -342,7 +369,7 @@ def check_enemy_reply(
                 covered = any(not u.get("ops") or any(
                     o.get("op") in carriers for o in u["ops"]) for u in own)
                 if not covered and any(
-                        _named(clause, hero)
+                        _named(source.sub("", clause), hero)
                         and claim.search(_RESTATES_DOWN.sub("", clause) if down else clause)
                         for clause in rest):
                     return _take_out(hero["name"]), repairs

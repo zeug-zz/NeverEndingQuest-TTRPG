@@ -48,6 +48,9 @@ HYDRATION_REQUIRED_MONSTER_FIELDS = (
 )
 
 
+ORDINARY_PERSON_SLUG = "commoner"
+
+
 def normalize_monster_identity(monster_name: Any) -> str:
     """Normalize monster names with the same slug rules as combat lookup."""
     # Keep this helper dependency-light.  Importing update_character_info here
@@ -342,6 +345,21 @@ def resolve_authorized_monster_reference(
             "resolution_mode": "exact",
             "reason": "exact_authorized_match",
             "sources": exact_sources,
+            "candidates": [requested_slug],
+        }
+
+    # TABLETOP MODE: Townsfolk who brawl need no authored entry in any module.
+    if requested_slug == ORDINARY_PERSON_SLUG:
+        return {
+            "module_name": module_slug,
+            "requested_name": requested_name,
+            "requested_slug": requested_slug,
+            "canonical_name": "Commoner",
+            "canonical_slug": requested_slug,
+            "authorized": True,
+            "resolution_mode": "exact",
+            "reason": "ordinary_person",
+            "sources": [{"type": "bestiary_ordinary_person"}],
             "candidates": [requested_slug],
         }
 

@@ -228,11 +228,16 @@ def main():
         # Ensure characters directory exists
         characters_dir = os.path.dirname(full_path)
         os.makedirs(characters_dir, exist_ok=True)
-        if save_json(full_path, generated_npc_data):
+        # TABLETOP MODE: Never overwrite an existing sheet with a fresh one.
+        if os.path.exists(full_path):
+            info(f"SUCCESS: NPC sheet already exists ({clean_npc_name}), kept", category="npc_creation")
+        elif save_json(full_path, generated_npc_data):
             info(f"SUCCESS: NPC creation ({clean_npc_name}) - PASS", category="npc_creation")
         else:
             error(f"FAILURE: NPC save ({clean_npc_name}) - FAIL", category="npc_creation")
             sys.exit(1)
+        # TABLETOP MODE: Tell the caller which file holds this NPC.
+        print(f"NPC_SHEET: {full_path}")
     else:
         error(f"FAILURE: NPC creation ({npc_name_arg}) - FAIL", category="npc_creation")
         sys.exit(1)

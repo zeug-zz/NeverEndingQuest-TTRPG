@@ -10,8 +10,12 @@ The journal, diary and story writers follow the players' own words, so slash
 commands, dice reports and system text are left out here, in one place.
 """
 
+import os
 import re
 from typing import Any, Dict, List, Tuple
+
+from utils.character_identity import normalize_character_name
+from utils.encoding_utils import safe_json_load
 
 PLAYER_LINES_HEADER = "What the players typed:"
 
@@ -20,6 +24,21 @@ _DICE_WORDS = re.compile(
     r"\b(?:i|rolled|roll|got|a|an|the|and|for|to|hit|nat|natural|damage|total|initiative|d\d+|\d+d\d+)\b",
     re.IGNORECASE,
 )
+
+
+def speaker_name(name: str) -> str:
+    """The sheet's spelling of a party name, when it still identifies the same file."""
+    identity = normalize_character_name(str(name))
+    path = f"characters/{identity}.json"
+    sheet = safe_json_load(path) if os.path.exists(path) else None
+    shown = str((sheet or {}).get("name") or "")
+    return shown if normalize_character_name(shown) == identity else name
+
+
+def party_name(name: str, members: List[str]) -> str:
+    """The party tracker's spelling of a tagged speaker, else the name as typed."""
+    identity = normalize_character_name(name)
+    return next((m for m in members if normalize_character_name(m) == identity), name)
 
 
 def player_line(content: str) -> str:

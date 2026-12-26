@@ -323,6 +323,28 @@ def _clean_up_departure(area_id: str, room: dict, module: str, from_name: str,
     finish(history_file, None)
 
 
+# TABLETOP MODE: a room is narrated on return from what players last heard in it.
+LAST_HEARD_KEY = "playersLastHeardHere"
+_MAX_LAST_HEARD_CHARS = 1200
+
+
+def last_heard_narration(history: list) -> str:
+    """The narrator's latest words since the party entered the current room."""
+    for message in reversed(history):
+        content = str(message.get("content") or "")
+        if content.startswith(("Location transition:", "Module transition:")):
+            break
+        if message.get("role") != "assistant" or content.startswith("==="):
+            continue
+        try:
+            content = str(json.loads(content).get("narration") or "")
+        except (ValueError, AttributeError):
+            pass  # Plain prose is already the narration.
+        if content.strip():
+            return content.strip()[:_MAX_LAST_HEARD_CHARS]
+    return ""
+
+
 def _replay_departure(snapshot: str) -> None:
     """Finish one leftover cleanup, then drop it, whether or not it worked."""
     try:
@@ -360,7 +382,8 @@ def finish_leftover_departures() -> None:
 
 
 def handle_location_transition(
-    origin: RoomRef, destination: RoomRef, *, defer_departure: bool = False
+    origin: RoomRef, destination: RoomRef, *, defer_departure: bool = False,
+    last_heard: str = "",
 ) -> str | None:
     """Commit the room selected by travel authority, never re-resolve a bare ID."""
     # TABLETOP MODE: Validate the tracker origin and load the exact resolved room.
@@ -393,6 +416,12 @@ def handle_location_transition(
         return None
 
     if current_location_info:
+        # TABLETOP MODE: written before the departure rewrite reads the area.
+        if last_heard:
+            current_location_info[LAST_HEARD_KEY] = last_heard
+            if not safe_write_json(path_manager.get_area_path(current_area_id), current_area_data):
+                warning("FILE_OP: Could not record what was last heard here", category="location_transitions")
+
         # Update current_location.json with current location info
         try:
             safe_json_dump(current_location_info, "current_location.json")

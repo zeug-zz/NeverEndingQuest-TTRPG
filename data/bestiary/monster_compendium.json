@@ -3,6 +3,50 @@
   "created": "2025-08-13",
   "total_monsters": 191,
   "monsters": {
+    "commoner": {
+      "name": "Commoner",
+      "size": "Medium",
+      "type": "Humanoid",
+      "alignment": "Neutral",
+      "armorClass": 10,
+      "hitPoints": 4,
+      "maxHitPoints": 4,
+      "speed": 30,
+      "abilities": {
+        "strength": 10,
+        "dexterity": 10,
+        "constitution": 10,
+        "intelligence": 10,
+        "wisdom": 10,
+        "charisma": 10
+      },
+      "savingThrows": [],
+      "skills": {},
+      "damageVulnerabilities": [],
+      "damageResistances": [],
+      "damageImmunities": [],
+      "conditionImmunities": [],
+      "senses": {
+        "darkvision": 0,
+        "passivePerception": 10
+      },
+      "languages": "Common",
+      "challengeRating": 0,
+      "specialAbilities": [],
+      "actions": [
+        {
+          "name": "Club or Fist",
+          "attackBonus": 2,
+          "damageDice": "1d4",
+          "damageBonus": 0,
+          "damageType": "bludgeoning"
+        }
+      ],
+      "legendaryActions": [],
+      "condition": "Alive",
+      "description": "An ordinary townsperson who fights with whatever is in reach.",
+      "_srd_attribution": "Portions derived from SRD 5.2.1, CC BY 4.0"
+    },
     "bandit_sentry": {
       "name": "Bandit Sentry",
       "type": "giant",
