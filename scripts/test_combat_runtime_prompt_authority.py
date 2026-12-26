@@ -99,7 +99,7 @@ class TestCombatRuntimePromptAuthority(unittest.TestCase):
             msg="Pending-enemy phase sync touchpoint should remain present.",
         )
 
-    def test_round_start_dm_group_stages_marker_through_sync_dependency(self):
+    def test_dm_group_enemy_batch_after_players_opens_the_next_round_for_players(self):
         from core.combat.turn import RoundTransitionDependencies, stage_combat_turn_snapshot
 
         encounter = {
@@ -136,17 +136,14 @@ class TestCombatRuntimePromptAuthority(unittest.TestCase):
         )
 
         self.assertEqual(result.encounter_data["combat_round"], 2)
-        self.assertEqual(result.encounter_data["combat_phase"], "ENEMY_PHASE")
-        self.assertTrue(result.encounter_data["openingEnemyBatchPending"])
-        self.assertEqual(calls, [(result.encounter_data, "dmGroup")])
+        self.assertEqual(result.encounter_data["combat_phase"], "PC_PHASE")
+        self.assertFalse(result.encounter_data["openingEnemyBatchPending"])
+        self.assertEqual(calls, [])
         self.assertEqual(encounter["combat_round"], 1)
         self.assertFalse(encounter["openingEnemyBatchPending"])
         self.assertEqual(
             [message for message, _kwargs in logs if message.startswith(("PHASE_MARKER:", "STATE_CHANGE:"))],
-            [
-                "STATE_CHANGE: Applied roundStartsWith=dmGroup -> ENEMY_PHASE start",
-                "PHASE_MARKER: Set openingEnemyBatchPending=True via round-start dmGroup path",
-            ],
+            [],
         )
 
 

@@ -684,7 +684,12 @@ def validate_combat_response(
         canonical_attack_facts = dependencies.canonical_attack_facts_builder(encounter_data)
         if canonical_attack_facts:
             canonical_attack_entries = [
-                {"role": "system", "content": "=== CANONICAL NON-PC ATTACK/STAT FACTS (SOURCE-BACKED; READ-ONLY) ==="},
+                # TABLETOP MODE: Say where the bonus is and what a gap means.
+                {"role": "system", "content": (
+                    "=== CANONICAL NON-PC ATTACK/STAT FACTS (SOURCE-BACKED; READ-ONLY) ===\n"
+                    "The attack bonus is the attackBonus on each attack. Where it is null or "
+                    "unknown_missing, these facts do not say: never reject a reply for that."
+                )},
                 {"role": "system", "content": json.dumps(canonical_attack_facts, indent=2, ensure_ascii=True)},
             ]
     except Exception as error:

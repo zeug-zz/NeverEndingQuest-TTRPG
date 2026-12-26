@@ -164,7 +164,7 @@ ACTION USAGE VALIDATION:
   - ability required for saving_throw and ability_check.
   - skill required for skill_check.
   - advantage is optional (normal, advantage, disadvantage).
-- During ENEMY_PHASE, prompting any PC what they do is INVALID unless the response is only resolving PC-target damage/conditions via updateCharacterInfo.
+- During ENEMY_PHASE, prompting a PC while a pending enemy has not acted is INVALID. Once every pending enemy has acted, ending by asking a PC what they do is VALID: the players act next, even if combat_round was incremented and an enemy is listed first in initiative.
 - Prose-only save/check/concentration asks remain compatibility-valid during migration (requestRoll preferred, not exclusive).
 - NEVER recommend updateCharacterInfo for monsters - it will always fail
 - Example monster update: {"action": "updateEncounter", "parameters": {"encounterId": "XXX", "changes": "Goblin takes 8 damage, HP from 15 to 7"}}

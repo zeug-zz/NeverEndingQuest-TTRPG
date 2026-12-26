@@ -241,6 +241,8 @@ from core.combat.turn import (
 from core.combat.persistence import (
     CombatFinalizationDependencies,
     CombatFinalizationInputs,
+    PARTY_DOWN_LINE,
+    no_pc_can_act_again,
     CharacterUpdateDependencies,
     CombatActionDependencies,
     apply_final_character_updates,
@@ -249,6 +251,12 @@ from core.combat.persistence import (
     queue_final_character_update,
     stage_final_character_update,
     sync_multi_pc_character_state,
+)
+from core.combat.turn_recovery import (
+    TURN_FAILED_LINE,
+    TURN_NOT_RESTORED_LINE,
+    capture_turn_state,
+    restore_turn_state,
 )
 from core.combat.turn_commit import (
     COMBAT_TURN_COMMIT_MANIFEST_KEY,
@@ -1301,17 +1309,20 @@ def _build_canonical_non_pc_attack_facts(
                     if isinstance(source_data, dict):
                         canonical_name = source_data.get("name")
                         canonical_type = source_data.get("monsterType")
-                        if any(
-                            isinstance(value, str) and value.strip().casefold() == monster_type.strip().casefold()
-                            for value in (canonical_name, canonical_type)
-                        ):
-                            source_status = "matched"
-                        elif canonical_name is None and canonical_type is None:
+                        # TABLETOP MODE: The file is found by monsterType, the same
+                        # file the creature was built from. Display names differ from
+                        # that slug ("Giant Spider", plural file names), so only a
+                        # different declared monsterType makes it another monster.
+                        wanted = re.sub(r"[^a-z0-9]+", "_", monster_type.casefold()).strip("_")
+                        if canonical_name is None and canonical_type is None:
                             source_status = "unknown"
                             source_data = None
-                        else:
+                        elif (isinstance(canonical_type, str)
+                              and re.sub(r"[^a-z0-9]+", "_", canonical_type.casefold()).strip("_") != wanted):
                             source_status = "stale_or_mismatched"
                             source_data = None
+                        else:
+                            source_status = "matched"
         except Exception:
             source_data = None
             source_status = "unknown"
@@ -1362,6 +1373,19 @@ def _build_canonical_non_pc_attack_facts(
             elif "attackBonus" in source_data:
                 record_field_status("attackBonus", "unknown_malformed")
 
+        attack_facts = {
+            "sourceField": source_attack_field,
+            source_attack_field: attack_records,
+            "fieldStatus": field_status,
+        }
+        top_bonus = source_data.get("attackBonus") if isinstance(source_data, dict) else None
+        # TABLETOP MODE: Monster files keep the bonus on each attack. A top-level
+        # null beside them reads to the validator as "this monster has none".
+        if is_finite_number(top_bonus):
+            attack_facts["attackBonus"] = top_bonus
+        elif not any("attackBonus" in record for record in attack_records):
+            attack_facts["attackBonus"] = None
+
         facts.append({
             "actor": {"name": actor_name, "type": creature_type, "eligible": eligible},
             "canonicalSource": {
@@ -1370,13 +1394,7 @@ def _build_canonical_non_pc_attack_facts(
                 "identity": source_identity or "unknown",
                 "sourceFile": os.path.basename(source_path)[:120] if isinstance(source_path, str) else "unknown",
             },
-            "attackFacts": {
-                "attackBonus": source_data.get("attackBonus") if isinstance(source_data, dict)
-                    and is_finite_number(source_data.get("attackBonus")) else None,
-                "sourceField": source_attack_field,
-                source_attack_field: attack_records,
-                "fieldStatus": field_status,
-            },
+            "attackFacts": attack_facts,
         })
     return facts
 
@@ -2168,13 +2186,18 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         track_usage=USAGE_TRACKING_AVAILABLE,
         api_log_before_tracker=True,
     )
-    dialogue_summary = llm.call(
-        task="combat_summary",
-        messages=dialogue_summary_prompt,
-        json_output=False,
-        temperature=TEMPERATURE,
-        observer=observer,
-    ).strip()
+    try:
+        dialogue_summary = llm.call(
+            task="combat_summary",
+            messages=dialogue_summary_prompt,
+            json_output=False,
+            temperature=TEMPERATURE,
+            observer=observer,
+        ).strip()
+    except Exception as exc:
+        # TABLETOP MODE: A summary failure must not leave the fight active.
+        error("COMBAT_SUMMARY_FAILED: ending without a summary", exception=exc, category="ai_operations")
+        dialogue_summary = "The fight is over."
 
     # Extract just the narration if the AI returned JSON
     try:
@@ -3835,6 +3858,36 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
        debug(f"Could not update status: {e}", category="status")
    g3_logical_turn = 0
    while True:
+       # TABLETOP MODE: With no one left who can ever act, Python ends the fight.
+       if no_pc_can_act_again([
+           safe_json_load(path_manager.get_character_path(name))
+           for name in party_tracker_data.get("partyMembers", [])
+       ]):
+           print(PARTY_DOWN_LINE)
+           sys.stdout.flush()
+           conversation_history.append({
+               "role": "user",
+               "content": "Dungeon Master Note: Every player character is dead or stable. Combat has ended.",
+           })
+           finalization = finalize_combat_session(
+               CombatFinalizationInputs(
+                   # A canonical read: the guarded writer refuses any other copy.
+                   party_tracker_data=safe_json_load("party_tracker.json"),
+                   conversation_history=conversation_history,
+                   location_info=location_info,
+                   encounter_id=encounter_id,
+                   player_file=player_file,
+               ),
+               CombatFinalizationDependencies(
+                   summarize_dialogue=summarize_dialogue,
+                   safe_write_json=safe_write_json,
+                   generate_chat_history=generate_chat_history,
+                   safe_json_load=safe_json_load,
+                   log_info=info,
+                   log_debug=debug,
+               ),
+           )
+           return finalization.dialogue_summary, finalization.player_info
        turn_iteration = begin_combat_turn_iteration(
            CombatTurnIterationInputs(
                session=session,
@@ -3875,78 +3928,56 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
            continue
        user_input_text = turn_iteration.user_input_text
 
-       normal_turn_dependencies = _build_normal_turn_dependencies(
-           initialization.module_path_manager_factory,
-           safe_json_load,
-           monster_templates,
-           preroll_generator,
-           preroll_random_int,
-       )
-       if (
-           should_consider_tactical_prefetch_replan(user_input_text, multi_pc_manager)
-           and callable(normal_turn_dependencies.submit_standing_orders)
-       ):
-           try:
-               normal_turn_dependencies.submit_standing_orders(
-                   encounter_data=encounter_data,
-                   encounter_id=encounter_id,
-                   multi_pc_manager=multi_pc_manager,
-                   path_manager=path_manager,
-                   party_tracker_data=party_tracker_data,
-                   location_info=location_info,
-                   replan=True,
-               )
-           except Exception:
-               # A state-change re-plan is optional and fail-open.
-               pass
-       if (
-           should_consider_ally_prefetch_replan(user_input_text, multi_pc_manager)
-           and callable(normal_turn_dependencies.submit_ally_prefetch)
-       ):
-           try:
-               normal_turn_dependencies.submit_ally_prefetch(
-                   encounter_data=encounter_data,
-                   encounter_id=encounter_id,
-                   multi_pc_manager=multi_pc_manager,
-                   path_manager=path_manager,
-                   party_tracker_data=party_tracker_data,
-                   location_info=location_info,
-                   npc_profiles=npc_templates,
-                   conversation_history=conversation_history,
-                   trigger="state_edge",
-               )
-           except Exception:
-               # State-edge ally re-planning is optional and fail-open.
-               pass
+       # TABLETOP MODE: A turn either commits or leaves the fight as it was.
+       turn_state = None
+       try:
+        turn_state = capture_turn_state(
+            json_file_path, path_manager, conversation_history, multi_pc_manager
+        )
+        normal_turn_dependencies = _build_normal_turn_dependencies(
+            initialization.module_path_manager_factory,
+            safe_json_load,
+            monster_templates,
+            preroll_generator,
+            preroll_random_int,
+        )
+        if (
+            should_consider_tactical_prefetch_replan(user_input_text, multi_pc_manager)
+            and callable(normal_turn_dependencies.submit_standing_orders)
+        ):
+            try:
+                normal_turn_dependencies.submit_standing_orders(
+                    encounter_data=encounter_data,
+                    encounter_id=encounter_id,
+                    multi_pc_manager=multi_pc_manager,
+                    path_manager=path_manager,
+                    party_tracker_data=party_tracker_data,
+                    location_info=location_info,
+                    replan=True,
+                )
+            except Exception:
+                # A state-change re-plan is optional and fail-open.
+                pass
+        if (
+            should_consider_ally_prefetch_replan(user_input_text, multi_pc_manager)
+            and callable(normal_turn_dependencies.submit_ally_prefetch)
+        ):
+            try:
+                normal_turn_dependencies.submit_ally_prefetch(
+                    encounter_data=encounter_data,
+                    encounter_id=encounter_id,
+                    multi_pc_manager=multi_pc_manager,
+                    path_manager=path_manager,
+                    party_tracker_data=party_tracker_data,
+                    location_info=location_info,
+                    npc_profiles=npc_templates,
+                    conversation_history=conversation_history,
+                    trigger="state_edge",
+                )
+            except Exception:
+                # State-edge ally re-planning is optional and fail-open.
+                pass
 
-       normal_turn = prepare_combat_normal_turn(
-           CombatNormalTurnInputs(
-               iteration=turn_iteration,
-               encounter_id=encounter_id,
-               json_file_path=json_file_path,
-               conversation_history_file=conversation_history_file,
-               location_info=location_info,
-           ),
-           normal_turn_dependencies,
-       )
-       if normal_turn.control_action == "continue":
-           continue
-       if normal_turn.control_action in ("return", "exit_requested"):
-           return normal_turn.return_value
-       session = normal_turn.session
-       encounter_data = normal_turn.encounter_data
-       party_tracker_data = normal_turn.party_tracker_data
-       conversation_history = normal_turn.conversation_history
-       context_result = normal_turn.context_result
-       player_info = context_result.player_info
-       player_file = context_result.player_file
-       path_manager = context_result.path_manager
-       fresh_player_data = context_result.fresh_player_data
-       current_hp = context_result.current_hp
-       max_hp = context_result.max_hp
-       user_input_text = context_result.user_input_text
-       if True:
-        user_input_with_note = context_result.user_prompt
         def _stage_encounter_action(update_id, changes, ops=None):
             return update_encounter.stage_encounter_update(
                 update_id,
@@ -3981,6 +4012,72 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             ),
         )
 
+        normal_turn = prepare_combat_normal_turn(
+            CombatNormalTurnInputs(
+                iteration=turn_iteration,
+                encounter_id=encounter_id,
+                json_file_path=json_file_path,
+                conversation_history_file=conversation_history_file,
+                location_info=location_info,
+            ),
+            normal_turn_dependencies,
+        )
+        if normal_turn.control_action == "continue":
+            # TABLETOP MODE: A command such as /dmg can fell the last enemy.
+            # Close the fight through the same exit and XP path as a turn.
+            fallen = safe_json_load(json_file_path)
+            if not check_all_monsters_defeated(fallen):
+                continue
+            turn_state = None
+            print("Dungeon Master: The last of your foes is down. The fight is over.")
+            sys.stdout.flush()
+            party_tracker_data = safe_json_load("party_tracker.json")
+            exit_completion = complete_deterministic_enemy_batch_exit(
+                fallen,
+                check_all_monsters_defeated=check_all_monsters_defeated,
+                process_action_batch=process_combat_action_batch,
+                action_dependencies=combat_action_dependencies,
+                encounter_id=encounter_id,
+                conversation_history=normal_turn.conversation_history,
+                conversation_history_file=conversation_history_file,
+                multi_pc_manager=multi_pc_manager,
+                party_tracker_data=party_tracker_data,
+                apply_final_character_updates=_apply_final_character_updates,
+                finalize_combat_session=finalize_combat_session,
+                finalization_inputs=CombatFinalizationInputs(
+                    party_tracker_data=party_tracker_data,
+                    conversation_history=normal_turn.conversation_history,
+                    location_info=location_info,
+                    encounter_id=encounter_id,
+                    player_file=player_file,
+                ),
+                finalization_dependencies=CombatFinalizationDependencies(
+                    summarize_dialogue=summarize_dialogue,
+                    safe_write_json=safe_write_json,
+                    generate_chat_history=generate_chat_history,
+                    safe_json_load=safe_json_load,
+                    log_info=info,
+                    log_debug=debug,
+                ),
+            )
+            finalization = exit_completion.finalization
+            return finalization.dialogue_summary, finalization.player_info
+        if normal_turn.control_action in ("return", "exit_requested"):
+            return normal_turn.return_value
+        session = normal_turn.session
+        encounter_data = normal_turn.encounter_data
+        party_tracker_data = normal_turn.party_tracker_data
+        conversation_history = normal_turn.conversation_history
+        context_result = normal_turn.context_result
+        player_info = context_result.player_info
+        player_file = context_result.player_file
+        path_manager = context_result.path_manager
+        fresh_player_data = context_result.fresh_player_data
+        current_hp = context_result.current_hp
+        max_hp = context_result.max_hp
+        user_input_text = context_result.user_input_text
+        user_input_with_note = context_result.user_prompt
+
         if isinstance(user_input_text, str) and user_input_text.strip() == "Enemies turn.":
            active_world_conditions = party_tracker_data.get("worldConditions", {})
            active_encounter_id = (
@@ -4010,6 +4107,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 party_tracker_data=party_tracker_data,
             )
            if isinstance(deterministic_batch, EnemyBatchExecution):
+                turn_state = None
                 if deterministic_batch.logical_turn is not None:
                     g3_logical_turn = deterministic_batch.logical_turn
                 encounter_data = deterministic_batch.encounter_data
@@ -4144,8 +4242,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 warning(f"FAILURE: Failed to write validation log", category="file_operations")
 
         if not ai_response:
-            error("FAILURE: Failed to get a valid AI response after multiple attempts", category="combat_events")
-            continue
+            raise ValueError("no usable model reply after every attempt")
 
         # Process the validated response
         try:
@@ -4171,7 +4268,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             debug(f"VALIDATION: JSON parsing error - {str(e)}", category="combat_events")
             debug("VALIDATION: Raw AI response:", category="combat_events")
             debug(ai_response, category="combat_events")
-            continue
+            raise
 
         # --- ACTION PROCESSING: CONSOLIDATE AND EXECUTE ---
         # This new block prevents race conditions by consolidating all character
@@ -4248,10 +4345,10 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             phase_before=phase_before_actions,
             phase_after=getattr(multi_pc_manager, "combat_phase", None)
                 if multi_pc_manager else encounter_data.get("combat_phase"),
+            # TABLETOP MODE: A reply used after the last retry has acted on the
+            # sheets, so it counts; otherwise the enemies would act twice.
             enemy_batch_completed=bool(
-                valid_response
-                and enemy_turn_input
-                and phase_before_actions == "ENEMY_PHASE"
+                enemy_turn_input and phase_before_actions == "ENEMY_PHASE"
             ),
             opening_batch_pending_before=opening_batch_pending_before,
             authoritative_round_before=round_before_actions,
@@ -4287,6 +4384,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 else None
             ),
         )
+        turn_state = None
         encounter_data = turn_commit.encounter_data
         sync_committed_combat_turn(encounter_data, multi_pc_manager, session)
         publish_combat_narration(
@@ -4344,6 +4442,21 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             save_json_file(conversation_history_file, conversation_history)
         # TABLETOP MODE: combat latency trace (Phase 0)
         trace_stage("turn_end", _turn_trace_start)
+       except Exception as exc:
+        # TABLETOP MODE: No failure may end the loop with the encounter active.
+        error("COMBAT_TURN_FAILED: turn abandoned", exception=exc, category="combat_events")
+        if turn_state is not None:
+            line = TURN_FAILED_LINE
+            try:
+                conversation_history = restore_turn_state(
+                    turn_state, conversation_history_file, multi_pc_manager
+                )
+                session.bind_history(conversation_history)
+            except Exception as restore_exc:
+                error("COMBAT_TURN_RESTORE_FAILED", exception=restore_exc, category="combat_events")
+                line = TURN_NOT_RESTORED_LINE
+            print(line)
+            sys.stdout.flush()
 
 def main():
     debug("INITIALIZATION: Starting main function in combat_manager", category="combat_events")

@@ -233,11 +233,11 @@ PROMPT_ASSEMBLY_BASELINES = {
 }
 PROMPT_ASSET_BASELINES = {
     "prompts/combat/combat_sim_prompt.txt": "148d4211474c9189ec54b43ee5fa39eb505a3d1a8d284d7d42581e25ccc7e54b",
-    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "0ee99cac7b7ccfa13511b201a0e9f31889aa2f87ee42fbd3ad7f14c8571fb172",
+    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "93a19b4f6a91d13d1448046a79d773c97b59379f8d443bc2aefa7d59750af846",
     "prompts/initiative_tracker_compressed.txt": "de4692d2cbaa6d9dbe0cb252a1f5554582888ac0cbfd13dbca3fcec3f21bad1d",
     "prompts/combat/combat_validation_prompt.txt": "ca12e479668a623b124efa7aa1777554e2ef25b169bf34240e6fc797f7eb486a",
     "prompts/combat/combat_validation_prompt_compressed.txt": "18ac9069aea90e5d5225e4f2c40420c051d19ee378387e8a32f2ebe99e9c2dda",
-    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "f3d7529281fd8dab8b52cf4618ef5d9e93a4e368b66db3307c9b4a5418229404",
+    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "b2c5405f6c8022fc66739047e2191ce53bb6c395d39a014a2b74f646515adb12",
 }
 
 NARRATOR_OWNER = ("main.py", "get_ai_response")
