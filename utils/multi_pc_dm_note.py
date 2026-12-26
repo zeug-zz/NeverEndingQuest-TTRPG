@@ -579,6 +579,9 @@ def build_multi_pc_dm_note(
     # Load all character data
     characters_data = load_party_character_data(party_tracker_data)
     
+    # TABLETOP MODE: The model reads sheet names; lookups keep the file slugs.
+    shown = {slug: data.get('name') or slug for slug, data in characters_data.items()}
+
     # Identify Active PC (fallback to first party member if not set)
     if not active_pc and party_members:
         active_pc = party_members[0]
@@ -619,7 +622,7 @@ def build_multi_pc_dm_note(
                 status += f" | Conditions: {', '.join(str(c) for c in conditions if isinstance(c, str))}"
             else:
                 status += " | No conditions"
-            dm_note_parts.append(f"  {pc_name}: {status} | HP {hp}/{max_hp}")
+            dm_note_parts.append(f"  {shown[pc_name]}: {status} | HP {hp}/{max_hp}")
         else:
             dm_note_parts.append(f"  {pc_name}: [DATA UNAVAILABLE]")
     dm_note_parts.append("RULE: If narrative memory contradicts above, ABOVE WINS. HP>0 = conscious and able to act.")
@@ -632,7 +635,7 @@ def build_multi_pc_dm_note(
     
     if active_pc and active_pc in characters_data:
         active_data = characters_data[active_pc]
-        dm_note_parts.append(format_pc_full_stats(active_data, active_pc, is_active=True))
+        dm_note_parts.append(format_pc_full_stats(active_data, shown[active_pc], is_active=True))
     else:
         dm_note_parts.append(f"[>] {active_pc} [ACTIVE PC - data unavailable]")
     
@@ -643,13 +646,13 @@ def build_multi_pc_dm_note(
     
     if other_members:
         dm_note_parts.append("--- PARTY MEMBERS ---")
-        dm_note_parts.append("These PCs are present; track their positions and actions:")
+        dm_note_parts.append("These PCs are present:")
         dm_note_parts.append("")
         
         for pc_name in other_members:
             if pc_name in characters_data:
                 pc_data = characters_data[pc_name]
-                dm_note_parts.append(format_pc_condensed(pc_data, pc_name))
+                dm_note_parts.append(format_pc_condensed(pc_data, shown[pc_name]))
             else:
                 dm_note_parts.append(f"{pc_name} (data unavailable)")
             dm_note_parts.append("")
@@ -699,7 +702,6 @@ def build_multi_pc_dm_note(
     dm_note_parts.append(
         "NARRATIVE GUIDANCE: "
         "- Address the Active PC [>] by name in THIRD PERSON ('Valor looks around...') "
-        "- Track all party members; weave brief mentions of others when relevant "
         "- If player declares action for non-Active PC, acknowledge intent but clarify which PC acts "
         "- Always specify 'PC_NAME expends resource', never generic ('uses a slot') "
         "- When switching Active PC, seamlessly transition narrative perspective "

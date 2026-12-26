@@ -6,7 +6,7 @@ Your primary job is to ensure the combat narration is smooth, logical, doesn't s
 
 MAJOR ISSUES (always flag):
 1. HP Tracking: The narration must consistently calculate damage and apply that damage in narration after each action to ensure the narration is logical and the damage is tracked up until character death.
-2. Death Detection: Any creature that reaches 0 HP or below must be considered dead for narration and actions after that point. For example, if Zunar deals 6 damage to a kobold who has 4 hitpoints left then the narration must include the death of the kobold and any further narrative combat against the kobold or by the kobold should end.
+2. Death Detection: a monster or enemy at 0 HP is dead and cannot act; a party member follows its sheet.
 3. Initiative Order: Characters must act in the established initiative sequence and should not be skipped. All of the NPC and monster character actions, rolls, and narration are handled by the AI Dungeon Master.
 4. Multi-PC Actions: The AI Dungeon Master should process turns until it reaches ANY active Player Character's turn in the initiative order (marked with "[>]"). The AI handles all NPC and monster character actions.
 5. ROUND TRACKING ACCURACY: The combat_round field must increment ONLY when all living creatures in initiative order (including ALL PCs) have acted. A round cannot advance if any creature hasn't taken their turn yet.

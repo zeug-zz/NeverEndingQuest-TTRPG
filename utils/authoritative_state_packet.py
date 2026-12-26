@@ -32,19 +32,26 @@ def _safe_string(value: Any) -> str:
 
 
 def unique_companions(entries: Any) -> Any:
-    """Party companions for reading: one per name ignoring case, first one wins."""
-    # TABLETOP MODE: Stored party data is not changed here.
+    """Party companions: one per name ignoring case, keeping every entry's data."""
+    # TABLETOP MODE: The entries passed in are not changed.
     if not isinstance(entries, list):
         return entries
-    seen = set()
+    seen = {}
     unique = []
     for entry in entries:
         name = entry.get("name") if isinstance(entry, dict) else entry
         key = _safe_string(name).casefold()
         if key in seen:
+            kept = unique[seen[key]]
+            if isinstance(kept, dict) and isinstance(entry, dict):
+                merged = {**entry, **{k: v for k, v in kept.items() if v not in (None, "")}}
+                # The sheet's spelling is the capitalised one.
+                if str(kept["name"]).islower():
+                    merged["name"] = entry["name"]
+                unique[seen[key]] = merged
             continue
         if key:
-            seen.add(key)
+            seen[key] = len(unique)
         unique.append(entry)
     return unique
 

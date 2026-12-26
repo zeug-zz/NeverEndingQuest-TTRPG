@@ -31,6 +31,7 @@ from core.combat.turn_recovery import TURN_FAILED_LINE
 from core.generators import generate_prerolls as generate_prerolls_module
 from core.generators.generate_prerolls import count_monster_attacks
 from updates.save_game_manager import SaveGameManager
+from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
 from utils.llm_router import LLMRouter
 
 REPO = Path(__file__).resolve().parents[1]
@@ -331,6 +332,11 @@ class Campaign:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old_handler)
 
+    def run_until_stuck(self, lines):
+        """Play the typed lines; the fight may end or ask for more."""
+        with contextlib.suppress(Stuck):
+            self.run(lines)
+
     def after_fight(self):
         """What action_handler does once the loop returns."""
         with self.stubbed():
@@ -582,6 +588,39 @@ def _file_attacks(*names, **extra):
     return dict(actions=[{"name": n, "attackBonus": 0 if n == "Multiattack" else 4,
                           "damageDice": "0d0" if n == "Multiattack" else "1d6"}
                          for n in names], **extra)
+
+
+class MassiveDamageTests(unittest.TestCase):
+    """Python records the death where the damage is applied to the sheet."""
+
+    def test_leftover_of_maximum_kills_and_one_less_does_not(self):
+        for delta, status in ((-31, "unconscious"), (-32, "dead")):
+            sheet = {"hitPoints": 10, "maxHitPoints": 22, "status": "alive"}
+            apply_hp_delta(sheet, delta)
+            self.assertEqual(0, sheet["hitPoints"])
+            self.assertEqual(status, normalize_life_state_fields(sheet)["status"])
+
+    def test_killed_player_is_told_and_asked_no_death_save(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                game = Campaign(pcs=pcs, hero_hp=3)
+                self.addCleanup(game.close)
+                game.start_fight(rats=1)
+                game.enemy_damage = 6
+                # One PC: the fight ends by itself. Four: the others fight on.
+                game.run_until_stuck(["/init 20", "/end"])
+                self.assertEqual("dead", game.hero("Acheron")["status"])
+                self.assertIn("Acheron takes massive damage and dies.", game.shown())
+                self.assertNotIn("death saving throw", game.shown())
+                self.assertEqual(pcs == 1, PARTY_DOWN_LINE in game.shown())
+
+    def test_hp_command_kills_a_party_member_outright(self):
+        game = Campaign(pcs=4, hero_hp=10)
+        self.addCleanup(game.close)
+        game.start_fight()
+        game.run_until_stuck(["/init 20", "[Acheron]: /hp -20"])
+        self.assertEqual("dead", game.hero("Acheron")["status"])
+        self.assertIn("Dead.", game.shown())
 
 
 class AttackCountTests(unittest.TestCase):
@@ -845,7 +884,7 @@ class WholeFightTests(unittest.TestCase):
             "[Acheron]: /hp -4", saved("Acheron", 25, "alive"),
             "[Acheron]: /att Merisiel 18", "[Acheron]: /dmg 5",
             saved("Merisiel", 25, "alive"),
-            "[Acheron]: /att Kira 18", "[Acheron]: /dmg 99",
+            "[Acheron]: /att Kira 18", "[Acheron]: /dmg 40",
             saved("Kira", 0, "unconscious"),
             "[Acheron]: /end", saved("Kira", 0, "unconscious"),
             "[Kira]: 12",

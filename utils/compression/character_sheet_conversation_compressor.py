@@ -105,7 +105,7 @@ class CharacterSheetConversationCompressor:
         content = message.get("content", "")
         
         # Pattern for player character sheets
-        player_pattern = r"Here's the updated character data for (\w+):\n\n(.+?)(?=\n\n(?:Here's|$)|$)"
+        player_pattern = r"Here's the updated character data for ([^:\n]+):\n\n(.+?)(?=\n\n(?:Here's|$)|$)"
         
         # Pattern for NPC sheets  
         npc_pattern = r"Here's the NPC data for ([^:]+):\n\n(.+?)(?=\n\n(?:Here's|$)|$)"
@@ -119,7 +119,7 @@ class CharacterSheetConversationCompressor:
             original_sheet = match.group(2)
             
             # Get compressed version
-            compressed = self._get_compressed_character(character_name)
+            compressed = self._get_compressed_character(character_name.lower().replace(' ', '_'))
             if compressed:
                 # Replace with compressed version
                 replacement = f"Here's the updated character data for {character_name}:\n\n{compressed}"

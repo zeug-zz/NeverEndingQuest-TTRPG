@@ -179,6 +179,23 @@ class DepartureTests(unittest.TestCase):
                 self.assertEqual(expected["locations"][0]["adventureSummary"],
                                  "The party passed through.")
 
+    def test_what_was_last_heard_there_survives_the_departure_rewrite(self):
+        history = [
+            {"role": "user", "content": "Location transition: Yard (A00) to Old Hall (A01)"},
+            {"role": "assistant", "content": json.dumps({"narration": "A chair lies broken."})},
+            {"role": "user", "content": "We go on."},
+        ]
+        heard = location_manager.last_heard_narration(history)
+        self.assertEqual(heard, "A chair lies broken.")
+        self.assertEqual(location_manager.last_heard_narration(history[:1]), "")
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size), _sandbox(party_size), _model(_Model()):
+                location_manager.handle_location_transition(
+                    RoomRef(MODULE, "CTR001", "A01"), RoomRef(MODULE, "CTR001", "A02"),
+                    last_heard=heard)
+                after_move.join(WAIT)
+                self.assertEqual(_read(AREA)["locations"][0]["playersLastHeardHere"], heard)
+
     def test_a_quick_return_cleans_up_in_order(self):
         sync, later = _Model(), _Model()
         with _sandbox(), _model(sync):

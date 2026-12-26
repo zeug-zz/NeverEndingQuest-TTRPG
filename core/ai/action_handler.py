@@ -546,7 +546,9 @@ def update_party_npcs(party_tracker_data, operation, npc):
     elif operation == "remove":
         remove_name = npc.get("name") if isinstance(npc, dict) else npc
         party_tracker_data["partyNPCs"] = [
-            x for x in party_tracker_data["partyNPCs"] if x["name"] != remove_name
+            x for x in party_tracker_data["partyNPCs"]
+            # TABLETOP MODE: Companion names match ignoring case.
+            if x["name"].casefold() != str(remove_name).casefold()
         ]
 
     safe_json_dump(party_tracker_data, "party_tracker.json")
@@ -2163,7 +2165,8 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
 
         transition_prompt = location_manager.handle_location_transition(
             # TABLETOP MODE: the place left is cleaned up behind the arrival.
-            origin, destination, defer_departure=True
+            origin, destination, defer_departure=True,
+            last_heard=location_manager.last_heard_narration(conversation_history),
         )
 
         if transition_prompt:
@@ -3699,6 +3702,7 @@ def _process_character_rest(
             )
             return {
                 "character": character_name,
+                "name": character_data.get("name"),
                 "rest_type": rest_type,
                 "skipped": True,
                 "skip_reason": "dead",
@@ -3710,6 +3714,7 @@ def _process_character_rest(
 
         results = {
             "character": character_name,
+            "name": character_data.get("name"),  # TABLETOP MODE: for the model
             "rest_type": rest_type,
             "hp_restored": 0,
             "spell_slots_restored": 0,
@@ -3865,7 +3870,7 @@ def _format_rest_summary(rest_results: list, rest_type: str) -> str:
 
     # Character details
     for result in rest_results:
-        char_name = result.get("character", "Unknown")
+        char_name = result.get("name") or result.get("character", "Unknown")
         hp = result.get("hp_restored", 0)
         slots = result.get("spell_slots_restored", 0)
         features = result.get("features_reset", [])

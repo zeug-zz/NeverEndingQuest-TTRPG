@@ -23,7 +23,6 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH, init_memory_db
 from core.memory.session_diary import (
     collect_player_lines_by_window,
-    format_credit_line,
     parse_stored_contributions,
 )
 from model_config import DM_SUMMARIZATION_MODEL
@@ -66,8 +65,6 @@ HELVETICA_WIDTHS = dict(zip(range(32, 127), (
     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 )))
 PLAYED_STATUSES = ("completed", "in progress")
-# TABLETOP MODE: A page players keep shows a few credits; the Diary keeps them all.
-MAX_CREDIT_LINES = 8
 # Bump when credit rendering changes, so cached chapters are not served stale.
 CREDIT_RENDERING_VERSION = 2
 # Bump when PDF layout or encoding changes, so cached PDFs are not served stale.
@@ -337,30 +334,6 @@ def _get_current_campaign_context() -> Dict[str, Any]:
 
 def _has_contributions(entries: List[Dict[str, Any]]) -> bool:
     return any(entry.get("contributions") for entry in entries)
-
-
-def _pick_credits(items: List[Dict[str, str]]) -> List[Dict[str, str]]:
-    """Choose the credits to show: characters in turn, introductions first."""
-    queues: Dict[str, List[int]] = {}
-    for index, item in enumerate(items):
-        queues.setdefault(item["character"], []).append(index)
-    turns = []
-    for queue in queues.values():
-        queue.sort(key=lambda index: items[index]["kind"] != "introduction")
-        turns.extend(
-            (turn, items[index]["kind"] != "introduction", index)
-            for turn, index in enumerate(queue)
-        )
-    chosen = sorted(index for _, _, index in sorted(turns)[:MAX_CREDIT_LINES])
-    return [items[index] for index in chosen]
-
-
-def _credit_chapter(prose: str, entries: List[Dict[str, Any]]) -> str:
-    """Append Python-written credit lines, by character name, under one chapter."""
-    lines = [prose] if prose else []
-    said = [item for entry in entries for item in entry.get("contributions", [])]
-    lines.extend(map(format_credit_line, _pick_credits(said)))
-    return "\n".join(lines)
 
 
 def _render_story_prompt(entries: List[Dict[str, Any]], context: Dict[str, Any]) -> str:
@@ -795,7 +768,7 @@ def build_confirmed_story_text(
                 notes = "\n\n".join(map(_diary_notes, sitting))
                 prose = f"{FAILED_CHAPTER_NOTICE}\n\n{notes}"
             sections.append(
-                f"{_chapter_heading(number, sitting)}\n\n{_credit_chapter(prose, sitting)}"
+                f"{_chapter_heading(number, sitting)}\n\n{prose}"
             )
 
         generation_mode = "llm"
