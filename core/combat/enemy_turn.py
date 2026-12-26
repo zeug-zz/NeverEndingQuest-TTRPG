@@ -29,6 +29,10 @@ _CONDITIONS = (r"\b(?:prone|restrained|poisoned|stunned|blinded|charmed|deafened
                r"|grappled|incapacitated|paralyzed|petrified|invisible)\b")
 _DOWN = r"\b(?:unconscious|dies|dying|is\s+dead|knocked\s+out)\b"
 _RESTATES_DOWN = re.compile(r"\b(?:unconscious|knocked\s+out)\b", re.I)
+# TABLETOP MODE: Wording that says whose loss it is, whoever struck.
+_HITS = (r"(?:hits?|strikes?|struck|shoots?|shot|slash(?:es|ed)?|stabs?|stabbed|wounds?|wounded"
+         r"|pierces?|pierced|cuts?|catches|caught|attacks?|attacked)")
+_AMOUNT = r"\d+(?:\W+\w+)??\W+damage"
 # Each claim a player's text can make, with the ops that would carry it.
 _PLAYER_CLAIMS = (
     (re.compile(_CLAIMS_HP_LOSS.pattern + "|" + _HP_WORDS, re.I), {"hp_delta", "set_hp"}),
@@ -299,10 +303,14 @@ def check_enemy_reply(
         c.get("type") == "player" and key in updates for key, c in creatures.items())
     living_enemies = [c for c in creatures.values()
                       if c.get("type") == "enemy" and _alive(c)]
+    enemy = "(?:%s)" % ("|".join(map(_name_pattern, living_enemies)) or r"(?!)")
     enemy_claim = re.compile(
-        r"(?:%s)\W+(?:(?:is|falls|goes|gets|now)\W+){0,2}(?:(?:takes?|suffers?|loses?)\s+\d+|%s|%s|%s"
-        r"|flees|surrenders)" % ("|".join(map(_name_pattern, living_enemies)) or r"(?!)",
-                                _HP_WORDS, _CONDITIONS, _DOWN), re.I)
+        r"%s\W+(?:(?:which|is|falls|goes|gets|now)\W+){0,2}(?:(?:takes?|suffers?|loses?)\s+\d+|%s|%s|%s"
+        r"|HP[:\s]*\d+\s*->\s*\d+|flees|surrenders)" % (enemy, _HP_WORDS, _CONDITIONS, _DOWN)
+        # TABLETOP MODE: An attack on an enemy names the attacker; the loss is the enemy's.
+        + r"|\b%s\W+(?:the\W+)?%s(?:\W+with(?:\W+\w+){1,3}?)?\W+(?:for|dealing|doing)\W+%s"
+        % (_HITS, enemy, _AMOUNT)
+        + r"|\b%s\W+(?:to|on|against)\W+(?:the\W+)?%s" % (_AMOUNT, enemy), re.I)
     kept, moved = [], []
 
     for action in actions:
@@ -352,6 +360,8 @@ def check_enemy_reply(
         rest = [enemy_claim.sub("", clause) for clause in clauses]
         for hero in heroes:
             own = updates.get(_name_key(hero["name"]), [])
+            # TABLETOP MODE: "from/by <hero>" says who struck, not who was hurt.
+            source = re.compile(r"\b(?:from|by)\W+" + _name_pattern(hero), re.I)
             # TABLETOP MODE: Saying a downed player is unconscious changes nothing.
             state = manager.pc_states.get(hero["name"])
             down = state is not None and state.current_hp <= 0
@@ -359,7 +369,7 @@ def check_enemy_reply(
                 covered = any(not u.get("ops") or any(
                     o.get("op") in carriers for o in u["ops"]) for u in own)
                 if not covered and any(
-                        _named(clause, hero)
+                        _named(source.sub("", clause), hero)
                         and claim.search(_RESTATES_DOWN.sub("", clause) if down else clause)
                         for clause in rest):
                     return _take_out(hero["name"]), repairs

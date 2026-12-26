@@ -583,6 +583,67 @@ class DownIsNotDeadTests(unittest.TestCase):
             self.assertIsNotNone(turn.check(_prose("Acheron is dead"))[0])
 
 
+class CompanionAttackTests(unittest.TestCase):
+    """A companion or player striking an enemy is not a change to the striker."""
+
+    def check(self, pcs, text, *extra):
+        turn = _Turn()
+        turn.encounter["creatures"] = [
+            c for c in turn.encounter["creatures"]
+            if c["type"] == "enemy" or c["name"] in ("Acheron", "Merisiel")[:pcs]]
+        turn.encounter["creatures"].append(
+            {"name": "Scout Kira", "type": "npc", "status": "alive"})
+        action = _enemy_op("Giant Rat_1", -7)
+        action["parameters"]["changes"] = text
+        return turn.check(action, *extra)
+
+    def test_an_attack_on_an_enemy_passes_and_keeps_only_its_ops(self):
+        texts = (
+            "%s's arrow strikes Giant Rat_1, dealing 7 damage",
+            "%s hits Giant Rat_1 for 7 piercing damage",
+            "%s attacks the Giant Rat_1 with a shortbow for 7 damage",
+            "%s deals 7 damage to Giant Rat_1",
+            "Giant Rat_1 HP 7->0 from %s",
+            "Giant Rat_1 takes 7 damage from %s and dies",
+            "%s shoots Giant Rat_1, which dies",
+        )
+        for pcs in (1, 4):
+            for name in ("Scout Kira", "Acheron"):
+                for text in texts:
+                    with self.subTest(pcs=pcs, text=text % name):
+                        refusal, reply = self.check(pcs, text % name)
+                        self.assertIsNone(refusal)
+                        action, = reply["actions"]
+                        self.assertEqual("Giant Rat_1 hp_delta -7",
+                                         action["parameters"]["changes"])
+
+    def test_a_change_to_a_hero_told_only_there_is_still_refused(self):
+        texts = (
+            "%s takes 5 damage",
+            "%s takes 5 damage from Giant Rat_1",
+            "Giant Rat_1 hits %s for 5 damage",
+            "Giant Rat_1 deals 5 damage to %s",
+            "%s hits Giant Rat_1 and takes 5 damage",
+            "%s hits Giant Rat_1 for 7 damage and falls prone",
+            "%s is hit by Giant Rat_1 for 5 damage",
+            "%s HP 9->4 from Giant Rat_1",
+        )
+        for pcs in (1, 4):
+            for name in ("Scout Kira", "Acheron"):
+                for text in texts:
+                    with self.subTest(pcs=pcs, text=text % name):
+                        refusal, _reply = self.check(pcs, text % name)
+                        self.assertIn("Take %s's name out" % name, refusal or "")
+
+    def test_a_companions_recorded_hurt_passes(self):
+        hurt = _op("Scout Kira", "hp_delta", "bite", delta=-5)
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                refusal, reply = self.check(pcs, "Scout Kira takes 5 damage", hurt)
+                self.assertIsNone(refusal)
+                self.assertIn(hurt, reply["actions"])
+
+
 def _file_attacks(*names, **extra):
     """A monster file whose named actions all roll to hit and deal damage."""
     return dict(actions=[{"name": n, "attackBonus": 0 if n == "Multiattack" else 4,
