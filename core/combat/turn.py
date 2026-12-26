@@ -1558,22 +1558,9 @@ def stage_combat_turn_snapshot(
         projection["current_round"] = final_round
     projection["combat_phase"] = final_phase
     projection["openingEnemyBatchPending"] = final_opening_pending
-
-    if dmgroup_round_start:
-        if dependencies.sync_available:
-            marker_enabled = dependencies.apply_opening_batch_marker(
-                projection, "dmGroup"
-            )
-            if marker_enabled is not True:
-                raise ValueError("round-start DM-group opening marker was not enabled")
-        dependencies.log_debug(
-            "STATE_CHANGE: Applied roundStartsWith=dmGroup -> ENEMY_PHASE start",
-            category="combat_events",
-        )
-        dependencies.log_debug(
-            "PHASE_MARKER: Set openingEnemyBatchPending=True via round-start dmGroup path",
-            category="combat_events",
-        )
+    if enemy_batch_completed:
+        # TABLETOP MODE: Those dice are spent; the next prompt rolls new ones.
+        projection.pop("preroll_cache", None)
 
     if pcgroup_round_start:
         dependencies.log_debug(
