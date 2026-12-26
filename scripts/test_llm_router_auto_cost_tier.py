@@ -23,6 +23,14 @@ if str(REPO_ROOT) not in sys.path:
 from scripts.test_llm_router import ProviderTripwire, SequenceProviderClient
 
 
+_NARRATOR_MODELS = ("meta/muse-ember-1.1", "deepseek/deepseek-v4.1-flash")
+_VALIDATION_MODELS = ("meta/muse-ember-1.1", "google/gemma-4-31b-it")
+
+
+def _medium_jev_plugin(models: Tuple[str, ...]) -> Dict[str, Any]:
+    return {"id": "jev-router", "cost_tier": "medium", "allowed_models": list(models)}
+
+
 def _response(content: str) -> Dict[str, Any]:
     return {"choices": [{"message": {"content": content}}]}
 
@@ -77,22 +85,21 @@ class TestAutoRouterCostTier(unittest.TestCase):
     def _plugins(client: SequenceProviderClient) -> List[Dict[str, Any]]:
         return client.calls[0].get("extra_body", {}).get("plugins", [])
 
-    def test_configured_validator_auto_request_has_one_medium_plugin(self) -> None:
-        client = SequenceProviderClient([_response("validator response")])
-        with self._configured_router([("openrouter", True)], [client]) as (llm, _provider, _create):
-            self.assertEqual(llm.call("dm_validation", []), "validator response")
-
-        auto_plugins = [plugin for plugin in self._plugins(client) if plugin.get("id") == "auto-router"]
-        self.assertEqual(auto_plugins, [{"id": "auto-router", "cost_tier": "medium"}])
+    def test_narrator_and_validator_tasks_send_medium_jev_with_expected_models(self) -> None:
+        for task, models in (
+            ("dm_main", _NARRATOR_MODELS),
+            ("travel_narration", _NARRATOR_MODELS),
+            ("dm_validation", _VALIDATION_MODELS),
+        ):
+            with self.subTest(task=task):
+                self.assertEqual(self._sent_plugins(task), [_medium_jev_plugin(models)])
 
     def test_other_non_validator_auto_request_keeps_implicit_default(self) -> None:
         client = SequenceProviderClient([_response("narration")])
         with self._configured_router([("openrouter", True)], [client]) as (llm, _provider, _create):
             self.assertEqual(llm.call("builders", []), "narration")
 
-        self.assertFalse(
-            [plugin for plugin in self._plugins(client) if plugin.get("id") == "auto-router"]
-        )
+        self.assertEqual(self._plugins(client), [])
 
     def test_dm_main_auto_uses_medium_for_both_json_contract_modes(self) -> None:
         for json_contract in (False, True):
@@ -110,8 +117,8 @@ class TestAutoRouterCostTier(unittest.TestCase):
                     client.calls[0]["model"], "openrouter/auto"
                 )
                 self.assertEqual(
-                    [plugin for plugin in self._plugins(client) if plugin.get("id") == "auto-router"],
-                    [{"id": "auto-router", "cost_tier": "medium"}],
+                    self._plugins(client),
+                    [_medium_jev_plugin(_NARRATOR_MODELS)],
                 )
 
     def test_dm_main_direct_primary_has_no_auto_router_plugin(self) -> None:
@@ -129,10 +136,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
         ) as (llm, _provider, _create):
             self.assertEqual(llm.call("dm_main", [], json_contract=True), "direct fallback")
 
-        self.assertEqual(
-            [plugin for plugin in self._plugins(primary) if plugin.get("id") == "auto-router"],
-            [{"id": "auto-router", "cost_tier": "medium"}],
-        )
+        self.assertEqual(self._plugins(primary), [_medium_jev_plugin(_NARRATOR_MODELS)])
         self.assertNotIn("plugins", fallback.calls[0].get("extra_body", {}))
 
     def test_validator_fallback_to_direct_openai_has_no_plugin(self) -> None:
@@ -143,10 +147,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
         ) as (llm, _provider, _create):
             self.assertEqual(llm.call("dm_validation", []), "direct fallback")
 
-        self.assertEqual(
-            [plugin for plugin in self._plugins(primary) if plugin.get("id") == "auto-router"],
-            [{"id": "auto-router", "cost_tier": "medium"}],
-        )
+        self.assertEqual(self._plugins(primary), [_medium_jev_plugin(_VALIDATION_MODELS)])
         self.assertNotIn("plugins", fallback.calls[0].get("extra_body", {}))
 
     def test_invalid_configured_tier_fails_before_client_or_provider_resolution(self) -> None:
@@ -175,7 +176,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
             plugins,
             profile_plugins
             + request_plugins
-            + [{"id": "auto-router", "cost_tier": "medium"}],
+            + [_medium_jev_plugin(_VALIDATION_MODELS)],
         )
 
     def test_caller_auto_router_plugin_is_preserved_without_generated_duplicate(self) -> None:
@@ -184,11 +185,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
         with self._configured_router([("openrouter", True)], [client]) as (llm, _provider, _create):
             llm.call("dm_validation", [], plugins=[{"id": "request-plugin"}, caller_plugin])
 
-        plugins = self._plugins(client)
-        self.assertEqual(
-            [plugin for plugin in plugins if plugin.get("id") == "auto-router"],
-            [caller_plugin],
-        )
+        self.assertEqual(self._plugins(client), [{"id": "request-plugin"}, caller_plugin])
 
     def _sent_plugins(self, task: str, direct: bool = False) -> Any:
         client = SequenceProviderClient([_response("reply")])
@@ -203,8 +200,8 @@ class TestAutoRouterCostTier(unittest.TestCase):
         for task, models in model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS.items():
             with self.subTest(task=task):
                 expected = {"id": "jev-router", "allowed_models": list(models)}
-                if task == "combat_validation":
-                    expected["cost_tier"] = "medium"
+                if task in model_config.AUTO_ROUTER_TASK_COST_TIERS:
+                    expected["cost_tier"] = model_config.AUTO_ROUTER_TASK_COST_TIERS[task]
                 self.assertEqual(self._sent_plugins(task), [expected])
 
     def test_callers_router_plugin_is_the_only_one_on_a_listed_task(self) -> None:
@@ -229,20 +226,19 @@ class TestAutoRouterCostTier(unittest.TestCase):
                 llm.call("combat_validation", [])
         self.assertEqual(client.calls, [])
 
-    def test_every_list_has_two_makers_and_no_prose_task_is_listed(self) -> None:
+    def test_every_list_has_two_makers(self) -> None:
         import model_config
 
         table = model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS
         for task, models in table.items():
             self.assertGreaterEqual(len({m.split("/")[0] for m in models}), 2, task)
-        self.assertFalse({"dm_main", "travel_narration"} & set(table))
 
     def test_unlisted_task_and_direct_route_send_no_model_list(self) -> None:
-        self.assertIsNone(self._sent_plugins("travel_narration"))
-        for task in ("combat_main", "combat_validation"):
+        self.assertIsNone(self._sent_plugins("builders"))
+        for task in ("combat_main", "combat_validation", "travel_narration"):
             self.assertIsNone(self._sent_plugins(task, direct=True))
 
-    def test_configured_tier_inventory_contains_only_response_validator_tasks(self) -> None:
+    def test_configured_tier_inventory(self) -> None:
         import model_config
 
         expected = {
@@ -256,7 +252,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
         # v2-world-weaver: the one background task, pinned to the low tier.
         tiers = dict(model_config.AUTO_ROUTER_TASK_COST_TIERS)
         self.assertEqual(tiers.pop("world_weaver"), "low")
-        self.assertEqual(set(tiers), expected | {"dm_main"})
+        self.assertEqual(set(tiers), expected | {"dm_main", "travel_narration"})
         self.assertEqual(set(tiers.values()), {"medium"})
 
 
