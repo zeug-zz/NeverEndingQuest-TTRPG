@@ -5873,6 +5873,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_word_check_false_rejections.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_world_narrative_db_path_containment.py",
       "kind": "unittest",
       "tier": "core",
