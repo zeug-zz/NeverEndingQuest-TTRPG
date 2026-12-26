@@ -3978,33 +3978,6 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 # State-edge ally re-planning is optional and fail-open.
                 pass
 
-        normal_turn = prepare_combat_normal_turn(
-            CombatNormalTurnInputs(
-                iteration=turn_iteration,
-                encounter_id=encounter_id,
-                json_file_path=json_file_path,
-                conversation_history_file=conversation_history_file,
-                location_info=location_info,
-            ),
-            normal_turn_dependencies,
-        )
-        if normal_turn.control_action == "continue":
-            continue
-        if normal_turn.control_action in ("return", "exit_requested"):
-            return normal_turn.return_value
-        session = normal_turn.session
-        encounter_data = normal_turn.encounter_data
-        party_tracker_data = normal_turn.party_tracker_data
-        conversation_history = normal_turn.conversation_history
-        context_result = normal_turn.context_result
-        player_info = context_result.player_info
-        player_file = context_result.player_file
-        path_manager = context_result.path_manager
-        fresh_player_data = context_result.fresh_player_data
-        current_hp = context_result.current_hp
-        max_hp = context_result.max_hp
-        user_input_text = context_result.user_input_text
-        user_input_with_note = context_result.user_prompt
         def _stage_encounter_action(update_id, changes, ops=None):
             return update_encounter.stage_encounter_update(
                 update_id,
@@ -4038,6 +4011,72 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                 projection, party_tracker_data
             ),
         )
+
+        normal_turn = prepare_combat_normal_turn(
+            CombatNormalTurnInputs(
+                iteration=turn_iteration,
+                encounter_id=encounter_id,
+                json_file_path=json_file_path,
+                conversation_history_file=conversation_history_file,
+                location_info=location_info,
+            ),
+            normal_turn_dependencies,
+        )
+        if normal_turn.control_action == "continue":
+            # TABLETOP MODE: A command such as /dmg can fell the last enemy.
+            # Close the fight through the same exit and XP path as a turn.
+            fallen = safe_json_load(json_file_path)
+            if not check_all_monsters_defeated(fallen):
+                continue
+            turn_state = None
+            print("Dungeon Master: The last of your foes is down. The fight is over.")
+            sys.stdout.flush()
+            party_tracker_data = safe_json_load("party_tracker.json")
+            exit_completion = complete_deterministic_enemy_batch_exit(
+                fallen,
+                check_all_monsters_defeated=check_all_monsters_defeated,
+                process_action_batch=process_combat_action_batch,
+                action_dependencies=combat_action_dependencies,
+                encounter_id=encounter_id,
+                conversation_history=normal_turn.conversation_history,
+                conversation_history_file=conversation_history_file,
+                multi_pc_manager=multi_pc_manager,
+                party_tracker_data=party_tracker_data,
+                apply_final_character_updates=_apply_final_character_updates,
+                finalize_combat_session=finalize_combat_session,
+                finalization_inputs=CombatFinalizationInputs(
+                    party_tracker_data=party_tracker_data,
+                    conversation_history=normal_turn.conversation_history,
+                    location_info=location_info,
+                    encounter_id=encounter_id,
+                    player_file=player_file,
+                ),
+                finalization_dependencies=CombatFinalizationDependencies(
+                    summarize_dialogue=summarize_dialogue,
+                    safe_write_json=safe_write_json,
+                    generate_chat_history=generate_chat_history,
+                    safe_json_load=safe_json_load,
+                    log_info=info,
+                    log_debug=debug,
+                ),
+            )
+            finalization = exit_completion.finalization
+            return finalization.dialogue_summary, finalization.player_info
+        if normal_turn.control_action in ("return", "exit_requested"):
+            return normal_turn.return_value
+        session = normal_turn.session
+        encounter_data = normal_turn.encounter_data
+        party_tracker_data = normal_turn.party_tracker_data
+        conversation_history = normal_turn.conversation_history
+        context_result = normal_turn.context_result
+        player_info = context_result.player_info
+        player_file = context_result.player_file
+        path_manager = context_result.path_manager
+        fresh_player_data = context_result.fresh_player_data
+        current_hp = context_result.current_hp
+        max_hp = context_result.max_hp
+        user_input_text = context_result.user_input_text
+        user_input_with_note = context_result.user_prompt
 
         if isinstance(user_input_text, str) and user_input_text.strip() == "Enemies turn.":
            active_world_conditions = party_tracker_data.get("worldConditions", {})

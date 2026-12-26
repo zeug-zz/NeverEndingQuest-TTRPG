@@ -523,6 +523,30 @@ class WholeFightTests(unittest.TestCase):
         self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
         self.assertEqual(0, game.hero("Acheron")["experience_points"])
 
+    def test_the_last_kill_ends_the_fight_once(self):
+        """No extra /end once every enemy is down, by /dmg or by a turn."""
+        kill = ("The rat is crushed.", [
+            _op("Giant Rat_1", "hp_delta", "crushed", delta=-7),
+        ])
+        for path in ("/dmg", "turn"):
+            for pcs in (1, 4):
+                with self.subTest(path=path, pcs=pcs):
+                    game = self.campaign(pcs=pcs)
+                    game.start_fight(rats=1)
+                    lines = ["/att Giant Rat_1 18", "/dmg 99"]
+                    if path == "turn":
+                        game.words.append(kill)
+                        lines = ["I stamp on the rat."]
+                    # Any further request for input raises Stuck.
+                    result = game.run(["/init 20"] + lines)
+                    awards = game.calls.count("updates")
+                    self.assertEqual(pcs, awards)
+                    xp = [game.hero(n)["experience_points"] for n in game.names]
+                    self.assertTrue(all(value > 0 for value in xp), xp)
+                    self.assertEqual(1, game.calls.count("combat_summary"))
+                    self.assertEqual(path == "/dmg", "The fight is over." in game.shown())
+                    self.assert_over_and_next_fight_starts(game, result)
+
     def test_sheets_hold_every_change_after_end_combat(self):
         game = self.campaign(pcs=4)
         game.start_fight(rats=1, rat_hp=30)
@@ -591,11 +615,10 @@ class WholeFightTests(unittest.TestCase):
             "end", lambda: self.check_round(game, 3),
             # A sentence is answered but does not end the turn (see report).
             "That is my turn done.", lambda: self.check_round(game, 3),
-            "/att Giant Rat_1 18", "/dmg 99",
-            # A reply with no actions still ends a fight with no one to fight.
-            lambda: game.enemy_words.append(("Silence.", [])), "end turn"])
+            # The last /dmg ends the fight; no further turn is asked for.
+            "/att Giant Rat_1 18", "/dmg 99"])
         self.assertIn("holds their ground", game.shown())
-        self.assertEqual(3, len(game.batches))
+        self.assertEqual(2, len(game.batches))
         self.assert_over_and_next_fight_starts(game, result)
 
     def test_enemies_go_first(self):
