@@ -55,10 +55,16 @@ def calculate_xp(encounter, party_tracker):
                     continue
             
             monster = monster_cache[monster_type]
-            cr = monster['challengeRating']
-            xp = get_xp_for_cr(cr)
+            # TABLETOP MODE: A monster with no rating still counts as beaten,
+            # for no XP; never invent a rating.
+            cr = monster.get('challengeRating')
+            if cr is None:
+                print(f"Warning: {monster.get('name', monster_type)} has no challengeRating; awarding 0 XP.")
+                cr, xp = "unknown", 0
+            else:
+                xp = get_xp_for_cr(cr)
             total_xp += xp
-            xp_breakdown.append((monster['name'], cr, xp))
+            xp_breakdown.append((monster.get('name', monster_type), cr, xp))
 
     # Count player characters and party NPCs
     num_players = len(party_tracker['partyMembers'])

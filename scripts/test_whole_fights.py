@@ -511,6 +511,18 @@ class WholeFightTests(unittest.TestCase):
                 self.assertEqual("", game.tracker()["worldConditions"]
                                  ["activeCombatEncounter"])
 
+    def test_monster_without_challenge_rating_can_be_beaten(self):
+        game = self.campaign()
+        monster = game.root / "modules" / MODULE / "monsters" / "giant_rat.json"
+        stats = _load(monster)
+        del stats["challengeRating"]
+        _dump(monster, stats)
+        game.start_fight(rats=1)
+        result = game.run(["/init 20", "/att Giant Rat_1 18", "/dmg 99", "/end"])
+        self.assertIsNotNone(result[0], game.shown()[-3000:])
+        self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
+        self.assertEqual(0, game.hero("Acheron")["experience_points"])
+
     def test_save_load_and_fight_on(self):
         game = self.campaign()
         game.start_fight(rats=2, rat_hp=30)
