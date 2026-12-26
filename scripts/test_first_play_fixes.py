@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from core.toolkit import image_model
+from utils import startup_wizard
 
 # Importing main through the prompt-assembly owner arms provider-free tripwires.
 from scripts.test_prompt_assembly_goldens import main
@@ -104,6 +105,19 @@ class TestOpeningSceneNote(unittest.TestCase):
         self.assertIn("Speak to Kira, Tamsin by name", result[-1]["content"])
         played = [{"role": "user", "content": "I search"}]
         self.assertIs(main._opening_scene_messages(played, ["Kira"]), played)
+
+
+class TestNewPlayerGreetedOnce(unittest.TestCase):
+    """An empty roster returns create_new with no model call and no greeting."""
+
+    def test_empty_roster_returns_create_new_without_model_call(self):
+        conversation = []
+        with mock.patch.object(
+            startup_wizard, "get_ai_response", side_effect=AssertionError("model called")
+        ):
+            result = startup_wizard.present_character_options(conversation, [], "X")
+        self.assertEqual(result, "create_new")
+        self.assertEqual(conversation, [])
 
 
 if __name__ == "__main__":
