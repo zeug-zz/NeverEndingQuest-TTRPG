@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import builtins
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -352,7 +353,8 @@ def _profile_harness_json_write(
         "checkpoint_atomic_replace": 0,
     }
     writer = harness.atomic_writer
-    writer_globals = writer.write_json.__func__.__globals__
+    # TABLETOP MODE: unwrap the after_move.guarded decorator to reach write_json's real module globals.
+    writer_globals = inspect.unwrap(writer.write_json.__func__).__globals__
     original_json = writer_globals["json"]
     original_os = writer_globals["os"]
     original_open_existed = "open" in writer_globals
