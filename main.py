@@ -6830,8 +6830,6 @@ def main_game_loop():
             party_tracker_data.get("active_character")
             or party_tracker_data["partyMembers"][0]
         )
-        from updates.update_character_info import normalize_character_name
-
         player_name_normalized = normalize_character_name(player_name_actual)
         player_data_file = path_manager.get_character_path(player_name_normalized)
         player_data_current = load_json_file(player_data_file)

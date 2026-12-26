@@ -10,11 +10,13 @@ import json
 import os
 import sys
 import unittest
+from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scripts import test_shared_place_validation as shared
+from utils.character_identity import normalize_character_name
 from utils.llm_router import GameLLMTerminalError
 from utils.turn_fallback import (
     LOST_THREAD_LINE,
@@ -66,6 +68,39 @@ class DecisionTests(unittest.TestCase):
 
 
 class MainLoopTests(unittest.TestCase):
+    def test_new_game_opening_note_names_the_party_from_character_files(self):
+        write_fixture = shared._write_live_note_fixture
+
+        def write_named_fixture(party_size):
+            # A file name differing from the slug proves the file was read.
+            slugs = write_fixture(party_size)
+            for slug in slugs:
+                path = Path("characters") / f"{normalize_character_name(slug)}.json"
+                sheet = json.loads(path.read_text(encoding="utf-8"))
+                sheet["name"] = f"Sheet Name {slug}"
+                path.write_text(json.dumps(sheet), encoding="utf-8")
+            named.extend(f"Sheet Name {slug}" for slug in slugs)
+            return slugs
+
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                named, sent = [], []
+                build_note = shared.main._opening_scene_messages
+
+                def capture(history, names):
+                    sent.append(build_note(history, names))
+                    return sent[-1]
+
+                with (
+                    mock.patch.object(shared, "_write_live_note_fixture", new=write_named_fixture),
+                    mock.patch.object(shared.main, "_opening_scene_messages", new=capture),
+                ):
+                    self._turn(party_size, [_reply()] * 5, [f"{OTHER} ({i})" for i in range(5)])
+                (messages,) = sent
+                self.assertEqual(len(named), party_size)
+                self.assertIn("opening scene of a new adventure", messages[-1]["content"])
+                self.assertIn(f"Speak to {', '.join(named)} by name", messages[-1]["content"])
+
     def _turn(self, party_size, replies, reasons):
         saved = []
         real_save = shared.main.save_conversation_history
