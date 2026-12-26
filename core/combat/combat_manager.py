@@ -2194,6 +2194,8 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
             temperature=TEMPERATURE,
             observer=observer,
         ).strip()
+    except GameLLMTerminalError:
+        raise  # TABLETOP MODE: terminal outcomes mutate nothing
     except Exception as exc:
         # TABLETOP MODE: A summary failure must not leave the fight active.
         error("COMBAT_SUMMARY_FAILED: ending without a summary", exception=exc, category="ai_operations")
@@ -3708,6 +3710,28 @@ def _generate_live_initiative_tracker_fallback(encounter_data, conversation_hist
     return generate_live_initiative_tracker(encounter_data, conversation_history, current_round)
 
 
+# TABLETOP MODE: kept outside the turn loop, which has one finalization site.
+def _finalize_party_down_fight(conversation_history, location_info, encounter_id, player_file):
+    return finalize_combat_session(
+        CombatFinalizationInputs(
+            # A canonical read: the guarded writer refuses any other copy.
+            party_tracker_data=safe_json_load("party_tracker.json"),
+            conversation_history=conversation_history,
+            location_info=location_info,
+            encounter_id=encounter_id,
+            player_file=player_file,
+        ),
+        CombatFinalizationDependencies(
+            summarize_dialogue=summarize_dialogue,
+            safe_write_json=safe_write_json,
+            generate_chat_history=generate_chat_history,
+            safe_json_load=safe_json_load,
+            log_info=info,
+            log_debug=debug,
+        ),
+    )
+
+
 def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_info, session=None):
    """Main function to run the combat simulation"""
    # Start each combat session's diagnostic handoff explicitly. None means no
@@ -3869,23 +3893,8 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                "role": "user",
                "content": "Dungeon Master Note: Every player character is dead or stable. Combat has ended.",
            })
-           finalization = finalize_combat_session(
-               CombatFinalizationInputs(
-                   # A canonical read: the guarded writer refuses any other copy.
-                   party_tracker_data=safe_json_load("party_tracker.json"),
-                   conversation_history=conversation_history,
-                   location_info=location_info,
-                   encounter_id=encounter_id,
-                   player_file=player_file,
-               ),
-               CombatFinalizationDependencies(
-                   summarize_dialogue=summarize_dialogue,
-                   safe_write_json=safe_write_json,
-                   generate_chat_history=generate_chat_history,
-                   safe_json_load=safe_json_load,
-                   log_info=info,
-                   log_debug=debug,
-               ),
+           finalization = _finalize_party_down_fight(
+               conversation_history, location_info, encounter_id, player_file
            )
            return finalization.dialogue_summary, finalization.player_info
        turn_iteration = begin_combat_turn_iteration(
