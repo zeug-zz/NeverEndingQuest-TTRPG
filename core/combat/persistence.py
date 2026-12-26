@@ -29,6 +29,7 @@ import json
 import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from core.combat.multi_pc.state import _extract_death_save_counts
+from utils.character_ops_routing import XPGrant
 from utils.character_state_hygiene import is_mechanically_dead
 from utils.combat_latency_trace import trace_combat_observation, trace_enabled
 from utils.pc_manager import (
@@ -412,7 +413,7 @@ def process_combat_action_batch(
                     character_name = creature.get("name")
                     if xp_awarded > 0:
                         dependencies.queue_character_update(
-                            final_character_updates, character_name, f"awarded {xp_awarded} experience points"
+                            final_character_updates, character_name, None, [XPGrant(xp_awarded)]
                         )
 
         if not is_combat_ending and dependencies.check_all_monsters_defeated(encounter_data):
@@ -436,7 +437,7 @@ def process_combat_action_batch(
                     character_name = creature.get("name")
                     if xp_awarded > 0:
                         dependencies.queue_character_update(
-                            final_character_updates, character_name, f"awarded {xp_awarded} experience points"
+                            final_character_updates, character_name, None, [XPGrant(xp_awarded)]
                         )
 
         if multi_pc_manager and not is_combat_ending:

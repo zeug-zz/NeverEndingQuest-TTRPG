@@ -135,6 +135,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 from utils.character_ops_routing import (
     normalize_character_ops_payload,
     classify_character_update_payload,
+    XPGrant,
 )
 from utils.character_state_hygiene import (
     LIFE_TRANSITIONS_FIELD, normalize_life_state_fields, public_character_sheet,
@@ -1907,6 +1908,8 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
     unsupported_ops: List[str] = []
     for op in ops:
         op_type = _resolve_op_type(op)
+        if op_type == "xp_delta" and isinstance(op, XPGrant):
+            continue
         if not op_type or op_type not in SUPPORTED_CHARACTER_OPS:
             unsupported_ops.append(op_type or "unknown")
 
@@ -1919,7 +1922,11 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
         for op in ops:
             op_type = _resolve_op_type(op)
 
-            if op_type == "set_hp":
+            if op_type == "xp_delta":
+                current_xp = _to_int(updated_data.get("experience_points", 0), "experience_points", op_type)
+                updated_data["experience_points"] = current_xp + _to_int(op.get("delta"), "delta", op_type)
+
+            elif op_type == "set_hp":
                 hp_value = _to_int(op.get("value", op.get("hp")), "value", op_type)
                 max_hp = _to_int(updated_data.get("maxHitPoints", hp_value), "maxHitPoints", op_type)
                 updated_data["hitPoints"] = max(0, min(hp_value, max_hp))
@@ -2885,6 +2892,11 @@ Character Role: {character_role}
             # if 'ammunition' in updates:
             #     print(f"[DEBUG] Ammunition updates: {updates['ammunition']}")
             
+            # TABLETOP MODE: A change that never mentions XP cannot set it, so an
+            # award Python already saved is not repeated from recent history.
+            if 'experience_points' in updates and not re.search(r"experience|\bxp\b", changes, re.IGNORECASE):
+                del updates['experience_points']
+
             # CRITICAL FIX: Prevent XP loss during post-combat processing
             # This protects against stale character data overwriting recently awarded XP
             if 'experience_points' in updates:

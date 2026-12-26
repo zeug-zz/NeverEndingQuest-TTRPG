@@ -26,6 +26,7 @@ from core.combat.persistence import (
     sync_multi_pc_character_state,
 )
 from core.combat import persistence as persistence_owner
+from utils.character_ops_routing import XPGrant
 from core.combat.turn import (
     RoundTransitionDependencies,
     complete_opening_enemy_batch,
@@ -443,8 +444,34 @@ class CombatPersistencePhaseStageTests(unittest.TestCase):
             self.assertTrue(result.is_combat_ending)
             self.assertEqual(history, [{"role": "user", "content": "XP Awarded: party awarded XP"}])
             self.assertEqual(events, ["save:history.json", "queue:xp"])
-            self.assertEqual(queued["Acheron"][0]["changes"], "awarded 25 experience points")
+            self.assertEqual(queued["Acheron"], [{"changes": None, "ops": [XPGrant(25)]}])
+            self.assertIsInstance(queued["Acheron"][0]["ops"][0], XPGrant)
             tripwire.assert_untouched(self)
+
+    def test_xp_grant_and_other_queued_changes_each_apply_once(self):
+        for names in (["PC-1"], ["PC-1", "PC-2", "PC-3", "PC-4"]):
+            with self.subTest(party_size=len(names)), _guarded_stage_execution() as tripwire:
+                calls = []
+                queued = {}
+                for name in names:
+                    queue_final_character_update(queued, name, "spent arrow")
+                    queue_final_character_update(queued, name, "", [{"op": "hp_delta", "delta": -1}])
+                    queue_final_character_update(queued, name, None, [XPGrant(25)])
+                apply_final_character_updates(
+                    queued, None,
+                    CharacterUpdateDependencies(
+                        update_character_info=lambda name, changes, ops=None: (calls.append((name, changes, ops)), True)[1],
+                        normalize_character_name=str.lower, safe_json_load=lambda path: None,
+                        sync_character_state=Mock(), log_info=Mock(), log_debug=Mock(), log_error=Mock(),
+                    ),
+                )
+                for name in names:
+                    own = [(changes, ops) for who, changes, ops in calls if who == name]
+                    self.assertEqual(len(own), 3)
+                    self.assertEqual([ops for _, ops in own].count([XPGrant(25)]), 1)
+                    self.assertIn("spent arrow", own[2][0])
+                    self.assertNotIn("experience", own[2][0])
+                tripwire.assert_untouched(self)
 
     def test_failed_ops_commit_continues_to_prose_fallback(self):
         with _guarded_stage_execution() as tripwire:
