@@ -387,7 +387,7 @@ class MultiPCConversationCompressor(ParallelConversationCompressor):
         print("=" * 60)
         
         # Step 1: Extract all sections (using our multi-PC aware method)
-        all_sections = self.extract_all_sections(conversation)
+        all_sections = self._usable_sections(self.extract_all_sections(conversation))
         
         # Step 2: Prepare work items for parallel processing
         work_items = []
