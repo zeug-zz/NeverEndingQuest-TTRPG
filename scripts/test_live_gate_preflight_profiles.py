@@ -10483,7 +10483,8 @@ class TestCheckedInProfileDeclarations(unittest.TestCase):
         self.assertEqual(len(profiles), 8)
         for profile in profiles:
             startup = profile["startup"]
-            expected = 2 if profile["fixture_id"] == self.COMBAT_FIXTURE else 9
+            # TABLETOP MODE: b563c978 removed the other-module starting-location call.
+            expected = 2 if profile["fixture_id"] == self.COMBAT_FIXTURE else 8
             with self.subTest(profile=profile["profile_id"]):
                 self.assertEqual(startup["status"], "measured-under-stub")
                 self.assertEqual(startup["call_count"], expected)
@@ -10497,7 +10498,7 @@ class TestCheckedInProfileDeclarations(unittest.TestCase):
         for profile in measured:
             with self.subTest(profile=profile["profile_id"]):
                 self.assertNotEqual(profile["fixture_id"], self.COMBAT_FIXTURE)
-                self.assertEqual(profile["resume"]["call_count"], 9)
+                self.assertEqual(profile["resume"]["call_count"], 8)
         for profile in missing:
             with self.subTest(profile=profile["profile_id"]):
                 self.assertEqual(profile["fixture_id"], self.COMBAT_FIXTURE)
