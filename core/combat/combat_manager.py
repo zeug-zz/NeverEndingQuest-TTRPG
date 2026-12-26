@@ -4234,6 +4234,14 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
 
         # TABLETOP MODE: Derive the final counter/phase snapshot from Python's
         # accepted turn boundary; model-reported combat_round is not authority.
+        # TABLETOP MODE: Round compression shortens history, so read the accepted
+        # turn identity while its positional index is still valid.
+        turn_record_index = initial_conversation_length - 1
+        turn_record = (
+            conversation_history[turn_record_index]
+            if 0 <= turn_record_index < len(conversation_history) else None
+        )
+        turn_id = turn_record.get("turn_id") if isinstance(turn_record, dict) else None
         round_result = stage_combat_turn_snapshot(
             encounter_data,
             conversation_history,
@@ -4264,12 +4272,6 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
 
         # TABLETOP MODE: Stage all final projections, then commit marked character
         # records before the single receipt-bearing encounter write.
-        turn_record_index = initial_conversation_length - 1
-        turn_record = (
-            conversation_history[turn_record_index]
-            if 0 <= turn_record_index < len(conversation_history) else None
-        )
-        turn_id = turn_record.get("turn_id") if isinstance(turn_record, dict) else None
         turn_commit = _commit_normal_combat_turn(
             encounter_id,
             turn_id,

@@ -1288,13 +1288,11 @@ class TestPreflightRowIntegration(unittest.TestCase):
                 "travel_action_responses": 1,
                 "gameplay_validation_responses": 1,
                 "transition_validation_responses": 1,
-                "transition_narration_responses": 1,
             },
             "response_call_sequences": {
                 "travel_action": 2,
                 "transition_validation": 3,
                 "gameplay_validation": 4,
-                "transition_narration": 5,
             },
             "complete": True,
         }

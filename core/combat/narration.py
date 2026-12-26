@@ -17,6 +17,7 @@ import hashlib
 from typing import Any, Callable, List, Optional, Sequence
 
 # TABLETOP MODE: Publication-boundary stops are sandbox-authorized and inert by default.
+from core.combat.display_tags import display_combatant_names
 from core.combat.turn_fault_injection import maybe_inject_combat_turn_fault
 
 
@@ -70,5 +71,5 @@ def publish_combat_output(
     flush: Callable[[], Any],
 ) -> None:
     """Emit one legacy combat output line and flush immediately."""
-    emit(output)
+    emit(display_combatant_names(output))  # TABLETOP MODE
     flush()

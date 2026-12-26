@@ -29,7 +29,7 @@ real call to an LLM provider:
   * real-host mode (this agent must NOT run this; the primary runs it):
     delegates the entire sandboxed real-host lifecycle -- egress guard,
     provider SDK/process-launch tripwires, router stubbing of only the two
-    expected startup tasks (action_prediction, dm_main), sandboxed import of
+    expected startup task (dm_main), sandboxed import of
     web.web_interface, the real Socket.IO start_game/request_status
     exchange, and teardown -- to the already-reviewed, UNMODIFIED call
     contract of n3_start_game_offline_proof.run_startup_diagnostic(), which

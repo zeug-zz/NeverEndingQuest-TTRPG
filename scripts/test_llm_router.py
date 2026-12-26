@@ -375,7 +375,6 @@ class TestModelProfileConfigContracts(unittest.TestCase):
                     "dm_main",
                     "dm_validation",
                     "combat_main",
-                    "action_prediction",
                     "character_validator",
                     "npc_builder",
                     "monster_builder",

@@ -53,7 +53,7 @@ from core.validation import (
 from utils import ai_client_factory, llm_router
 from utils import toolkit_homebrew_normalizer, toolkit_llm_final_reconciliation
 from utils import toolkit_adaptation_author, toolkit_adaptation_auditor
-from utils import action_predictor, bestiary_updater, character_creation_audit
+from utils import bestiary_updater, character_creation_audit
 from utils.compression import ai_narrative_compressor_agentic, location_compressor
 from utils.llm_runtime import make_legacy_receipt_observer
 from utils.toolkit_homebrew_upload_contract import ensure_workspace_placeholders
@@ -89,7 +89,6 @@ PRE_MIGRATION_MESSAGE_DIGESTS = {
     "toolkit_adaptation_author": "52a0362032bbe83b52a51a3af2bd41018405236be3dbe2899b94d706ae870f82",
     "toolkit_adaptation_auditor": "91923963522d64ed1946a4a11fd59799393d30f34a9f86dd37a8222526cf31ad",
     "toolkit_adaptation_convergence": "7e677c2153c4aea230b5fd8b020705c779f9b2851878af8c3e0509173d158d79",
-    "action_prediction": "f8e9d689d107a5ffa4c64f957e36ce39d1907d38d331b3f6495ea0b1796eaf14",
     "bestiary_updater": "e20d0ac241e6a2b4fba66ac56c7e123f189b6ec6d3b9c525846d868593d724be",
     "character_creation_audit": "46c33726fec4ccc04dabbbf7cd535c467f3facb7db0867ad3cc0ac7222cae51d",
     "ai_narrative_compressor": "35f7de01a7439584aa51205992e277bfa447ac07f1440c9e3cbf2e21a41d2131",
@@ -415,11 +414,11 @@ def _module_builder() -> ModuleBuilder:
 class RemainingCallsiteContracts(unittest.TestCase):
     def test_utility_content_facade_profiles_and_transport_boundary(self) -> None:
         for task in (
-            "action_prediction", "dm_mini", "compression", "location_compression",
+            "dm_mini", "compression", "location_compression",
         ):
             _assert_default_auto_profile(self, task)
         paths = (
-            "utils/action_predictor.py", "utils/bestiary_updater.py",
+            "utils/bestiary_updater.py",
             "utils/character_creation_audit.py",
             "utils/compression/ai_narrative_compressor_agentic.py",
             "utils/compression/location_compressor.py",
@@ -431,54 +430,6 @@ class RemainingCallsiteContracts(unittest.TestCase):
                 if isinstance(node, ast.Call)
                 and _call_name(node).endswith("chat.completions.create")
             ], path)
-
-    def test_action_prediction_facade_boolean_and_fail_open_contract(self) -> None:
-        for response, expected in (
-            ('{"requires_actions":true,"reason":"movement"}', True),
-            ('{"requires_actions":false,"reason":"dialogue"}', False),
-            ("not-json", False),
-        ):
-            fake = _FakeFacade(response=response)
-            with mock.patch.object(
-                ai_client_factory,
-                "create_chat_client",
-                side_effect=AssertionError("action predictor constructed a provider client"),
-            ) as create_client, mock.patch.object(
-                llm_router.llm, "call", side_effect=fake
-            ):
-                result = action_predictor.predict_actions_required("sample")
-            self.assertIs(result["requires_actions"], expected)
-            self.assertIs(type(result["requires_actions"]), bool)
-            call = fake.calls[0]
-            self.assertEqual(call["task"], "action_prediction")
-            self.assertIs(call["json_output"], False)
-            self.assertEqual(
-                _message_digest(call["messages"]),
-                PRE_MIGRATION_MESSAGE_DIGESTS["action_prediction"],
-            )
-            self.assertEqual(
-                {key: value for key, value in call.items() if key not in {"task", "messages"}},
-                {"json_output": False},
-            )
-            self.assertFalse(
-                {"model", "temperature", "top_p", "timeout", "client", "extra_body"}.intersection(call)
-            )
-            self.assertNotIn("observer", call)
-            self.assertEqual(len(fake.calls), 1)
-            create_client.assert_not_called()
-        failing = _FakeFacade(failure=RuntimeError("provider down"))
-        with mock.patch.object(
-            ai_client_factory,
-            "create_chat_client",
-            side_effect=AssertionError("action predictor constructed a provider client"),
-        ) as create_client, mock.patch.object(
-            llm_router.llm, "call", side_effect=failing
-        ):
-            result = action_predictor.predict_actions_required("sample")
-        self.assertIs(result["requires_actions"], True)
-        self.assertEqual(result["confidence"], "error")
-        self.assertEqual(len(failing.calls), 1)
-        create_client.assert_not_called()
 
     def test_bestiary_updater_facade_request_parse_and_retry_contract(self) -> None:
         async def no_sleep(_seconds: float) -> None:

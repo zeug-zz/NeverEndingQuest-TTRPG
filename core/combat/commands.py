@@ -9,6 +9,11 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+from core.combat.display_tags import (
+    display_combatant_names,
+    strip_already_applied_for_display,
+)
+
 
 @dataclass
 class FastCommandResult:
@@ -648,6 +653,12 @@ def run_fast_commands_stage(
         if target_pc:
             multi_pc_manager.set_current_pc(target_pc)
         multi_pc_manager.force_end_pc_phase()
+        # TABLETOP MODE: The players have had their turn, so a marker left by an
+        # earlier enemy phase is stale. Left set, this round would never advance.
+        if encounter_data.get("openingEnemyBatchPending") is True:
+            encounter_data["openingEnemyBatchPending"] = False
+            if not io.persist_encounter(encounter_id, encounter_data):
+                io.warning("STATE_PERSIST: Failed to clear enemy batch marker", category="combat_events")
         io.debug("TURN_END: Forcing enemy phase injection", category="combat_events")
         # TABLETOP MODE: Acknowledge the completed transition without exposing diagnostics.
         io.emit("Dungeon Master: Your turn is over; the combat moves on.")
@@ -674,10 +685,12 @@ def run_fast_commands_stage(
             tactical_features=tactical_features,
         )
         if mechanical_feedback:
-            io.emit(mechanical_feedback)
+            io.emit(display_combatant_names(
+                strip_already_applied_for_display(mechanical_feedback)
+            ))
             io.flush()
         if spoken_narration:
-            io.emit(spoken_narration)
+            io.emit(display_combatant_names(spoken_narration))
             io.flush()
         if log_msg:
             conversation_history.append({"role": "user", "content": log_msg})
@@ -715,4 +728,29 @@ def run_fast_commands_stage(
             io.flush()
             result.control_action = "continue"
 
+    if _is_unknown_command(cmd):
+        # TABLETOP MODE: A mistyped command says so and does nothing else.
+        io.emit(
+            f"[skipTTS] Dungeon Master: [SYSTEM] Unknown command '{cmd.split()[0]}'. "
+            "Type /help for the commands."
+        )
+        io.flush()
+        result.control_action = "continue"
+
     return result
+
+
+# Commands matched on the whole line, and commands that read their own arguments.
+_BARE_COMMANDS = frozenset({
+    "/end", "/pass", "/help", "\\help", "/save", "\\save", "/quit", "\\quit",
+    "/exit", "\\exit", "/end_combat", "\\end_combat", "/switch_pc_focus",
+})
+_ARGUMENT_COMMANDS = frozenset(
+    {"/att", "/dmg", "/cmd", "/stats", "/hp", "/xp", "/level"}
+)
+
+
+def _is_unknown_command(cmd: str) -> bool:
+    if not cmd.startswith(("/", "\\")):
+        return False
+    return cmd not in _BARE_COMMANDS and cmd.split()[0] not in _ARGUMENT_COMMANDS

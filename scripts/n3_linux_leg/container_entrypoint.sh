@@ -403,9 +403,9 @@ with open(sys.argv[1], "r", encoding="utf-8") as stream:
 manifest = document.get("manifest")
 if (
     not isinstance(manifest, dict)
-    or manifest.get("manifest_id") != "n3-live-lifecycle-v6"
+    or manifest.get("manifest_id") != "n3-live-lifecycle-v7"
     or document.get("manifest_sha256")
-    != "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
+    != "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692"
     or document.get("side_effects") is not False
     or document.get("is_gate_pass") is not False
 ):

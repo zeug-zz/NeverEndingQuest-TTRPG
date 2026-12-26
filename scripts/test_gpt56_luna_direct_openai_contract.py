@@ -22,7 +22,7 @@ historical gpt-5.6-luna display mappings remain explicit regression fixtures:
   and no active role selects gpt-5.4-mini-2026-03-17.
 - GPT-5-family parameter compatibility: dm_main and combat_main get medium
   reasoning + medium verbosity; validation, dm_validation,
-  action_prediction, updates, and compression stay low reasoning + low
+  updates and compression stay low reasoning + low
   verbosity; retry_tier="high" (and "retry") escalates reasoning to high
   while preserving the task verbosity.
 - Legacy sampling omission: temperature and top_p are absent by default,
@@ -236,7 +236,6 @@ _ACTIVE_GPT5_ROLE_NAMES = (
     "DM_MAIN_MODEL",
     "DM_SUMMARIZATION_MODEL",
     "DM_VALIDATION_MODEL",
-    "ACTION_PREDICTION_MODEL",
     "COMBAT_MAIN_MODEL",
     "COMBAT_DIALOGUE_SUMMARY_MODEL",
     "NPC_BUILDER_MODEL",
@@ -333,7 +332,7 @@ class TestDirectOpenAIMediumNarratorCombatProfile(_DirectOpenAIContractCase):
 
 
 class TestDirectOpenAILowEffortProfiles(_DirectOpenAIContractCase):
-    """Validation, action prediction, updates, and compression stay low/low."""
+    """Validation, updates, and compression stay low/low."""
 
     def test_validation_low_reasoning_low_verbosity(self) -> None:
         params = ai_client_factory.get_chat_completion_params("validation", "gpt-6-luna")
@@ -342,11 +341,6 @@ class TestDirectOpenAILowEffortProfiles(_DirectOpenAIContractCase):
 
     def test_dm_validation_low_reasoning_low_verbosity(self) -> None:
         params = ai_client_factory.get_chat_completion_params("dm_validation", "gpt-6-luna")
-        self.assertEqual(params["reasoning_effort"], "low")
-        self.assertEqual(params["verbosity"], "low")
-
-    def test_action_prediction_low_reasoning_low_verbosity(self) -> None:
-        params = ai_client_factory.get_chat_completion_params("action_prediction", "gpt-6-luna")
         self.assertEqual(params["reasoning_effort"], "low")
         self.assertEqual(params["verbosity"], "low")
 

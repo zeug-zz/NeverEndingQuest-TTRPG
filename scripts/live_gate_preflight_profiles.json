@@ -28,7 +28,7 @@
         "required": true,
         "fixture_id": "interior_tavern",
         "party_size": 1,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -44,14 +44,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -62,7 +56,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -70,8 +64,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-interior_tavern-1-startup",
-          "evidence_sha256": "09f468c4388d549f0f7d336309ffd61e22056e428703bc4be0e5ae3f6cda0134"
+          "run_id": "sunday-20261226T072428Z-interior_tavern-1-startup",
+          "evidence_sha256": "e633fde3c27c643296ce99005f6428c3a6c52fae895feb2f48dc6f82f237128b"
         }
       },
       "resume": {
@@ -79,7 +73,7 @@
         "required": true,
         "fixture_id": "interior_tavern",
         "party_size": 1,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -95,14 +89,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -113,7 +101,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -121,8 +109,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-interior_tavern-1-resume",
-          "evidence_sha256": "d4214c5e4f8ae0c5c78bb9b63e40ba738945314a3ec67583c0abd0e6086592b6"
+          "run_id": "sunday-20261226T072428Z-interior_tavern-1-resume",
+          "evidence_sha256": "2a0c1b0bb925ae87c98de51743fb735c205ef607f05d2a71a6b4a6a28c315f1b"
         }
       }
     },
@@ -144,7 +132,7 @@
         "required": true,
         "fixture_id": "interior_tavern",
         "party_size": 4,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -160,14 +148,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -178,7 +160,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -186,8 +168,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-interior_tavern-4-startup",
-          "evidence_sha256": "9a35d863d237bb22ccce45ed7a044302d57d68e017d274bc8cfab9595b010400"
+          "run_id": "sunday-20261226T072428Z-interior_tavern-4-startup",
+          "evidence_sha256": "deaab528734a7562557d964ce4359f5a6bbe8e027ac27b5c7539743539a87ac7"
         }
       },
       "resume": {
@@ -195,7 +177,7 @@
         "required": true,
         "fixture_id": "interior_tavern",
         "party_size": 4,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -211,14 +193,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -229,7 +205,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -237,8 +213,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-interior_tavern-4-resume",
-          "evidence_sha256": "ab2d2ac62a806564f83b85936e8ef6fac0d67a05bccc9003f7faa82df294d0ab"
+          "run_id": "sunday-20261226T072428Z-interior_tavern-4-resume",
+          "evidence_sha256": "f2e2d1994604492bc3c6eaf610a1959b0f853a3cb5bba1fcc83d075c1ecc588a"
         }
       }
     },
@@ -257,7 +233,7 @@
         "required": true,
         "fixture_id": "landscape_village",
         "party_size": 1,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -273,14 +249,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -291,7 +261,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -299,8 +269,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-landscape_village-1-startup",
-          "evidence_sha256": "3ab19bd955d98df7a4c82de15aca9bf80760eeb20bc118b88bb05ffb22667596"
+          "run_id": "sunday-20261226T072428Z-landscape_village-1-startup",
+          "evidence_sha256": "d68d1afdcb7a159b65084b9d42c362450c546f0d5132cd40fb2c0e8920889c78"
         }
       },
       "resume": {
@@ -308,7 +278,7 @@
         "required": false,
         "fixture_id": "landscape_village",
         "party_size": 1,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -324,14 +294,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -342,7 +306,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -350,8 +314,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-landscape_village-1-resume",
-          "evidence_sha256": "c6e172963d3253da80cb48bf1c34e5a88b565bc5baead93a6fce095103352855"
+          "run_id": "sunday-20261226T072428Z-landscape_village-1-resume",
+          "evidence_sha256": "abef61b61cd3123f2f78f038700e90f2b1dd99ce50d1320e5bb2ee2e81d3adb6"
         }
       }
     },
@@ -373,7 +337,7 @@
         "required": true,
         "fixture_id": "landscape_village",
         "party_size": 4,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -389,14 +353,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -407,7 +365,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -415,8 +373,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-landscape_village-4-startup",
-          "evidence_sha256": "07639d4721ff8db4f1ec54dce9478903b674cad1a18aa6ff44ddd46c4fd5cc9f"
+          "run_id": "sunday-20261226T072428Z-landscape_village-4-startup",
+          "evidence_sha256": "97219fdd571b21670c14b30d1793781eb129005d7dc9d330e1c8d8a86dfd74fa"
         }
       },
       "resume": {
@@ -424,7 +382,7 @@
         "required": false,
         "fixture_id": "landscape_village",
         "party_size": 4,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -440,14 +398,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -458,7 +410,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -466,8 +418,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-landscape_village-4-resume",
-          "evidence_sha256": "3c2ab64642585626e9b4ce380aa2abc1d4f0eea48355b938d9c7066ddea2cb81"
+          "run_id": "sunday-20261226T072428Z-landscape_village-4-resume",
+          "evidence_sha256": "fd532e100036575484d9090546f87a96a379ce449036778298a6c9d9ea9849a3"
         }
       }
     },
@@ -486,7 +438,7 @@
         "required": true,
         "fixture_id": "transition_tower_approach",
         "party_size": 1,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -502,14 +454,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -520,7 +466,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -528,8 +474,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-transition_tower_approach-1-startup",
-          "evidence_sha256": "7c1250ea0e9f83ec7308b3fcf14d98e91e67a8aed2cd09d1fb6adf8808f5b17b"
+          "run_id": "sunday-20261226T072428Z-transition_tower_approach-1-startup",
+          "evidence_sha256": "b503f68e893cbe5df27514ee8344763a28f206478364b0177f4df8ac4d5701c9"
         }
       },
       "resume": {
@@ -537,7 +483,7 @@
         "required": false,
         "fixture_id": "transition_tower_approach",
         "party_size": 1,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -553,14 +499,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -571,7 +511,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -579,8 +519,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-transition_tower_approach-1-resume",
-          "evidence_sha256": "5fbb714bfd78ee9361bdfa0d0892cf310761db400b8283e3ca51d341f95a969b"
+          "run_id": "sunday-20261226T072428Z-transition_tower_approach-1-resume",
+          "evidence_sha256": "dfaeb972a5042b973b23213f3b99b244dc9124e3ee18915d8ab4160e9532b301"
         }
       }
     },
@@ -602,7 +542,7 @@
         "required": true,
         "fixture_id": "transition_tower_approach",
         "party_size": 4,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -618,14 +558,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -636,7 +570,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -644,8 +578,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-transition_tower_approach-4-startup",
-          "evidence_sha256": "216ee2eea102bbd24130396e09e37643b76030dc8ecb3f2bdf1b13e0184fd4a1"
+          "run_id": "sunday-20261226T072428Z-transition_tower_approach-4-startup",
+          "evidence_sha256": "32c886a2c0d69f040f9a8e3f51e5ccd6e749c96fea3c0a2d5761cf03db729625"
         }
       },
       "resume": {
@@ -653,7 +587,7 @@
         "required": false,
         "fixture_id": "transition_tower_approach",
         "party_size": 4,
-        "call_count": 8,
+        "call_count": 6,
         "call_sites": [
           {
             "source_file": "core/generators/module_stitcher.py",
@@ -669,14 +603,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 5050,
-            "source_file_sha256": "a2b71fa73c61600f470fba8c185a17f5190b19bf267b840aa55bfdee82c1fcde",
-            "count": 2
-          },
-          {
-            "source_file": "utils/action_predictor.py",
-            "source_line": 148,
-            "source_file_sha256": "a1df0a4a526ba9433fc57a7e065784738371ea2c60a4772cf0f95739886a00bc",
+            "source_line": 4994,
+            "source_file_sha256": "7795046feeddee5db6f440c8189542984d8fb4ece44ea3ce5abd413641c453dd",
             "count": 2
           }
         ],
@@ -687,7 +615,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -695,8 +623,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-transition_tower_approach-4-resume",
-          "evidence_sha256": "d8e23426dc1bcbb1b9312a6a83c812c6c68e8a6a587806917ac6f168b688dd5c"
+          "run_id": "sunday-20261226T072428Z-transition_tower_approach-4-resume",
+          "evidence_sha256": "e9fbd28fd3b82d59ec53d50cef5eac6620e1c225914d7cb01b69a250ff2152fe"
         }
       }
     },
@@ -721,13 +649,13 @@
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1463,
-            "source_file_sha256": "cf1522ff127e91a9434e2cabd1f7c73fcd250b723b2616528224ce2af9d5701c",
+            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1607,
-            "source_file_sha256": "cf1522ff127e91a9434e2cabd1f7c73fcd250b723b2616528224ce2af9d5701c",
+            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
             "count": 1
           }
         ],
@@ -738,7 +666,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -746,8 +674,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-combat_stage_tavern_zones-1-startup",
-          "evidence_sha256": "59daf44df06878e0fc690aadf6e962b8f7e5d85e0aaef68c5cac2c5becc9e045"
+          "run_id": "sunday-20261226T072428Z-combat_stage_tavern_zones-1-startup",
+          "evidence_sha256": "5a81c7e4d185e9452979cd016b131c77b3c3190487f874bc8b14d4ca8bde9820"
         }
       },
       "resume": {
@@ -777,13 +705,13 @@
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1463,
-            "source_file_sha256": "cf1522ff127e91a9434e2cabd1f7c73fcd250b723b2616528224ce2af9d5701c",
+            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1607,
-            "source_file_sha256": "cf1522ff127e91a9434e2cabd1f7c73fcd250b723b2616528224ce2af9d5701c",
+            "source_file_sha256": "24cf203e67bd55e87d5c64b0739aabd3a5367c57bf19b6d074029f1774bcad63",
             "count": 1
           }
         ],
@@ -794,7 +722,7 @@
         "driver_sha256": [
           {
             "path": "scripts/live_gate_preflight_profile_runner.py",
-            "sha256": "ddc3dbbcc37ad5d9238e5feb567665174d81dfa2e69f0df2d1891a122a77b94f"
+            "sha256": "fb90172f7686b7ec7dc02a50fbf5f20e6b0b7b5526e02234b98c28becac90f75"
           },
           {
             "path": "scripts/mapping_pilot/row_runner.py",
@@ -802,8 +730,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261226T031943Z-combat_stage_tavern_zones-4-startup",
-          "evidence_sha256": "7d3e5f1bce45f8bdf578b61505705b4571944d56c97d16cb695c2d8edd5fad1d"
+          "run_id": "sunday-20261226T072428Z-combat_stage_tavern_zones-4-startup",
+          "evidence_sha256": "dc028f8427296bd2f3e9789a04d9760de724c07650553ef3fe58a030d27e2a91"
         }
       },
       "resume": {

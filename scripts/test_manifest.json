@@ -72,21 +72,6 @@
       "needs_config": false
     },
     {
-      "path": "scripts/test_action_predictor_params_contract.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [
-        "core_chat_test_safety"
-      ],
-      "provider_network_markers": [
-        "urlopen",
-        "socket",
-        "openai"
-      ],
-      "browser_markers": [],
-      "needs_config": true
-    },
-    {
       "path": "scripts/test_adaptation_spatial_convergence.py",
       "kind": "unittest",
       "tier": "core",
@@ -109,6 +94,15 @@
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": ["core_chat_test_safety"],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_after_move.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
@@ -635,6 +629,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_bad_commands.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_combat_bootstrap.py",
       "kind": "unittest",
       "tier": "core",
@@ -700,6 +703,15 @@
         "httpx",
         "openai"
       ],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_combat_display_tag.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
     },
@@ -3736,6 +3748,15 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_requested_roll_line.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_rest_action.py",
       "kind": "script",
       "tier": "quarantine",
@@ -5592,12 +5613,8 @@
       "path": "scripts/test_transition_router_migration.py",
       "kind": "unittest",
       "tier": "core",
-      "tripwire_helpers": [
-        "core_chat_test_safety"
-      ],
-      "provider_network_markers": [
-        "openai"
-      ],
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": true
     },

@@ -357,39 +357,6 @@ class FakeTransport:
         }
 
 
-class GptPredictorTransport:
-    """Baseline transport wrapping the incumbent GPT action predictor.
-
-    Used by ``--mode baseline`` to score the current production decision on the
-    same eval set, so Jev results can be interpreted against a control.
-    Token counts are estimated (the predictor returns no usage data).
-    """
-
-    PROMPT_TOKEN_ESTIMATE = 1500
-
-    def __init__(self, predictor: Any = None):
-        self._predictor = predictor
-
-    def _resolve(self) -> Any:
-        if self._predictor is not None:
-            return self._predictor
-        from utils.action_predictor import predict_actions_required  # type: ignore
-
-        return predict_actions_required
-
-    def decide(self, state: str, case_id: str) -> Dict[str, Any]:
-        try:
-            prediction = self._resolve()(state)
-        except Exception as exc:
-            return {"probability": None, "input_tokens": 0, "error": "predictor_error: {}".format(type(exc).__name__)}
-        requires_actions = bool((prediction or {}).get("requires_actions"))
-        return {
-            "probability": 1.0 if requires_actions else 0.0,
-            "input_tokens": max(1, len(state) // 4) + self.PROMPT_TOKEN_ESTIMATE,
-            "error": None,
-        }
-
-
 class LiveTransport:
     """OpenRouter Decisions API transport."""
     def __init__(self, api_key: str, timeout: float = 30.0, referer: Optional[str] = None, title: Optional[str] = None):
@@ -627,7 +594,7 @@ def print_report_summary(report: Dict[str, Any]) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     """CLI entrypoint. Returns 0 on success, 2 on configuration error."""
     parser = argparse.ArgumentParser(description="Jev Phase 0 action-required decision spike.")
-    parser.add_argument("--mode", choices=("fixture", "baseline", "live"), default="fixture")
+    parser.add_argument("--mode", choices=("fixture", "live"), default="fixture")
     parser.add_argument("--eval", default=str(DEFAULT_EVAL), help="JSONL eval set path (live mode)")
     parser.add_argument("--out", default=str(DEFAULT_OUT), help="report JSON output path")
     parser.add_argument("--limit", type=int, default=0, help="max cases to run (0 = all)")
@@ -642,14 +609,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         probabilities = {case["case_id"]: float(case["probability"]) for case in FIXTURE_CASES}
         transport: Any = FakeTransport(probabilities)
         eval_path = "fixture"
-        token_source = "estimated"
-    elif args.mode == "baseline":
-        eval_path = args.eval
-        if not Path(args.eval).exists():
-            print("[JEV PHASE0] ERROR: eval set not found: {}".format(args.eval))
-            return 2
-        cases = load_eval_cases(Path(args.eval))
-        transport = GptPredictorTransport()
         token_source = "estimated"
     else:
         eval_path = args.eval

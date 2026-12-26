@@ -5,7 +5,9 @@
 
 """Provider-free identity and receipt model tests for committed combat turns."""
 
+import ast
 import copy
+from dataclasses import replace
 import importlib
 import json
 import os
@@ -1660,6 +1662,69 @@ class CombatTurnPhaseCommitTests(unittest.TestCase):
         self.assertEqual(result.encounter_data["combat_round"], 1)
         self.assertEqual(result.encounter_data["combat_phase"], "PC_PHASE")
         self.assertEqual(encounter["combat_round"], 1)
+
+    def test_round_three_compression_keeps_the_accepted_turn_id(self):
+        combat_manager = _load_combat_manager_for_unit_tests()
+        history = [{"role": "system", "content": "rules"}]
+        for round_num in (1, 2):
+            for actor in ("Vitreol", "Acheron"):
+                history.append(build_accepted_input_record(
+                    "COMBAT ROUND %d - %s acts" % (round_num, actor),
+                    turn_id=FIXED_TURN_ID if (round_num, actor) == (2, "Acheron") else None,
+                ))
+                history.append({"role": "assistant", "content": "resolved"})
+        accepted_length = len(history) - 1
+        dependencies = replace(
+            self._transition_dependencies(),
+            compress_old_rounds=combat_manager.compress_old_combat_rounds,
+        )
+
+        with patch.object(
+            combat_manager, "_combat_round_summary_message",
+            return_value={"role": "assistant", "content": "COMBAT ROUND 1 SUMMARY:"},
+        ):
+            result = stage_combat_turn_snapshot(
+                {"combat_round": 2, "creatures": []},
+                history,
+                phase_before="ENEMY_PHASE",
+                phase_after="ENEMY_PHASE",
+                enemy_batch_completed=True,
+                opening_batch_pending_before=False,
+                dependencies=dependencies,
+            )
+
+        # Compression shortens history, so the accepted position goes stale.
+        self.assertEqual(3, result.encounter_data["combat_round"])
+        self.assertLessEqual(len(result.conversation_history), accepted_length - 1)
+        self.assertIn(
+            FIXED_TURN_ID,
+            [message.get("turn_id") for message in result.conversation_history],
+        )
+
+        # So the owner must read the turn identity before staging the round.
+        tree = ast.parse(
+            Path(combat_manager.__file__).read_text(encoding="utf-8")
+        )
+        owner = next(
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef)
+            and node.name == "_run_combat_simulation_internal"
+        )
+        identity_line = next(
+            node.lineno for node in ast.walk(owner)
+            if isinstance(node, ast.Assign)
+            and any(
+                isinstance(target, ast.Name) and target.id == "turn_id"
+                for target in node.targets
+            )
+        )
+        stage_line = next(
+            node.lineno for node in ast.walk(owner)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "stage_combat_turn_snapshot"
+        )
+        self.assertLess(identity_line, stage_line)
 
     def test_end_and_enemy_phase_commit_python_owned_round_for_one_and_four_pcs(self):
         party_shapes = (

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Fair-Source-1.0
 # License: See LICENSE file in the repository root.
 
-"""Fresh AST inventory for the 15 scoped core chat operations."""
+"""Fresh AST inventory for the 14 scoped core chat operations."""
 
 import ast
 import builtins
@@ -125,7 +125,7 @@ class CoreChatInventoryContract(unittest.TestCase):
             exhaustion_guard.lineno,
         )
 
-    def test_exact_15_semantic_owners_and_task_mappings_are_observed_in_current_source(self):
+    def test_exact_14_semantic_owners_and_task_mappings_are_observed_in_current_source(self):
         owners = {
             "main.py": {
                 "generate_arrival_narration": "dm_main",
@@ -149,7 +149,6 @@ class CoreChatInventoryContract(unittest.TestCase):
             },
             "core/ai/action_handler.py": {
                 "_ai_analyze_starting_location": "dm_validation",
-                "process_action": "dm_main",
                 "get_ai_npc_movement_decision": "updates",
             },
         }
@@ -164,7 +163,7 @@ class CoreChatInventoryContract(unittest.TestCase):
                 self.assertTrue(tasks, f"no current task-bearing helper call: {path}::{function_name}")
                 self.assertTrue(all(task_id == task for task_id in tasks), (path, function_name, tasks))
                 found[(path, function_name)] = tasks[0]
-        self.assertEqual(len(found), 15)
+        self.assertEqual(len(found), 14)
         self.assertEqual(set(found.values()), {
             "dm_main", "dm_validation", "summaries", "combat_main",
             "combat_validation", "combat_summary", "compression", "updates",
@@ -183,7 +182,6 @@ class CoreChatInventoryContract(unittest.TestCase):
             ("core/combat/combat_manager.py", "generate_combat_round_summary"): ("llm.call", 1),
             ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): ("llm.call", 1),
             ("core/ai/action_handler.py", "_ai_analyze_starting_location"): ("llm.call", 1),
-            ("core/ai/action_handler.py", "process_action"): ("llm.call", 1),
             ("core/ai/action_handler.py", "get_ai_npc_movement_decision"): ("llm.call", 1),
         }
         for (path, name), (terminal, count) in expected.items():
@@ -216,7 +214,7 @@ class CoreChatInventoryContract(unittest.TestCase):
         helper_calls = _calls(recovery["request_chat_completion_with_recovery"])
         self.assertTrue(any(_call_name(call).endswith("chat.completions.create") for call in helper_calls))
 
-    def test_all_15_operations_use_facade_and_have_no_caller_owned_transport(self):
+    def test_all_14_operations_use_facade_and_have_no_caller_owned_transport(self):
         owners = {
             "main.py": {
                 "generate_arrival_narration": ("dm_main", 1),
@@ -239,7 +237,6 @@ class CoreChatInventoryContract(unittest.TestCase):
             },
             "core/ai/action_handler.py": {
                 "_ai_analyze_starting_location": ("dm_validation", 1),
-                "process_action": ("dm_main", 1),
                 "get_ai_npc_movement_decision": ("updates", 1),
             },
         }
@@ -281,14 +278,14 @@ class CoreChatInventoryContract(unittest.TestCase):
         helper_calls = _calls(helper)
         self.assertEqual(sum(_call_name(call) == "dependencies.llm_call" for call in helper_calls), 1)
         self.assertFalse(any(_call_name(call).endswith("chat.completions.create") for call in helper_calls))
-        self.assertEqual(len(observed) + 1, 15)  # resume is the one operation routed by its shared helper.
+        self.assertEqual(len(observed) + 1, 14)  # resume is the one operation routed by its shared helper.
 
         dormant = _functions("main.py")
         self.assertIn("generate_arrival_narration", dormant)
         self.assertIn("generate_seamless_transition_narration", dormant)
 
     def test_direct_sdk_leftovers_are_only_named_infrastructure_or_exclusions(self):
-        # Action prediction now crosses the facade (G6); the only retained raw
+        # The only retained raw
         # transport owners are the router and the recovery helper.
         router = _functions("utils/llm_router.py")
         self.assertTrue(any(
@@ -299,15 +296,6 @@ class CoreChatInventoryContract(unittest.TestCase):
         self.assertTrue(any(
             _call_name(call).endswith("chat.completions.create")
             for call in _calls(recovery["request_chat_completion_with_recovery"])
-        ))
-        prediction = _functions("utils/action_predictor.py")
-        self.assertFalse(any(
-            _call_name(call).endswith("chat.completions.create")
-            for function in prediction.values() for call in _calls(function)
-        ))
-        self.assertTrue(any(
-            _call_name(call).endswith("llm.call")
-            for call in _calls(prediction["predict_actions_required"])
         ))
 
     def test_combat_retry_family_variants_and_action_fallback_clients_are_distinct(self):

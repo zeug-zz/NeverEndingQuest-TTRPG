@@ -26,7 +26,7 @@ _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 _INDEX_DOC = _REPOSITORY_ROOT / "docs" / "network" / "n4-release-evidence-index.md"
 _RATIONALE_REF = "docs/network/n4-external-client-protocol.md"
 _N3_LIVE_DIGEST = (
-    "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
+    "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692"
 )
 _N3_PREFLIGHT_DIGEST = (
     "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648"

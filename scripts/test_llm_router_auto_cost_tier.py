@@ -88,7 +88,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
     def test_other_non_validator_auto_request_keeps_implicit_default(self) -> None:
         client = SequenceProviderClient([_response("narration")])
         with self._configured_router([("openrouter", True)], [client]) as (llm, _provider, _create):
-            self.assertEqual(llm.call("action_prediction", []), "narration")
+            self.assertEqual(llm.call("builders", []), "narration")
 
         self.assertFalse(
             [plugin for plugin in self._plugins(client) if plugin.get("id") == "auto-router"]

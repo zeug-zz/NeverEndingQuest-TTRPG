@@ -565,7 +565,7 @@ class CallSiteTests(unittest.TestCase):
         hook = "world_weaver.on_turn_end(party_tracker_data, conversation_history)"
         self.assertEqual(source.count(hook), 1)
         compress = source.index(
-            "check_and_process_location_transitions(\n", source.index(hook))
+            "_summarize_transitions(", source.index(hook))
         self.assertLess(compress - source.index(hook), 300)
 
 

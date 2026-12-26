@@ -39,8 +39,8 @@ from scripts.network_packaging import installed_attestation
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LIVE_MANIFEST_ID = "n3-live-lifecycle-v6"
-LIVE_MANIFEST_SHA256 = "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
+LIVE_MANIFEST_ID = "n3-live-lifecycle-v7"
+LIVE_MANIFEST_SHA256 = "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692"
 LINUX_COMPANION_SHA256 = "7876ca698377c11b56781e5577258aa6b73ae763a062fbcdebfa14df2d9edac1"
 EXPECTED_ROWS = ("L01", "L02", "L03", "L04", "L05", "L06", "L07", "L09", "L08", "L10")
 _SHA_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)\Z")
