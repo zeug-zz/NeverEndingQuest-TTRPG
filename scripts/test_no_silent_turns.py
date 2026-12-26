@@ -18,7 +18,9 @@ from scripts import test_shared_place_validation as shared
 from utils.llm_router import GameLLMTerminalError
 from utils.turn_fallback import (
     LOST_THREAD_LINE,
+    ROLL_NOTE,
     showable_narration,
+    with_roll_note,
 )
 
 BOOKKEEPING = (
@@ -56,6 +58,12 @@ class DecisionTests(unittest.TestCase):
         ):
             with self.subTest(response=response, reason=reason):
                 self.assertIsNone(showable_narration(response, reason))
+
+    def test_roll_note_is_added_only_for_a_rejected_roll(self):
+        self.assertEqual(with_roll_note("Note.", _reply([ROLL])), f"Note. {ROLL_NOTE}")
+        for response in (_reply(), "not JSON", None):
+            self.assertEqual(with_roll_note("Note.", response), "Note.")
+
 
 class MainLoopTests(unittest.TestCase):
     def _turn(self, party_size, replies, reasons):
@@ -109,6 +117,11 @@ class MainLoopTests(unittest.TestCase):
                 (line,) = shown
                 self.assertIn(LOST_THREAD_LINE, line)
                 self.assertEqual(history[-1]["role"], "system")
+
+    def test_retry_is_told_to_keep_the_roll(self):
+        rejected = _reply([ROLL])
+        _, _, narrator = self._turn(1, [rejected] * 2, [OTHER, OTHER])
+        self.assertIn(ROLL_NOTE, narrator[1].kwargs["transient_correction"])
 
     def test_terminal_provider_outcome_shows_the_plain_line(self):
         shown, _, _ = self._turn(1, [GameLLMTerminalError("quota")], [])

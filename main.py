@@ -193,7 +193,7 @@ from utils.authoritative_state_packet import build_authoritative_state_packet, u
 from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
-from utils.turn_fallback import show_exhausted_turn, show_lost_thread  # TABLETOP MODE
+from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -8048,7 +8048,8 @@ def main_game_loop():
 
                 # TABLETOP MODE: Step 3.2 - Store correction in retry-local variable (not persisted)
                 # Transient correction will be passed to next get_ai_response() call
-                retry_correction_note = correction_note
+                # TABLETOP MODE: A retry keeps the dice roll.
+                retry_correction_note = with_roll_note(correction_note, ai_response_content)
                 debug(
                     f"RETRY: Stored transient correction note (not persisted to history)",
                     category="ai_validation",

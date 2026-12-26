@@ -3,7 +3,7 @@
 # License: See LICENSE file in the repository root.
 # This software is subject to the terms of the Fair Source License.
 
-"""What the player sees when a reply is rejected."""
+"""What the player sees, and what a retry is told, when a reply is rejected."""
 
 import json
 from typing import Callable, Optional
@@ -13,6 +13,10 @@ from termcolor import colored
 from utils.encoding_utils import sanitize_text
 
 LOST_THREAD_LINE = "I lost the thread for a moment. Please say that again."
+ROLL_NOTE = (
+    "Keep the requestRoll action. Narrate only the attempt, end by asking that "
+    "character for the roll, and do not say whether it succeeds."
+)
 # The only rejections whose action-free narration is still safe to show.
 _SHOWABLE_REASONS = (
     "explicit bookkeeping correction claim requires matching "
@@ -39,6 +43,19 @@ def showable_narration(response: Optional[str], reason: str) -> Optional[str]:
     if data.get("actions") not in (None, []) or not isinstance(narration, str):
         return None
     return narration if narration.strip() else None
+
+
+def with_roll_note(correction_note: str, response: Optional[str]) -> str:
+    """Tell the retry to keep a dice roll the rejected reply asked for."""
+    actions = _parse(response).get("actions")
+    if not isinstance(actions, list):
+        return correction_note
+    if not any(
+        isinstance(action, dict) and action.get("action") == "requestRoll"
+        for action in actions
+    ):
+        return correction_note
+    return f"{correction_note} {ROLL_NOTE}"
 
 
 def _print_dm(text: str) -> None:
