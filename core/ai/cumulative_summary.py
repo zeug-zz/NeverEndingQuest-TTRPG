@@ -945,7 +945,12 @@ def update_journal_with_summary(
     checkpoint_key = ""
     if isinstance(checkpoint_metadata, dict):
         checkpoint_key = str(checkpoint_metadata.get("key", "")).strip()
-    if checkpoint_key and journal_checkpoint_exists(journal_data, checkpoint_key):
+    # TABLETOP MODE: a transition key has no time, so only the last entry marks a
+    # retry; a later repeat of the same trip is journaled.
+    compared = journal_data
+    if checkpoint_key and checkpoint_metadata.get("kind") == CHECKPOINT_KIND_TRANSITION:
+        compared = {"entries": entries[-1:]}
+    if checkpoint_key and journal_checkpoint_exists(compared, checkpoint_key):
         debug_print(
             f"Skipping duplicate journal checkpoint write for key '{checkpoint_key}'"
         )

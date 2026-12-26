@@ -99,6 +99,25 @@ class TestJournalCadenceHardening(unittest.TestCase):
             "transition",
         )
 
+    def test_repeat_trip_is_journaled_but_immediate_retry_is_not(self) -> None:
+        def write(origin: str, origin_id: str, destination: str) -> bool:
+            metadata = build_transition_checkpoint_metadata(
+                f"Location transition: {origin} ({origin_id}) to {destination}",
+                self.party_tracker,
+                source_location=origin,
+                source_location_id=origin_id,
+            )
+            return update_journal_with_summary(
+                "Trip summary", self.party_tracker, origin,
+                checkpoint_metadata=metadata,
+            )
+
+        self.assertTrue(write("Hall", "A01", "Gallery (B01)"))
+        self.assertTrue(write("Gallery", "B01", "Hall (A01)"))
+        self.assertTrue(write("Hall", "A01", "Gallery (B01)"))
+        self.assertFalse(write("Hall", "A01", "Gallery (B01)"))
+        self.assertEqual(len(self._read_json("journal.json")["entries"]), 3)
+
     def test_transition_path_remains_active_in_main_loop(self) -> None:
         main_path = os.path.join(PROJECT_ROOT, "main.py")
         with open(main_path, "r", encoding="utf-8") as handle:
