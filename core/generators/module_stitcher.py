@@ -295,10 +295,8 @@ class ModuleStitcher:
                 if "levelRange" in plot_data:
                     module_data["levelRange"] = plot_data["levelRange"]
             
-            # Generate travel narration for this module (instead of connections)
-            travel_narration = self._generate_travel_narration(module_data)
-            module_data["travelNarration"] = travel_narration
-            
+            # TABLETOP MODE: no travel narration here; it is written when first
+            # needed, so listing and integration cost no model call.
             return module_data
             
         except Exception as e:
@@ -619,9 +617,6 @@ Create atmospheric travel narration that leads into this adventure."""
             
             print(f"Successfully integrated module: {module_name}")
             print(f"  - Added {len(module_data.get('areas', {}))} areas")
-            travel_text = module_data.get('travelNarration', {}).get('travelNarration', '')
-            if travel_text:
-                print(f"  - Generated travel narration: {travel_text[:60]}...")
             
             return True
             
@@ -1275,6 +1270,20 @@ Respond with JSON:
             module_data = modules.get(module_name, {})
             
             travel_narration = module_data.get('travelNarration', {})
+            # TABLETOP MODE: write the narration on first need and keep it.
+            if not travel_narration and module_data:
+                areas = {
+                    area_id: area
+                    for area_id, area in self.world_registry.get('areas', {}).items()
+                    if area.get('module') == module_name
+                }
+                generated = self._generate_travel_narration({**module_data, "areas": areas})
+                if generated.get("status") != "degraded":
+                    # Re-read so a long-lived stitcher does not save a stale registry.
+                    self.world_registry = self._load_world_registry()
+                    self.world_registry['modules'].setdefault(module_name, module_data)['travelNarration'] = generated
+                    safe_json_dump(self.world_registry, self.world_registry_file)
+                    return generated
             if not travel_narration:
                 # Generate fallback narration
                 return {

@@ -1232,17 +1232,15 @@ def _get_fallback_starting_location(module_data: dict) -> tuple:
 
 def get_travel_narration(target_module: str) -> str:
     """Get AI-generated travel narration for module transition"""
+    fallback = f"The party travels to the {target_module} region, where new adventures await."
     try:
-        world_registry = safe_json_load("modules/world_registry.json")
-        if world_registry and "modules" in world_registry:
-            module_data = world_registry["modules"].get(target_module, {})
-            travel_data = module_data.get("travelNarration", {})
-            return travel_data.get(
-                "travelNarration",
-                f"The party travels to the {target_module} region, where new adventures await.",
-            )
-    except:
-        return f"The party travels to the {target_module} region, where new adventures await."
+        # TABLETOP MODE: the stitcher writes and saves it on first need.
+        from core.generators.module_stitcher import get_module_travel_info
+
+        return get_module_travel_info(target_module).get("travelNarration") or fallback
+    except Exception as e:
+        print(f"WARNING: Travel narration unavailable for {target_module}: {e}")
+        return fallback
 
 
 def _is_tabletop_ownership_guard_active() -> bool:
