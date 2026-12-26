@@ -7,14 +7,26 @@
 import json
 import os
 import random
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple
+
+from core.combat.display_tags import display_combatant_names
 
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug
 from utils.module_path_manager import ModulePathManager
 from .state import CombatStateManager, PCStatus, _normalize_combat_identity
+
+
+def _split_target_name(name: Any) -> Tuple[str, Optional[int]]:
+    """Return (words, number) for a combatant name or a typed target."""
+    words = " ".join(re.findall(r"[a-z0-9]+", str(name or "").casefold()))
+    numbered = re.fullmatch(r"(.+) (\d+)", words)
+    if not numbered:
+        return words, None
+    return numbered.group(1), int(numbered.group(2))
 
 class CombatantType(Enum):
     PC = "pc"
@@ -176,51 +188,53 @@ class TurnQueueManager:
 
     def find_target(self, partial_name: str, encounter_data: Dict[str, Any]) -> Optional[Combatant]:
         """
-        Fuzzy find a target in the encounter.
-        Matches partial names (case-insensitive).
-        Prioritizes enemies, then living targets.
+        Find a living target by full name, whole word or partial name.
+
+        "Giant Rat" is number 1 and "Giant Rat_2" is number 2. A bare name takes
+        the lowest living number; a number picks exactly that one. A name that
+        fits creatures of different names picks nothing. Enemies come first.
         """
-        partial_raw = str(partial_name or "").strip().lower()
-        partial_identity = _normalize_combat_identity(partial_name)
-        if not partial_raw and not partial_identity:
+        query, number = _split_target_name(partial_name)
+        if not query:
             return None
 
-        def _matches(combatant: Combatant) -> bool:
-            name_raw = combatant.name.lower()
-            name_identity = _normalize_combat_identity(combatant.name)
-            raw_match = partial_raw and partial_raw in name_raw
-            identity_match = partial_identity and partial_identity in name_identity
-            return bool(raw_match or identity_match)
-
-        def _score(combatant: Combatant) -> Tuple[int, int, int, int]:
-            name_raw = combatant.name.lower()
-            name_identity = _normalize_combat_identity(combatant.name)
-            exact_match = int(
-                (partial_raw and partial_raw == name_raw)
-                or (partial_identity and partial_identity == name_identity)
-            )
-            prefix_match = int(
-                (partial_raw and name_raw.startswith(partial_raw))
-                or (partial_identity and name_identity.startswith(partial_identity))
-            )
-            enemy_priority = int(combatant.type == CombatantType.ENEMY)
-            return (exact_match, prefix_match, enemy_priority, combatant.initiative)
-
-        candidates = [combatant for combatant in self.turn_queue if _matches(combatant)]
-        if not candidates:
+        parsed = [(_split_target_name(c.name), c) for c in self.turn_queue]
+        for matches in (
+            lambda base: base == query,
+            lambda base: f" {query} " in f" {base} ",
+            lambda base: query in base,
+        ):
+            tier = [
+                (base, index or 1, combatant)
+                for (base, index), combatant in parsed
+                if matches(base)
+            ]
+            if tier:
+                break
+        else:
             return None
 
-        living_candidates = [
-            combatant for combatant in candidates if not self._is_inactive_combatant(combatant)
+        living = [
+            entry for entry in tier
+            if (number is None or entry[1] == number)
+            and not self._is_inactive_combatant(entry[2])
         ]
-        if not living_candidates:
+        enemies = [e for e in living if e[2].type == CombatantType.ENEMY]
+        pool = enemies or living
+        if len({base for base, _, _ in pool}) != 1:
             return None
+        return min(pool, key=lambda entry: entry[1])[2]
 
-        living_enemies = [
-            combatant for combatant in living_candidates if combatant.type == CombatantType.ENEMY
+    def living_enemy_names(self) -> List[str]:
+        """Return living enemy names as players read them."""
+        return [
+            display_combatant_names(combatant.name)
+            for combatant in sorted(
+                self.turn_queue, key=lambda c: _split_target_name(c.name)[1] or 1
+            )
+            if combatant.type == CombatantType.ENEMY
+            and not self._is_inactive_combatant(combatant)
         ]
-        pool = living_enemies or living_candidates
-        return max(pool, key=_score)
 
     def complete_pc_turn(self, character_name: Optional[str] = None) -> bool:
         """
