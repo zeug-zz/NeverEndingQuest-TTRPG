@@ -387,7 +387,7 @@ class MultiPCConversationCompressor(ParallelConversationCompressor):
         print("=" * 60)
         
         # Step 1: Extract all sections (using our multi-PC aware method)
-        all_sections = self.extract_all_sections(conversation)
+        all_sections = self._usable_sections(self.extract_all_sections(conversation))
         
         # Step 2: Prepare work items for parallel processing
         work_items = []
@@ -449,8 +449,9 @@ class MultiPCConversationCompressor(ParallelConversationCompressor):
         if self.cache_hits:
             print(f"  [CACHE HITS] {len(self.cache_hits)} sections from cache: {', '.join(self.cache_hits[:5])}{' ...' if len(self.cache_hits) > 5 else ''}")
         
-        # Save cache after all processing
-        self.save_cache()
+        # Save cache after all processing; TABLETOP MODE: a cache-only line saves nothing.
+        if not self.cache_only:
+            self.save_cache()
         
         print("-" * 60)
         print("Compression complete. Building output with fixed headers...")

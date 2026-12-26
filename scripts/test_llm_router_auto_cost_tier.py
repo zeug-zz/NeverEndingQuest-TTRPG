@@ -190,6 +190,58 @@ class TestAutoRouterCostTier(unittest.TestCase):
             [caller_plugin],
         )
 
+    def _sent_plugins(self, task: str, direct: bool = False) -> Any:
+        client = SequenceProviderClient([_response("reply")])
+        provider = ("openai", False) if direct else ("openrouter", True)
+        with self._configured_router([provider], [client]) as (llm, _provider, _create):
+            llm.call(task, [])
+        return client.calls[0].get("extra_body", {}).get("plugins")
+
+    def test_listed_tasks_send_their_models_and_keep_cost_tier(self) -> None:
+        import model_config
+
+        for task, models in model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS.items():
+            with self.subTest(task=task):
+                expected = {"id": "jev-router", "allowed_models": list(models)}
+                if task == "combat_validation":
+                    expected["cost_tier"] = "medium"
+                self.assertEqual(self._sent_plugins(task), [expected])
+
+    def test_callers_router_plugin_is_the_only_one_on_a_listed_task(self) -> None:
+        for plugin in (
+            {"id": "auto-router", "cost_tier": "high"},
+            {"id": "jev-router", "cost_tier": "low"},
+        ):
+            client = SequenceProviderClient([_response("ok")])
+            with self._configured_router([("openrouter", True)], [client]) as (llm, _p, _c):
+                llm.call("combat_validation", [], plugins=[dict(plugin)])
+            self.assertEqual(self._plugins(client), [plugin])
+
+    def test_listed_task_refuses_a_tier_jev_router_rejects(self) -> None:
+        import model_config
+
+        client = SequenceProviderClient([_response("ok")])
+        tiers = dict(model_config.AUTO_ROUTER_TASK_COST_TIERS, combat_validation="xhigh")
+        with self._configured_router(
+            [("openrouter", True)], [client], cost_tiers=tiers
+        ) as (llm, _p, _c):
+            with self.assertRaises(ValueError):
+                llm.call("combat_validation", [])
+        self.assertEqual(client.calls, [])
+
+    def test_every_list_has_two_makers_and_no_prose_task_is_listed(self) -> None:
+        import model_config
+
+        table = model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS
+        for task, models in table.items():
+            self.assertGreaterEqual(len({m.split("/")[0] for m in models}), 2, task)
+        self.assertFalse({"dm_main", "travel_narration"} & set(table))
+
+    def test_unlisted_task_and_direct_route_send_no_model_list(self) -> None:
+        self.assertIsNone(self._sent_plugins("travel_narration"))
+        for task in ("combat_main", "combat_validation"):
+            self.assertIsNone(self._sent_plugins(task, direct=True))
+
     def test_configured_tier_inventory_contains_only_response_validator_tasks(self) -> None:
         import model_config
 

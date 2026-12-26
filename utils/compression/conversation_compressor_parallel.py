@@ -17,6 +17,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import threading
 from datetime import datetime
+from functools import partial
 
 # Import compression functions
 sys.path.append('/mnt/c/dungeon_master_v1')
@@ -25,8 +26,12 @@ from utils.compression.location_compressor import compress_location
 from utils.compression.character_sheet_conversation_compressor import CharacterSheetConversationCompressor
 from utils.location_context_hygiene import inject_location_provenance
 from model_config import COMPRESSION_MAX_WORKERS
+from core.managers import after_move  # TABLETOP MODE
 
 class ParallelConversationCompressor:
+    # TABLETOP MODE: True on a player's line, which must not wait for a model.
+    cache_only = False
+
     def __init__(self, cache_file: str = "modules/conversation_history/compression_cache.json", max_workers: int = None, inject_module_creation: bool = False):
         """Initialize with a cache file for storing compressed sections"""
         self.cache_file = cache_file
@@ -75,6 +80,35 @@ class ParallelConversationCompressor:
             except:
                 pass  # Silently ignore if not available
     
+    def _cache_key(self, section_id: str, narrative: str) -> str:
+        return f"{section_id}_{self.get_section_hash(narrative)}"
+
+    def _usable_sections(self, all_sections: Dict[int, List[Tuple]]) -> Dict[int, List[Tuple]]:
+        """TABLETOP MODE: cache-only leaves uncached sections as they are."""
+        if not self.cache_only:
+            return all_sections
+        return {
+            index: [s for s in sections if self._cache_key(s[1], s[3]) in self.cache]
+            for index, sections in all_sections.items()
+        }
+
+    def warm_cache(self, conversation_file: str) -> None:
+        """TABLETOP MODE: compress uncached sections in the after-move job."""
+        with open(conversation_file, 'r', encoding='utf-8') as f:
+            conversation = json.load(f)
+        pending = []
+        for sections in self.extract_all_sections(conversation).values():
+            for section_type, section_id, full_match, narrative in sections:
+                if self._cache_key(section_id, narrative) in self.cache:
+                    continue
+                item = (len(pending), section_type, section_id, full_match, narrative)
+                pending.append(after_move.submit(partial(self.compress_section, item)))
+        for future in pending:
+            future.result()
+        if pending:
+            with after_move.writing():
+                self.save_cache()
+
     def compress_section(self, section_data: Tuple[int, str, str, str, str]) -> Tuple[int, str, str, Dict[str, Any]]:
         """
         Compress a single section
@@ -268,7 +302,7 @@ class ParallelConversationCompressor:
         print("=" * 60)
         
         # Step 1: Extract all sections that need compression
-        all_sections = self.extract_all_sections(conversation)
+        all_sections = self._usable_sections(self.extract_all_sections(conversation))
         
         # Step 2: Prepare work items for parallel processing
         work_items = []
@@ -332,8 +366,9 @@ class ParallelConversationCompressor:
         if self.cache_hits:
             print(f"  [CACHE HITS] {len(self.cache_hits)} sections from cache: {', '.join(self.cache_hits[:5])}{' ...' if len(self.cache_hits) > 5 else ''}")
         
-        # Save cache after all processing
-        self.save_cache()
+        # Save cache after all processing; TABLETOP MODE: a cache-only line saves nothing.
+        if not self.cache_only:
+            self.save_cache()
         
         print("-" * 60)
         print("Compression complete. Building output...")

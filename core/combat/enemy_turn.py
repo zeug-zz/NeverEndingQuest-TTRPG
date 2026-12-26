@@ -41,6 +41,11 @@ _PLAYER_CLAIMS = (
 )
 
 
+# TABLETOP MODE: Who turns on their own side, and the wording of an attack.
+_TURNED = re.compile(r"charm|dominat|confus", re.I)
+_ATTACK_VERBS = r"(?:attacks?|shoots?|hits?|strikes?|stabs?|slashes)"
+
+
 def _alive(creature: Mapping[str, Any]) -> bool:
     hp = creature.get("currentHitPoints")
     return (not isinstance(hp, int) or hp > 0) and str(
@@ -219,6 +224,12 @@ def build_enemy_prompt(
         "{encounterId:\"%s\", changes, ops:[{op:\"hp_delta\",creature,delta}]}. "
         "Never name a player there." % encounter.get("encounterId"),
         "- Miss or no change: no action.", "",
+        # TABLETOP MODE: What companions do, above all in a brawl a player starts.
+        *(["Ally NPCs (unless charmed, dominated or confused) never attack a player "
+           "character or ally; if a player starts a brawl with someone unarmed or helpless, "
+           "they hold back, pull them apart or speak, as fits them (the plan sentence says "
+           "that instead), and use weapons only when a life is at stake.", ""]
+          if any(creatures.get(n, {}).get("type") != "enemy" for n in pending) else []),
         "--- PLAYER ACTION ---", "Enemies turn.", "",
         "Return JSON {plan, narration, combat_round, actions}. plan: one sentence "
         "per actor, each starting \"<name> attacks <target>\". combat_round: %d. "
@@ -270,6 +281,53 @@ def _take_out(name: str) -> str:
             "for %s." % (name, name, name))
 
 
+# TABLETOP MODE: Companions never harm their own side.
+def _is_turned(ally: Mapping[str, Any]) -> bool:
+    """True when the encounter or the sheet says this ally is not in control."""
+    from utils.pc_manager import get_character_state
+    sheet = get_character_state(ally.get("name")) or {}
+    effects = [e.get("name") if isinstance(e, dict) else e
+               for e in sheet.get("temporaryEffects") or []]
+    states = (ally.get("conditions"), ally.get("status"), sheet.get("condition"),
+              sheet.get("condition_affected"), effects)
+    return bool(_TURNED.search(str(states)))
+
+
+def _loses_hp(params: Mapping[str, Any]) -> bool:
+    ops = params.get("ops")
+    if not ops:
+        return bool(_CLAIMS_HP_LOSS.search(str(params.get("changes", ""))))
+    return any(o.get("op") == "set_hp" or (o.get("op") == "hp_delta" and str(
+        o.get("delta")).startswith("-")) for o in ops)
+
+
+def _ally_harm(
+    plan: Any, creatures: Mapping[str, Mapping[str, Any]],
+    updates: Mapping[str, Sequence[Mapping[str, Any]]],
+) -> Optional[Tuple[str, str]]:
+    """(ally, friend) when the reply has a companion attacking their own side.
+
+    Ops name no source, so only the reply's plan and the hurt character's own
+    changes text are read; narration and dice are not. An attack told only
+    there, or one using part of a name, is missed.
+    """
+    parts = plan.values() if isinstance(plan, dict) else plan
+    plan_text = " . ".join(map(str, parts)) if not isinstance(plan, str) else plan
+    friends = [c for c in creatures.values() if c.get("type") != "enemy" and c.get("name")]
+    for ally in (c for c in friends if c.get("type") == "npc"):
+        striker = _name_pattern(ally)
+        for friend in (c for c in friends if c is not ally):
+            attack = r"(?<!\w)%s(?:'s(?:\W+\w+){1,2}?)?\W+%s\W+(?:the\W+)?%s(?!'s)" % (
+                striker, _ATTACK_VERBS, _name_pattern(friend))
+            source = attack + r"|\b(?:from|by)\W+" + striker
+            harmed = re.search(attack, plan_text, re.I) or any(
+                _loses_hp(u) and re.search(source, str(u.get("changes", "")), re.I)
+                for u in updates.get(_name_key(friend["name"]), []))
+            if harmed and not _is_turned(ally):
+                return ally["name"], friend["name"]
+    return None
+
+
 def check_enemy_reply(
     reply: Dict[str, Any], encounter: Mapping[str, Any],
     definitions: Mapping[str, Any], manager: Any,
@@ -299,6 +357,12 @@ def check_enemy_reply(
             params = a.get("parameters", {})
             key = _name_key(params.get("characterName", ""))
             updates.setdefault(key, []).append(params)
+    # TABLETOP MODE: Refused whole, so no hit points move for it.
+    harm = _ally_harm(reply.get("plan") or [], creatures, updates)
+    if harm:
+        return ("%s is a companion and must not attack %s. Change %s's plan sentence and "
+                "narration so %s is not attacked, and remove the damage %s caused; keep "
+                "what enemies did." % (harm[0], harm[1], harm[0], harm[1], harm[0])), repairs
     player_updated = any(
         c.get("type") == "player" and key in updates for key, c in creatures.items())
     living_enemies = [c for c in creatures.values()

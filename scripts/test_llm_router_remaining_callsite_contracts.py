@@ -104,7 +104,8 @@ PRE_MIGRATION_MESSAGE_DIGESTS = {
     "unify_plots": "943f8d581e91d92de1571626ea8cda0b204f40076587627f9f637eea89f57b31",
     "safety_review": "5f1c732f47b640a2adcd877c300611b698154bdd81e6d658db076ee8e65d6180",
     "travel_narration": "a4de39a61015137c62cc70aafe2aae504869c79ce943eb80ccadf275217c5ac7",
-    "location_summarizer": "143e8a648233915234688356e307157722415c7bf7ca18f0868b9f9d2b5c958d",
+    # TABLETOP MODE: the chronicle prompt gained its word limit line.
+    "location_summarizer": "81959fa5f0313deca54056dd7d88eebb38fe06a65b2e4ff3be2673d2664f88c9",
     "monster_builder": "0de99daddb3f53890f55bd8895a0906840b39788d681b8f273ed27c81de795b4",
     "npc_builder": "eaa63bb2b80e456ed915a8a718e6d4a517afa7a31c93b09c79c0e8e8a088a4a0",
     "combat_compression": "e179d8a27a5a425bb279474b9f755507fe87ece570cf7ed1348dbf45a5118c07",

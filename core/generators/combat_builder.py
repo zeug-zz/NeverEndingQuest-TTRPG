@@ -340,6 +340,9 @@ def _missing_companions(party_tracker, path_manager, present, enemy_names):
             continue
         reference = entry.get("character_file_ref") or name
         path = path_manager.get_character_path(format_type_name(reference))
+        # TABLETOP MODE: a sheet saved without the status words ('ranger_thane') still belongs.
+        if not os.path.exists(path):
+            path = _descriptor_free_npc_path(format_type_name(reference), path_manager) or path
         sheet = load_json(path) if os.path.exists(path) else None
         if not sheet:
             warning(f"ROSTER_BACKFILL: No sheet for companion '{name}'", category="combat_builder")

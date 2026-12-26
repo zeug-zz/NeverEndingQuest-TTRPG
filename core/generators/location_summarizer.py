@@ -476,7 +476,9 @@ Produce a narrative in the style of a campaign journal or game codex entry. Do n
         # Format the actual conversation text to compress
         conversation_text = self._format_messages_for_compression(original_messages or [])
         
+        # TABLETOP MODE: the word limit line keeps the chronicle near its old size.
         user_prompt = f"""Given the following sequential location transitions and logs, generate a single, highly detailed chronicle summary that:
+Write at most about 700 words; keep every name, place, date, promise, death and thing given, and name no one the logs leave unnamed.
 
 1. **Compresses all location segments** into one fluid narrative without using headings, bullet points, or dialogue labels.
 2. **Maintains chronological continuity**, including who did what, where, and why.
