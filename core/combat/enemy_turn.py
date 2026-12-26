@@ -21,6 +21,17 @@ _CLAIMS_HP_LOSS = re.compile(
 _CHANGES_STATE = re.compile(
     _CLAIMS_HP_LOSS.pattern + r"|\b(?:regains?|heals?)\s+[1-9]"
     r"|\b(?:prone|restrained|poisoned|stunned|unconscious|dies|flees|surrenders)\b", re.I)
+_HP_WORDS = (r"\b(?:regains?|heals?)\s+[1-9]\d*"
+             r"|\b(?:reduced|drops?|dropped|falls?|fell|down)\s+to\s+\d+")
+_CONDITIONS = (r"\b(?:prone|restrained|poisoned|stunned|blinded|charmed|deafened|frightened"
+               r"|grappled|incapacitated|paralyzed|petrified|invisible)\b")
+_DOWN = r"\b(?:unconscious|dies|dying|is\s+dead|knocked\s+out)\b"
+# Each claim a player's text can make, with the ops that would carry it.
+_PLAYER_CLAIMS = (
+    (re.compile(_CLAIMS_HP_LOSS.pattern + "|" + _HP_WORDS, re.I), {"hp_delta", "set_hp"}),
+    (re.compile(_CONDITIONS, re.I), {"condition_add", "condition_remove"}),
+    (re.compile(_DOWN, re.I), {"hp_delta", "set_hp", "condition_add"}),
+)
 
 
 def _alive(creature: Mapping[str, Any]) -> bool:
@@ -29,8 +40,25 @@ def _alive(creature: Mapping[str, Any]) -> bool:
         creature.get("status", "alive")).lower() not in _DEAD
 
 
-def _named(text: str, name: str) -> bool:
-    return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.I))
+def _name_key(value: Any) -> str:
+    """The encounter update's own name matching, so the two cannot disagree."""
+    # Imported late: that module loads the model router, which turn.py must not.
+    from updates.update_encounter import _normalize_name_key
+    return _normalize_name_key(value)
+
+
+def _name_pattern(creature: Mapping[str, Any]) -> str:
+    """Match a name in text the way the encounter update matches op references."""
+    words = _name_key(creature.get("name", "")).split()
+    pattern = r"(?<!\w)" + r"[\s_-]+".join(map(re.escape, words)) + r"(?!\w)"
+    if creature.get("type") != "player":
+        # "Giant Rat" is not named by "Giant Rat 2" ("Giant Rat 2 damage" is).
+        pattern += r"(?![\s_-]+\d+\b(?!\s+(?:\w+\s+)?damage))"
+    return pattern
+
+
+def _named(text: str, creature: Mapping[str, Any]) -> bool:
+    return bool(re.search(_name_pattern(creature), text, re.I))
 
 
 def _dice(rolls: str, name: str) -> List[int]:
@@ -131,8 +159,13 @@ def _proven_damage(
 ) -> Optional[int]:
     """Damage to this PC when exactly one roll this turn hits anyone, else None."""
     rolls = str(encounter.get("preroll_cache", {}).get("rolls", ""))
-    targets = [c for c in encounter.get("creatures", [])
-               if c.get("type") != "enemy" and _alive(c)]
+    creatures = encounter.get("creatures", [])
+    # An ally or an enemy not acting now may already have spent dice from the pool.
+    if any(c.get("type") != "player" and _alive(c) and c not in attackers
+           for c in creatures):
+        return None
+    # A hit on a downed character spends dice too, so it counts.
+    targets = [c for c in creatures if c.get("type") != "enemy"]
     hits = []
     for attacker in attackers:
         actions = [a for a in definitions.get(attacker.get("monsterType"), {}).get(
@@ -157,6 +190,12 @@ def _proven_damage(
     return sum(values[:count]) + int(action.get("damageBonus") or 0) if count <= len(values) else None
 
 
+def _take_out(name: str) -> str:
+    return ("Take %s's name out of updateEncounter (enemy changes go in its ops) and, "
+            "if %s's hit points or conditions changed, say so only in updateCharacterInfo "
+            "for %s." % (name, name, name))
+
+
 def check_enemy_reply(
     reply: Dict[str, Any], encounter: Mapping[str, Any],
     definitions: Mapping[str, Any], manager: Any,
@@ -175,23 +214,31 @@ def check_enemy_reply(
         reply["combat_round"] = current
         repairs.append("combat_round held at %s" % current)
 
-    creatures = {str(c.get("name", "")).lower(): c for c in encounter.get("creatures", [])}
-    attackers = [c for c in (creatures.get(str(n).lower(), {})
+    creatures = {_name_key(c.get("name", "")): c
+                 for c in encounter.get("creatures", [])}
+    attackers = [c for c in (creatures.get(_name_key(n), {})
                              for n in manager.get_remaining_enemies_for_round())
                  if c.get("type") == "enemy" and _alive(c)]
-    players = [c for c in creatures.values() if c.get("type") == "player"]
     updates: Dict[str, List[Dict[str, Any]]] = {}
     for a in actions:
         if a.get("action") == "updateCharacterInfo":
             params = a.get("parameters", {})
-            updates.setdefault(str(params.get("characterName", "")).lower(), []).append(params)
-    player_updated = any(str(c.get("name")).lower() in updates for c in players)
+            key = _name_key(params.get("characterName", ""))
+            updates.setdefault(key, []).append(params)
+    player_updated = any(
+        c.get("type") == "player" and key in updates for key, c in creatures.items())
+    living_enemies = [c for c in creatures.values()
+                      if c.get("type") == "enemy" and _alive(c)]
+    enemy_claim = re.compile(
+        r"(?:%s)\W+(?:(?:is|falls|goes|gets|now)\W+){0,2}(?:(?:takes?|suffers?|loses?)\s+\d+|%s|%s|%s"
+        r"|flees|surrenders)" % ("|".join(map(_name_pattern, living_enemies)) or r"(?!)",
+                                _HP_WORDS, _CONDITIONS, _DOWN), re.I)
     kept, moved = [], []
 
     for action in actions:
         params = action.get("parameters", {})
         if action.get("action") == "updateCharacterInfo":
-            target = creatures.get(str(params.get("characterName", "")).lower(), {})
+            target = creatures.get(_name_key(params.get("characterName", "")), {})
             if target.get("type") == "enemy" and not _alive(target):
                 repairs.append("dropped update for dead %s" % target["name"])
                 continue
@@ -204,12 +251,16 @@ def check_enemy_reply(
         enemy_ops = []
         for op in ops:
             ref = str(op.get("creature") or op.get("name") or op.get("target") or "")
-            target = creatures.get(ref.lower())
-            if ref and (target is None or (target.get("type") == "enemy" and not _alive(target))):
+            target = creatures.get(_name_key(ref))
+            if target is None:
+                return ('updateEncounter has an op for "%s", which is no creature here; '
+                        "use the exact names listed." % ref), repairs
+            if target.get("type") == "enemy" and not _alive(target):
                 repairs.append("dropped op for %s" % ref)
-            elif target and target.get("type") == "player":
+            elif target.get("type") != "enemy":
                 name, delta = target["name"], op.get("delta")
-                damage = _proven_damage(name, encounter, definitions, attackers)
+                damage = (_proven_damage(name, encounter, definitions, attackers)
+                          if target.get("type") == "player" else None)
                 # One hit must never be applied twice: move only into an empty slate.
                 if (op.get("op") != "hp_delta" or damage is None or delta != -damage
                         or player_updated or moved):
@@ -217,46 +268,44 @@ def check_enemy_reply(
                             "points only in updateCharacterInfo, from this turn's dice."
                             % (op.get("op"), name, name)), repairs
                 moved.append((name, delta))
+                updates[_name_key(name)] = [{"ops": [{"op": "hp_delta"}]}]
                 repairs.append("moved %s's %s to updateCharacterInfo" % (name, delta))
             else:
                 enemy_ops.append(op)
-        if ops and not enemy_ops:
+        dropped = bool(ops) and not enemy_ops
+        if enemy_ops:
+            params["ops"] = enemy_ops
+
+        named = [c for c in creatures.values() if _named(text, c)]
+        heroes = [c for c in named if c.get("type") != "enemy"]
+        clauses = re.split(r"[.;\n]+", text)
+        rest = [enemy_claim.sub("", clause) for clause in clauses]
+        for hero in heroes:
+            own = updates.get(_name_key(hero["name"]), [])
+            for claim, carriers in _PLAYER_CLAIMS:
+                covered = any(not u.get("ops") or any(
+                    o.get("op") in carriers for o in u["ops"]) for u in own)
+                if not covered and any(
+                        _named(clause, hero) and claim.search(clause) for clause in rest):
+                    return _take_out(hero["name"]), repairs
+        if dropped:
+            # Every op was for the dead or moved: the text must not claim more.
+            if rest != clauses:
+                return ("updateEncounter tells of a living enemy's change that no op "
+                        "carries; put it in ops."), repairs
             repairs.append("dropped updateEncounter with no living enemy change")
             continue
-        if ops:
-            params["ops"] = enemy_ops
-            text = str(params.get("changes", ""))
-
-        named = [c for c in creatures.values() if _named(text, str(c.get("name")))]
-        heroes = [c for c in named if c.get("type") == "player"]
         if not heroes:
             if not ops and named and not any(_alive(c) for c in named):
                 repairs.append("dropped update naming only dead creatures")
                 continue
             kept.append(action)
             continue
-        clauses = re.split(r"[.;\n]+", text)
         other_clauses = [clause for clause in clauses
-                         if not any(_named(clause, c["name"]) for c in heroes)]
-        enemy_loss = r"(?<!\w)(?:%s)\W+(?:takes?|suffers?|loses?)\s+\d+" % "|".join(
-            re.escape(str(c["name"])) for c in creatures.values()
-            if c.get("type") == "enemy" and _alive(c))
-        rest = [re.sub(enemy_loss, "", clause, flags=re.I) for clause in clauses]
-        lost = []
-        for hero in heroes:
-            covered = any(not own.get("ops") or any(
-                o.get("op") == "hp_delta" for o in own["ops"])
-                for own in updates.get(hero["name"].lower(), []))
-            if not covered and any(
-                    _named(clause, hero["name"]) and _CLAIMS_HP_LOSS.search(clause)
-                    for clause in rest):
-                lost.append(hero["name"])
-        if lost or (not ops and (rest != clauses or any(
-                _CHANGES_STATE.search(clause) for clause in other_clauses))):
-            name = (lost or [heroes[0]["name"]])[0]
-            return ("Take %s's name out of updateEncounter (enemy changes go in its ops) and, "
-                    "if %s lost hit points, say so only in updateCharacterInfo for %s."
-                    % (name, name, name)), repairs
+                         if not any(_named(clause, c) for c in heroes)]
+        if not ops and (rest != clauses or any(
+                _CHANGES_STATE.search(clause) for clause in other_clauses)):
+            return _take_out(heroes[0]["name"]), repairs
         if ops:
             # The ops carry the change; only the prose naming a player goes.
             params["changes"] = "; ".join("%s %s %s" % (
@@ -271,7 +320,6 @@ def check_enemy_reply(
     for name, delta in moved:
         params = {"characterName": name, "changes": "Takes %d damage." % -delta,
                   "ops": [{"op": "hp_delta", "delta": delta}]}
-        updates[name.lower()] = [params]
         kept.append({"action": "updateCharacterInfo", "parameters": params})
 
     reply["actions"] = kept

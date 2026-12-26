@@ -396,10 +396,69 @@ def _enemy_op(creature, delta):
 
 class EnemyTurnCheckTests(unittest.TestCase):
     def test_dead_or_unknown_creature_updates_are_dropped(self):
-        for creature in ("Giant Rat_3", "Giant Rat_9"):
+        for creature in ("Giant Rat_3", "giant-rat 3"):
             refusal, reply = _Turn().check(_enemy_op(creature, -1))
             self.assertIsNone(refusal)
             self.assertEqual([], reply["actions"])
+
+    def test_an_op_for_no_known_creature_is_refused(self):
+        for creature in ("Giant Rat_9", "", "Rat"):
+            self.assertIsNotNone(_Turn().check(_enemy_op(creature, -1))[0], creature)
+
+    def test_names_match_as_the_encounter_update_matches_them(self):
+        for spelling in ("Giant Rat_2", "Giant Rat 2", "giant-rat 2"):
+            action = _enemy_op(spelling, -3)
+            refusal, reply = _Turn().check(action)
+            self.assertIsNone(refusal)
+            self.assertEqual([action], reply["actions"], spelling)
+            turn = _Turn()
+            # A dead "Giant Rat" must not swallow text about "Giant Rat 2".
+            turn.encounter["creatures"].append(
+                {"name": "Giant Rat", "type": "enemy", "currentHitPoints": 0})
+            prose = _prose("%s takes 3 damage." % spelling)
+            refusal, reply = turn.check(prose)
+            self.assertIsNone(refusal)
+            self.assertEqual([prose], reply["actions"], spelling)
+
+    def test_a_dropped_enemy_update_still_answers_for_its_text(self):
+        for text in ("Acheron takes 4 damage.", "Giant Rat_1 takes 4 damage."):
+            action = _enemy_op("Giant Rat_3", -1)
+            action["parameters"]["changes"] = text
+            self.assertIsNotNone(_Turn().check(action)[0], text)
+
+    def test_a_players_change_told_only_in_the_enemy_update_is_refused(self):
+        for text in ("Acheron is reduced to 32 HP", "Acheron drops to 0",
+                     "Acheron is restrained", "Acheron is now poisoned",
+                     "Acheron regains 4 HP", "Acheron falls unconscious"):
+            for action in (_prose(text), _enemy_op("Giant Rat_1", -1)):
+                action["parameters"]["changes"] = text
+                self.assertIsNotNone(_Turn().check(action)[0], text)
+        # An HP update does not carry a condition.
+        self.assertIsNotNone(_Turn().check(
+            _prose("Acheron is restrained"),
+            _op("Acheron", "hp_delta", "bite", delta=-5))[0])
+        hurt = _op("Acheron", "condition_add", "web", condition="restrained")
+        refusal, reply = _Turn().check(_prose("Acheron is restrained"), hurt)
+        self.assertIsNone(refusal)
+        self.assertEqual([hurt], reply["actions"])
+
+    def test_harmless_mentions_of_a_player_are_still_dropped(self):
+        for text in ("Acheron: miss", "no damage to Acheron",
+                     "Attack[8] vs AC 19 misses Acheron"):
+            refusal, reply = _Turn().check(_prose(text))
+            self.assertIsNone(refusal, text)
+            self.assertEqual([], reply["actions"], text)
+
+    def test_damage_is_not_moved_when_the_pool_order_is_unknown(self):
+        ally = _Turn()
+        ally.encounter["creatures"].append(
+            {"name": "Scout", "type": "npc", "status": "alive", "armorClass": 13})
+        acted = _Turn()
+        acted.get_remaining_enemies_for_round = lambda: ["Giant Rat_1"]
+        downed = _Turn(dice=(18, 8))
+        downed.encounter["creatures"][1].update(currentHitPoints=0, armorClass=10)
+        for turn in (ally, acted, downed):
+            self.assertIn("Acheron", turn.check(_enemy_op("Acheron", -5))[0] or "")
 
     def test_player_named_in_enemy_update_is_dropped_when_nothing_is_lost(self):
         hurt = _op("Acheron", "hp_delta", "bite", delta=-5)
@@ -785,6 +844,43 @@ class WholeFightTests(unittest.TestCase):
             lambda: self.assertNotIn("combat_validation", game.calls), "/end",
             "/att Giant Rat_1 18", "/dmg 99", "/end"])
         self.assert_over_and_next_fight_starts(game, result)
+
+    def test_five_refusals_stop_and_wait_for_the_player(self):
+        wrong = ("The rat bites.", [_enemy_op("Acheron", -99)])
+        for first in ("pcGroup", "dmGroup"):
+            with self.subTest(first=first):
+                game = self.campaign()
+                game.start_fight(rats=1, first=first, rat_hp=30)
+                game.enemy_words = [wrong] * 5
+                seen = []
+
+                def refused():
+                    seen.append(game.calls.count("combat_main"))
+                    self.assertEqual(5, seen[-1])
+                    self.assertEqual(30, game.hero("Acheron")["hitPoints"])
+                    self.assertIn(TURN_FAILED_LINE, game.shown())
+                    self.assertIn("/end_combat", TURN_FAILED_LINE)
+
+                lines = ["/init 20", "/end"] if first == "pcGroup" else ["/init 2"]
+                result = game.run(lines + [refused, "/end_combat"])
+                self.assertEqual(5, game.calls.count("combat_main"))
+                self.assertIsNotNone(result[0])
+                self.assertEqual("", game.tracker()["worldConditions"]
+                                 ["activeCombatEncounter"])
+
+    def test_end_combat_ends_a_fight_saved_in_the_enemy_phase(self):
+        game = self.campaign()
+        game.start_fight(rats=1, rat_hp=30)
+
+        def enemy_phase():
+            manager = get_combat_manager()
+            manager.pc_phase_complete = True
+            self.assertEqual("ENEMY_PHASE", manager.combat_phase)
+
+        result = game.run(["/init 20", enemy_phase, "/end_combat"])
+        self.assertNotIn("combat_main", game.calls)
+        self.assertIsNotNone(result[0])
+        self.assertEqual("", game.tracker()["worldConditions"]["activeCombatEncounter"])
 
     def test_failed_commit_leaves_the_fight_as_it_was(self):
         real_write = combat_manager.safe_write_json

@@ -1367,7 +1367,10 @@ def run_input_phase_gate(
                     )
 
     cmd = clean_input.lower()
-    if multi_pc_manager and encounter_data.get("awaitingPcGroupRoll", False):
+    # TABLETOP MODE: A rolled-back opening enemy turn waits for /init again, and
+    # its failure line names /end_combat, so that command must get through.
+    if (multi_pc_manager and encounter_data.get("awaitingPcGroupRoll", False)
+            and cmd not in ("/end_combat", "\\end_combat", "exit combat")):
         observations_enabled = trace_enabled()
         initiative_before = ({
             "winner": encounter_data.get("initiativeWinner"),
