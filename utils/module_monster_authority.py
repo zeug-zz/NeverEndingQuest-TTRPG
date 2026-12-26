@@ -49,6 +49,8 @@ HYDRATION_REQUIRED_MONSTER_FIELDS = (
 
 
 ORDINARY_PERSON_SLUG = "commoner"
+# TABLETOP MODE: Words that ask for the one in charge.
+LEADER_TOKENS = {"leader", "captain", "chief", "boss"}
 
 
 def normalize_monster_identity(monster_name: Any) -> str:
@@ -324,6 +326,18 @@ def _canonical_name_from_slug(slug: str, sources: List[Dict[str, Any]]) -> str:
     return str(slug or "").replace("_", " ").strip().title()
 
 
+def _nearest_in_family(requested_slug: str, candidates: List[str]) -> str:
+    """Pick the leader only when a leader was asked for, else the plainest."""
+    # TABLETOP MODE: Keeps a plain request from drawing a far stronger block.
+    wanted = bool(LEADER_TOKENS & set(_tokenize_monster_slug(requested_slug)))
+
+    def distance(slug: str):
+        tokens = _tokenize_monster_slug(slug)
+        return (bool(LEADER_TOKENS & set(tokens)) != wanted, len(tokens), slug)
+
+    return min(candidates, key=distance)
+
+
 def resolve_authorized_monster_reference(
     module_name: str, monster_name: str
 ) -> Dict[str, Any]:
@@ -380,6 +394,13 @@ def resolve_authorized_monster_reference(
             subset_candidates.append(candidate_slug)
 
     subset_candidates = sorted(set(subset_candidates))
+    # TABLETOP MODE: Variants of one creature are not a real ambiguity.
+    families = {
+        frozenset(_signal_tokens(_tokenize_monster_slug(slug)))
+        for slug in subset_candidates
+    }
+    if len(families) == 1:
+        subset_candidates = [_nearest_in_family(requested_slug, subset_candidates)]
 
     if len(subset_candidates) == 1:
         canonical_slug = subset_candidates[0]
@@ -409,6 +430,31 @@ def resolve_authorized_monster_reference(
             "reason": "ambiguous_candidates",
             "sources": [],
             "candidates": subset_candidates,
+        }
+
+    # TABLETOP MODE: A made-up variant ("Bandit Leader") takes the bestiary's
+    # block of the same name. Real bestiary creatures still need authoring.
+    lookup = load_monster_compendium_lookup()
+    core = "_".join(
+        token for token in requested_tokens
+        if token not in GENERIC_MONSTER_MODIFIER_TOKENS | LEADER_TOKENS
+    )
+    ranked = [f"{core}_captain", f"{core}_chief"] if LEADER_TOKENS & set(requested_tokens) else []
+    near = [slug for slug in [core, *ranked] if slug in lookup]
+    if near and requested_slug not in lookup:
+        canonical_slug = _nearest_in_family(requested_slug, near)
+        sources = [{"type": "bestiary_same_family", "name": lookup[canonical_slug]["name"]}]
+        return {
+            "module_name": module_slug,
+            "requested_name": requested_name,
+            "requested_slug": requested_slug,
+            "canonical_name": lookup[canonical_slug]["name"],
+            "canonical_slug": canonical_slug,
+            "authorized": True,
+            "resolution_mode": "same_family",
+            "reason": "bestiary_same_family",
+            "sources": sources,
+            "candidates": near,
         }
 
     return {

@@ -578,6 +578,31 @@ class TestCanonicalMonsterReferenceResolution(unittest.TestCase):
         self.assertEqual(result["resolution_mode"], "exact")
         self.assertEqual(result["canonical_slug"], "bandit_captain")
 
+    def test_made_up_variant_takes_the_nearest_of_its_family(self):
+        both = {
+            "bandit": {"sources": [{"name": "Bandit"}]},
+            "bandit_captain": {"sources": [{"name": "Bandit Captain"}]},
+        }
+        only_skeleton = {"skeleton": {"sources": [{"name": "Skeleton"}]}}
+        cases = [
+            (both, "Bandit Leader", "bandit_captain"),
+            (both, "Bandit Boss", "bandit_captain"),
+            (both, "Hooded Bandit", "bandit"),
+            (both, "Bandit Sergeant", "bandit"),
+            (only_skeleton, "Bandit Leader", "bandit"),  # no captain in the bestiary
+            (only_skeleton, "Hooded Bandit", "bandit"),
+            (only_skeleton, "Bandit", ""),
+            (only_skeleton, "Bandit Captain", "bandit"),  # nearest it has
+        ]
+        for authority, requested, expected in cases:
+            with self.subTest(requested=requested, authority=list(authority)), patch(
+                "utils.module_monster_authority.build_module_monster_authority",
+                return_value=authority,
+            ):
+                result = resolve_authorized_monster_reference("Any_Module", requested)
+            self.assertEqual(result["canonical_slug"], expected)
+            self.assertEqual(result["authorized"], bool(expected))
+
     def test_ambiguous_label_fails_closed(self):
         authority = {
             "skeleton": {
