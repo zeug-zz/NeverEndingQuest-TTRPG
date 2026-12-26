@@ -2163,7 +2163,8 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
 
         transition_prompt = location_manager.handle_location_transition(
             # TABLETOP MODE: the place left is cleaned up behind the arrival.
-            origin, destination, defer_departure=True
+            origin, destination, defer_departure=True,
+            last_heard=location_manager.last_heard_narration(conversation_history),
         )
 
         if transition_prompt:

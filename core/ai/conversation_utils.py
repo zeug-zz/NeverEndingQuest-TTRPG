@@ -1106,6 +1106,16 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
         if left_here and location_for_conversation.get("plotHooks"):
             location_for_conversation["offeredOnEarlierVisit"] = _OFFERED_MARK
 
+        # TABLETOP MODE: the arrival is written from here, before the room loads.
+        heard_nearby = {
+            str(room.get("name")): str(room["playersLastHeardHere"])[:400]
+            for room in location_data["locations"]
+            if room.get("locationId") in (current_location.get("connectivity") or [])
+            and room.get("playersLastHeardHere")
+        }
+        if heard_nearby:
+            location_for_conversation["playersLastHeardNextDoor"] = heard_nearby
+
         area_context = _authored_area_context(location_data)
         if area_context:
             location_for_conversation["area"] = area_context
