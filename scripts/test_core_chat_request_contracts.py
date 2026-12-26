@@ -216,7 +216,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     # v2-long-memory 1.1: the continuity step now receives the party tracker for scene cues.
     # v2-people-aims 1.1: the composer adds an optional hearing block.
     # perf: a player's line reads the compression cache only (one added line).
-    ("main.py", "get_ai_response"): "f0d104e586318d419e07ce4d211d6bdb8e5a648ad152592762792bcc6e831f8c",
+    ("main.py", "get_ai_response"): "78313854a9b522948023850fa8d8f60dcf7e0b51fb160847401f463164aae197",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
