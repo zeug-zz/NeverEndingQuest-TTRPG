@@ -6020,14 +6020,6 @@ def _characterization_stub_responses(fixture_id: str) -> dict[str, str]:
             ensure_ascii=True,
             separators=(",", ":"),
         ),
-        "action_prediction": json.dumps(
-            {
-                "requires_actions": True,
-                "reason": "Use the conservative action-routing path in preflight.",
-            },
-            ensure_ascii=True,
-            separators=(",", ":"),
-        ),
         # The startup consumer in core.combat.bootstrap requires narration,
         # combat_round, and actions. An empty action list keeps this response
         # mechanically inert while satisfying that real consumer contract.

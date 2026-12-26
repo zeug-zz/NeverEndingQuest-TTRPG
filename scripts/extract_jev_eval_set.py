@@ -13,7 +13,7 @@ existing narrator-path artifacts:
   - modules/conversation_history/conversation_history.json  (user -> assistant pairs)
   - debug/quality_control/rejected_narrator_turns.jsonl     (rejected narrator attempts)
 
-Label semantics match utils/action_predictor.py: requires_actions is True when
+Label semantics: requires_actions is True when
 the narrator response carries at least one action other than ``updateTime``.
 
 History pairs produce ``strong`` labels (accepted narrator turn). Rejected

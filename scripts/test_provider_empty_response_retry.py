@@ -640,7 +640,7 @@ class TestMainNarratorSourceContract(unittest.TestCase):
         self.assertEqual(segment.count("llm.call("), 1)
         self.assertIn('task="dm_main"', segment)
         self.assertIn("empty_retry_limit=2", segment)
-        self.assertIn("model_tier=model_tier", segment)
+        self.assertIn('model_tier="complex"', segment)
         self.assertIn("json_output=False", segment)
         self.assertNotIn("request_chat_completion_with_recovery", segment)
         self.assertNotIn("client.chat.completions.create(", segment)

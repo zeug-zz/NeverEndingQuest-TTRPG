@@ -72,21 +72,6 @@
       "needs_config": false
     },
     {
-      "path": "scripts/test_action_predictor_params_contract.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [
-        "core_chat_test_safety"
-      ],
-      "provider_network_markers": [
-        "urlopen",
-        "socket",
-        "openai"
-      ],
-      "browser_markers": [],
-      "needs_config": true
-    },
-    {
       "path": "scripts/test_adaptation_spatial_convergence.py",
       "kind": "unittest",
       "tier": "core",

@@ -168,7 +168,6 @@ class _FakeRouter:
 
 def _runtime_config_stub():
     config = _make_config_stub()
-    config.ENABLE_INTELLIGENT_ROUTING = False
     config.DM_MINI_MODEL = "fixture-mini"
     config.DM_FULL_MODEL = "fixture-full"
     config.MAX_VALIDATION_RETRIES = 2
@@ -176,17 +175,6 @@ def _runtime_config_stub():
     config.GPT5_MINI_MODEL = "fixture-gpt-mini"
     config.GPT5_FULL_MODEL = "fixture-gpt-full"
     return config
-
-
-def _action_predictor_stub():
-    predictor = types.ModuleType("utils.action_predictor")
-    predictor.predict_actions_required = lambda _user_input: {
-        "requires_actions": False,
-        "reason": "fixture",
-    }
-    predictor.extract_actual_actions = lambda _content: []
-    predictor.log_prediction_accuracy = lambda *_args, **_kwargs: None
-    return predictor
 
 
 def _run_owner_request(
@@ -204,7 +192,6 @@ def _run_owner_request(
         REPO_ROOT / "prompts" / "system_prompt_compressed.txt"
     ).read_text(encoding="utf-8")
     config_stub = _runtime_config_stub()
-    action_predictor_stub = _action_predictor_stub()
     receipt = SimpleNamespace(
         kind="response",
         requested_model="fixture-model",
@@ -241,7 +228,6 @@ def _run_owner_request(
                 sys.modules,
                 {
                     "config": config_stub,
-                    "utils.action_predictor": action_predictor_stub,
                 },
             ),
             mock.patch.object(

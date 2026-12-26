@@ -288,7 +288,7 @@ class CoreChatInventoryContract(unittest.TestCase):
         self.assertIn("generate_seamless_transition_narration", dormant)
 
     def test_direct_sdk_leftovers_are_only_named_infrastructure_or_exclusions(self):
-        # Action prediction now crosses the facade (G6); the only retained raw
+        # The only retained raw
         # transport owners are the router and the recovery helper.
         router = _functions("utils/llm_router.py")
         self.assertTrue(any(
@@ -299,15 +299,6 @@ class CoreChatInventoryContract(unittest.TestCase):
         self.assertTrue(any(
             _call_name(call).endswith("chat.completions.create")
             for call in _calls(recovery["request_chat_completion_with_recovery"])
-        ))
-        prediction = _functions("utils/action_predictor.py")
-        self.assertFalse(any(
-            _call_name(call).endswith("chat.completions.create")
-            for function in prediction.values() for call in _calls(function)
-        ))
-        self.assertTrue(any(
-            _call_name(call).endswith("llm.call")
-            for call in _calls(prediction["predict_actions_required"])
         ))
 
     def test_combat_retry_family_variants_and_action_fallback_clients_are_distinct(self):

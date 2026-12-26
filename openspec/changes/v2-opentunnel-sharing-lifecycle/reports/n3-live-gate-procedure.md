@@ -11,10 +11,10 @@ overall N3 PASS.
 ## Frozen contract and platform verdict
 
 The authoritative contract is
-[`n3-live-gate-contract.md`](n3-live-gate-contract.md). The v6 live manifest is
-`n3-live-lifecycle-v6` with SHA-256
-`482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9`; the v5
-digest is superseded. Its rows, caps, port rules, state-root policy,
+[`n3-live-gate-contract.md`](n3-live-gate-contract.md). The v7 live manifest is
+`n3-live-lifecycle-v7` with SHA-256
+`874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692`; the v6 and v5
+digests are superseded. Its rows, caps, port rules, state-root policy,
 live-window lock, evidence, and teardown rules are pinned together. Do not
 change them between plan inspection, preflight, booking, and live execution.
 The OD-6 preflight digest remains
@@ -24,7 +24,7 @@ The v5 sequencing revision follows ruling
 It executes L01-L07, L09, L08, L10. L08 reissues access and starts sharing with
 the existing identity after L09 revokes access, without `up`, `start_game`, or
 a provider call; it then performs the existing active-host exit checks. Row
-IDs, names, pass criteria, and frozen caps are unchanged. Contract v6 requires
+IDs, names, pass criteria, and frozen caps are unchanged. Contract v7 requires
 a fresh exact-SHA OD-6 preflight and a new matching booking for each platform
 run; do not reuse a v5 live lock record.
 
@@ -36,12 +36,12 @@ size 1, host port 8360, and player port 8370. The other platform is reported
 verdict, and `PENDING` when it is `PASS`; `is_gate_pass=false` for every
 single-platform run. No automated cross-run roll-up exists.
 
-Overall N3 PASS requires one macOS v6 run and one Linux v6 run at the same full
+Overall N3 PASS requires one macOS v7 run and one Linux v7 run at the same full
 SHA, with matching live and OD-6 preflight manifest digests. Each run must PASS
 all ten rows with zero infrastructure and semantic failures. The primary
 orchestrator and Overseer judge the two evidence directories; there is no
 carry-forward. Attempt 28 remains the historical v5 macOS PASS, so macOS must
-be rerun under v6 at the final SHA. The Linux run counts only on a native Linux
+be rerun under v7 at the final SHA. The Linux run counts only on a native Linux
 arm64 owner host; Docker on a Mac is rehearsal only, never counted. Never use
 port 8357, the installed campaign, or the facilitator's real OpenTunnel
 profile.
@@ -62,10 +62,10 @@ profile.
    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python scripts/n3_live_lifecycle_gate.py plan
    ```
 
-      Confirm manifest ID `n3-live-lifecycle-v6`, digest, row order L01-L07,
+      Confirm manifest ID `n3-live-lifecycle-v7`, digest, row order L01-L07,
       L09, L08, L10, platform set, caps, ports, one `start_game` event in L03,
-      exactly two ordered L03 tasks (`action_prediction`, then `dm_main`), two
-      provider attempts with no fallback, the USD 0.05 combined per-run cap,
+      exactly one L03 task (`dm_main`), one
+      provider attempt with no fallback, the USD 0.05 per-run cap,
       and a plan-only `gate_verdict: PENDING` with `is_gate_pass: false`.
       For a run, the selected platform's FAIL/BLOCKED propagates to
       `gate_verdict`; a PASS leaves it PENDING and `is_gate_pass` remains false.
@@ -278,15 +278,15 @@ The live command starts the owned host on `127.0.0.1:8360`, performs the
 contracted public lifecycle observations through the player listener on
 `127.0.0.1:8370`, and can create a real public tunnel. It allows at most 3,600
 seconds total, 300 seconds per row (420 for L05), four companion `serve`
-launches, one `up`, two tunnel creations, exactly two provider attempts only
+launches, one `up`, two tunnel creations, exactly one provider attempt only
 during the L03 startup window, and zero automatic retries. L03 must emit
 host-side Socket.IO `start_game` exactly once over polling with Origin
-`http://127.0.0.1:8360`. The ordered task receipts must be exactly
-`action_prediction` then `dm_main`, each from profile `n3-luna`, resolving to
-`openai/gpt-6-luna`, with one attempt and no fallback. Both receipts must be
-complete and priced; their combined cost must be at most USD 0.05. Cumulative
+`http://127.0.0.1:8360`. The only task receipt must be
+`dm_main`, from profile `n3-luna`, resolving to
+`openai/gpt-6-luna`, with one attempt and no fallback. It must be
+complete and priced; its cost must be at most USD 0.05. Cumulative
 `dm_main` narration cost must remain at or below USD 1.00. Missing, repeated,
-extra, reversed, out-of-list, refused, retried, fallback, unpriced, or
+extra, out-of-list, refused, retried, fallback, unpriced, or
 out-of-window attempts/receipts, and either cost-cap breach fail the gate. The
 provider-free OD-6 preflight and offline tests still make no provider calls.
 The live command fails fast on the first FAIL or infrastructure BLOCKED and
@@ -295,9 +295,9 @@ attempts teardown. Do not start another run or retry automatically.
 The process exit status is not a verdict. Read the JSON result and the complete
 evidence at `tmp/router-rollout/v2-network/n3/<run-id>/capture/`. Confirm all ten
 rows are represented, `SHA256SUMS` verifies, the provider ledger contains
-exactly two reservations attributed to the L03 startup window, the two receipts
-match the frozen ordered tasks/profile/model, each has no retry or fallback,
-and their combined cost and cumulative narration cost meet the frozen limits.
+exactly one reservation attributed to the L03 startup window, its receipt
+matches the frozen task/profile/model with no retry or fallback,
+and its cost and the cumulative narration cost meet the frozen limits.
 Secrets and raw
 managed-host/narration output are absent, and teardown proves the identity,
 processes, ports, public reachability, and state root were handled as
@@ -310,7 +310,7 @@ failure.
 
 Report only the selected platform result from each run and keep each run-level
 verdict PENDING/not PASS. Do not claim overall N3 PASS until the primary
-orchestrator and Overseer judge the matching macOS and native-Linux v6 evidence
+orchestrator and Overseer judge the matching macOS and native-Linux v7 evidence
 directories under the two-run rule. Do not claim N4 gameplay/browser coverage,
 installer readiness, release readiness, or overall lifecycle completion from
 this gate.
@@ -446,10 +446,10 @@ ONE booked/owner session: (1) clean install at the frozen SHA with
 `--install-network-sharing`; (2) verify local play and campaign/user-data/
 unrelated-profile preservation; (3) update over the installed state, then run a
 deliberately failed/tampered update and verify the prior install remains intact;
-(4) THEN run the v6 lifecycle rows on those installed packages at the same
+(4) THEN run the v7 lifecycle rows on those installed packages at the same
 SHA/package pins. Install/update checks happen directly in the booked host
 session; Linux installer steps are owner-run on the native Linux host, with no
-automation for those steps yet. Linux v6 uses
+automation for those steps yet. Linux v7 uses
 `scripts/n3_linux_leg/run_n3_linux_leg.sh run`; its documented Docker
 `rehearse` path is rehearsal only, never PASS evidence. Record expected/observed
 results, platform/architecture, SHA, package digests, commands, redacted logs,
@@ -474,10 +474,10 @@ Record the installer's
 in the evidence. An owner-supplied separate macOS user or host needs no app
 directory override.
 
-## macOS v6 rerun at the final SHA
+## macOS v7 rerun at the final SHA
 
 The macOS run is required again: attempt 28 is historical v5 evidence only and
-cannot carry forward. Perform exactly one fresh macOS arm64 live run under v6,
+cannot carry forward. Perform exactly one fresh macOS arm64 live run under v7,
 at the same full SHA as the native-Linux run, with no code changes between the
 two platform runs. Use a new macOS run ID, a clean checkout, and the existing
 Capture_Arena preparation, companion installation, seed guards, websocket
@@ -488,17 +488,17 @@ Before booking, repeat the provider-free OD-6 preflight on macOS at that exact
 SHA and run ID. Require zero infrastructure and semantic failures and the
 unchanged OD-6 manifest digest
 `d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648`.
-Require live manifest `n3-live-lifecycle-v6` with digest
-`482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9`.
+Require live manifest `n3-live-lifecycle-v7` with digest
+`874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692`.
 Obtain a separate macOS booking and authorizing ruling; do not reuse the Linux
 booking, lock, or preflight report. Preserve evidence at
 `tmp/router-rollout/v2-network/n3/<macos-run-id>/capture/`.
 
 Reconfirm a fresh calm window under the current owner/Overseer authorization
 before booking, and retain its proof; attempt 28's calm-window sample is
-historical, not reusable. The frozen run permits exactly two ordered L03
-provider attempts (`action_prediction`, then `dm_main`), with no refusals,
-fallback, or retry. Both receipts must be complete and priced; combined cost
+historical, not reusable. The frozen run permits exactly one L03
+provider attempt (`dm_main`), with no refusals,
+fallback, or retry. Its receipt must be complete and priced; cost
 must be at most USD 0.05 per run, and cumulative narration cost at most USD
 1.00. Any missing/extra attempt, refusal, cap breach, or uncertain booking
 condition stops the run; do not automatically retry.
@@ -510,7 +510,7 @@ Keep N3 pending if any item is missing, BLOCKED, or FAIL; waive nothing.
 
 - Same full SHA in the macOS and native-Linux run records; no code changes
   between runs.
-- Each run records the same v6 live manifest digest and the same OD-6 preflight
+- Each run records the same v7 live manifest digest and the same OD-6 preflight
   manifest digest.
 - Each platform verdict is PASS; all 10 rows are present in execution order
   `L01-L07, L09, L08, L10`.
@@ -521,7 +521,7 @@ Keep N3 pending if any item is missing, BLOCKED, or FAIL; waive nothing.
 - Verify teardown for each platform. Linux additionally needs recorded native
   host `uname`/Docker info, image ID, and the provider-free rehearsal report.
 - Reconcile the separate bookings/rulings and preserve the original evidence.
-  Attempt 28 is v5 history only, not the macOS v6 leg.
+  Attempt 28 is v5 history only, not the macOS v7 leg.
 
 ## Provider-free L03 startup wait proof
 

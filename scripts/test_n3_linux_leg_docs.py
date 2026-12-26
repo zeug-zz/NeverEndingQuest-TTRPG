@@ -45,7 +45,7 @@ _COMPANION_MANIFEST_PATH = (
     _REPO_ROOT / "packaging" / "opentunnel-v0.6.2.manifest.json"
 )
 _LIVE_MANIFEST_SHA256 = (
-    "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
+    "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692"
 )
 _OD6_MANIFEST_SHA256 = (
     "d3ae796ac24b6a1e52756b50481a67364a028ded18782fe66da29f6fa0fe5648"
@@ -140,7 +140,7 @@ class N3LinuxLegDocsTests(unittest.TestCase):
         )
         self.assertIn(manifest["release_url"], self.owner_sheet)
 
-    def test_v6_digest_and_two_run_procedure_match_contract(self) -> None:
+    def test_v7_digest_and_two_run_procedure_match_contract(self) -> None:
         contract = _CONTRACT_PATH.read_text(encoding="utf-8")
         procedure = _PROCEDURE_PATH.read_text(encoding="utf-8")
         live_driver = _LIVE_DRIVER_PATH.read_text(encoding="utf-8")
@@ -159,7 +159,7 @@ class N3LinuxLegDocsTests(unittest.TestCase):
         ):
             with self.subTest(source=name):
                 self.assertIn(_OD6_MANIFEST_SHA256, text)
-        self.assertIn("macOS v6 rerun at the final SHA", procedure)
+        self.assertIn("macOS v7 rerun at the final SHA", procedure)
         self.assertIn("Two-run N3 judgement checklist", procedure)
 
 

@@ -389,29 +389,9 @@ class TestTransports(unittest.TestCase):
         self.assertTrue(str(outcome["error"]).startswith("http_401"))
 
 
-class TestGptBaselineTransport(unittest.TestCase):
-    def test_true_prediction(self) -> None:
-        transport = spike.GptPredictorTransport(predictor=lambda state: {"requires_actions": True, "reason": "x"})
-        outcome = transport.decide("I open the door.", "case-1")
-        self.assertEqual(outcome["probability"], 1.0)
-        self.assertIsNone(outcome["error"])
-        self.assertGreater(outcome["input_tokens"], 0)
-
-    def test_false_prediction(self) -> None:
-        transport = spike.GptPredictorTransport(predictor=lambda state: {"requires_actions": False})
-        outcome = transport.decide("I say hello.", "case-2")
-        self.assertEqual(outcome["probability"], 0.0)
-
-    def test_predictor_error_is_contained(self) -> None:
-        def _boom(state: str) -> Dict[str, Any]:
-            raise RuntimeError("provider down")
-
-        outcome = spike.GptPredictorTransport(predictor=_boom).decide("state", "case-3")
-        self.assertIsNone(outcome["probability"])
-        self.assertEqual(outcome["error"], "predictor_error: RuntimeError")
-
+class TestReportTokenSource(unittest.TestCase):
     def test_report_marks_estimated_token_source(self) -> None:
-        report = spike.build_report([], mode="baseline", eval_path="x", state_mode="full", token_source="estimated")
+        report = spike.build_report([], mode="fixture", eval_path="x", state_mode="full", token_source="estimated")
         self.assertEqual(report["usage"]["token_source"], "estimated")
 
 

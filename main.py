@@ -4778,18 +4778,7 @@ def get_ai_response(
     global should_inject_creation_prompt
     status_processing_ai()
 
-    # Import action predictor and config
-    from utils.action_predictor import (
-        predict_actions_required,
-        extract_actual_actions,
-        log_prediction_accuracy,
-    )
-    from config import (
-        ENABLE_INTELLIGENT_ROUTING,
-        DM_MINI_MODEL,
-        DM_FULL_MODEL,
-        MAX_VALIDATION_RETRIES,
-    )
+    from config import DM_FULL_MODEL, MAX_VALIDATION_RETRIES
     from config import USE_GPT5_MODELS, GPT5_MINI_MODEL, GPT5_FULL_MODEL
 
     from utils.ai_client_factory import get_fallback_notification
@@ -4799,7 +4788,7 @@ def get_ai_response(
     # Load current scene state for payload hygiene and routing decisions.
     party_tracker_data = load_json_file("party_tracker.json") or {}
 
-    # Get the last user message for action prediction
+    # The last user message, for the quality-control logs below.
     user_input = ""
     for msg in reversed(conversation_history):
         if msg.get("role") == "user":
@@ -4811,51 +4800,7 @@ def get_ai_response(
         "You are a master storyteller, cartographer of myth" in user_input
     )
 
-    # Predict if actions will be required (unless we're in a validation retry or module creation prompt)
-    if validation_retry_count == 0 and not has_module_creation_prompt:
-        prediction = predict_actions_required(user_input)
-    elif has_module_creation_prompt:
-        # Force full model when module creation prompt is present
-        prediction = {
-            "requires_actions": True,
-            "reason": "Module creation prompt detected - using full model",
-        }
-    else:
-        # On validation retry, force full model and skip prediction
-        prediction = {
-            "requires_actions": True,
-            "reason": "Validation retry - using full model",
-        }
-
-    # Determine which model to use based on intelligent routing and validation retry
-    if (
-        ENABLE_INTELLIGENT_ROUTING
-        and validation_retry_count == 0
-        and not has_module_creation_prompt
-    ):
-        # Use prediction to determine model (Phase 2 of token optimization)
-        selected_model = (
-            DM_MINI_MODEL if not prediction["requires_actions"] else DM_FULL_MODEL
-        )
-
-        # Log the routing decision
-        routing_info = (
-            "MINI MODEL" if not prediction["requires_actions"] else "FULL MODEL"
-        )
-        print(
-            f"DEBUG: MODEL ROUTING - Selected: {routing_info} (Prediction: {prediction['requires_actions']}, Reason: {prediction['reason']})"
-        )
-    else:
-        # Use full model (default behavior or validation retry)
-        selected_model = DM_FULL_MODEL
-        if validation_retry_count > 0:
-            print(
-                f"DEBUG: MODEL ROUTING - VALIDATION RETRY {validation_retry_count}: Using FULL MODEL"
-            )
-        else:
-            print(
-                f"DEBUG: MODEL ROUTING - Intelligent routing disabled, using FULL MODEL"
-            )
+    selected_model = DM_FULL_MODEL
 
     # Track model selection decision for quality control
     print(
@@ -4866,18 +4811,9 @@ def get_ai_response(
         model_selection_record = {
             "timestamp": datetime.now().isoformat(),
             "user_input": user_input[:200],  # First 200 chars
-            "prediction": prediction
-            if validation_retry_count == 0 and not has_module_creation_prompt
-            else None,
             "legacy_selected_model_hint": selected_model,
-            "routing_reason": prediction.get(
-                "reason", "Validation retry or module creation"
-            )
-            if validation_retry_count == 0
-            else f"Validation retry {validation_retry_count}",
             "validation_retry_count": validation_retry_count,
             "has_module_creation_prompt": has_module_creation_prompt,
-            "intelligent_routing_enabled": ENABLE_INTELLIGENT_ROUTING,
         }
 
         # Append to model selection log
@@ -5034,17 +4970,6 @@ def get_ai_response(
                 pass
         legacy_observer(receipt, raw_response)
 
-    # This approved tier hint replaces the competing legacy raw-model override.
-    # Predictor/retry/module-creation choices are retained as simple/complex;
-    # profiles and direct TASK_OVERRIDES remain the authoritative model policy.
-    model_tier = (
-        "simple"
-        if ENABLE_INTELLIGENT_ROUTING
-        and validation_retry_count == 0
-        and not has_module_creation_prompt
-        and not prediction["requires_actions"]
-        else "complex"
-    )
     try:
         # TABLETOP MODE: The main DM action envelope is parsed by the downstream handler.
         content = llm.call(
@@ -5053,7 +4978,7 @@ def get_ai_response(
             json_output=False,
             json_contract=True,
             empty_retry_limit=2,
-            model_tier=model_tier,
+            model_tier="complex",
             observer=observe_main_attempt,
             **call_options,
         )
@@ -5070,12 +4995,7 @@ def get_ai_response(
             messages_to_send.append({"role": "system", "content": fallback_msg})
     content = content.strip()
 
-    # Extract actual actions from the response for accuracy tracking (only on initial attempt)
     if validation_retry_count == 0:
-        actual_actions = extract_actual_actions(content)
-        # Log prediction accuracy
-        log_prediction_accuracy(user_input, prediction, actual_actions)
-
         # Track model selection result for quality control
         try:
             # Update the model selection record with actual outcome
@@ -5096,10 +5016,6 @@ def get_ai_response(
                 "cost_usd": observed_receipts[-1]["cost_usd"] if observed_receipts else None,
                 "cost_provenance": observed_receipts[-1]["cost_provenance"] if observed_receipts else "unpriced",
                 "cost_complete": observed_receipts[-1]["cost_complete"] if observed_receipts else False,
-                "prediction": prediction,
-                "actual_actions": actual_actions,
-                "prediction_correct": bool(actual_actions)
-                == prediction["requires_actions"],
                 "response_length": len(content),
             }
 

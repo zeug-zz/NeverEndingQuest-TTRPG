@@ -52,9 +52,8 @@ MAX_COUNTER = 1_000_000
 MAX_DIAGNOSTIC_CALLS = 16
 DEFAULT_DIAGNOSTIC_CALL_LIMIT = 8
 STARTUP_DIAGNOSTIC_SHUTDOWN_SECONDS = 5.0
-DIAGNOSTIC_TASKS = ("action_prediction", "dm_main")
+DIAGNOSTIC_TASKS = ("dm_main",)
 DIAGNOSTIC_STUB_RESPONSES = {
-    "action_prediction": '{"requires_actions": false, "reason": "offline diagnostic"}',
     "dm_main": (
         '{"narration":"The chamber is quiet, and the party is ready to begin.",'
         '"actions":[]}'
@@ -774,14 +773,6 @@ class ProviderCallRecorder:
                     failure = "unrecognized startup router task"
                 elif self._diagnostic_stub_call_counts[task] != 0:
                     failure = "extra startup router call"
-                elif task == "dm_main" and self._diagnostic_stub_call_counts[
-                    "action_prediction"
-                ] != 1:
-                    failure = "startup router call order was not observed"
-                elif task == "action_prediction" and self._diagnostic_stub_call_counts[
-                    "dm_main"
-                ] != 0:
-                    failure = "startup router call order was not observed"
                 else:
                     self._diagnostic_stub_call_counts[task] += 1
             if failure is not None and self._diagnostic_failure is None:
@@ -1321,7 +1312,6 @@ def _offline_diagnostic_config_module() -> ModuleType:
         "GPT5_MINI_MODEL": "offline-diagnostic",
         "GPT5_FULL_MODEL": "offline-diagnostic",
         "LEVEL_UP_MODEL": "offline-diagnostic",
-        "ENABLE_INTELLIGENT_ROUTING": False,
         "MAX_VALIDATION_RETRIES": 0,
         "USE_GPT5_MODELS": False,
         "GPT5_USE_HIGH_REASONING_ON_RETRY": False,
@@ -1505,18 +1495,17 @@ def _startup_diagnostic_report(
         and not call_overflow
     )
     expected_call_sequence = [
-        {"task": "action_prediction", "sequence": 1},
-        {"task": "dm_main", "sequence": 2},
+        {"task": "dm_main", "sequence": 1},
     ]
     observed_call_sequence = [
         {"task": event["task"], "sequence": event["sequence"]}
         for event in safe_events
     ]
-    expected_stubs = {"action_prediction": 1, "dm_main": 1}
+    expected_stubs = {"dm_main": 1}
     clean_calls = (
         observed_call_sequence == expected_call_sequence
         and safe_stub_counts == expected_stubs
-        and safe_router_calls == 2
+        and safe_router_calls == 1
         and safe_provider_calls == 0
         and diagnostic_failure is None
     )

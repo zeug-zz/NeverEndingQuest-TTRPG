@@ -525,7 +525,7 @@ class FakeHostImporter:
             provider_call_messages=[],
             egress_host=None,
             startup_diagnostic=False,
-            diagnostic_router_tasks=["action_prediction", "dm_main"],
+            diagnostic_router_tasks=["dm_main"],
             diagnostic_provider_call=False,
             process_launch=False,
             process_launch_args=(["must-not-run"],),
@@ -921,7 +921,6 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         ):
             with self.subTest(model=name):
                 self.assertEqual(getattr(config, name), "offline-diagnostic")
-        self.assertFalse(config.ENABLE_INTELLIGENT_ROUTING)
         self.assertFalse(config.USE_GPT5_MODELS)
         self.assertFalse(config.GPT5_USE_HIGH_REASONING_ON_RETRY)
         self.assertFalse(config.MULTIPLAYER_MODE)
@@ -1234,7 +1233,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
             f_back=None,
         )
         responses = []
-        for task in ("action_prediction", "dm_main"):
+        for task in ("dm_main",):
             responses.append(
                 recorder.diagnostic_router_call(
                     (),
@@ -1254,17 +1253,17 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         events, stub_counts, failure, overflow = recorder.diagnostic_snapshot()
         self.assertEqual(responses, [proof.DIAGNOSTIC_STUB_RESPONSES[task] for task in proof.DIAGNOSTIC_TASKS])
         self.assertEqual([event["task"] for event in events], list(proof.DIAGNOSTIC_TASKS))
-        self.assertEqual([event["sequence"] for event in events], [1, 2])
+        self.assertEqual([event["sequence"] for event in events], [1])
         self.assertEqual(
             [event["call_site"] for event in events],
-            ["core/nested/startup.py:73", "core/nested/startup.py:73"],
+            ["core/nested/startup.py:73"],
         )
-        self.assertEqual([event["profile"] for event in events], ["proof-profile"] * 2)
+        self.assertEqual([event["profile"] for event in events], ["proof-profile"])
         self.assertEqual(
-            [event["thread_id"] for event in events], [proof.threading.get_ident()] * 2
+            [event["thread_id"] for event in events], [proof.threading.get_ident()]
         )
-        self.assertEqual([event["thread_class"] for event in events], ["main"] * 2)
-        self.assertEqual(stub_counts, {"action_prediction": 1, "dm_main": 1})
+        self.assertEqual([event["thread_class"] for event in events], ["main"])
+        self.assertEqual(stub_counts, {"dm_main": 1})
         self.assertIsNone(failure)
         self.assertFalse(overflow)
         serialized = json.dumps(events, ensure_ascii=True, sort_keys=True)
@@ -1299,18 +1298,18 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         self.assertEqual(unknown.diagnostic_snapshot()[2], "unrecognized startup router task")
 
         extra = proof.ProviderCallRecorder(diagnostic_mode=True)
-        invoke(extra, "action_prediction")
+        invoke(extra, "dm_main")
         with self.assertRaises(proof.ProviderCallBlocked):
-            invoke(extra, "action_prediction")
+            invoke(extra, "dm_main")
         self.assertEqual(extra.diagnostic_snapshot()[2], "extra startup router call")
 
         overflow = proof.ProviderCallRecorder(
             diagnostic_mode=True, diagnostic_call_limit=2
         )
-        invoke(overflow, "action_prediction")
         invoke(overflow, "dm_main")
-        with self.assertRaises(proof.ProviderCallBlocked):
-            invoke(overflow, "action_prediction")
+        for _ in range(2):
+            with self.assertRaises(proof.ProviderCallBlocked):
+                invoke(overflow, "dm_main")
         self.assertEqual(overflow.diagnostic_snapshot()[3], True)
 
     def test_startup_diagnostic_rejects_loopback_egress(self) -> None:
@@ -1463,9 +1462,9 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         self.assertTrue(report["tripwire_coverage"]["startup_boundaries"])
         self.assertEqual(
             [item["task"] for item in report["call_trace"]],
-            ["action_prediction", "dm_main"],
+            ["dm_main"],
         )
-        self.assertEqual([item["sequence"] for item in report["call_trace"]], [1, 2])
+        self.assertEqual([item["sequence"] for item in report["call_trace"]], [1])
         self.assertTrue(
             all(item["call_site"].startswith("scripts/test_n3_start_game_offline_proof.py:")
                 for item in report["call_trace"])
@@ -1724,7 +1723,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         self.assertEqual(report["ledger_reservation_count"], 0)
         self.assertEqual(
             [event["task"] for event in report["call_trace"]],
-            ["action_prediction", "dm_main"],
+            ["dm_main"],
         )
         self.assertTrue(report["startup_output_delivered"])
         self.assertTrue(report["game_started"])
@@ -2102,7 +2101,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         importer = FakeHostImporter(sandbox)
         importer.web_module.startup_diagnostic = True
         importer.web_module.diagnostic_router_tasks = [
-            "action_prediction",
+            "dm_main",
             "unexpected_task",
         ]
 
@@ -2219,7 +2218,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
             ("process", {"process_launch": True}, 0, 0),
             (
                 "unknown",
-                {"diagnostic_router_tasks": ["action_prediction", "unknown_task"]},
+                {"diagnostic_router_tasks": ["dm_main", "unknown_task"]},
                 0,
                 0,
             ),
@@ -2284,7 +2283,7 @@ class N3StartGameOfflineProofTests(unittest.TestCase):
         self.assertEqual(
             report["failure_exception_class"], "ProviderCallBlocked"
         )
-        self.assertEqual(report["router_call_count"], 2)
+        self.assertEqual(report["router_call_count"], 1)
         self.assertEqual(report["provider_call_count"], 0)
         self.assertEqual(report["network_attempt_count"], 0)
         self.assertEqual(report["process_launch_refusal"], {

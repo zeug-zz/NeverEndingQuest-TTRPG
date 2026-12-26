@@ -89,7 +89,7 @@ from web.extensions.player.contracts import PROTOCOL_VERSION
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE_ID = "N3-live"
-MANIFEST_ID = "n3-live-lifecycle-v6"
+MANIFEST_ID = "n3-live-lifecycle-v7"
 EVIDENCE_BASE = Path("tmp/router-rollout/v2-network/n3")
 CAPTURE_RELATIVE = Path("tmp/combat_capture")
 HOST_PORT = 8360
@@ -198,7 +198,7 @@ TEARDOWN_BOOTSTRAP_SETTLE_SECONDS = 180.0
 TEARDOWN_BOOTSTRAP_POLL_SECONDS = 0.5
 TEARDOWN_BOOTSTRAP_MAX_POLLS = 361
 TEARDOWN_STOP_FALLBACK_TIMEOUT_SECONDS = 60.0
-STARTUP_TASKS = ("action_prediction", "dm_main")
+STARTUP_TASKS = ("dm_main",)
 STARTUP_PROFILE = "n3-luna"
 STARTUP_MODEL = "openai/gpt-6-luna"
 PROVIDER_BUDGET = len(STARTUP_TASKS)
@@ -477,7 +477,7 @@ LIVE_ROWS = (
         "L03", "issue-access-start-auth-entry", 300,
         "Owned host is up; identity initialization has passed; sharing is OFF.",
         "Precheck the capture seed/profile; connect to the owned host with Socket.IO polling and the local Origin; emit start_game once and wait for bounded runtime readiness and the exact ordered startup task receipts. Then issue access, start sharing, copy the invitation, and exercise the player boundary over the public URL.",
-        "After fail-closed seed/profile checks, connect to the owned host using Socket.IO polling with Origin http://127.0.0.1:8360 and emit start_game exactly once. Within the startup window require exactly one n3-luna attempt each for action_prediction then dm_main, in that order, with no retry or fallback, complete priced receipts, and no other task. The two reservations must be in-window; their combined cost must not exceed USD 0.05, and cumulative dm_main narration cost must remain at or below USD 1.00. Then issue access, start sharing, copy the invitation, and exercise the player boundary over the public URL. Keep the one-time plaintext credential and invitation URL in memory only. Over that PUBLIC URL, the player shell returns 200; an unauthenticated protected request returns 401, 403, or 404, is not a 2xx/3xx response, and has a bounded body free of gameplay, state, or session data (including snapshot fields). A 2xx/3xx response or any data-bearing response is FAIL. Host-only paths (/api/player-sharing/*, host routes, and host socket events) are refused/404 under the public Host. Login with the credential and exact Host/Origin succeeds and the cookie has Secure, HttpOnly, and SameSite. An authenticated Socket.IO websocket to /player receives initial state. A wrong credential is rejected and a forged Origin is rejected.",
+        "After fail-closed seed/profile checks, connect to the owned host using Socket.IO polling with Origin http://127.0.0.1:8360 and emit start_game exactly once. Within the startup window require exactly one n3-luna attempt for dm_main, with no retry or fallback, complete priced receipts, and no other task. The reservation must be in-window; its cost must not exceed USD 0.05, and cumulative dm_main narration cost must remain at or below USD 1.00. Then issue access, start sharing, copy the invitation, and exercise the player boundary over the public URL. Keep the one-time plaintext credential and invitation URL in memory only. Over that PUBLIC URL, the player shell returns 200; an unauthenticated protected request returns 401, 403, or 404, is not a 2xx/3xx response, and has a bounded body free of gameplay, state, or session data (including snapshot fields). A 2xx/3xx response or any data-bearing response is FAIL. Host-only paths (/api/player-sharing/*, host routes, and host socket events) are refused/404 under the public Host. Login with the credential and exact Host/Origin succeeds and the cookie has Secure, HttpOnly, and SameSite. An authenticated Socket.IO websocket to /player receives initial state. A wrong credential is rejected and a forged Origin is rejected.",
         "The public URL/client path or any required boundary observation cannot be reached or measured safely. Any secret persisted or logged, public host-surface access, rejected valid login, accepted invalid credential/Origin, or missing required cookie/socket property is FAIL.",
     ),
     LiveRow(
@@ -686,7 +686,7 @@ def calculate_manifest_digest() -> str:
 
 
 # Updated only as part of a reviewed frozen-contract revision.
-FROZEN_MANIFEST_SHA256 = "482004485924c8265a62a3e73bb30b90eb5cc87ce49e29b5cb0332f97bcc29d9"
+FROZEN_MANIFEST_SHA256 = "874effd13eaa6b65eb0612581cb1e0a3672f885e9dd9b092611f8d4842fe3692"
 
 
 def verify_frozen_manifest() -> bool:

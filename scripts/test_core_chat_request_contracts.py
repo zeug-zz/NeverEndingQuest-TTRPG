@@ -216,7 +216,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     # continuity receives the party tracker for scene cues.
     # v2-long-memory 1.1: the continuity step now receives the party tracker for scene cues.
     # v2-people-aims 1.1: the composer adds an optional hearing block.
-    ("main.py", "get_ai_response"): "b827a025acfb0de662be38fa8f1702daf4ed2b1195ee0b61b746d475b0ce5a2f",
+    ("main.py", "get_ai_response"): "7f846eaeef91674b9a6fd2c63123ad1511d902614e970941690e908618b69fdd",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -269,7 +269,7 @@ NARRATOR_OUTBOUND_FUNCTIONS = (
 
 def _narrator_handoff_digest(owner):
     """Pin the ordered handoff and the full bodies of the relocated steps."""
-    handoff_names = {"conversation_history", "messages_to_send", "call_options", "model_tier"}
+    handoff_names = {"conversation_history", "messages_to_send", "call_options"}
     # Retain whole enclosing statements, not just assignments. This covers
     # the export, router kwargs, and mutations before or after the send.
     handoff = [
@@ -369,7 +369,6 @@ def _request_fixture_namespace(events):
         "NARRATOR_API_TIMEOUT_SECONDS": 41,
         "messages": fixture_messages,
         "messages_to_send": fixture_messages,
-        "model_tier": "complex",
         "call_options": {},
         "observe_main_attempt": lambda *args: None,
         "validation_conversation": fixture_messages,
@@ -1143,7 +1142,6 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "llm": facade,
                             "GameLLMTerminalError": GameLLMTerminalError,
                             "messages_to_send": [{"role": "user", "content": "fixture"}],
-                            "model_tier": "complex",
                             "call_options": {},
                             "observe_main_attempt": lambda *a: None,
                         }
@@ -1251,33 +1249,14 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     with self.assertRaises(_ForbiddenPersistence):
                         run_vertical(remove_terminal_guard=True)
 
-    def test_main_tier_hint_preserves_predictor_and_forced_full_route_table(self):
+    def test_main_call_is_always_complex_and_legacy_family_options_hold(self):
         narrator = _owner_functions("main.py")["get_ai_response"]
-        tier_assignment = next(
-            node for node in ast.walk(narrator)
-            if isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "model_tier" for target in node.targets)
-        )
-        cases = (
-            (True, 0, False, False, "simple"),
-            (True, 0, False, True, "complex"),
-            (True, 1, False, False, "complex"),
-            (True, 2, False, True, "complex"),
-            (True, 3, False, False, "complex"),
-            (True, 4, False, False, "complex"),
-            (True, 0, True, False, "complex"),
-            (False, 0, False, False, "complex"),
-        )
-        for enabled, retry, module_prompt, requires_actions, expected in cases:
-            namespace = {
-                "ENABLE_INTELLIGENT_ROUTING": enabled,
-                "validation_retry_count": retry,
-                "has_module_creation_prompt": module_prompt,
-                "prediction": {"requires_actions": requires_actions},
-            }
-            _exec_statement(tier_assignment, namespace)
-            with self.subTest(case=(enabled, retry, module_prompt, requires_actions)):
-                self.assertEqual(namespace["model_tier"], expected)
+        tiers = [
+            ast.literal_eval(keyword.value)
+            for call in _calls(narrator) if _name(call) == "llm.call"
+            for keyword in call.keywords if keyword.arg == "model_tier"
+        ]
+        self.assertEqual(tiers, ["complex"])
 
         family_branch = next(
             node for node in narrator.body
