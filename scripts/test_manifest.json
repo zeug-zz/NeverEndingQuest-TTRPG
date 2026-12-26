@@ -698,6 +698,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_display_tag.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_combat_encounter_ops_contract.py",
       "kind": "unittest",
       "tier": "core",

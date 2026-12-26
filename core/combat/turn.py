@@ -31,6 +31,7 @@ from utils.pc_manager import (
     sync_active_pc_fields,
 )
 from core.combat.commands import FastCommandResult, is_usage_command_input
+from core.combat.display_tags import strip_already_applied_for_display
 # TABLETOP MODE: Persist combat identity separately from model-visible content.
 from core.combat.turn_commit import (
     build_accepted_input_record,
@@ -554,7 +555,7 @@ def prepare_combat_normal_turn(
         spoken_narration = parse_result.get("spoken_narration")
         log_message = parse_result.get("log_msg")
         if mechanical_feedback:
-            dependencies.emit(mechanical_feedback)
+            dependencies.emit(strip_already_applied_for_display(mechanical_feedback))
             dependencies.flush()
         if spoken_narration:
             dependencies.emit(spoken_narration)

@@ -9,6 +9,8 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+from core.combat.display_tags import strip_already_applied_for_display
+
 
 @dataclass
 class FastCommandResult:
@@ -674,7 +676,7 @@ def run_fast_commands_stage(
             tactical_features=tactical_features,
         )
         if mechanical_feedback:
-            io.emit(mechanical_feedback)
+            io.emit(strip_already_applied_for_display(mechanical_feedback))
             io.flush()
         if spoken_narration:
             io.emit(spoken_narration)
