@@ -136,6 +136,15 @@ class BadCommandTest(unittest.TestCase):
         self.assertIn("Giant Rat_2", history[-1]["content"])
         self.assertEqual(display_combatant_names("save_2 AE06_1"), "save_2 AE06_1")
 
+    def test_end_clears_a_stale_enemy_batch_marker(self):
+        for party in PARTIES:
+            manager, encounter = _fight(party)
+            encounter["openingEnemyBatchPending"] = True
+            result, _, io, history, _ = _turn(manager, encounter, "/end")
+            self.assertEqual(result.control_action, "return")
+            self.assertFalse(encounter["openingEnemyBatchPending"])
+            io.persist_encounter.assert_called_once_with("T-1", encounter)
+
 
 if __name__ == "__main__":
     unittest.main()

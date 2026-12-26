@@ -653,6 +653,12 @@ def run_fast_commands_stage(
         if target_pc:
             multi_pc_manager.set_current_pc(target_pc)
         multi_pc_manager.force_end_pc_phase()
+        # TABLETOP MODE: The players have had their turn, so a marker left by an
+        # earlier enemy phase is stale. Left set, this round would never advance.
+        if encounter_data.get("openingEnemyBatchPending") is True:
+            encounter_data["openingEnemyBatchPending"] = False
+            if not io.persist_encounter(encounter_id, encounter_data):
+                io.warning("STATE_PERSIST: Failed to clear enemy batch marker", category="combat_events")
         io.debug("TURN_END: Forcing enemy phase injection", category="combat_events")
         # TABLETOP MODE: Acknowledge the completed transition without exposing diagnostics.
         io.emit("Dungeon Master: Your turn is over; the combat moves on.")
