@@ -222,7 +222,8 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("core/combat/bootstrap.py", "_run_initial_scene_generation"): "fb8f71add186c806693b2b58f628aebe9c332f4fe9d02a175ff837c70728a49b",
     # Tasks 3.1-3.3: legacy timeout kwargs are removed, history is uncompressed,
     # and per-attempt debug dump I/O is gated.
-    ("core/combat/turn.py", "run_combat_provider_retry_stage"): "3197d733d73b14cbbf01fb428aa2f60129c3505d97299861e7607203394f1559",
+    # Sunday fixes: an enemy turn gets its own short user prompt.
+    ("core/combat/turn.py", "run_combat_provider_retry_stage"): "c409a62b7e421c7a2a5eb0191d1d6a61e3f68dbf9ae0353014ab6aa263465c67",
     ("core/combat/validation.py", "validate_combat_response"): "89cae998836feccb96a14a8adb1e3bb40bcd0d12204f536ef28fd9c611b9ee48",
     # Aftermath ruling: input drops mechanics; prompt asks who was spared and what was sworn.
     ("core/combat/combat_manager.py", "summarize_dialogue"): "b01c1063ee3b2111e293f95e15d25c6777694113cebfc72a78c0724327a5b76a",
