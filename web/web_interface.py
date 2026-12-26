@@ -118,6 +118,7 @@ from updates.update_character_info import normalize_character_name
 from utils.image_response_payload import convert_image_response_payload
 from core.toolkit.image_model import pin_image_client  # TABLETOP MODE:
 from model_config import IMAGE_GENERATION_MODEL
+from core.managers import after_move  # TABLETOP MODE
 from core.managers.status_manager import set_status_callback, set_compression_callback
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import public_character_sheet
@@ -4183,6 +4184,7 @@ def handle_user_exit():
         try:
             from web.extensions.session_diary_runtime import confirm_session_diary_exit_hook
 
+            after_move.join()  # TABLETOP MODE: the diary reads the journal
             diary_result = confirm_session_diary_exit_hook()
             debug(
                 f"SESSION_DIARY: Exit hook result status={diary_result.get('status')} action={diary_result.get('action')}",
@@ -7321,6 +7323,7 @@ def handle_trigger_update():
         })
 
         socketio.sleep(1)
+        after_move.join()  # TABLETOP MODE
         os.execv(sys.executable, [sys.executable, str(INSTALL_ROOT / "web" / "web_interface.py")])
 
     except Exception as e:
@@ -7514,6 +7517,9 @@ if __name__ == '__main__':
             signal_shutdown_requested = True
             shutdown_cleanup_ok = _stop_player_dev_listener()
         finally:
+            # TABLETOP MODE: inside the watchdog window; a job still running is
+            # stopped from writing and recovers from the history next start.
+            after_move.join(3.0)
             if host_signal_shutdown is not None:
                 host_signal_shutdown.complete()
 

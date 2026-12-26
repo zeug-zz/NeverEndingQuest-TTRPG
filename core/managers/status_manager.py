@@ -69,6 +69,8 @@ import threading
 import time
 from typing import Optional, Callable
 
+from core.managers import after_move  # TABLETOP MODE
+
 class StatusManager:
     """Manages status messages for the NeverEndingQuest system"""
     
@@ -94,6 +96,9 @@ class StatusManager:
             message: The status message to display
             is_processing: Whether the system is currently processing (disables input)
         """
+        # TABLETOP MODE: background after-move work must not re-lock input.
+        if after_move.in_job():
+            return
         with self._lock:
             self._status = message
             self._is_processing = is_processing

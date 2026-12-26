@@ -99,6 +99,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_after_move.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_analyze_module_spatial_parity.py",
       "kind": "unittest",
       "tier": "quarantine",

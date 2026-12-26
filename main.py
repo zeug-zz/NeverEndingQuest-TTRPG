@@ -68,6 +68,8 @@ See LICENSE file for full terms.
 # clear information architecture that prevents AI confusion.
 # ============================================================================
 
+import copy  # TABLETOP MODE
+import functools  # TABLETOP MODE
 import json
 import subprocess
 import os
@@ -159,6 +161,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 
 # Import new manager modules
 from core.managers import location_manager
+from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver  # TABLETOP MODE
 from utils.location_path_finder import LocationGraph, RoomRef
 from core.ai import action_handler
@@ -3150,13 +3153,8 @@ def truncate_dm_notes(conversation_history):
     return conversation_history
 
 
-def check_and_process_location_transitions(
-    conversation_history, party_tracker_data, path_manager
-):
-    """
-    Check if there are any unprocessed location transitions in the conversation history
-    and process them to create summaries and compress the history.
-    """
+def _unprocessed_location_transition(conversation_history):
+    """Return the text of the latest transition still to be summarized, or None."""
     # Find the most recent transition that hasn't been processed yet
     last_transition_index = None
     last_transition_content = None
@@ -3172,14 +3170,14 @@ def check_and_process_location_transitions(
 
     if last_transition_index is None:
         # No transitions found
-        return conversation_history
+        return None
 
     # Check if this transition has already been processed (has a summary right before it)
     if last_transition_index > 0:
         prev_msg = conversation_history[last_transition_index - 1]
         if "=== LOCATION SUMMARY ===" in prev_msg.get("content", ""):
             # This transition has already been processed
-            return conversation_history
+            return None
 
     # Check if there's already a summary after this transition
     # If there are regular conversation messages after the transition, we should process it
@@ -3196,6 +3194,20 @@ def check_and_process_location_transitions(
 
     if not has_conversation_after:
         # No conversation after the transition yet, wait for next round
+        return None
+
+    return last_transition_content
+
+
+def check_and_process_location_transitions(
+    conversation_history, party_tracker_data, path_manager
+):
+    """
+    Check if there are any unprocessed location transitions in the conversation history
+    and process them to create summaries and compress the history.
+    """
+    last_transition_content = _unprocessed_location_transition(conversation_history)
+    if last_transition_content is None:
         return conversation_history
 
     # Extract the leaving location from the transition message
@@ -5618,6 +5630,50 @@ def _opening_scene_messages(conversation_history: list, names: list[str]) -> lis
     return [*conversation_history, {"role": "user", "content": note}]
 
 
+def _summarize_transitions(conversation_history, party_tracker_data, path_manager):
+    """Summarize and compress finished visits, saving the history."""
+    # Loop until all unprocessed location transitions are handled
+    transitions_were_processed = False
+    while True:
+        original_length = len(conversation_history)
+        conversation_history = check_and_process_location_transitions(
+            conversation_history, party_tracker_data, path_manager
+        )
+        if len(conversation_history) == original_length:
+            break  # No compression occurred, we're done
+        else:
+            transitions_were_processed = True  # Mark that we did actual work
+    save_conversation_history(conversation_history)
+
+    # Only check for chunked compression if we actually processed transitions
+    if transitions_were_processed:
+        try:
+            from core.ai.chunked_compression_integration import (
+                check_and_perform_chunked_compression,
+            )
+
+            if check_and_perform_chunked_compression():
+                debug(
+                    "SUCCESS: Chunked compression performed after processing old transitions",
+                    category="conversation_management",
+                )
+                # Reload the compressed history
+                conversation_history = (
+                    load_json_file(json_file) or conversation_history
+                )
+        except Exception as e:
+            error(
+                f"FAILURE: Chunked compression check failed",
+                exception=e,
+                category="conversation_management",
+            )
+
+    # DISABLED: Module summary insertion now handled by inject_campaign_summaries with separate system messages
+    # conversation_history = check_and_process_module_transitions(conversation_history, party_tracker_data)
+    save_conversation_history(conversation_history)
+    return conversation_history
+
+
 def main_game_loop():
     global needs_conversation_history_update, should_inject_creation_prompt
 
@@ -6652,47 +6708,24 @@ def main_game_loop():
             needs_conversation_history_update = False
 
         # Your essential cleanup script remains here, running every cycle.
-        # Loop until all unprocessed location transitions are handled
-        transitions_were_processed = False
         # TABLETOP MODE: weave the place just left, before its visit is compressed.
         world_weaver.on_turn_end(party_tracker_data, conversation_history)
-        while True:
-            original_length = len(conversation_history)
-            conversation_history = check_and_process_location_transitions(
+        # TABLETOP MODE: a move's summaries finish behind an open input.
+        if _unprocessed_location_transition(conversation_history) is None:
+            conversation_history = _summarize_transitions(
                 conversation_history, party_tracker_data, path_manager
             )
-            if len(conversation_history) == original_length:
-                break  # No compression occurred, we're done
-            else:
-                transitions_were_processed = True  # Mark that we did actual work
-        save_conversation_history(conversation_history)
-
-        # Only check for chunked compression if we actually processed transitions
-        if transitions_were_processed:
-            try:
-                from core.ai.chunked_compression_integration import (
-                    check_and_perform_chunked_compression,
+        else:
+            # On disk first, so nothing is lost if the job never writes.
+            safe_json_dump(conversation_history, json_file)
+            after_move.start(
+                functools.partial(
+                    _summarize_transitions,
+                    copy.deepcopy(conversation_history),
+                    copy.deepcopy(party_tracker_data),
+                    path_manager,
                 )
-
-                if check_and_perform_chunked_compression():
-                    debug(
-                        "SUCCESS: Chunked compression performed after processing old transitions",
-                        category="conversation_management",
-                    )
-                    # Reload the compressed history
-                    conversation_history = (
-                        load_json_file(json_file) or conversation_history
-                    )
-            except Exception as e:
-                error(
-                    f"FAILURE: Chunked compression check failed",
-                    exception=e,
-                    category="conversation_management",
-                )
-
-        # DISABLED: Module summary insertion now handled by inject_campaign_summaries with separate system messages
-        # conversation_history = check_and_process_module_transitions(conversation_history, party_tracker_data)
-        save_conversation_history(conversation_history)
+            )
 
         # Check for expired temporary effects
         try:
@@ -6783,6 +6816,12 @@ def main_game_loop():
             user_input_text = input(f"{stats_display} {player_name_display}: ")
         else:
             user_input_text = input("User: ")
+
+        # TABLETOP MODE: nothing below may run beside the after-move job.
+        if after_move.running():
+            status_processing_ai()
+        if after_move.take_reload():
+            conversation_history = load_json_file(json_file) or conversation_history
 
         # Skip processing if input is empty or only whitespace
         if not user_input_text or not user_input_text.strip():
