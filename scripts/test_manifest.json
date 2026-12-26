@@ -144,6 +144,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_load_keeps_module_registry.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_party_names_and_place.py",
       "kind": "unittest",
       "tier": "core",
