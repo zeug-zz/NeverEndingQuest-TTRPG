@@ -96,7 +96,7 @@ from utils.encoding_utils import (
 from utils.session_cleanup import cleanup_history_files, remove_stale_resume_recaps
 from utils.combat_summary_history import build_historical_combat_summary_message
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
-from utils.player_lines import speaker_name  # TABLETOP MODE
+from utils.player_lines import party_name, speaker_name  # TABLETOP MODE
 from utils.combat_latency_trace import trace_combat_exit_complete
 
 # Import token tracking
@@ -202,6 +202,7 @@ from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared pl
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
+from utils.turn_fallback import show_encounter_failed  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -1167,9 +1168,14 @@ def normalize_character_names_in_response(response_text, party_tracker_data):
                 )
 
                 # Try to normalize the name
+                # TABLETOP MODE: Answer with the sheet spelling the validator is shown.
                 normalized_name, match_type = normalize_npc_name_for_action(
-                    original_name, party_tracker_data, debug_print=True
+                    party_name(str(original_name), party_tracker_data.get("partyMembers", [])),
+                    party_tracker_data,
+                    debug_print=True,
                 )
+                if normalized_name is not None:
+                    normalized_name = speaker_name(normalized_name)
 
                 if normalized_name is None:
                     # Could not resolve name - reject
@@ -4170,7 +4176,8 @@ def process_ai_response(
         party_character_names = []
         for party_member in party_tracker_data.get("partyMembers", []):
             if isinstance(party_member, str) and party_member.strip():
-                party_character_names.append(party_member)
+                # TABLETOP MODE: Actions carry sheet names by this point.
+                party_character_names.append(speaker_name(party_member))
         for party_npc in party_tracker_data.get("partyNPCs", []):
             npc_name = ""
             if isinstance(party_npc, dict):
@@ -4471,6 +4478,9 @@ def process_ai_response(
                     }
                 )
                 save_conversation_history(conversation_history)
+                # TABLETOP MODE: A failed fight setup must never end in silence.
+                if action.get("action") == "createEncounter":
+                    show_encounter_failed()
                 return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
 
             # Check for pending archive flag from module transitions

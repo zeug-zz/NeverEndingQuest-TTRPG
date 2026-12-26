@@ -6,6 +6,7 @@
 """The model is told sheet names, one companion per name, and the recorded place."""
 
 import copy
+import json
 import os
 import tempfile
 import unittest
@@ -14,6 +15,7 @@ from unittest import mock
 
 from scripts.test_prompt_assembly_goldens import main
 from utils import multi_pc_dm_note, player_lines
+from utils.module_path_manager import ModulePathManager
 
 
 class TestPartyNamesAndPlace(unittest.TestCase):
@@ -30,6 +32,32 @@ class TestPartyNamesAndPlace(unittest.TestCase):
             os.chdir("..")
         for typed in ("Jane Doe", "jane_doe"):
             self.assertEqual(player_lines.party_name(typed, ["jane_doe"]), "jane_doe")
+
+    def test_character_updates_carry_the_name_the_validator_is_shown(self):
+        tracker = {"partyMembers": ["vitreol", "o_brien"], "partyNPCs": [],
+                   "worldConditions": {"currentAreaId": "A01", "currentLocationId": "LOC01"}}
+        with tempfile.TemporaryDirectory(dir="tmp") as folder:
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(folder)
+            Path("characters").mkdir()
+            Path("characters/vitreol.json").write_text('{"name": "Vitreol"}')
+            Path("characters/o_brien.json").write_text('{"name": "O\'Brien"}')
+            context = main.create_module_validation_context(
+                tracker, ModulePathManager("Fixture")
+            )
+            for typed, shown in (("vitreol", "Vitreol"), ("Vitreol", "Vitreol"),
+                                 ("O'Brien", "O'Brien")):
+                response = json.dumps({"actions": [{
+                    "action": "updateCharacterInfo",
+                    "parameters": {"characterName": typed, "changes": "x"},
+                }]})
+                normalized, _ = main.normalize_character_names_in_response(response, tracker)
+                name = json.loads(normalized)["actions"][0]["parameters"]["characterName"]
+                self.assertEqual(name, shown)
+                self.assertIn(f"- {name} (party member)", context)
+                self.assertTrue(os.path.exists(
+                    ModulePathManager("Fixture").get_character_path(name)))
+            os.chdir("..")
 
     def test_duplicate_companions_collapse_without_losing_data(self):
         entries = [
