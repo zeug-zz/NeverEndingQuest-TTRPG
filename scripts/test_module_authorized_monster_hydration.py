@@ -595,9 +595,13 @@ class TestCanonicalMonsterReferenceResolution(unittest.TestCase):
             (only_skeleton, "Bandit Captain", "bandit"),  # nearest it has
         ]
         for authority, requested, expected in cases:
+            # TABLETOP MODE: these expectations are the average-level-3-and-up behaviour.
             with self.subTest(requested=requested, authority=list(authority)), patch(
                 "utils.module_monster_authority.build_module_monster_authority",
                 return_value=authority,
+            ), patch(
+                "utils.module_monster_authority._leader_block_allowed",
+                return_value=True,
             ):
                 result = resolve_authorized_monster_reference("Any_Module", requested)
             self.assertEqual(result["canonical_slug"], expected)
@@ -641,6 +645,104 @@ class TestCanonicalMonsterReferenceResolution(unittest.TestCase):
         self.assertFalse(result["authorized"])
         self.assertEqual(result["resolution_mode"], "unauthorized")
         self.assertEqual(result["reason"], "no_canonical_match")
+
+
+class TestMadeUpLeaderByPartyLevel(unittest.TestCase):
+    """TABLETOP MODE: a made-up leader takes the plain block below average level 3."""
+
+    BOTH = {
+        "bandit": {"sources": [{"name": "Bandit"}]},
+        "bandit_captain": {"sources": [{"name": "Bandit Captain"}]},
+    }
+    BESTIARY = {
+        "bandit": {"name": "Bandit"},
+        "bandit_captain": {"name": "Bandit Captain"},
+    }
+
+    def _resolve_in_party(self, sheet_levels, requested, authority=None, lookup=None):
+        """Resolve in a temp party folder; a None level means no readable sheet."""
+        previous_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.chdir(tmpdir)
+            try:
+                with open("party_tracker.json", "w", encoding="utf-8") as handle:
+                    json.dump({"partyMembers": list(sheet_levels)}, handle)
+                os.makedirs("characters")
+                for name, level in sheet_levels.items():
+                    if level is None:
+                        continue
+                    sheet_path = os.path.join("characters", name.lower() + ".json")
+                    with open(sheet_path, "w", encoding="utf-8") as handle:
+                        json.dump({"name": name, "level": level}, handle)
+                with (
+                    patch(
+                        "utils.module_monster_authority.build_module_monster_authority",
+                        return_value=authority or {},
+                    ),
+                    patch(
+                        "utils.module_monster_authority.load_monster_compendium_lookup",
+                        return_value=lookup or {},
+                    ),
+                ):
+                    return resolve_authorized_monster_reference("Any_Module", requested)
+            finally:
+                os.chdir(previous_cwd)
+
+    def test_one_pc_below_level_three_takes_plain_block(self):
+        result = self._resolve_in_party({"Aria": 2}, "Bandit Leader", self.BOTH)
+        self.assertEqual(result["canonical_slug"], "bandit")
+        self.assertEqual(result["resolution_mode"], "subset_unique")
+
+    def test_one_pc_at_level_three_takes_leader_block(self):
+        result = self._resolve_in_party({"Aria": 3}, "Bandit Leader", self.BOTH)
+        self.assertEqual(result["canonical_slug"], "bandit_captain")
+
+    def test_four_pcs_average_below_three_takes_plain_block(self):
+        result = self._resolve_in_party(
+            {"Aria": 1, "Brom": 2, "Cass": 2, "Dov": 2}, "Bandit Boss", self.BOTH
+        )
+        self.assertEqual(result["canonical_slug"], "bandit")
+
+    def test_four_pcs_average_three_or_more_takes_leader_block(self):
+        result = self._resolve_in_party(
+            {"Aria": 3, "Brom": 3, "Cass": 4, "Dov": 4}, "Bandit Leader", self.BOTH
+        )
+        self.assertEqual(result["canonical_slug"], "bandit_captain")
+
+    def test_four_pcs_average_two_and_a_half_stays_plain(self):
+        # Raw average 2.5 is under 3; rounding must not lift it to the leader block.
+        result = self._resolve_in_party(
+            {"Aria": 2, "Brom": 2, "Cass": 3, "Dov": 3}, "Bandit Leader", self.BOTH
+        )
+        self.assertEqual(result["canonical_slug"], "bandit")
+
+    def test_unreadable_levels_take_plain_block(self):
+        result = self._resolve_in_party(
+            {"Aria": None, "Brom": None}, "Bandit Leader", self.BOTH
+        )
+        self.assertEqual(result["canonical_slug"], "bandit")
+
+    def test_below_level_three_keeps_leader_block_when_no_plain_block(self):
+        result = self._resolve_in_party(
+            {"Aria": 1},
+            "Bandit Leader",
+            {"bandit_captain": {"sources": [{"name": "Bandit Captain"}]}},
+        )
+        self.assertTrue(result["authorized"])
+        self.assertEqual(result["canonical_slug"], "bandit_captain")
+
+    def test_bestiary_same_family_branch_follows_party_level(self):
+        low = self._resolve_in_party({"Aria": 1}, "Bandit Leader", lookup=self.BESTIARY)
+        high = self._resolve_in_party({"Aria": 5}, "Bandit Leader", lookup=self.BESTIARY)
+        self.assertEqual(low["resolution_mode"], "same_family")
+        self.assertEqual(low["canonical_slug"], "bandit")
+        self.assertEqual(high["canonical_slug"], "bandit_captain")
+        self.assertEqual(high["canonical_name"], "Bandit Captain")
+
+    def test_real_named_captain_is_not_changed_below_level_three(self):
+        result = self._resolve_in_party({"Aria": 1}, "Bandit Captain", self.BOTH)
+        self.assertEqual(result["resolution_mode"], "exact")
+        self.assertEqual(result["canonical_slug"], "bandit_captain")
 
 
 class TestCombatBuilderSourceContracts(unittest.TestCase):

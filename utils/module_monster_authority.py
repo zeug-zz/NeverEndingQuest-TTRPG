@@ -326,10 +326,26 @@ def _canonical_name_from_slug(slug: str, sources: List[Dict[str, Any]]) -> str:
     return str(slug or "").replace("_", " ").strip().title()
 
 
-def _nearest_in_family(requested_slug: str, candidates: List[str]) -> str:
-    """Pick the leader only when a leader was asked for, else the plainest."""
+# TABLETOP MODE: A made-up leader takes the leader block only at this average party level or above.
+LEADER_BLOCK_MIN_AVERAGE_LEVEL = 3
+
+
+def _leader_block_allowed() -> bool:
+    """True when the readable party levels average at least the leader threshold."""
+    tracker = _load_json_file("party_tracker.json") or {}
+    levels: List[int] = []
+    for member in tracker.get("partyMembers") or []:
+        sheet_name = str(member or "").strip().lower().replace(" ", "_") + ".json"
+        level = (_load_json_file(os.path.join("characters", sheet_name)) or {}).get("level")
+        if isinstance(level, int) and not isinstance(level, bool) and level >= 1:
+            levels.append(level)
+    return bool(levels) and sum(levels) / len(levels) >= LEADER_BLOCK_MIN_AVERAGE_LEVEL
+
+
+def _nearest_in_family(requested_slug: str, candidates: List[str], leader_block: bool) -> str:
+    """Pick the leader only when a leader was asked for and allowed, else the plainest."""
     # TABLETOP MODE: Keeps a plain request from drawing a far stronger block.
-    wanted = bool(LEADER_TOKENS & set(_tokenize_monster_slug(requested_slug)))
+    wanted = leader_block and bool(LEADER_TOKENS & set(_tokenize_monster_slug(requested_slug)))
 
     def distance(slug: str):
         tokens = _tokenize_monster_slug(slug)
@@ -346,6 +362,7 @@ def resolve_authorized_monster_reference(
     requested_name = str(monster_name or "").strip()
     requested_slug = normalize_monster_identity(requested_name)
     authority = build_module_monster_authority(module_slug)
+    leader_block = _leader_block_allowed()  # TABLETOP MODE: party-level gate for leader blocks
 
     exact_sources = authority.get(requested_slug, {}).get("sources", [])
     if exact_sources:
@@ -400,7 +417,7 @@ def resolve_authorized_monster_reference(
         for slug in subset_candidates
     }
     if len(families) == 1:
-        subset_candidates = [_nearest_in_family(requested_slug, subset_candidates)]
+        subset_candidates = [_nearest_in_family(requested_slug, subset_candidates, leader_block)]
 
     if len(subset_candidates) == 1:
         canonical_slug = subset_candidates[0]
@@ -442,7 +459,7 @@ def resolve_authorized_monster_reference(
     ranked = [f"{core}_captain", f"{core}_chief"] if LEADER_TOKENS & set(requested_tokens) else []
     near = [slug for slug in [core, *ranked] if slug in lookup]
     if near and requested_slug not in lookup:
-        canonical_slug = _nearest_in_family(requested_slug, near)
+        canonical_slug = _nearest_in_family(requested_slug, near, leader_block)
         sources = [{"type": "bestiary_same_family", "name": lookup[canonical_slug]["name"]}]
         return {
             "module_name": module_slug,
