@@ -16,7 +16,7 @@ from termcolor import colored
 import logging
 import shutil
 from utils.module_path_manager import ModulePathManager
-from utils.module_monster_authority import materialize_authorized_monster_file
+from utils.module_monster_authority import materialize_authorized_monster_file, role_block_for_person
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.authoritative_state_packet import unique_companions
 
@@ -450,6 +450,10 @@ def generate_encounter(encounter_data):
     enemy_names = []
     for monster_label in encounter_data["monsters"]:
         own_name, monster_type = _split_enemy_label(monster_label)
+        # TABLETOP MODE: A named person with a role takes that role's block.
+        if own_name and format_type_name(monster_type) == "commoner":
+            module_name = (party_tracker or {}).get("module", "")
+            monster_type = role_block_for_person(module_name, own_name) or monster_type
         print(f"[COMBAT_BUILDER] Loading/creating monster: {monster_type} -> {format_type_name(monster_type)}")
         monster_resolution = load_or_create_monster(monster_type)
         if not monster_resolution:

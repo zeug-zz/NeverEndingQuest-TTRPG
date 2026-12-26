@@ -51,6 +51,15 @@ HYDRATION_REQUIRED_MONSTER_FIELDS = (
 ORDINARY_PERSON_SLUG = "commoner"
 # TABLETOP MODE: Words that ask for the one in charge.
 LEADER_TOKENS = {"leader", "captain", "chief", "boss"}
+# TABLETOP MODE: Roles a person's name can give, each with the blocks to try in order.
+PERSON_ROLE_BLOCKS = {
+    "ranger": ("ranger", "scout", "guard"),
+    "scout": ("scout", "guard"),
+    "guard": ("guard",),
+    "bandit": ("bandit",),
+    "cultist": ("cultist",),
+    "priest": ("priest", "acolyte"),
+}
 
 
 def normalize_monster_identity(monster_name: Any) -> str:
@@ -352,6 +361,38 @@ def _nearest_in_family(requested_slug: str, candidates: List[str], leader_block:
         return (bool(LEADER_TOKENS & set(tokens)) != wanted, len(tokens), slug)
 
     return min(candidates, key=distance)
+
+
+def role_block_for_person(module_name: str, person_name: str) -> Optional[str]:
+    """Return the stat block for a named person's role, placed in the module, or None."""
+    # TABLETOP MODE: A ranger or bandit does not fight as a 4 HP commoner.
+    module_slug = str(module_name or "").replace(" ", "_")
+    path_manager = ModulePathManager(module_slug)
+    words = _tokenize_monster_slug(normalize_monster_identity(person_name))
+    context = _load_json_file(os.path.join(path_manager.module_dir, "module_context.json")) or {}
+    npcs = context.get("npcs") or []
+    for npc in npcs.values() if isinstance(npcs, dict) else npcs:
+        full = _tokenize_monster_slug(normalize_monster_identity((npc or {}).get("name")))
+        if words and full[-len(words):] == words:
+            words = full  # "Rusk" -> "Captured Bandit Leader Rusk"
+            break
+    authority = build_module_monster_authority(module_slug)
+    lookup = load_monster_compendium_lookup()
+    for block in [b for word in words for b in PERSON_ROLE_BLOCKS.get(word, ())]:
+        found: Dict[str, Optional[Dict[str, Any]]] = {}
+        for slug in (block, f"{block}_captain", f"{block}_chief"):
+            path = find_reusable_monster_path(module_slug, slug)
+            payloads = [_load_json_file(path) if path else None, lookup.get(slug)]
+            payload = next(filter(_is_hydration_schema_sufficient, payloads), None)
+            if slug in authority or payload:
+                found[slug] = None if slug in authority else payload
+        if found:
+            chosen = _nearest_in_family("_".join(words), list(found), _leader_block_allowed())
+            payload = found[chosen]
+            if payload and not _write_json_atomic(path_manager.get_monster_path(chosen), payload):
+                return None
+            return chosen
+    return None
 
 
 def resolve_authorized_monster_reference(
