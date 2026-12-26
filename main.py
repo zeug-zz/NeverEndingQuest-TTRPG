@@ -5689,6 +5689,18 @@ def _saved_start_text(module_info: dict) -> str:
     )
 
 
+# TABLETOP MODE: Pure helper for the opening scene; the note is never persisted.
+def _opening_scene_messages(conversation_history: list, names: list[str]) -> list:
+    """Return history plus a one-call opening note for a new game, else history unchanged."""
+    if not names or any(msg.get("role") == "user" for msg in conversation_history):
+        return conversation_history
+    note = (
+        "Dungeon Master Note: This is the opening scene of a new adventure. "
+        f"Speak to {', '.join(names)} by name, and end with something they can do right now."
+    )
+    return [*conversation_history, {"role": "user", "content": note}]
+
+
 def main_game_loop():
     global needs_conversation_history_update, should_inject_creation_prompt
 
@@ -6192,7 +6204,20 @@ def main_game_loop():
                 )
         else:
             # Normal startup - get initial AI response
-            initial_ai_response = get_ai_response(conversation_history)
+            # TABLETOP MODE: Name the party in the opening scene (this call only).
+            party_names = [
+                (
+                    safe_read_json(
+                        path_manager.get_character_path(normalize_character_name(slug))
+                    )
+                    or {}
+                ).get("name")
+                or slug.replace("_", " ").title()
+                for slug in (party_tracker_data or {}).get("partyMembers", [])
+            ]
+            initial_ai_response = get_ai_response(
+                _opening_scene_messages(conversation_history, party_names)
+            )
             # Ensure location_data passed here is the one loaded for the initial state
             process_ai_response(
                 initial_ai_response,

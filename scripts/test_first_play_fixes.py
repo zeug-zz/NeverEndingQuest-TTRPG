@@ -92,5 +92,19 @@ class TestImageModelPinned(unittest.TestCase):
             self.assertEqual(len(calls), 3)
 
 
+class TestOpeningSceneNote(unittest.TestCase):
+    """A new game gets the naming note for one call; a played history is untouched."""
+
+    def test_note_for_new_game_and_unchanged_for_played_history(self):
+        history = [{"role": "system", "content": "sys"}]
+        result = main._opening_scene_messages(history, ["Kira", "Tamsin"])
+        self.assertEqual(history, [{"role": "system", "content": "sys"}])
+        self.assertEqual(result[:1], history)
+        self.assertEqual(result[-1]["role"], "user")
+        self.assertIn("Speak to Kira, Tamsin by name", result[-1]["content"])
+        played = [{"role": "user", "content": "I search"}]
+        self.assertIs(main._opening_scene_messages(played, ["Kira"]), played)
+
+
 if __name__ == "__main__":
     unittest.main()
