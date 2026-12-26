@@ -9,6 +9,7 @@ Copyright (c) 2024 MoonlightByte
 Licensed under Fair Source License 1.0
 """
 
+import json
 import os
 import sys
 import unittest
@@ -591,6 +592,48 @@ class TestCombatPhaseIntegrityPrecheck(unittest.TestCase):
         )
         self.assertTrue(valid)
         self.assertEqual(reason, "")
+
+
+class TestAfterFightReplyChangesNoHp(unittest.TestCase):
+    @staticmethod
+    def _update(*ops, changes="Healed 7 HP"):
+        parameters = {"characterName": "Acheron", "changes": changes}
+        if ops:
+            parameters["ops"] = list(ops)
+        return {"action": "updateCharacterInfo", "parameters": parameters}
+
+    def _filter(self, *actions):
+        from utils.combat_phase_integrity_precheck import drop_settled_hp_changes
+        reply = json.dumps({"narration": "n", "actions": list(actions)})
+        return json.loads(drop_settled_hp_changes(reply))["actions"]
+
+    def test_hp_and_healing_potion_updates_are_dropped(self):
+        self.assertEqual(self._filter(
+            self._update({"op": "hp_delta", "delta": 3}),
+            self._update({"op": "set_hp", "hp": 8}),
+            self._update({"op": "inventory_remove", "item": "Potion of Healing", "quantity": 1}),
+            self._update(changes="Healed 7 HP from Potion of Healing (HP 1->8)."),
+            self._update(changes="Lost 2 hit points"),
+            self._update(changes="Remove 1 healing potion"),
+            {"action": "exit"},
+        ), [{"action": "exit"}])
+
+    def test_other_updates_survive(self):
+        others = [
+            self._update({"op": "inventory_remove", "item": "Torch"}, changes="Used a torch"),
+            self._update(changes="Awarded 91 XP; HP unchanged"),
+            self._update(changes="Added 5 gold"),
+        ]
+        self.assertEqual(self._filter(*others), others)
+        kept = self._filter(self._update(
+            {"op": "hp_delta", "delta": 7}, {"op": "condition_add", "condition": "prone"}))
+        self.assertEqual(kept[0]["parameters"]["ops"], [{"op": "condition_add", "condition": "prone"}])
+        self.assertEqual(kept[0]["parameters"]["changes"], "")
+
+    def test_unreadable_reply_passes(self):
+        from utils.combat_phase_integrity_precheck import drop_settled_hp_changes
+        for reply in ("prose", None, "[]"):
+            self.assertEqual(drop_settled_hp_changes(reply), reply)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ Licensed under Fair Source License 1.0
 Bounded deterministic precheck for explicit combat phase-integrity contradictions.
 """
 
+import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -92,6 +93,44 @@ def _extract_recent_already_applied_damage(conversation_history: Any) -> Optiona
         }
 
     return None
+
+
+# TABLETOP MODE: The fight settled HP, so the story written after it changes none.
+_HEALING_POTION = re.compile(r"potion.*heal|heal.*potion", re.IGNORECASE)
+_HP_PROSE = re.compile(r"\bheal\w*|\bHP\b|\bhit points?\b|potion of healing", re.IGNORECASE)
+_XP_PROSE = re.compile(r"\bXP\b|\bexperience\b", re.IGNORECASE)
+
+
+def drop_settled_hp_changes(response: Any) -> Any:
+    """Remove HP and healing-potion updates from a reply; unreadable ones pass."""
+    try:
+        data = json.loads(response)
+        actions = data["actions"]
+        kept = []
+        for action in actions:
+            if action.get("action") != "updateCharacterInfo":
+                kept.append(action)
+                continue
+            params = action["parameters"]
+            ops = params.get("ops")
+            if not ops:
+                changes = str(params.get("changes") or "")
+                if _XP_PROSE.search(changes) or not _HP_PROSE.search(changes):
+                    kept.append(action)
+                continue
+            left = [
+                op for op in ops
+                if op.get("op") not in ("hp_delta", "set_hp")
+                and not (op.get("op") == "inventory_remove" and _HEALING_POTION.search(str(op)))
+            ]
+            if left == ops:
+                kept.append(action)
+            elif left:
+                # No prose beside the ops, so no fallback can re-apply it.
+                kept.append({**action, "parameters": {**params, "ops": left, "changes": ""}})
+    except (AttributeError, TypeError, ValueError, KeyError):
+        return response
+    return response if kept == actions else json.dumps({**data, "actions": kept})
 
 
 def _iter_update_encounter_actions(response_json: Dict[str, Any]):

@@ -95,6 +95,7 @@ from utils.encoding_utils import (
 )
 from utils.session_cleanup import cleanup_history_files, remove_stale_resume_recaps
 from utils.combat_summary_history import build_historical_combat_summary_message
+from utils.combat_phase_integrity_precheck import drop_settled_hp_changes  # TABLETOP MODE
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
 from utils.player_lines import party_name, speaker_name  # TABLETOP MODE
 from utils.combat_latency_trace import trace_combat_exit_complete
@@ -4512,7 +4513,10 @@ def process_ai_response(
                 # We must reload the history from disk to ensure we have the combat summary.
                 # This is necessary because the action_handler modified and saved the history independently.
                 post_combat_history = load_json_file(json_file) or conversation_history
-                ai_response_after_combat = get_ai_response(post_combat_history)
+                # TABLETOP MODE: The story after a fight changes no HP.
+                ai_response_after_combat = drop_settled_hp_changes(
+                    get_ai_response(post_combat_history)
+                )
 
                 # Set flag to indicate we just finished combat (for XP display fix)
                 process_ai_response._just_finished_combat = (
@@ -5991,7 +5995,10 @@ def main_game_loop():
 
         # ** CRITICAL FIX: Get a new AI response for post-combat narration **
         # This makes the resumed flow behave exactly like the normal flow.
-        ai_response_after_combat = _startup_narration(conversation_history)  # TABLETOP MODE
+        # TABLETOP MODE: The story after a fight changes no HP.
+        ai_response_after_combat = drop_settled_hp_changes(
+            _startup_narration(conversation_history)
+        )
         if ai_response_after_combat:
             # Process the AI's post-combat response to get the game moving again.
             # We need to load the fresh location data for this call.

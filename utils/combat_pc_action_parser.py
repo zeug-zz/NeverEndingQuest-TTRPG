@@ -152,6 +152,22 @@ def _choose_lowest_available_spell_slot(character_data: Dict[str, Any]) -> Optio
     return available_levels[0][1]
 
 
+def _carried_healing_potion(actor_name: str, lower_text: str) -> Optional[str]:
+    """Name the one healing potion on the actor's sheet that the line means."""
+    equipment = (_load_authoritative_character_state(actor_name) or {}).get("equipment") or []
+    carried = {
+        str(item.get("item_name", "")).lower(): str(item.get("item_name", ""))
+        for item in equipment
+        if isinstance(item, dict) and item.get("quantity", 1) > 0
+        and re.search(r"potion.*heal|heal.*potion", str(item.get("item_name", "")), re.IGNORECASE)
+    }
+    for grade in ("greater", "superior", "supreme"):
+        if grade in lower_text:
+            carried = {key: value for key, value in carried.items() if grade in key}
+    plain = carried.get("potion of healing") or carried.get("healing potion")
+    return plain or (next(iter(carried.values())) if len(carried) == 1 else None)
+
+
 def _declared_healing_spell(text: str) -> Optional[str]:
     """Return one exact known healing-spell phrase, or an ambiguity sentinel."""
     matches = list(_HEALING_SPELL_NAME_RE.finditer(text))
@@ -768,6 +784,18 @@ def parse_pc_phase_action(
         if caster_slot_key:
             slot_level_num = _spell_slot_level_number(caster_slot_key) or 1
             changes_text += f", {actor_name} expended a level {slot_level_num} spell slot"
+
+        # TABLETOP MODE: A carried potion is used up with the heal it gives.
+        potion = None
+        if caster_slot_key is None and re.search(r"\bpotion\b", lower):
+            potion = _carried_healing_potion(actor_name, lower)
+        if potion:
+            character_updates.append({
+                "characterName": actor_name,
+                "ops": [{"op": "inventory_remove", "item_name": potion, "quantity": 1}],
+                "changes": f"Used 1 {potion}",
+            })
+            changes_text += f", {actor_name} used 1 {potion}"
 
         narration = _pick_template(
             [actor_name, "healing", target["name"], heal_amount],
