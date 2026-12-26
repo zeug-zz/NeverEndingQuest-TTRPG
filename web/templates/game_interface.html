@@ -5095,9 +5095,10 @@
                                 <label for="tts-engine-select">Engine</label>
                                 <select class="settings-select" id="tts-engine-select">
                                     <option value="browser">Browser (Free)</option>
-                                    <option value="openai">OpenAI Standard</option>
-                                    <option value="openai-hd">OpenAI HD</option>
                                 </select>
+                            </div>
+                            <div class="settings-item">
+                                <span>Read-aloud uses your browser's voice. OpenAI ends its speech models on 6 January 2027.</span>
                             </div>
                             <div class="settings-item" id="tts-browser-setting-item" style="display: none;">
                                 <label for="tts-browser-select">Preferred Browser</label>
@@ -5462,11 +5463,9 @@
         // TTS state variables
         let currentTTSButton = null;
         let currentBrowserUtterance = null;
-        let currentTTSAudio = null;
         let currentTTSMessageDiv = null;  // TABLETOP MODE: Track narration message for reveal state
         let currentBoundaryFallbackTimer = null;  // TABLETOP MODE: Boundary watchdog timer
         let currentEstimatedSyncInterval = null;  // TABLETOP MODE: Faux sync interval fallback
-        const ttsCache = new Map();
 
         /**
          * Sets disabled state on all portrait action buttons (Upload/Create)
@@ -8973,9 +8972,10 @@
             const voiceSelect = document.getElementById('tts-voice-select');
             const browserSelect = document.getElementById('tts-browser-select');
 
-            // Load saved engine preference
-            const savedEngine = localStorage.getItem('ttsEngine') || 'browser';
+            // Browser is the only read-aloud engine. Any stored legacy or unknown value is normalized and written back.
+            const savedEngine = 'browser';
             engineSelect.value = savedEngine;
+            localStorage.setItem('ttsEngine', savedEngine);
 
             // TABLETOP MODE: Load preferred browser from server for startup auto-open
             if (browserSelect) {
@@ -9006,17 +9006,6 @@
             populateTTSVoices(savedEngine);
             updateTTSBrowserPreferenceVisibility();
 
-            // Handle engine selection changes
-            engineSelect.addEventListener('change', function() {
-                localStorage.setItem('ttsEngine', this.value);
-                populateTTSVoices(this.value);
-                updateTTSBrowserPreferenceVisibility();
-                // Clear TTS cache when engine changes
-                ttsCache.clear();
-                // Stop any preview playing
-                stopPreview();
-            });
-
             // Handle voice selection changes
             voiceSelect.addEventListener('change', function() {
                 localStorage.setItem('ttsVoice_' + engineSelect.value, this.value);
@@ -9027,9 +9016,7 @@
             // Load browser voices when available (they load asynchronously)
             if ('speechSynthesis' in window) {
                 speechSynthesis.onvoiceschanged = () => {
-                    if (engineSelect.value === 'browser') {
-                        populateTTSVoices('browser');
-                    }
+                    populateTTSVoices('browser');
                 };
             }
 
@@ -10995,7 +10982,6 @@
                 return;
             }
 
-            const selectedEngine = getSelectedTTSEngine();
             const selectedVoice = getSelectedTTSVoice();
 
             if (currentTTSButton === button) {
@@ -11004,13 +10990,7 @@
             }
 
             stopCurrentTTS();
-
-            if (selectedEngine === 'browser') {
-                playBrowserTTS(text, selectedVoice, button, messageDiv, syncStrategy);
-            } else {
-                // OpenAI TTS always uses 'none' strategy regardless of what was requested
-                await playOpenAITTS(text, selectedVoice, selectedEngine, button, messageDiv, 'none');
-            }
+            playBrowserTTS(text, selectedVoice, button, messageDiv, syncStrategy);
         }
 
         // TABLETOP MODE: Clear Browser sync timers for boundary/faux-sync paths
@@ -11036,11 +11016,6 @@
             if (currentBrowserUtterance) {
                 speechSynthesis.cancel();
                 currentBrowserUtterance = null;
-            }
-            if (currentTTSAudio) {
-                currentTTSAudio.pause();
-                currentTTSAudio.currentTime = 0;
-                currentTTSAudio = null;
             }
             if (currentTTSButton) {
                 currentTTSButton.classList.remove('playing-tts');
@@ -11264,91 +11239,6 @@
             button.title = 'Stop playback';
             
             speechSynthesis.speak(utterance);
-        }
-        
-        // TABLETOP MODE: OpenAI TTS (no boundary sync, always uses 'none' strategy)
-        async function playOpenAITTS(text, selectedVoice, engine, button, messageDiv = null, syncStrategy = 'none') {
-            const model = engine === 'openai-hd' ? 'tts-1-hd' : 'tts-1';
-            const cacheKey = `${engine}:${selectedVoice}:${text}`;
-
-            // TABLETOP MODE: OpenAI TTS does not support boundary sync, ensure 'none' strategy
-            if (syncStrategy && syncStrategy !== 'none') {
-                console.log('[TTS] OpenAI TTS does not support sync strategy:', syncStrategy, 'using none');
-            }
-
-            if (ttsCache.has(cacheKey)) {
-                const cachedUrl = ttsCache.get(cacheKey);
-                playAudioFromUrl(cachedUrl, button, messageDiv);
-                return;
-            }
-            
-            button.disabled = true;
-            button.classList.add('loading-tts');
-            button.textContent = '...';
-            button.title = 'Generating voice...';
-            
-            try {
-                const response = await fetch('/api/tts', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify({ text: text, voice: selectedVoice, model: model })
-                });
-                
-                if (!response.ok) {
-                    const error = await response.json();
-                    throw new Error(error.error || 'TTS generation failed');
-                }
-                
-                const audioBlob = await response.blob();
-                const audioUrl = URL.createObjectURL(audioBlob);
-                
-                ttsCache.set(cacheKey, audioUrl);
-                
-                button.disabled = false;
-                button.classList.remove('loading-tts');
-                
-                playAudioFromUrl(audioUrl, button, messageDiv);
-                
-            } catch (error) {
-                console.error('OpenAI TTS Error:', error);
-                button.disabled = false;
-                button.classList.remove('loading-tts');
-                button.textContent = '>';
-                button.title = 'Play DM Voice';
-                addMessage('game-output', { type: 'error', content: `Voice generation failed: ${error.message}` });
-            }
-        }
-        
-        function playAudioFromUrl(audioUrl, button, messageDiv = null) {
-            currentTTSAudio = new Audio(audioUrl);
-            currentTTSButton = button;
-            currentTTSMessageDiv = messageDiv;  // TABLETOP MODE: Track for consistency
-            
-            currentTTSAudio.onended = () => {
-                button.classList.remove('playing-tts');
-                button.textContent = '>';
-                button.title = 'Play DM Voice';
-                currentTTSAudio = null;
-                currentTTSButton = null;
-                currentTTSMessageDiv = null;  // Clear narration reference
-            };
-            
-            currentTTSAudio.onerror = () => {
-                button.classList.remove('playing-tts');
-                button.textContent = '>';
-                button.title = 'Play DM Voice';
-                currentTTSAudio = null;
-                currentTTSButton = null;
-                currentTTSMessageDiv = null;  // Clear narration reference
-            };
-            
-            button.classList.add('playing-tts');
-            button.textContent = '[#]';
-            button.title = 'Stop DM Voice';
-            
-            currentTTSAudio.play();
         }
         
         function stopTTSPlayback() {
@@ -11599,22 +11489,6 @@
                     option.textContent = 'Default Voice';
                     voiceSelect.appendChild(option);
                 }
-            } else {
-                // OpenAI voices
-                const openaiVoices = [
-                    { value: 'fable', label: 'Fable (Storyteller)' },
-                    { value: 'onyx', label: 'Onyx (Deep)' },
-                    { value: 'nova', label: 'Nova (Warm)' },
-                    { value: 'alloy', label: 'Alloy (Neutral)' },
-                    { value: 'echo', label: 'Echo (Soft)' },
-                    { value: 'shimmer', label: 'Shimmer (Clear)' }
-                ];
-                openaiVoices.forEach(voice => {
-                    const option = document.createElement('option');
-                    option.value = voice.value;
-                    option.textContent = voice.label;
-                    voiceSelect.appendChild(option);
-                });
             }
             
             // Restore saved voice for this engine
@@ -11628,12 +11502,10 @@
         }
 
         // Preview voice with sample text
-        let previewAudio = null;
         let previewUtterance = null;
 
-        async function previewVoice() {
+        function previewVoice() {
             const btn = document.getElementById('preview-voice-btn');
-            const engine = getSelectedTTSEngine();
             const voice = getSelectedTTSVoice();
             
             // If already playing, stop it
@@ -11658,64 +11530,30 @@
             btn.textContent = '[#]';
             btn.title = 'Stop preview';
             
-            if (engine === 'browser') {
-                // Use Web Speech API
-                if (!('speechSynthesis' in window)) {
-                    resetPreviewBtn(btn);
-                    return;
-                }
-                
-                previewUtterance = new SpeechSynthesisUtterance(sampleText);
-                const voices = speechSynthesis.getVoices();
-                const selectedVoice = voices.find(v => v.name === voice);
-                if (selectedVoice) {
-                    previewUtterance.voice = selectedVoice;
-                }
-                
-                previewUtterance.onend = () => {
-                    resetPreviewBtn(btn);
-                    previewUtterance = null;
-                };
-                
-                previewUtterance.onerror = () => {
-                    resetPreviewBtn(btn);
-                    previewUtterance = null;
-                };
-                
-                speechSynthesis.speak(previewUtterance);
-            } else {
-                // Use OpenAI TTS
-                try {
-                    const model = engine === 'openai-hd' ? 'tts-1-hd' : 'tts-1';
-                    const response = await fetch('/api/tts', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ text: sampleText, voice: voice, model: model })
-                    });
-                    
-                    if (!response.ok) throw new Error('TTS failed');
-                    
-                    const audioBlob = await response.blob();
-                    const audioUrl = URL.createObjectURL(audioBlob);
-                    previewAudio = new Audio(audioUrl);
-                    
-                    previewAudio.onended = () => {
-                        resetPreviewBtn(btn);
-                        URL.revokeObjectURL(audioUrl);
-                        previewAudio = null;
-                    };
-                    
-                    previewAudio.onerror = () => {
-                        resetPreviewBtn(btn);
-                        previewAudio = null;
-                    };
-                    
-                    previewAudio.play();
-                } catch (e) {
-                    console.error('Preview error:', e);
-                    resetPreviewBtn(btn);
-                }
+            // Use Web Speech API
+            if (!('speechSynthesis' in window)) {
+                resetPreviewBtn(btn);
+                return;
             }
+
+            previewUtterance = new SpeechSynthesisUtterance(sampleText);
+            const voices = speechSynthesis.getVoices();
+            const selectedVoice = voices.find(v => v.name === voice);
+            if (selectedVoice) {
+                previewUtterance.voice = selectedVoice;
+            }
+
+            previewUtterance.onend = () => {
+                resetPreviewBtn(btn);
+                previewUtterance = null;
+            };
+
+            previewUtterance.onerror = () => {
+                resetPreviewBtn(btn);
+                previewUtterance = null;
+            };
+
+            speechSynthesis.speak(previewUtterance);
         }
 
         function resetPreviewBtn(btn) {
@@ -11729,10 +11567,6 @@
             if (previewUtterance) {
                 speechSynthesis.cancel();
                 previewUtterance = null;
-            }
-            if (previewAudio) {
-                previewAudio.pause();
-                previewAudio = null;
             }
             resetPreviewBtn(btn);
         }
