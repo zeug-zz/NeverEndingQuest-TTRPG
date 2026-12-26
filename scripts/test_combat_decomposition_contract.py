@@ -37,10 +37,10 @@ STATIC_PROMPT_HASHES = {
     "prompts/combat/combat_sim_prompt_multipc.txt": "47a22836f86a90b9c92d6c68ebf9b3d87e67410f98744275660ed0230e33cd4c",
     "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "1212aa383fc6d1fe93b6e7019e49bcfe7e06ba391c91c5403bb80790f9d23524",
     "prompts/combat/combat_sim_prompt_uncompressed.txt": "3bb128e94901f3810b97191b6db16dee9662976e951620f8fd80f57cc6fed612",
-    "prompts/combat/combat_validation_prompt.txt": "713ecd841a571ff56fe3f8a71a43a3a792c367ffe123f47c7d36555b54cdc2cf",
-    "prompts/combat/combat_validation_prompt_compressed.txt": "cdddefd67380a6bdf47dca6d428d9be17c95a619d7018616cc371063203858b5",
-    "prompts/combat/combat_validation_prompt_multipc.txt": "acf7b15a469a062b0c13c7d755196b453983451a0769e6c37dfdfc52dee2cf34",
-    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "bd952f5484f61bef3e3ffd8efaf0ee27d1e22cb5c310b41f243a8cf3f9f0adf2",
+    "prompts/combat/combat_validation_prompt.txt": "b9f9049a907a91ddfefcc7353eda423f87897896db4e6553a895b45c55527203",
+    "prompts/combat/combat_validation_prompt_compressed.txt": "6ce1318667dbcc1b7fa383c00f9213f5f0623b7c22219322c469daad7a55cf8c",
+    "prompts/combat/combat_validation_prompt_multipc.txt": "0860400931e200e9729146c134f48b8e144089a9210695efc0194d537351d63f",
+    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "34db4e777d4a69c0f8e6719309501e45afcbc1e6fd5cff16d86a986b0421b385",
 }
 
 REVIEWED_CASES = (
