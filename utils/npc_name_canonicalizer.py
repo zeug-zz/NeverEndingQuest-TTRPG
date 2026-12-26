@@ -117,7 +117,6 @@ Return ONLY the first name, nothing else. No quotes, no explanation."""
                 {"role": "user", "content": prompt}
             ],
             json_output=False,
-            max_tokens=20,
         )
 
         canonical = canonical.strip()
@@ -176,7 +175,7 @@ def get_canonical_name(full_name: str, skip_cache: bool = False) -> str:
         canonical = call_mini_model_for_name(full_name)
 
         # Validate result (must be non-empty and reasonable)
-        if not canonical or len(canonical) > 50:
+        if not canonical or len(canonical) > 50 or len(canonical.splitlines()) > 1:
             warning(f"AI returned suspicious name '{canonical}' for '{full_name}', using fallback",
                    category="name_normalization")
             canonical = simple_name_extraction(full_name)

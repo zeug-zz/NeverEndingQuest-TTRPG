@@ -264,7 +264,6 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
                 {"role": "system", "content": instructions},
                 {"role": "user", "content": request},
             ],
-            max_tokens=700,
             allow_fallback=False,
         )
         threads = _parse_reply(content, party_names)

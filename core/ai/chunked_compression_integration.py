@@ -23,6 +23,10 @@ from utils.enhanced_logger import debug, info, warning, error, set_script_name
 # Set script name for logging
 set_script_name("chunked_compression_integration")
 
+# TABLETOP MODE: set while an attempt is unfinished; a failed or abandoned one
+# leaves it set, so compression is not retried until the next process start.
+_compression_blocked = False
+
 def check_and_perform_chunked_compression(conversation_file="modules/conversation_history/conversation_history.json"):
     """
     Check if chunked compression is needed and perform it if necessary.
@@ -34,6 +38,7 @@ def check_and_perform_chunked_compression(conversation_file="modules/conversatio
     Returns:
         bool: True if compression was performed, False otherwise
     """
+    global _compression_blocked
     debug("COMPRESSION_CHECK: Checking if chunked compression is needed", category="compression")
     
     # Check if auto compression is enabled
@@ -57,6 +62,8 @@ def check_and_perform_chunked_compression(conversation_file="modules/conversatio
             if '=== LOCATION SUMMARY ===' in content:
                 if '[AI-Generated Chronicle Summary]' in content:
                     last_chronicle_idx = i
+                    # TABLETOP MODE: match chunked_compression's count.
+                    location_summary_count = 0
                 else:
                     # Only count summaries after the last chronicle
                     if i > last_chronicle_idx:
@@ -66,6 +73,10 @@ def check_and_perform_chunked_compression(conversation_file="modules/conversatio
         
         # Check if we've hit the trigger threshold
         if location_summary_count >= COMPRESSION_TRIGGER:
+            if _compression_blocked:
+                debug("COMPRESSION_CHECK: Skipped after an earlier unfinished attempt", category="compression")
+                return False
+            _compression_blocked = True
             info(f"COMPRESSION_TRIGGER: Compression trigger reached ({location_summary_count} >= {COMPRESSION_TRIGGER})! Performing chunked compression", category="compression")
             
             # Create a backup before compression if enabled
@@ -92,6 +103,7 @@ def check_and_perform_chunked_compression(conversation_file="modules/conversatio
                     if compressed_data:
                         safe_json_dump(compressed_data, conversation_file)
                         info(f"SUCCESS: Updated {conversation_file} with compressed version", category="compression")
+                        _compression_blocked = False
                         return True
                     else:
                         error("FAILURE: Failed to load compressed data", category="compression")

@@ -14,7 +14,6 @@ preserving critical game information while compressing narrative content.
 import json
 import os
 import re
-import time
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 from datetime import datetime
@@ -23,7 +22,6 @@ from dataclasses import dataclass
 # Import local modules
 from utils.token_estimator import TokenEstimator
 from utils.llm_router import llm
-from utils.ai_client_factory import handle_provider_error
 import config
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 
@@ -457,15 +455,11 @@ Produce a narrative in the style of a campaign journal or game codex entry. Do n
                               original_messages: List[Dict] = None) -> str:
         """
         Generate AI-powered chronicle summary using exact prompts from claude.txt
-        Includes retry logic for API failures
         """
-        max_retries = 3
-        retry_delay = 2  # seconds
-        
-        for attempt in range(max_retries):
-            try:
-                # Use exact prompts from claude.txt (updated version)
-                system_prompt = """You are a narrative design assistant trained to convert sequential TTRPG-style location logs into richly detailed, emotionally resonant chronicle summaries. You write with a tone that blends elevated fantasy prose, atmospheric worldbuilding, and declarative clarity. Your goal is to compress multiple location entries into a seamless narrative arc that captures exploration, discovery, character actions, intense combat, magical rituals, social tension, emotional consequences, ambient detail, AND the intimate human moments that make characters real.
+        # TABLETOP MODE: one attempt chain - the router owns retries and
+        # fallback. Failures propagate; no token cap (reasoning models).
+        # Use exact prompts from claude.txt (updated version)
+        system_prompt = """You are a narrative design assistant trained to convert sequential TTRPG-style location logs into richly detailed, emotionally resonant chronicle summaries. You write with a tone that blends elevated fantasy prose, atmospheric worldbuilding, and declarative clarity. Your goal is to compress multiple location entries into a seamless narrative arc that captures exploration, discovery, character actions, intense combat, magical rituals, social tension, emotional consequences, ambient detail, AND the intimate human moments that make characters real.
 
 **Your Sacred Duty**: Beyond tracking locations and events, you must capture the heartbeat of relationships-the lingering glances, whispered confessions, playful banter, desperate kisses, and tender moments that define who these characters truly are. The dungeon corridors and forest paths are merely stages where love blooms, friendships deepen, and desires ignite.
 
@@ -478,11 +472,11 @@ Produce a narrative in the style of a campaign journal or game codex entry. Do n
 - Personal quirks, habits, fears, and desires
 - How characters touch, look at, and respond to each other
 - The heat of passion and the tenderness of quiet moments"""
-                
-                # Format the actual conversation text to compress
-                conversation_text = self._format_messages_for_compression(original_messages or [])
-                
-                user_prompt = f"""Given the following sequential location transitions and logs, generate a single, highly detailed chronicle summary that:
+        
+        # Format the actual conversation text to compress
+        conversation_text = self._format_messages_for_compression(original_messages or [])
+        
+        user_prompt = f"""Given the following sequential location transitions and logs, generate a single, highly detailed chronicle summary that:
 
 1. **Compresses all location segments** into one fluid narrative without using headings, bullet points, or dialogue labels.
 2. **Maintains chronological continuity**, including who did what, where, and why.
@@ -524,43 +518,24 @@ CRITICAL: Your narrative must include all location names from the journey progre
 
 Your output should read like a published game codex, narrative recap, or campaign journal entry written by a bard who was intimate with the party's secrets. Never reference this prompt or the data format -- just write the immersive chronicle that shows both the party's journey through every listed location AND the evolution of their bonds."""
 
-                # Make API call to OpenAI - purely agentic, no artificial limits
-                max_retries = 3
-                for attempt in range(max_retries):
-                    try:
-                        response = llm.call(
-                            task="location_summarizer",
-                            messages=[
-                                {"role": "system", "content": system_prompt},
-                                {"role": "user", "content": user_prompt}
-                            ],
-                            json_output=False,
-                            max_tokens=650,
-                        )
-                        break
-                    except Exception as e:
-                        error_result = handle_provider_error(e, "location_summarizer")
-                        if error_result["should_fallback"] and attempt < max_retries - 1:
-                            continue
-                        raise
-                
-                # Extract the generated chronicle
-                chronicle = response.strip()
-                
-                # Add a note about AI generation
-                return f"{chronicle}\n\n[AI-Generated Chronicle Summary]"
-                
-            except Exception as e:
-                if attempt < max_retries - 1:
-                    warning(f"AI_RETRY: Chronicle generation attempt {attempt + 1} failed, retrying...", category="summarization")
-                    import time
-                    time.sleep(retry_delay)
-                    continue
-                else:
-                    error(f"AI_FAILURE: Failed to generate AI chronicle after {max_retries} attempts: {e}", exception=e, category="summarization")
-                    raise RuntimeError(f"AI chronicle generation failed after {max_retries} attempts: {e}")
-    
-    
+        response = llm.call(
+            task="location_summarizer",
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ],
+            json_output=False,
+        )
+
+        chronicle = (response or "").strip()
+        # TABLETOP MODE: an empty chronicle must never replace history.
+        if not chronicle:
+            raise RuntimeError("AI chronicle generation returned empty text")
+
+        # Add a note about AI generation
+        return f"{chronicle}\n\n[AI-Generated Chronicle Summary]"
+
+
     def _create_empty_summary(self, start_location: str, end_location: str) -> Dict:
         """Create summary for empty message set"""
         return {
