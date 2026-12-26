@@ -17,7 +17,7 @@ from utils.file_operations import safe_write_json
 # TABLETOP MODE: The one line players see; details go to the log.
 TURN_FAILED_LINE = (
     "Dungeon Master: [SYSTEM] That turn did not go through, so nothing changed. "
-    "Please enter it again."
+    "Please enter it again. If it keeps happening, /end_combat leaves the fight."
 )
 TURN_NOT_RESTORED_LINE = (
     "Dungeon Master: [SYSTEM] That turn did not go through. "
