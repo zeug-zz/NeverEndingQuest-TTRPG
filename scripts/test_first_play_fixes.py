@@ -134,6 +134,18 @@ def _calls_named(nodes, name):
     ]
 
 
+RESTART_ORDER = ("emit", "socketio.sleep", "_clear_message_cache", "os._exit")
+
+
+def _call_name(call):
+    func = call.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        return f"{func.value.id}.{func.attr}"
+    return None
+
+
 def _restore_complete_emits(nodes):
     return [
         call
@@ -145,7 +157,7 @@ def _restore_complete_emits(nodes):
 
 
 class TestRestoreClearsScreenHistory(unittest.TestCase):
-    """Only a successful Load clears the transcript cache, before the reload event."""
+    """Only a successful Load clears the transcript cache, last, right before exit."""
 
     def test_success_branches_clear_cache_before_reload_and_failure_keeps_it(self):
         tree = ast.parse((REPO_ROOT / "web" / "web_interface.py").read_text(encoding="utf-8"))
@@ -160,10 +172,14 @@ class TestRestoreClearsScreenHistory(unittest.TestCase):
         ]
         self.assertEqual(len(success_ifs), 2, "expected restoreGame and restoreArchiveZip")
         for node in success_ifs:
-            clears = _calls_named(node.body, helper)
-            self.assertEqual(len(clears), 1)
-            emit_line = _restore_complete_emits(node.body)[0].lineno
-            self.assertLess(clears[0].lineno, emit_line)
+            calls = sorted(
+                (call.lineno, _call_name(call))
+                for stmt in node.body
+                for call in ast.walk(stmt)
+                if isinstance(call, ast.Call)
+            )
+            ordered = [name for _, name in calls if name in RESTART_ORDER]
+            self.assertEqual(ordered, list(RESTART_ORDER))
             self.assertEqual(_calls_named(node.orelse, helper), [])
 
         helper_defs = [

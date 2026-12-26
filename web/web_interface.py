@@ -3634,10 +3634,10 @@ def handle_action(data):
                 success, message = manager.restore_save_game(save_folder)
 
             if success:
-                _clear_message_cache()  # TABLETOP MODE: rolled-back lines must not reload
                 emit('restore_complete', {'message': 'Game restored successfully. Server restarting...'})
                 socketio.sleep(1)
                 print("INFO: Game restore successful. Server is shutting down for restart.")
+                _clear_message_cache()  # TABLETOP MODE: clear last so lines printed during the wait stay out
                 os._exit(0)
             else:
                 emit('error', {'message': f"Restore failed: {message}"})
@@ -3654,10 +3654,10 @@ def handle_action(data):
             success, message = manager.restore_save_game_archive(zip_name)
 
             if success:
-                _clear_message_cache()  # TABLETOP MODE: rolled-back lines must not reload
                 emit('restore_complete', {'message': 'Game restored successfully. Server restarting...'})
                 socketio.sleep(1)
                 print("INFO: Archive zip restore successful. Server is shutting down for restart.")
+                _clear_message_cache()  # TABLETOP MODE: clear last so lines printed during the wait stay out
                 os._exit(0)
             else:
                 emit('error', {'message': f"Restore failed: {message}"})
