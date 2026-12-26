@@ -2237,62 +2237,8 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
 
             save_conversation_history(conversation_history)
 
-            # GENERATE TRANSITION NARRATION using the transition_prompt
-            info(
-                "STATE_CHANGE: Generating transition narration using AI",
-                category="location_transitions",
-            )
-            try:
-                # Build prompt for transition narration
-                transition_messages = [
-                    {
-                        "role": "system",
-                        "content": "You are a skilled Dungeon Master narrating a location transition.",
-                    },
-                    {"role": "user", "content": transition_prompt},
-                ]
-                transition_observer = make_legacy_receipt_observer(
-                    messages=transition_messages,
-                    trace_site="transition_narration",
-                    track_usage=USAGE_TRACKING_AVAILABLE,
-                )
-                transition_response = llm.call(
-                    task="dm_main",
-                    messages=transition_messages,
-                    json_output=False,
-                    temperature=0.7,
-                    observer=transition_observer,
-                )
-                transition_narration = transition_response.strip()
-                info(
-                    "SUCCESS: Transition narration generated",
-                    category="location_transitions",
-                )
-
-                # Save transition narration to conversation history as assistant message
-                conversation_history.append(
-                    {"role": "assistant", "content": transition_narration}
-                )
-                save_conversation_history(conversation_history)
-                debug(
-                    "SUCCESS: Transition narration saved to conversation history",
-                    category="location_transitions",
-                )
-
-            except GameLLMTerminalError:
-                raise
-            except Exception as e:
-                error(
-                    f"FAILURE: Failed to generate transition narration",
-                    exception=e,
-                    category="location_transitions",
-                )
-                transition_narration = f"The party travels to {new_location_name}."
-                # Save fallback narration too
-                conversation_history.append(
-                    {"role": "assistant", "content": transition_narration}
-                )
-                save_conversation_history(conversation_history)
+            # TABLETOP MODE: the reply's own narration is what players see, so the
+            # marker is the only history a move adds.
 
             # TABLETOP MODE: transitionLocation commits in-module only.
             # Module changes belong to the explicit updatePartyTracker path.

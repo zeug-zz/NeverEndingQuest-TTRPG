@@ -5577,12 +5577,8 @@
       "path": "scripts/test_transition_router_migration.py",
       "kind": "unittest",
       "tier": "core",
-      "tripwire_helpers": [
-        "core_chat_test_safety"
-      ],
-      "provider_network_markers": [
-        "openai"
-      ],
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": true
     },

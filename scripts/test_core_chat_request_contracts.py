@@ -193,7 +193,6 @@ PROMPT_ASSEMBLY_TARGETS = {
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): ("prompt",),
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): ("api_messages",),
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): ("system_prompt", "user_prompt"),
-    ("core/ai/action_handler.py", "process_action"): ("transition_messages",),
     ("core/ai/action_handler.py", "get_ai_npc_movement_decision"): ("system_prompt", "user_prompt"),
 }
 PROMPT_ASSEMBLY_HELPERS = {
@@ -230,7 +229,6 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): "7decbcf854b892139d6060d3b53f9c1f717df7f4b3682089c4972c721b521f4a",
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): "f68aef2f99636ddcf64292d4b13b07ee9b51a75b642a1b2926179a497602a9a6",
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): "d35bf17e581c9f9a4ae48b95fc7b1f0e86ea2943c84e4583d6aeac4fad4c24e8",
-    ("core/ai/action_handler.py", "process_action"): "dcf6ab5ab021b73b44d0f1d77812083140232080dbbce51815d6412a7acf3dec",
     ("core/ai/action_handler.py", "get_ai_npc_movement_decision"): "cdd81c5e06e85c05fb7e9e8e5d98311a3977741bb6da540b1c292c75412d6a3a",
 }
 PROMPT_ASSET_BASELINES = {
@@ -374,7 +372,6 @@ def _request_fixture_namespace(events):
         "validation_conversation": fixture_messages,
         "narration_request_messages": fixture_messages,
         "validation_messages_to_send": fixture_messages,
-        "transition_messages": fixture_messages,
         "dialogue_summary_prompt": fixture_messages,
         "api_messages": fixture_messages,
         "system_prompt": "fixture system bytes",
@@ -391,7 +388,6 @@ def _request_fixture_namespace(events):
         "USAGE_TRACKING_AVAILABLE": True,
         "observer": lambda *args, **kwargs: None,
         "validation_receipt_observer": lambda *args, **kwargs: None,
-        "transition_observer": lambda *args, **kwargs: None,
         "get_chat_completion_params": lambda task, model, **kwargs: _params(events, task, model, **kwargs),
         "get_completion_params": lambda task, model, **kwargs: _params(events, task, model, **kwargs),
         "request_chat_completion_with_recovery": __import__(
@@ -729,8 +725,8 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             with self.subTest(changed=ast.dump(changed, include_attributes=False)):
                 self.assertNotEqual(baseline_digest, _assembly_digest_for_function(changed, {"messages"})[0])
 
-    def test_pre_migration_prompt_assembly_ast_and_asset_goldens_cover_all_15_owners(self):
-        self.assertEqual(len(PROMPT_ASSEMBLY_BASELINES), 15)
+    def test_pre_migration_prompt_assembly_ast_and_asset_goldens_cover_all_14_owners(self):
+        self.assertEqual(len(PROMPT_ASSEMBLY_BASELINES), 14)
         for key, expected in PROMPT_ASSEMBLY_BASELINES.items():
             with self.subTest(owner=key):
                 actual, node_count = _prompt_assembly_digest(*key)
@@ -742,7 +738,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                 actual = hashlib.sha256((ROOT / relative_path).read_bytes()).hexdigest()
                 self.assertEqual(actual, expected)
 
-    def test_all_15_actual_producer_requests_execute_with_fake_clients_and_task_params(self):
+    def test_all_14_actual_producer_requests_execute_with_fake_clients_and_task_params(self):
         operation_specs = [
             ("main.py", "generate_arrival_narration", 1),
             ("main.py", "generate_seamless_transition_narration", 1),
@@ -757,7 +753,6 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             ("core/combat/combat_manager.py", "generate_combat_round_summary", 1),
             ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker", 1),
             ("core/ai/action_handler.py", "_ai_analyze_starting_location", 1),
-            ("core/ai/action_handler.py", "process_action", 1),
             ("core/ai/action_handler.py", "get_ai_npc_movement_decision", 1),
         ]
         all_events = []
@@ -826,7 +821,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                 all_events.extend(events)
                 executed += 1
 
-        self.assertEqual(executed, 18)
+        self.assertEqual(executed, 17)
         observed_tasks = {event[1] for event in all_events if event[0] == "task"}
         observed_tasks.update(event[1]["task"] for event in all_events if event[0] == "router")
         self.assertTrue({"dm_main", "dm_validation", "summaries", "combat_main",
@@ -1544,44 +1539,6 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
         self.assertEqual(sum(_name(call) == "llm.call" for call in _calls(movement)), 1)
         self.assertFalse(any(_name(call).endswith("chat.completions.create") for call in _calls(movement)))
         self.assertFalse(any(_name(call) == "create_chat_client" for call in _calls(movement)))
-
-    def test_actual_process_action_transition_block_preserves_request_history_and_save_order(self):
-        transition_owner = _owner_functions("core/ai/action_handler.py")["process_action"]
-        block = next(
-            node for node in ast.walk(transition_owner)
-            if isinstance(node, ast.Try)
-            and any(_name(call) == "llm.call" for call in _calls(node))
-        )
-        events = []
-        history = [{"role": "user", "content": "go north"}]
-
-        def fake_call(**kwargs):
-            events.append(("router", kwargs))
-            return "The party reaches the tower."
-
-        namespace = {
-            "llm": SimpleNamespace(call=fake_call),
-            "make_legacy_receipt_observer": lambda **kwargs: events.append(("observer", kwargs)) or "observer",
-            "USAGE_TRACKING_AVAILABLE": True,
-            "GameLLMTerminalError": RuntimeError,
-            "transition_prompt": "Exact transition prompt fixture.",
-            "new_location_name": "The Tower",
-            "conversation_history": history,
-            "save_conversation_history": lambda value: events.append(("save", copy.deepcopy(value))),
-            "debug": lambda *a, **k: None,
-            "info": lambda *a, **k: None,
-            "warning": lambda *a, **k: None,
-            "error": lambda *a, **k: None,
-        }
-        module = ast.Module(body=[block], type_ignores=[])
-        exec(compile(ast.fix_missing_locations(module), "<process-action-transition-block>", "exec"), namespace)
-        self.assertEqual(history[-1], {"role": "assistant", "content": "The party reaches the tower."})
-        self.assertEqual([event[0] for event in events], ["observer", "router", "save"])
-        request = events[1][1]
-        self.assertEqual(request["task"], "dm_main")
-        self.assertIs(request["json_output"], False)
-        self.assertEqual(request["temperature"], 0.7)
-        self.assertEqual(_message_digest(request["messages"]), "417d070c9a52f643b020e823d5e39f362bb7cb53146cf21d45fc055114a9e773")
 
     def test_tripwires_are_untouched_by_provider_free_selected_requests(self):
         _TRIPWIRES.assert_untouched(self)
