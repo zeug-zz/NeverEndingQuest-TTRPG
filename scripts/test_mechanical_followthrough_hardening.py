@@ -362,7 +362,8 @@ class TestVisibleHostileExtraction(unittest.TestCase):
             if path.endswith("modules/The_Thornwood_Watch/areas/RO001.json"):
                 return area_data
             if path.endswith("thorn_touched_dryad_sylara.json"):
-                return {"name": "Thorn-Touched Dryad Sylara", "class": "NPC", "level": 3}
+                # TABLETOP MODE: A case-only difference keeps the sheet's spelling.
+                return {"name": "thorn-touched dryad sylara", "class": "NPC", "level": 3}
             return None
 
         def emit(event_name, payload):
@@ -377,6 +378,10 @@ class TestVisibleHostileExtraction(unittest.TestCase):
 
         payload = emitted.get("party_data_response", {})
         self.assertEqual(payload.get("location_npcs"), [], "Recruited source identity should suppress duplicate location NPC emission")
+        self.assertEqual(
+            [member["name"] for member in payload["members"] if member["type"] == "npc"],
+            ["thorn-touched dryad sylara"],
+        )
 
 
 class TestPreCombatHostilePresenceSourceContracts(unittest.TestCase):

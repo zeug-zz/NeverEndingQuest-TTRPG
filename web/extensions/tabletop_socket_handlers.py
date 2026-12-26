@@ -470,8 +470,12 @@ def handle_party_data_request_impl(emit_fn: Callable[..., None], error_fn: Calla
                             npc_image_meta = _build_image_metadata(npc_slug, current_module)
 
                             emitted_name = npc_display_name
-                            if not source_metadata_present:
-                                emitted_name = npc_data.get('name', npc_display_name)
+                            # TABLETOP MODE: Prefer sheet spelling for case-only differences.
+                            sheet_name = npc_data.get('name', npc_display_name)
+                            if not source_metadata_present or (
+                                isinstance(sheet_name, str) and sheet_name.casefold() == npc_display_name.casefold()
+                            ):
+                                emitted_name = sheet_name
 
                             party_members.append({
                                 'name': emitted_name,
