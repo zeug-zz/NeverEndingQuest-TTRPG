@@ -59,9 +59,12 @@ Handles save and restore functionality for game state preservation.
 # the module-centric architecture and data integrity principles.
 # ============================================================================
 
+import glob
 import json
 import os
+import re
 import shutil
+import sys
 import tempfile
 import zipfile
 import time
@@ -80,6 +83,7 @@ from utils.pc_manager import (
 from utils.module_path_manager import ModulePathManager
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
+from core.memory.players_diary import PLAYERS_DIARY_BOOKMARK_PATH, PLAYERS_DIARY_PATH
 
 # TABLETOP MODE: Memory foundation integration for Many Worlds support
 try:
@@ -90,6 +94,7 @@ try:
         snapshot_memory_db,
         validate_memory_package,
     )
+    from core.memory.memory_ingest import backfill_memory_db_from_histories
     from core.memory.session_diary import confirm_diary_for_save
     MEMORY_PARITY_ENABLED = True
     SESSION_DIARY_ENABLED = True
@@ -101,9 +106,22 @@ except ImportError:
 # Restore context file for fork-on-first-save-after-restore behavior
 RESTORE_CONTEXT_FILE = "modules/conversation_history/restore_context.json"
 
+# TABLETOP MODE: The files memory is refilled from after a load without a memory package
+MEMORY_HISTORY_FILES = {
+    "journal_path": "journal.json",
+    "conversation_path": "modules/conversation_history/conversation_history.json",
+    "combat_history_path": "modules/conversation_history/combat_conversation_history.json",
+}
+
 # TABLETOP MODE: Root archive export directory for USB-portable campaign archives
 # Archives are exported here for easy external backup/transport
 ARCHIVE_EXPORTS_DIR = "archive_exports"
+
+# TABLETOP MODE: The only folders the app writes and reads portraits in.
+PORTRAIT_FOLDERS = ("web/static/portraits/", "modules/*/portraits/")
+_PORTRAIT_PATH = re.compile(
+    "|".join(re.escape(folder).replace(r"\*", "[^/]+") for folder in PORTRAIT_FOLDERS)
+)
 
 # Set script name for logging
 set_script_name(__name__)
@@ -115,6 +133,7 @@ class SaveGameManager:
         self.current_module = None
         self.path_manager = None
         self._current_worldline: Optional[str] = None
+        self.last_save_path: Optional[str] = None
         self._initialize_module_context()
     
     def _initialize_module_context(self):
@@ -231,6 +250,9 @@ class SaveGameManager:
             "characters/",
             # TABLETOP MODE: what companions remember belongs to the timeline
             "data/companion_memories/",
+            # TABLETOP MODE: the Diary text the players read, and how far it got
+            PLAYERS_DIARY_PATH,
+            PLAYERS_DIARY_BOOKMARK_PATH,
             
             # Character portraits (added for portrait system)
             "web/static/portraits/",
@@ -271,7 +293,6 @@ class SaveGameManager:
         ])
         
         # Add active encounter files using glob
-        import glob
         encounter_files = glob.glob("modules/encounters/encounter_*.json")
         essential_files.extend(encounter_files)
         
@@ -343,15 +364,27 @@ class SaveGameManager:
             "icons/",
         ]
     
-    def should_include_file(self, filepath: str, save_mode: str = "essential") -> bool:
-        """Determine if a file should be included in the save"""
+    def should_include_file(
+        self,
+        filepath: str,
+        save_mode: str = "essential",
+        listed: Optional[List[str]] = None,
+    ) -> bool:
+        """Determine if a file should be included in the save.
+
+        ``listed`` is the result of _listed_entries, so a save builds it once.
+        """
         # Convert to forward slashes for consistent pattern matching
         filepath = filepath.replace("\\", "/")
-        
-        # Special case: Always include portrait images
-        if "/portraits/" in filepath and filepath.endswith(".png"):
+
+        # Special case: Always include portrait images from the portrait folders
+        if _PORTRAIT_PATH.match(filepath) and filepath.endswith(".png"):
             return True
-        
+
+        # TABLETOP MODE: the one markdown file that is game state
+        if filepath == PLAYERS_DIARY_PATH:
+            return True
+
         # Check exclusion patterns
         excluded_patterns = self.get_excluded_patterns()
         for pattern in excluded_patterns:
@@ -365,43 +398,72 @@ class SaveGameManager:
             else:
                 if pattern in filepath:
                     return False
-        
-        # Check if it's an essential file
-        essential_files = self.get_essential_files()
-        for essential in essential_files:
-            if essential.endswith("/"):
-                # Directory pattern
-                if filepath.startswith(essential):
-                    return True
-            elif essential.endswith("*"):
-                # Wildcard pattern
-                if filepath.startswith(essential[:-1]):
-                    return True
-            else:
-                # Exact file
-                if filepath == essential:
-                    return True
-        
+
         # Special check for encounter files
         if filepath.startswith("modules/encounters/encounter_") and filepath.endswith(".json"):
             return True
-        
-        # For full save mode, also check optional files
-        if save_mode == "full":
-            optional_files = self.get_optional_files()
-            for optional in optional_files:
-                if optional.endswith("/"):
-                    if filepath.startswith(optional):
-                        return True
-                elif optional.endswith("*"):
-                    if filepath.startswith(optional[:-1]):
-                        return True
-                else:
-                    if filepath == optional:
-                        return True
-        
+
+        if listed is None:
+            listed = self._listed_entries(save_mode)
+        for entry in listed:
+            if entry.endswith("/"):
+                # Directory pattern
+                if filepath.startswith(entry):
+                    return True
+            elif entry.endswith("*"):
+                # Wildcard pattern
+                if filepath.startswith(entry[:-1]):
+                    return True
+            else:
+                # Exact file
+                if filepath == entry:
+                    return True
+
         return False
-    
+
+    def _listed_entries(self, save_mode: str) -> List[str]:
+        """Essential entries, plus the optional ones for a full save."""
+        entries = self.get_essential_files()
+        if save_mode == "full":
+            entries = entries + self.get_optional_files()
+        return entries
+
+    def _collect_save_files(self, save_mode: str) -> Tuple[List[str], int]:
+        """Return (files to copy, files passed over).
+
+        TABLETOP MODE: only what the save lists and portrait folders name is
+        walked, never the whole repository.
+        """
+        listed = self._listed_entries(save_mode)
+        candidates = set()
+        for entry in listed + list(PORTRAIT_FOLDERS):
+            for match in glob.glob(entry.rstrip("/")):
+                if not os.path.isdir(match):
+                    candidates.add(match.replace("\\", "/"))
+                    continue
+                for root, _dirs, files in os.walk(match):
+                    candidates.update(os.path.join(root, name).replace("\\", "/") for name in files)
+
+        included = sorted(
+            path for path in candidates
+            if not self._in_skipped_directory(path)
+            and self.should_include_file(path, save_mode, listed)
+        )
+        return included, len(candidates) - len(included)
+
+    def _in_skipped_directory(self, filepath: str) -> bool:
+        """True when a folder on the way to the file is never saved."""
+        directory = os.path.dirname(filepath)
+        # Never nest one save inside another
+        if "saved_games" in directory or "save_20" in directory:
+            return True
+        patterns = [p for p in self.get_excluded_patterns() if "/" not in p]
+        return any(
+            part.startswith(pattern[:-1]) if pattern.endswith("*") else part == pattern
+            for part in directory.split("/")
+            for pattern in patterns
+        )
+
     def get_save_directory(self) -> str:
         """Get the save directory for the current module"""
         if not self.current_module:
@@ -913,13 +975,65 @@ class SaveGameManager:
         self._save_restore_context(context)
         self._current_worldline = None
     
-    def create_save_game(self, description: str = "", save_mode: str = "essential") -> Tuple[bool, str]:
+    def _create_save_directory(self) -> str:
+        """TABLETOP MODE: A new folder; two saves in one second never share one."""
+        stem = f"{self.get_save_directory()}/save_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        os.makedirs(os.path.dirname(stem), exist_ok=True)
+        for number in range(100):
+            save_path = f"{stem}_{number}" if number else stem
+            try:
+                os.mkdir(save_path)
+                return save_path
+            except FileExistsError:
+                continue
+        raise OSError(f"No free save folder name for {stem}")
+
+    def _save_current_game_first(self, save_folder: str) -> Optional[str]:
+        """TABLETOP MODE: Keep a way back before a load that empties memory.
+
+        Returns None once a complete save exists, else why it does not.
+        """
+        self.last_save_path = None
+        success, message = self.create_save_game(f"Before loading {save_folder}", confirm_diary=False)
+        if success:
+            metadata = safe_read_json(f"{self.last_save_path}/save_metadata.json") or {}
+            complete = metadata.get("file_statistics", {}).get("files_failed") == 0
+            if os.path.exists(DEFAULT_MEMORY_DB_PATH):
+                complete = complete and metadata.get("memory_package", {}).get("status") == "success"
+            if complete:
+                return None
+            message = "the save is incomplete"
+
+        # A broken save must not pass for a way back, nor fill the disk.
+        if self.last_save_path:
+            shutil.rmtree(self.last_save_path, ignore_errors=True)
+        failure = f"Nothing was loaded: the current game could not be saved first ({message})"
+        error(f"FAILURE: {failure}", category="save_game")
+        return failure
+
+    def _refill_memory_from_histories(self) -> str:
+        """TABLETOP MODE: Read the restored histories into the clean memory DB."""
+        result = backfill_memory_db_from_histories(
+            db_path=DEFAULT_MEMORY_DB_PATH,
+            batch_size=100,
+            max_rows=sys.maxsize,
+            **MEMORY_HISTORY_FILES,
+        )
+        if result.get("status") != "success":
+            error(f"FAILURE: Memory refill failed: {result.get('message')}", category="save_game")
+            return f"Memory refill failed: {result.get('message')}"
+        return f"Memory refilled: {result.get('events_created', 0)} entries"
+
+    def create_save_game(
+        self, description: str = "", save_mode: str = "essential", *, confirm_diary: bool = True
+    ) -> Tuple[bool, str]:
         """
         Create a save game with the specified mode.
         
         Args:
             description: User description for the save
             save_mode: "essential" for minimal save, "full" for complete save
+            confirm_diary: False makes no Diary checkpoint, so no model call
             
         Returns:
             Tuple of (success: bool, message: str)
@@ -928,13 +1042,9 @@ class SaveGameManager:
             # TABLETOP MODE: Capture an existing legacy campaign's minted scope in the save.
             if os.path.exists(CAMPAIGN_FILE) and get_or_create_campaign_instance_id() is None:
                 return False, "Failed to persist campaign instance identity"
-            # Generate timestamp for save directory
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            save_dir = self.get_save_directory()
-            save_path = f"{save_dir}/save_{timestamp}"
-            
             # Create save directory
-            os.makedirs(save_path, exist_ok=True)
+            save_path = self._create_save_directory()
+            self.last_save_path = save_path
             info(f"FILE_OP: Created save directory: {save_path}", category="save_game")
             
             # Generate and save metadata
@@ -945,59 +1055,26 @@ class SaveGameManager:
             
             # Copy files based on save mode
             copied_files = []
-            skipped_files = []
-            
-            # Walk through all files in the current directory
-            for root, dirs, files in os.walk("."):
-                # Skip the save directory itself
-                if save_path in root:
-                    continue
-                
-                # Skip any saved_games directories to prevent recursive nesting
-                if "saved_games" in root or "save_20" in root:
-                    continue
-                
-                # Skip directories that should be excluded
-                dirs[:] = [d for d in dirs if not any(
-                    d == "saved_games" or 
-                    d.startswith("save_20") or
-                    (d.startswith(pattern[:-1]) if pattern.endswith("*") else d == pattern)
-                    for pattern in self.get_excluded_patterns() 
-                    if "/" not in pattern
-                )]
-                
-                # Process files
-                for file in files:
-                    file_path = os.path.join(root, file).replace("\\", "/")
-                    # Remove leading ./
-                    if file_path.startswith("./"):
-                        file_path = file_path[2:]
-                    
-                    if self.should_include_file(file_path, save_mode):
-                        # Copy this file
-                        source_path = file_path
-                        dest_path = f"{save_path}/{file_path}"
-                        
-                        # Ensure destination directory exists
-                        dest_dir = os.path.dirname(dest_path)
-                        if dest_dir:
-                            os.makedirs(dest_dir, exist_ok=True)
-                        
-                        try:
-                            shutil.copy2(source_path, dest_path)
-                            copied_files.append(file_path)
-                            debug(f"FILE_OP: Copied: {file_path}", category="save_game")
-                        except Exception as e:
-                            error(f"FAILURE: Failed to copy {file_path}", exception=e, category="save_game")
-                            skipped_files.append(file_path)
-                    else:
-                        skipped_files.append(file_path)
-            
+            selected_files, passed_over = self._collect_save_files(save_mode)
+            failed_copies = 0
+
+            for file_path in selected_files:
+                dest_path = f"{save_path}/{file_path}"
+                os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+                try:
+                    shutil.copy2(file_path, dest_path)
+                    copied_files.append(file_path)
+                    debug(f"FILE_OP: Copied: {file_path}", category="save_game")
+                except Exception as e:
+                    error(f"FAILURE: Failed to copy {file_path}", exception=e, category="save_game")
+                    failed_copies += 1
+
             # Update metadata with file statistics
             metadata["file_statistics"] = {
                 "files_copied": len(copied_files),
-                "files_skipped": len(skipped_files),
-                "total_files_processed": len(copied_files) + len(skipped_files),
+                "files_skipped": passed_over + failed_copies,
+                "files_failed": failed_copies,
+                "total_files_processed": len(selected_files) + passed_over,
             }
 
             # TABLETOP MODE: Export memory DB package for Many Worlds support
@@ -1014,7 +1091,10 @@ class SaveGameManager:
 
             # TABLETOP MODE: Confirm diary checkpoint only after save viability is established.
             # This keeps save failures from creating canon diary entries for aborted saves.
-            diary_checkpoint_result = self._confirm_session_diary_checkpoint(metadata)
+            if confirm_diary:
+                diary_checkpoint_result = self._confirm_session_diary_checkpoint(metadata)
+            else:
+                diary_checkpoint_result = {"status": "skipped"}
             metadata["session_diary"] = diary_checkpoint_result
 
             # TABLETOP MODE: Best-effort refresh of exported memory package after diary confirmation
@@ -1133,6 +1213,10 @@ class SaveGameManager:
             preflight = self._preflight_validate_memory_package(save_path)
             if preflight.get("status") == "error":
                 return False, f"Restore preflight failed: {preflight.get('message')}"
+            if preflight.get("status") == "legacy":
+                failure = self._save_current_game_first(save_folder)
+                if failure:
+                    return False, failure
 
             # Delegate to shared restore pipeline
             success, message = self._execute_restore_core(save_path, metadata)
@@ -1214,6 +1298,23 @@ class SaveGameManager:
         save_games.sort(key=lambda x: x.get("save_timestamp", ""), reverse=True)
         return save_games
 
+    def _describe_archive(self, zip_path: str) -> Dict[str, Any]:
+        """TABLETOP MODE: What the Load warning needs to know about an archive."""
+        try:
+            with zipfile.ZipFile(zip_path) as archive:
+                names = [name.split("/") for name in archive.namelist()]
+        except (OSError, zipfile.BadZipFile) as e:
+            warning(f"ARCHIVE_EXPORT: Could not read {zip_path}: {e}", category="save_game")
+            return {}
+        folders = [parts[0] for parts in names if parts[1:] == ["save_metadata.json"]]
+        if len(folders) != 1:
+            return {}
+        package = [folders[0], "memory_db_package"]
+        return {
+            "save_folder": folders[0],
+            "memory_package_present": any(parts[:2] == package for parts in names),
+        }
+
     def list_archive_exports(self) -> List[Dict[str, Any]]:
         """List archive zip artifacts from repo-root archive exports directory.
 
@@ -1250,6 +1351,7 @@ class SaveGameManager:
                         "bytes": os.path.getsize(item_path),
                         "modified_timestamp": datetime.fromtimestamp(modified_epoch).isoformat(),
                         "_sort_epoch": modified_epoch,
+                        **self._describe_archive(item_path),
                     })
                 except OSError as file_error:
                     warning(
@@ -1666,6 +1768,20 @@ class SaveGameManager:
             # survive; the copy loop below restores the saved file, if any.
             world_weaver.discard()
 
+            # TABLETOP MODE: the Diary text from the game being left must not
+            # survive (both files are in the backup above). A save without them
+            # leaves none, so the Diary is rebuilt from the restored journal.
+            for diary_file in (PLAYERS_DIARY_PATH, PLAYERS_DIARY_BOOKMARK_PATH):
+                if os.path.exists(diary_file):
+                    os.remove(diary_file)
+
+            # TABLETOP MODE: memory is refilled from these files, so none from
+            # the game being left may remain (all are in the backup above).
+            if memory_result.get("status") == "legacy_fallback":
+                for history_file in MEMORY_HISTORY_FILES.values():
+                    if os.path.exists(history_file):
+                        os.remove(history_file)
+
             # IMPORTANT: Clean directories that need to be fully replaced
             # This prevents orphaned files from remaining after restore
             directories_to_clean = [
@@ -1777,6 +1893,7 @@ class SaveGameManager:
                 success_msg += f"\nMemory package: restored"
             elif memory_result.get("status") == "legacy_fallback":
                 success_msg += f"\nMemory package: legacy fallback (clean init)"
+                success_msg += f"\n{self._refill_memory_from_histories()}"
             elif memory_result.get("status") == "disabled":
                 success_msg += f"\nMemory package: parity disabled"
 
@@ -1832,6 +1949,11 @@ class SaveGameManager:
         preflight = self._preflight_validate_memory_package(save_path)
         if preflight.get("status") == "error":
             return False, f"Restore preflight failed: {preflight.get('message')}"
+        # TABLETOP MODE: the current module's game, so before switching modules
+        if preflight.get("status") == "legacy":
+            failure = self._save_current_game_first(save_folder)
+            if failure:
+                return False, failure
 
         # Step 4: Delegate to shared restore pipeline using selected module context
         original_module = self.current_module
