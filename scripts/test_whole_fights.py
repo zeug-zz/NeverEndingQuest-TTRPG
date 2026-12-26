@@ -364,7 +364,7 @@ class _Turn:
                        "monsterType": "rat", "armorClass": 12, "maxHitPoints": 7,
                        "currentHitPoints": hp, "status": "alive"}
                       for n, hp in enumerate((7, 7, 0))]
-        rolls = "d4: [3,2,4] | d6: [1]\n" + "".join(
+        rolls = "d4: [3,2,4] | d6: [1]\nGiant Rat_1: STR:9\nGiant Rat_3: STR:8\n" + "".join(
             "Giant Rat_%d: Attack[%d] (1 attack available: Bite)\n" % (n + 1, die)
             for n, die in enumerate(dice))
         self.encounter = {"encounterId": "E", "combat_round": 1,
@@ -456,6 +456,7 @@ class EnemyTurnCheckTests(unittest.TestCase):
         prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
         self.assertIn("Giant Rat_1 (HP 7/7, AC 12): Bite +4 to hit, 1d4+2", prompt)
         self.assertNotIn("Giant Rat_3", prompt)
+        self.assertIn("Giant Rat_1: STR:9", prompt)
         self.assertIn("d4: [3,2,4]", prompt)
 
 

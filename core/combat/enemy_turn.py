@@ -96,7 +96,8 @@ def build_enemy_prompt(
                 for line in ally_lines]
     pools = re.search(r"^d4: \[.*$", rolls, re.M)
     saves = [line for line in rolls.splitlines() if "STR:" in line and any(
-        line.startswith(n + ":") for n, c in creatures.items() if c.get("type") == "npc")]
+        line.startswith("%s:" % n) and (c.get("type") == "npc" or (
+            c.get("type") == "enemy" and _alive(c))) for n, c in creatures.items())]
     current = encounter.get("combat_round", encounter.get("current_round", 1))
     return "\n".join([
         "--- ROUND INFO ---", "combat_round: %s" % current, "",
@@ -105,7 +106,8 @@ def build_enemy_prompt(
         "--- DICE POOLS ---",
         "Damage dice: in list order, for hits only (natural 20: twice as many); "
         "never reuse a die spent this round.",
-        pools.group(0) if pools else "", *saves,
+        pools.group(0) if pools else "",
+        *(["Saving throw dice:", *saves] if saves else []),
         "Hit: die + bonus >= target AC. Natural 1 misses. A miss has no damage and "
         "no contact in the narration.", "",
         "UPDATES, by target:",
