@@ -114,6 +114,36 @@ class TestPartyNpcRecruitmentIdentityHardening(unittest.TestCase):
         self.assertNotIn("source_npc_name", entry)
         self.assertNotIn("source_entity_slug", entry)
 
+    def test_lowercase_module_name_joins_capitalised_and_only_once(self):
+        self._write_character_file("corrupted_ranger_thane", "Corrupted Ranger Thane")
+        party_tracker = {
+            "module": "The_Thornwood_Watch",
+            "worldConditions": {"currentLocationId": "RO01"},
+            "partyMembers": ["Acheron"],
+            "partyNPCs": [],
+        }
+
+        with (
+            patch.object(action_handler, "ModulePathManager", lambda module_name: _FakePathManager(self.base_dir)),
+            patch.object(action_handler, "safe_json_dump", self._capture_save),
+            patch("utils.npc_arrival_validator.load_module_npc_names", return_value={"corrupted ranger thane"}),
+        ):
+            for requested in ("corrupted ranger thane", "Thane"):
+                action_handler.update_party_npcs(party_tracker, "add", {"name": requested})
+
+        self.assertEqual(len(party_tracker["partyNPCs"]), 1)
+        entry = party_tracker["partyNPCs"][0]
+        self.assertEqual(entry["name"], "Corrupted Ranger Thane")
+        self.assertEqual(entry["source_entity_slug"], "corrupted_ranger_thane")
+
+    def test_requested_capitals_are_kept_for_a_lowercase_module_name(self):
+        with patch("utils.npc_arrival_validator.load_module_npc_names", return_value={"mara of the vale"}):
+            identity = action_handler._resolve_party_npc_recruitment_identity(
+                {"module": "The_Thornwood_Watch"}, "Mara of the Vale", None
+            )
+
+        self.assertEqual(identity["display_name"], "Mara of the Vale")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
