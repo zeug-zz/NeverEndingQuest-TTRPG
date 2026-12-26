@@ -71,6 +71,10 @@ STORY_MOMENT_INSTRUCTION = (
     "swear, introduce or decide for a player character. Name everyone able to hear the words, "
     "including people in the room; a whisper reaches only its listener. Do not name anyone "
     "absent or arriving later. About and hearers are optional. Omit the field if none.\n"
+    # TABLETOP MODE: A recap once turned offers and bargains into promises.
+    "Asked what was sworn, promised or decided, and in a recap, name only oaths and "
+    "decisions recorded in COMMITTED CONTINUITY: there are no others on record, so say so "
+    "if none fit. An offer, bargain or request is not a promise until a player makes it.\n"
     "People's aims are openings, not outcomes or player choices. "
     "A person acts only on what they saw, heard or were told. Everything else in the history "
     "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition."
