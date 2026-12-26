@@ -470,6 +470,7 @@ class WholeFightTests(unittest.TestCase):
         game.start_fight()
         game.summary_fails = True
         result = game.run(["/init 20", "We all run for the stairs!", "/end_combat"])
+        self.assertIn("/end_combat does", game.shown())
         game.summary_fails = False
         self.assert_over_and_next_fight_starts(game, result)
 

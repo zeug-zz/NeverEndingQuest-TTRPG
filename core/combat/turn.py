@@ -572,6 +572,13 @@ def prepare_combat_normal_turn(
         if spoken_narration:
             dependencies.emit(display_combatant_names(spoken_narration))
             dependencies.flush()
+        if parse_result.get("kind") == "movement":
+            # TABLETOP MODE: Movement never ends a fight, so say what does.
+            dependencies.emit(
+                "[skipTTS] Dungeon Master: [SYSTEM] Moving does not end the fight; "
+                "/end_combat does."
+            )
+            dependencies.flush()
         if log_message:
             # TABLETOP MODE: The log replaces the typed words; keep them beside it.
             typed = player_line(f"Player: {user_input_text}")
