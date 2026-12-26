@@ -1433,9 +1433,12 @@ class MultiPCCombatManager:
                 state.max_hp = max_hp
                 state.ac = armor_class
                 persisted_status = str(creature.get("status", "alive")).strip().lower()
+                # TABLETOP MODE: A sheet says "unconscious" for a stable PC too.
                 if persisted_status == "dead":
                     state.status = PCStatus.DEAD
-                elif persisted_status == "stable":
+                elif persisted_status == "stable" or (
+                    hp <= 0 and state.death_save_successes >= 3
+                ):
                     state.status = PCStatus.STABLE
                 elif hp <= 0 or persisted_status in {"unconscious", "incapacitated"}:
                     state.status = PCStatus.INCAPACITATED

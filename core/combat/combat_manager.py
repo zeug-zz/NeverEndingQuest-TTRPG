@@ -241,6 +241,8 @@ from core.combat.turn import (
 from core.combat.persistence import (
     CombatFinalizationDependencies,
     CombatFinalizationInputs,
+    PARTY_DOWN_LINE,
+    no_pc_can_act_again,
     CharacterUpdateDependencies,
     CombatActionDependencies,
     apply_final_character_updates,
@@ -3863,6 +3865,36 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
        debug(f"Could not update status: {e}", category="status")
    g3_logical_turn = 0
    while True:
+       # TABLETOP MODE: With no one left who can ever act, Python ends the fight.
+       if no_pc_can_act_again([
+           safe_json_load(path_manager.get_character_path(name))
+           for name in party_tracker_data.get("partyMembers", [])
+       ]):
+           print(PARTY_DOWN_LINE)
+           sys.stdout.flush()
+           conversation_history.append({
+               "role": "user",
+               "content": "Dungeon Master Note: Every player character is dead or stable. Combat has ended.",
+           })
+           finalization = finalize_combat_session(
+               CombatFinalizationInputs(
+                   # A canonical read: the guarded writer refuses any other copy.
+                   party_tracker_data=safe_json_load("party_tracker.json"),
+                   conversation_history=conversation_history,
+                   location_info=location_info,
+                   encounter_id=encounter_id,
+                   player_file=player_file,
+               ),
+               CombatFinalizationDependencies(
+                   summarize_dialogue=summarize_dialogue,
+                   safe_write_json=safe_write_json,
+                   generate_chat_history=generate_chat_history,
+                   safe_json_load=safe_json_load,
+                   log_info=info,
+                   log_debug=debug,
+               ),
+           )
+           return finalization.dialogue_summary, finalization.player_info
        turn_iteration = begin_combat_turn_iteration(
            CombatTurnIterationInputs(
                session=session,

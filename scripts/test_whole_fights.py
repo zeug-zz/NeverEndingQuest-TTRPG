@@ -23,7 +23,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core.combat import combat_manager
-from core.combat.multi_pc.manager import cleanup_combat_manager
+from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
+from core.combat.persistence import PARTY_DOWN_LINE
 from core.combat.turn_recovery import TURN_FAILED_LINE
 from updates.save_game_manager import SaveGameManager
 from utils.llm_router import LLMRouter
@@ -76,8 +77,36 @@ def _character(name, hp):
     }
 
 
-def _no_network(*_args):
-    raise Stuck("a fight tried to use the network")
+class NetworkBlocked(BaseException):
+    """BaseException, so no client retry or "except Exception" swallows it."""
+
+
+NETWORK_ATTEMPTS = []
+
+
+def _no_network(*args, **_kwargs):
+    NETWORK_ATTEMPTS.append(repr(args)[:200])
+    raise NetworkBlocked("this test module never uses the network: %r" % (args,))
+
+
+# Every way out of the process is shut for as long as this module's tests run.
+_NETWORK_BLOCK = [
+    patch.object(socket.socket, "connect", _no_network),
+    patch.object(socket.socket, "connect_ex", _no_network),
+    patch.object(socket.socket, "sendto", _no_network),
+    patch.object(socket, "create_connection", _no_network),
+    patch.object(socket, "getaddrinfo", _no_network),
+]
+
+
+def setUpModule():
+    for blocked in _NETWORK_BLOCK:
+        blocked.start()
+
+
+def tearDownModule():
+    for blocked in _NETWORK_BLOCK:
+        blocked.stop()
 
 
 def _router_stub(game):
@@ -193,8 +222,9 @@ class Campaign:
         while self.lines:
             line = self.lines.pop(0)
             if callable(line):
-                line()
-                continue
+                line = line()
+                if not isinstance(line, str):
+                    continue
             self.typed = line
             self.seen.append(line)
             return line
@@ -277,7 +307,6 @@ class Campaign:
         with contextlib.chdir(self.root), \
                 patch("builtins.input", self.read_input), \
                 patch.object(LLMRouter, "call", _router_stub(self)), \
-                patch.object(socket.socket, "connect", _no_network), \
                 contextlib.redirect_stdout(self.out):
             yield
 
@@ -319,10 +348,29 @@ def _op(name, target, changes, **op):
 
 
 class WholeFightTests(unittest.TestCase):
+    def setUp(self):
+        NETWORK_ATTEMPTS.clear()
+        self.addCleanup(lambda: self.assertEqual([], NETWORK_ATTEMPTS))
+
+    def test_network_is_blocked(self):
+        with self.assertRaises(NetworkBlocked):
+            socket.create_connection(("api.openai.com", 443))
+        with self.assertRaises(NetworkBlocked), socket.socket() as probe:
+            probe.connect(("127.0.0.1", 9))
+        NETWORK_ATTEMPTS.clear()
+
     def campaign(self, **kwargs):
         campaign = Campaign(**kwargs)
         self.addCleanup(campaign.close)
         return campaign
+
+    def save_line(self, rolls):
+        """Type this round's roll for whoever the fight is asking."""
+        def line():
+            name = get_combat_manager().get_next_pending_death_save_pc()
+            self.assertIsNotNone(name, "no death save is pending")
+            return "[%s]: %d" % (name, rolls[name])
+        return line
 
     def check_round(self, game, round_number, phase="PC_PHASE"):
         """The files agree with each other and with the stated round."""
@@ -426,16 +474,42 @@ class WholeFightTests(unittest.TestCase):
         self.assert_over_and_next_fight_starts(game, result)
 
     def test_whole_party_down(self):
-        game = self.campaign(pcs=4, hero_hp=3)
-        game.start_fight(rats=4)
-        game.spread = True
-        game.enemy_damage = 3
-        saves = ["[%s]: 1" % name for name in game.names]
-        result = game.run(
-            ["/init 20", "/end", lambda: self.assertEqual([], game.standing())]
-            + saves + ["/end"] + saves + ["/end_combat"])
-        self.assertIn("death saving throw", game.shown())
-        self.assert_over_and_next_fight_starts(game, result)
+        """The fight ends by itself once no one can ever act again."""
+        everyone_dies = [[1] * 4, [1] * 4]
+        everyone_stable = [[12] * 4] * 3
+        one_dies_first = [[1, 12, 12, 12], [1, 12, 12, 12], [None, 12, 12, 12]]
+        one_stable_first = [[12, 1, 1, 1], [12] * 4, [12] * 4, [None, 12, 12, 12]]
+        for rounds in (everyone_dies, everyone_stable, one_dies_first,
+                       one_stable_first):
+            with self.subTest(rounds=rounds):
+                game = self.campaign(pcs=4, hero_hp=3)
+                game.start_fight(rats=4)
+                game.spread = True
+                game.enemy_damage = 3
+                lines = ["/init 20", "/end",
+                         lambda: self.assertEqual([], game.standing())]
+                for number, rolls in enumerate(rounds):
+                    lines += ["/end"] if number else []
+                    lines += [self.save_line(dict(zip(game.names, rolls)))
+                              for roll in rolls if roll]
+                # Any further request for input raises Stuck.
+                result = game.run(lines)
+                self.assertEqual([], game.lines)
+                self.assertIn(PARTY_DOWN_LINE, game.shown())
+                for index, name in enumerate(game.names):
+                    dies = [r[index] for r in rounds].count(1) >= 2
+                    sheet = game.hero(name)
+                    self.assertEqual(0, sheet["hitPoints"], name)
+                    self.assertEqual("dead" if dies else "unconscious",
+                                     sheet["status"], name)
+                self.assertEqual("", game.tracker()["worldConditions"]
+                                 ["activeCombatEncounter"])
+                game.after_fight()
+                # A new fight with the same party ends at once, unasked.
+                game.start_fight(rats=1)
+                self.assertIsNotNone(game.run([])[0])
+                self.assertEqual("", game.tracker()["worldConditions"]
+                                 ["activeCombatEncounter"])
 
     def test_save_load_and_fight_on(self):
         game = self.campaign()

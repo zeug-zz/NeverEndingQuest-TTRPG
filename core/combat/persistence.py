@@ -28,6 +28,8 @@ import copy
 import json
 import math
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from core.combat.multi_pc.state import _extract_death_save_counts
+from utils.character_state_hygiene import is_mechanically_dead
 from utils.combat_latency_trace import trace_combat_observation, trace_enabled
 from utils.pc_manager import (
     ActivePCWriteResult,
@@ -65,6 +67,28 @@ class CombatFinalizationResult:
 
     dialogue_summary: Any
     player_info: Any
+
+
+# TABLETOP MODE: Said when no player character can ever act again in the fight.
+PARTY_DOWN_LINE = (
+    "Dungeon Master: [SYSTEM] No one in the party can act any more. The fight is over."
+)
+
+
+def no_pc_can_act_again(sheets: List[Any]) -> bool:
+    """True when every player character sheet is dead or stable.
+
+    A PC at 0 HP with death saves still to roll can yet come back.
+    """
+    def out(sheet: Any) -> bool:
+        if not isinstance(sheet, dict):
+            return False
+        if is_mechanically_dead(sheet):
+            return True
+        successes = _extract_death_save_counts(sheet)[0]
+        return sheet.get("hitPoints", 1) <= 0 and successes >= 3
+
+    return bool(sheets) and all(out(sheet) for sheet in sheets)
 
 
 def finalize_combat_session(
