@@ -202,10 +202,11 @@ MODEL_PROFILES = {
 DEFAULT_PROFILE = MODEL_PROFILES["production-auto"]
 ACTIVE_PROFILE = "production-auto"
 
-# narrator and response-validation tasks use a broader Auto Router band;
-# every other task keeps OpenRouter Auto's implicit low-band default.
+# Narrator and response-validation tasks use a broader Auto Router band;
+# unlisted tasks keep OpenRouter Auto's implicit default.
 AUTO_ROUTER_TASK_COST_TIERS = {
     "dm_main": "medium",
+    "travel_narration": "medium",
     "dm_validation": "medium",
     "combat_validation": "medium",
     "validation": "medium",
@@ -217,14 +218,19 @@ AUTO_ROUTER_TASK_COST_TIERS = {
 
 # TABLETOP MODE: for the listed tasks openrouter/auto is asked to prefer these
 # models, through the jev-router plugin (the auto-router id ignores the list).
-# It is a preference with fallback, not a hard allowlist: if none can serve the
-# request, another model does. Keep at least two makers per task. Unlisted
-# tasks, all player-read narration among them, are not steered.
-# Measured 2026-12-27; combat_summary and encounter_update were not measured and
+# Measured 2026-12-27: auto-router ignored the cost tier for dm_main,
+# travel_narration and dm_validation, and openrouter/auto sent some narrator
+# turns to a clearly weaker model. Steering is a preference with fallback,
+# not a hard allowlist. Keep at least two makers per task.
+# combat_summary and encounter_update were not measured and
 # take the same list as combat_main.
 _STEERED_MODELS = ("meta/muse-ember-1.1", "openai/gpt-6-luna")
+_NARRATOR_MODELS = ("meta/muse-ember-1.1", "deepseek/deepseek-v4.1-flash")
 _VALIDATION_MODELS = ("meta/muse-ember-1.1", "google/gemma-4-31b-it")
 AUTO_ROUTER_TASK_ALLOWED_MODELS = {
+    "dm_main": _NARRATOR_MODELS,
+    "travel_narration": _NARRATOR_MODELS,
+    "dm_validation": _VALIDATION_MODELS,
     "adventure_summary": _STEERED_MODELS,
     "location_summarizer": _STEERED_MODELS,
     "compression": _STEERED_MODELS,

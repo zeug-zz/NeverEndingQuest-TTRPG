@@ -971,6 +971,30 @@ def evaluate_scene_plot_location_reconciliation_decision(
     }
 
 
+# TABLETOP MODE: only the narrator's own sentence may move the party, never quoted speech.
+_QUOTED_SPEECH = r'"[^"]*(?:"|$)|\u201c[^\u201d]*(?:\u201d|$)|\u2018.*?(?:\u2019(?![a-z])|$)'
+
+
+def _narrates_arrival_at(narration: str, location_name: str) -> bool:
+    """Return True when one unquoted sentence has a non-negated arrival verb before the name."""
+    unquoted = re.sub(
+        _QUOTED_SPEECH,
+        lambda quote: ". " if quote.group(0)[-2:-1] in (".", "!", "?") else " ",
+        narration,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    moved = False  # "You step into a clearing. Before the <name>, ..." is also an arrival.
+    for sentence in re.split(r"[.!?]+(?=\s|$)|\n+", unquoted):
+        expanded = re.sub(r"n['\u2019]t\b", " not", sentence, flags=re.IGNORECASE)
+        before, found, _ = f" {_normalize_text(expanded)} ".partition(f" {location_name} ")
+        negated = bool(re.search(r"\b(?:never|not|cannot)\b", before))
+        if found and not negated:
+            if _contains_any_pattern(before, _ARRIVAL_PATTERNS) or (moved and before.strip() in ("before", "before the")):
+                return True
+        moved = not negated and bool(re.search(r"\b(?:you|party)\b.*\b(?:arrive|emerge|step (?:into|through))", before))
+    return False
+
+
 def evaluate_narrated_location_arrival_decision(
     response_json: Dict[str, Any],
     current_location_id: str,
@@ -987,15 +1011,12 @@ def evaluate_narrated_location_arrival_decision(
     if not normalized_narration:
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
-    if not _contains_any_pattern(normalized_narration, _ARRIVAL_PATTERNS):
-        return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
-
     location_catalog = _build_location_catalog(module_locations, known_location_names)
     if not location_catalog:
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     mentions = _extract_location_mentions(normalized_narration, list(location_catalog.keys()))
-    if len(mentions) != 1:
+    if len(mentions) != 1 or not _narrates_arrival_at(narration, next(iter(mentions))):
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     candidate_ids: List[str] = []

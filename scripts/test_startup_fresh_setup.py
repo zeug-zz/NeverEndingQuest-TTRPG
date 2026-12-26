@@ -109,6 +109,47 @@ class TestFreshSetup(_FreshFolder):
         self.assertEqual(Path("party_tracker.json").read_bytes(), broken)
 
 
+class TestNameAlreadyUsed(_FreshFolder):
+    def _create(self, members, incomplete, played=0, answers=()):
+        startup_wizard._made_this_setup.clear()
+        os.makedirs("characters")
+        old = dict(_sheet("Brenna"), experience_points=played, personality_traits="old")
+        Path("characters/brenna.json").write_text(json.dumps(old), encoding="utf-8")
+        Path("party_tracker.json").write_text(
+            json.dumps({"partyMembers": members, "startup_incomplete": incomplete}),
+            encoding="utf-8",
+        )
+        new = dict(_sheet("Brenna"), personality_traits="new")
+        with patch.object(startup_wizard, "ai_character_interview", return_value=new), \
+             patch("builtins.input", side_effect=list(answers)), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            slug = startup_wizard.create_new_character([], {"name": MODULE_NAME})
+        sheet = json.loads(Path("characters/brenna.json").read_text(encoding="utf-8"))
+        return slug, sheet["personality_traits"]
+
+    def test_unfinished_sheet_is_replaced(self):
+        self.assertEqual(self._create(["brenna"], True), ("brenna", "new"))
+
+    def test_finished_sheet_is_kept_and_another_name_asked(self):
+        for members, incomplete, played in (
+            (["brenna"], False, 0),
+            (["brenna"], True, 300),
+            ([], True, 0),
+        ):
+            with self.subTest(members=members, incomplete=incomplete, played=played):
+                shutil.rmtree("characters", ignore_errors=True)
+                result = self._create(members, incomplete, played, ["", "Wren"])
+                self.assertEqual(result, ("wren", "old"))
+
+    def test_second_player_cannot_replace_the_first(self):
+        self._create(["brenna"], True)
+        new = _sheet("Brenna")
+        with patch.object(startup_wizard, "ai_character_interview", return_value=new), \
+             patch("builtins.input", side_effect=["[GM]: Wren"]), \
+             patch("sys.stdout", new_callable=io.StringIO):
+            self.assertEqual(startup_wizard.create_new_character([], {"name": MODULE_NAME}), "wren")
+
+
 class TestCorrectionLimit(_FreshFolder):
     def test_hands_back_after_three_corrections_and_resets(self):
         bad = _sheet("Ada")

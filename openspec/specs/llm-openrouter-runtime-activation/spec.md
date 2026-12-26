@@ -68,7 +68,7 @@ construction or transport against `low`, `medium`, `high`, `xhigh`, and `max`. A
 
 #### Scenario: Configured validator uses medium tier on Auto
 - **WHEN** a configured response-validator task resolves to `openrouter/auto` and has no
-  caller-supplied `auto-router` plugin
+  caller-supplied `auto-router` or `jev-router` plugin
 - **THEN** the request SHALL contain exactly one router plugin with `cost_tier: "medium"`, with
   `id: "jev-router"` for a task listed in `AUTO_ROUTER_TASK_ALLOWED_MODELS` and
   `id: "auto-router"` otherwise
@@ -86,33 +86,35 @@ construction or transport against `low`, `medium`, `high`, `xhigh`, and `max`. A
 - **WHEN** an Auto request has a caller-supplied `plugins` list containing an `auto-router` entry
 - **THEN** the request SHALL preserve that entry and SHALL NOT add a duplicate `auto-router` entry
 
-### Requirement: `dm_main` Auto requests select the medium Auto Router cost tier
+### Requirement: Narrator Auto requests select the medium Auto Router cost tier
 
-Requests using task `dm_main` SHALL request `medium` through `auto-router` whenever the request
-model is exactly `openrouter/auto`. Apply the tier regardless of prose/JSON-contract mode, including
-`json_contract=True` narrator calls. Other task IDs SHALL retain their existing tier policy.
+Requests using task `dm_main` or `travel_narration` SHALL request `medium` and their configured
+model preferences through `jev-router` whenever the request model is exactly `openrouter/auto`
+and no explicit router plugin is supplied. Apply the tier regardless of prose/JSON-contract mode,
+including `json_contract=True` narrator calls.
 Direct-OpenAI requests, including fallbacks, SHALL NOT receive a generated plugin or cost setting.
 
 #### Scenario: `dm_main` JSON-contract request uses medium tier on Auto
 - **WHEN** a request uses task `dm_main`, has `json_contract=True`, resolves to `openrouter/auto`,
-  and has no caller-supplied `auto-router` plugin
-- **THEN** the request SHALL contain exactly one plugin with `id: "auto-router"` and
-  `cost_tier: "medium"`
+  and has no explicit router plugin
+- **THEN** the request SHALL contain exactly one generated plugin with `id: "jev-router"`,
+  `cost_tier: "medium"`, and the configured `allowed_models`
 
-#### Scenario: `dm_main` prose request uses medium tier on Auto
-- **WHEN** a prose request uses task `dm_main`, has `json_contract=False`, resolves to
-  `openrouter/auto`, and has no caller-supplied `auto-router` plugin
-- **THEN** the request SHALL contain exactly one plugin with `id: "auto-router"` and
-  `cost_tier: "medium"`
+#### Scenario: Narrator prose request uses medium tier on Auto
+- **WHEN** a prose request uses task `dm_main` or `travel_narration`, has `json_contract=False`,
+  resolves to `openrouter/auto`, and has no explicit router plugin
+- **THEN** the request SHALL contain exactly one generated plugin with `id: "jev-router"`,
+  `cost_tier: "medium"`, and the configured `allowed_models`
 
-#### Scenario: Other non-validator task keeps the default tier
-- **WHEN** a task other than a configured validator or `dm_main` (for example `action_prediction`)
+#### Scenario: Unconfigured task keeps the default tier
+- **WHEN** a task with neither a configured tier nor model preferences (for example `builders`)
   resolves to `openrouter/auto`
-- **THEN** the request SHALL contain no generated `auto-router` plugin or cost setting
+- **THEN** the request SHALL contain no generated router plugin or cost setting
 
-#### Scenario: Direct-OpenAI `dm_main` request has no generated Auto Router plugin
-- **WHEN** a `dm_main` request resolves to direct OpenAI, including an Auto fallback attempt
-- **THEN** the request SHALL contain no generated `auto-router` plugin or cost setting
+#### Scenario: Direct-OpenAI narrator request has no generated Auto Router plugin
+- **WHEN** a `dm_main` or `travel_narration` request resolves to direct OpenAI, including an Auto
+  fallback attempt
+- **THEN** the request SHALL contain no generated router plugin or cost setting
 
 ### Requirement: Production Auto activation is gated by G7
 

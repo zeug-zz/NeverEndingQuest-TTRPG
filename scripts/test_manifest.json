@@ -162,6 +162,15 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_module_travel_narration_lazy.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_party_names_and_place.py",
       "kind": "unittest",
       "tier": "core",

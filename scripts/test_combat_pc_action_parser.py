@@ -463,6 +463,18 @@ class TestHealing(unittest.TestCase):
         self.assertFalse(result["handled"])
         self.assertIn("unclear_target", result["fallback_reason"])
 
+    def test_potion_heal_uses_up_the_carried_potion(self):
+        carried = dict(FAKE_CASTING_STATE, equipment=[{"item_name": "Potion of Healing", "quantity": 1}])
+        for sheet, expected in ((carried, 1), (FAKE_CASTING_STATE, 0)):
+            with mock.patch("utils.combat_pc_action_parser.get_character_state",
+                            side_effect=lambda name: deepcopy(sheet)):
+                result = parse_pc_phase_action(
+                    "I heal Acheron with my potion for 7", SAMPLE_ENCOUNTER, SAMPLE_PARTY, "Acheron")
+            self.assertTrue(result["handled"], result["fallback_reason"])
+            removed = [op for update in result["character_updates"] for op in update["ops"]
+                       if op["op"] == "inventory_remove"]
+            self.assertEqual(len(removed), expected)
+
     def test_heal_dead_target_rejected(self):
         with mock.patch(
             "utils.combat_pc_action_parser.get_character_state",

@@ -124,6 +124,9 @@ STARTUP_NON_MODULE_DIRS = {
 # TABLETOP MODE: Persisted startup lifecycle key for interrupted onboarding recovery.
 STARTUP_INCOMPLETE_STATE_KEY = "startup_incomplete"
 
+# TABLETOP MODE: Sheets saved by the running setup; never replaced by it.
+_made_this_setup = set()
+
 
 def _is_module_candidate_directory(module_name: str, module_path: str) -> bool:
     """Return True when a modules/ directory is a playable module candidate."""
@@ -187,6 +190,7 @@ def run_startup_sequence():
     
     # Initialize game files from BU templates first
     initialize_game_files_from_bu()
+    _made_this_setup.clear()  # TABLETOP MODE
     
     try:
         # Initialize startup conversation
@@ -609,6 +613,20 @@ def select_or_create_character(conversation, module):
 
 # ===== CHARACTER CREATION =====
 
+def _left_by_unfinished_setup(sheet_path):
+    """True for a never-played sheet saved by an earlier, interrupted setup."""
+    # TABLETOP MODE: Without this evidence an existing sheet is never replaced.
+    slug = os.path.splitext(os.path.basename(sheet_path))[0]
+    party = safe_json_load("party_tracker.json") or {}
+    sheet = safe_json_load(sheet_path)
+    return (
+        party.get(STARTUP_INCOMPLETE_STATE_KEY) is True
+        and slug in party.get("partyMembers", [])
+        and slug not in _made_this_setup
+        and isinstance(sheet, dict)
+        and not sheet.get("experience_points")
+    )
+
 def create_new_character(conversation, module):
     """Main character creation flow using AI interview with error recovery"""
     print("\nDungeon Master: Let's create your character!")
@@ -638,10 +656,26 @@ def create_new_character(conversation, module):
             character_name = character_data['name']
             persist_result = persist_dm_created_character(character_data)
 
+            # TABLETOP MODE: A used name never ends setup.
+            while persist_result.get("error") in ("character_file_exists", "invalid_character_name"):
+                sheet_path = persist_result.get("path", "")
+                if sheet_path and _left_by_unfinished_setup(sheet_path):
+                    safe_json_dump(character_data, sheet_path)
+                    persist_result = {**persist_result, "success": True, "error": ""}
+                    continue
+                print(f"Dungeon Master: The name {character_data['name']} is taken or cannot be used. What other name should this character have?")
+                new_name = input("\nYour response: ").strip()
+                if new_name.startswith("[") and "]:" in new_name:
+                    new_name = new_name.split("]:", 1)[1].strip()
+                if new_name:
+                    character_name = character_data["name"] = new_name
+                    persist_result = persist_dm_created_character(character_data)
+
             if persist_result.get("success"):
                 print(f"Dungeon Master: Character {character_name} created successfully!")
                 filename = str(persist_result.get("filename", ""))
                 character_slug = os.path.splitext(filename)[0] if filename.endswith(".json") else filename
+                _made_this_setup.add(character_slug)  # TABLETOP MODE
                 if character_slug:
                     return character_slug
                 from updates.update_character_info import normalize_character_name

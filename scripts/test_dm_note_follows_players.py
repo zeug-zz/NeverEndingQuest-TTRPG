@@ -142,11 +142,7 @@ class DmNoteFollowsPlayersTests(unittest.TestCase):
 
     def test_one_pc_instructions_follow_the_players(self):
         note = _note(1, "Keep_of_Doom", "AE02")
-        self.assertIn(
-            "Build on what the player says and does, and let people in the scene "
-            "speak up for their own reasons.",
-            note,
-        )
+        self.assertNotIn("Build on what the player says and does", note)
         self.assertIn("Update the plot when events in play change it.", note)
         self.assertNotIn("Proactively narrate", note)
         self.assertNotIn("on every action", note)

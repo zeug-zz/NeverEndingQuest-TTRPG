@@ -25,7 +25,9 @@ Define configurable Auto and direct-OpenAI profiles, safe concrete defaults, ind
 - **AND** a configured tier other than `low`, `medium`, or `high` on a listed task SHALL raise `ValueError` before transport
 - **AND** a caller's explicit `auto-router` or `jev-router` plugin SHALL be sent in place of the generated one, `auto-router` winning if both are present
 - **AND** each list SHALL name at least two models from different makers
-- **AND** an unlisted task, including narrator and travel prose the players read, SHALL send no `allowed_models`
+- **AND** `dm_main` and `travel_narration` SHALL prefer `meta/muse-ember-1.1` and `deepseek/deepseek-v4.1-flash`
+- **AND** `dm_validation` SHALL prefer `meta/muse-ember-1.1` and `google/gemma-4-31b-it`
+- **AND** the router SHALL NOT generate `allowed_models` for an unlisted task
 - **AND** direct-OpenAI and fallback requests, and explicit models, SHALL send none
 
 #### Scenario: Profile swap is config-only
