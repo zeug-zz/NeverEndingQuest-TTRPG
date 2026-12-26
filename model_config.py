@@ -218,17 +218,19 @@ AUTO_ROUTER_TASK_COST_TIERS = {
 # TABLETOP MODE: for the listed tasks openrouter/auto is asked to prefer these
 # models, through the jev-router plugin (the auto-router id ignores the list).
 # It is a preference with fallback, not a hard allowlist: if none can serve the
-# request, another model does. Keep at least two makers per task. First values,
-# to be tuned after measurement. Unlisted tasks, all player-read narration among
-# them, are not steered.
-_STEERED_MODELS = ("meta/muse-ember-1.1", "google/gemma-4-31b-it")
+# request, another model does. Keep at least two makers per task. Unlisted
+# tasks, all player-read narration among them, are not steered.
+# Measured 2026-12-27; combat_summary and encounter_update were not measured and
+# take the same list as combat_main.
+_STEERED_MODELS = ("meta/muse-ember-1.1", "openai/gpt-6-luna")
+_VALIDATION_MODELS = ("meta/muse-ember-1.1", "google/gemma-4-31b-it")
 AUTO_ROUTER_TASK_ALLOWED_MODELS = {
     "adventure_summary": _STEERED_MODELS,
     "location_summarizer": _STEERED_MODELS,
     "compression": _STEERED_MODELS,
     "location_compression": _STEERED_MODELS,
     "combat_main": _STEERED_MODELS,
-    "combat_validation": _STEERED_MODELS,
+    "combat_validation": _VALIDATION_MODELS,
     "combat_summary": _STEERED_MODELS,
     "encounter_update": _STEERED_MODELS,
 }
