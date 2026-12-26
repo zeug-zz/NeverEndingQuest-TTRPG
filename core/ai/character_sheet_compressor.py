@@ -241,9 +241,11 @@ def format_flatlist(character: Dict[str, Any], keep_paren_info: bool=False) -> s
         atk_bonus = atk.get('attackBonus')
         dmg_bonus = atk.get('damageBonus')
         desc = (atk.get('description') or '').lower()
-        if 'spell' in desc or an.lower().strip() == 'sacred flame':
+        # TABLETOP MODE: honour the stored attack type; a stored 'melee' never overrides the heuristics.
+        atk_type = str(atk.get('type') or '').strip().lower()
+        if 'spell' in desc or an.lower().strip() == 'sacred flame' or atk_type == 'spell':
             kind = 'spell'
-        elif 'ranged' in desc or 'crossbow' in an.lower():
+        elif atk_type == 'ranged' or 'ranged' in desc or 'crossbow' in an.lower():
             kind = 'ranged'
         else:
             kind = 'melee'
