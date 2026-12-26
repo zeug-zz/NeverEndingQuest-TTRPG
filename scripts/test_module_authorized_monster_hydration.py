@@ -38,6 +38,17 @@ class TestModuleMonsterAuthority(unittest.TestCase):
         self.assertFalse(result["authorized"])
         self.assertEqual(result["slug"], "cult_fanatic")
 
+    def test_an_ordinary_person_can_brawl_in_any_module(self):
+        with patch("utils.module_monster_authority.subprocess.run") as mock_run:
+            result = materialize_authorized_monster_file(
+                "Keep_of_Doom", "Commoner", "core/generators/monster_builder.py",
+                allow_generation=False, dry_run=True,
+            )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("commoner", result["canonical_slug"])
+        mock_run.assert_not_called()
+        self.assertFalse(authorize_module_monster("Keep_of_Doom", "Drunk")["authorized"])
+
     def test_unauthorized_monster_fails_closed_without_hydration(self):
         with (
             patch(
