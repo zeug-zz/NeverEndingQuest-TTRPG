@@ -20,6 +20,8 @@ import json
 import re
 from typing import Dict, List, Set, Tuple, Any, Optional, Literal
 
+from utils.narration_text import narrator_sentences
+
 
 # Single name words that must not count as an NPC mention on their own. Full
 # names are still matched by the full-name check in _extract_npc_mentions.
@@ -62,14 +64,28 @@ _EXPLICIT_ARRIVAL_VERBS: Set[str] = {
     "join", "joins", "joined", "joining",
     "appear", "appears", "appeared", "appearing",
     "emerge", "emerges", "emerged", "emerging",
-    "approach", "approaches", "approached", "approaching",
-    "step", "steps", "stepped", "stepping",
-    "arrive from", "arrives from", "arrived from", "arriving from",
-    "enter from", "enters from", "entered from", "entering from",
-    "emerge from", "emerges from", "emerged from", "emerging from",
-    "appear from", "appears from", "appeared from", "appearing from",
-    "step out", "steps out", "stepped out", "stepping out",
-    "come from", "comes from", "came from", "coming from"
+    "approaches", "comes from",
+    "walks in", "walked in", "comes in", "came in",
+    "steps out", "stepped out",
+    "steps forward", "stepped forward",
+    "steps into", "stepped into",
+}
+
+
+# Titles that may precede a first name: "Elder Mirna Harrow" is also "Mirna".
+_NAME_TITLES: Set[str] = {
+    "elder", "scout", "sergeant", "captain", "lieutenant", "commander", "brother",
+    "sister", "father", "mother", "sir", "lady", "lord", "king", "queen", "widow",
+    "hermit", "mayor", "deputy", "constable", "warden", "priest", "acolyte",
+    "apprentice", "magister", "guildmaster", "gatewarden", "quartermaster",
+    "keeper", "mistress", "ranger", "archivist",
+}
+
+
+# Words that make a multi-word name a group or description, matched only whole.
+_GROUP_NAME_WORDS: Set[str] = {
+    "guard", "guards", "witnesses", "villagers", "townsfolk",
+    "bandits", "stranger", "player", "figure",
 }
 
 
@@ -292,37 +308,46 @@ def resolve_npc_identity_batch(
     return matched_canonical, ambiguous_inputs, unmatched_inputs
 
 
+def _has_arrival_wording(narration: str) -> bool:
+    """Return True when the narrator's own words describe anybody arriving."""
+    verbs = "|".join(sorted(_EXPLICIT_ARRIVAL_VERBS, key=len, reverse=True))
+    return any(
+        re.search(r"\b(?:" + verbs + r")\b", sentence.lower())
+        for sentence in narrator_sentences(narration)
+    )
+
+
 def _has_explicit_arrival_semantics(narration: str, npc_mentions: Set[str]) -> bool:
     """
-    Detect if narration contains explicit arrival semantics for NPC mentions.
-    
-    Explicit arrival = verbs like arrive, enter, join, appear, emerge, approach, etc.
-    These verbs signal intentional NPC movement rather than incidental narration.
-    
+    Detect if narration says one of these NPCs arrives.
+
+    The name and the arrival wording must share one sentence outside quoted
+    speech, the name leading the verb ("Mirna walks in") or directly after it
+    ("in walks Mirna"), with no other clause between them.
+
     Args:
         narration: The narration text
         npc_mentions: Set of NPC names/tokens mentioned (lowercase)
-    
+
     Returns:
-        True if any explicit arrival verb found in proximity to NPC mentions
+        True if an arrival of a mentioned NPC is stated
     """
-    narration_lower = narration.lower()
-    
-    # Check for explicit arrival verbs in the narration
-    for verb_phrase in _EXPLICIT_ARRIVAL_VERBS:
-        if verb_phrase in narration_lower:
-            # If an arrival verb exists, verify it's near an NPC mention
-            # to avoid false positives on generic "arrive" usage
-            for npc in npc_mentions:
-                # Look for patterns like "NPC arrives" or "arrives NPC"
-                # within reasonable proximity (within 100 chars of mention)
-                for match in re.finditer(r'\b' + re.escape(npc) + r'\b', narration_lower):
-                    start = max(0, match.start() - 100)
-                    end = min(len(narration_lower), match.end() + 100)
-                    context = narration_lower[start:end]
-                    if verb_phrase in context:
+    verbs = "|".join(sorted(_EXPLICIT_ARRIVAL_VERBS, key=len, reverse=True))
+    sentences = [sentence.lower() for sentence in narrator_sentences(narration)]
+
+    for npc in npc_mentions:
+        # A possessive or a longer place name is not the person.
+        name = r"\b" + re.escape(npc) + r"\b(?!'s\b)"
+        patterns = (
+            name + r"(?:(?!\b(?:as|while|when|where|who|you|and then)\b)[^;:]){0,60}?\b(?:" + verbs + r")\b",
+            r"\b(?:" + verbs + r")\s+(?:the\s+)?" + name,
+        )
+        for sentence in sentences:
+            for pattern in patterns:
+                for match in re.finditer(pattern, sentence):
+                    if not _is_negated_mention(sentence, match.start(), match.end()):
                         return True
-    
+
     return False
 
 
@@ -431,13 +456,14 @@ def evaluate_npc_arrival_state_sync_decision(
             "missing_actions": [],
         }
 
-    has_explicit_arrival = _has_explicit_arrival_semantics(narration, mentioned_npcs_lower)
     has_join_semantics = _has_join_semantics(narration)
 
     missing_actions: Set[str] = set()
+    arriving: Set[str] = set()
     ambiguous_mentions = set()
 
     for mentioned_lower in mentioned_npcs_lower:
+        mention = mentioned_lower
         for party_member in party_members_canonical:
             if party_member.lower() == mentioned_lower:
                 mentioned_lower = None
@@ -516,6 +542,8 @@ def evaluate_npc_arrival_state_sync_decision(
 
         if not has_action:
             missing_actions.add(canonical_name)
+            if _has_explicit_arrival_semantics(narration, {mention}):
+                arriving.add(canonical_name)
 
     missing_sorted = sorted(missing_actions)
 
@@ -582,15 +610,6 @@ def evaluate_npc_arrival_state_sync_decision(
                     "missing_actions": missing_sorted,
                 }
 
-        if not has_explicit_arrival:
-            return {
-                "valid": True,
-                "reason": "",
-                "inferred_actions": [],
-                "reconciliation": "mention_only",
-                "missing_actions": missing_sorted,
-            }
-
         # TABLETOP MODE: G3 narrow reconcile-first gate for scene-compatible
         # explicit presence (not durable party joins).
         can_reconcile_scene_presence = (
@@ -599,6 +618,7 @@ def evaluate_npc_arrival_state_sync_decision(
             and not is_travel_intent
             and not has_join_semantics
             and _has_scene_presence_user_cue(user_utterance)
+            and _has_arrival_wording(narration)
         )
 
         if can_reconcile_scene_presence:
@@ -620,6 +640,17 @@ def evaluate_npc_arrival_state_sync_decision(
                 "missing_actions": missing_sorted,
             }
 
+        # Mention-only NPCs stay valid; only arriving ones fail.
+        if not arriving:
+            return {
+                "valid": True,
+                "reason": "",
+                "inferred_actions": [],
+                "reconciliation": "mention_only",
+                "missing_actions": missing_sorted,
+            }
+
+        missing_sorted = sorted(arriving)
         reason = _format_failure_reason(missing_sorted)
         return {
             "valid": False,
@@ -842,11 +873,29 @@ def _build_known_npc_canonical_set(
     return known
 
 
+def _short_name(npc_name: str) -> str:
+    """Return the first name after titles, or "" when only the full name counts."""
+    words = _normalize_name_for_matching(npc_name).split()
+    if len(words) < 2 or _GROUP_NAME_WORDS.intersection(words):
+        return ""
+    # A possessive first word names a place or group, not a person.
+    if re.match(r"\S+['\u2019]s\b", npc_name.strip()):
+        return ""
+    # "Spirit-Touched Hermit Maelo": a hyphenated descriptor leads to the name.
+    if len(words) > 2 and "-" in npc_name.split()[0]:
+        words = words[-1:]
+    while words and words[0] in _NAME_TITLES:
+        words = words[1:]
+    if not words or len(words[0]) < 3 or words[0] in _NPC_MENTION_STOPWORDS:
+        return ""
+    return words[0]
+
+
 def _extract_npc_mentions(narration: str, known_npcs: Set[str]) -> Set[str]:
     """
     Extract mentions of known NPCs from narration text.
     
-    Matches both full canonical names AND individual name tokens (short forms).
+    Matches full canonical names and the first name after titles (never a surname).
     The resolver will determine if short forms map to known NPCs.
 
     Returns set of lowercase NPC names/tokens that are mentioned.
@@ -861,17 +910,13 @@ def _extract_npc_mentions(narration: str, known_npcs: Set[str]) -> Set[str]:
                 mentioned.add(npc_name)
                 break
 
-        tokens = _extract_name_tokens(npc_name)
-        for token in tokens:
-            if len(token) < 3:
-                continue
-            if token in _NPC_MENTION_STOPWORDS:
-                continue
-
-            token_pattern = r'\b' + re.escape(token) + r'\b'
-            for match in re.finditer(token_pattern, narration_lower):
+        short_name = _short_name(npc_name)
+        if short_name:
+            # Not a possessive or the start of a place name ("Harrow's Hollow").
+            short_pattern = r'\b' + re.escape(short_name) + r"\b(?!['\u2019]s\b)"
+            for match in re.finditer(short_pattern, narration_lower):
                 if not _is_negated_mention(narration_lower, match.start(), match.end()):
-                    mentioned.add(token)
+                    mentioned.add(short_name)
                     break
 
     return mentioned
