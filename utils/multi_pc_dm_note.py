@@ -643,7 +643,7 @@ def build_multi_pc_dm_note(
     
     if other_members:
         dm_note_parts.append("--- PARTY MEMBERS ---")
-        dm_note_parts.append("These PCs are present; track their positions and actions:")
+        dm_note_parts.append("These PCs are present:")
         dm_note_parts.append("")
         
         for pc_name in other_members:
@@ -699,7 +699,6 @@ def build_multi_pc_dm_note(
     dm_note_parts.append(
         "NARRATIVE GUIDANCE: "
         "- Address the Active PC [>] by name in THIRD PERSON ('Valor looks around...') "
-        "- Track all party members; weave brief mentions of others when relevant "
         "- If player declares action for non-Active PC, acknowledge intent but clarify which PC acts "
         "- Always specify 'PC_NAME expends resource', never generic ('uses a slot') "
         "- When switching Active PC, seamlessly transition narrative perspective "

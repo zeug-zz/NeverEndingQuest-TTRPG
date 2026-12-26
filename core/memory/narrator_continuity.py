@@ -68,8 +68,8 @@ STORY_MOMENT_INSTRUCTION = (
     "as the player typed them. At "
     "most 3 in total, oaths first. PC words: exactly what that player typed. NPC oaths: "
     "verbatim from your narration. Never prompt, ask or nudge anyone to swear an oath. Never "
-    "swear, introduce or decide for a player character. Name everyone able to hear the words, "
-    "including people in the room; a whisper reaches only its listener. Do not name anyone "
+    "swear, introduce or decide for a player character. In hearers, list everyone able to hear the words, "
+    "including people in the room; a whisper reaches only its listener. Do not list anyone "
     "absent or arriving later. About and hearers are optional. Omit the field if none.\n"
     # TABLETOP MODE: A recap once turned offers and bargains into promises.
     "Asked what was sworn, promised or decided, and in a recap, name only oaths and "
