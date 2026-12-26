@@ -66,6 +66,10 @@ _EXIT_NOUNS = [
     "tunnel", "stair", "stairs", "way out", "way through",
 ]
 
+_EXIT_PREPOSITIONS = (
+    r"(?:by|near|at|beside|behind|before|outside|inside|from|of|in front of|next to)"
+)
+
 _HEARSAY_PATTERNS = [
     r"\b(?:they say|rumou?rs?|word is|folk say|if|might|could|would)\b",
 ]
@@ -614,6 +618,8 @@ def _sentence_blocks_exit(sentence: str, exits: str) -> bool:
         return False
     if re.search(r"\byou (?:cannot|can not|can t) (?:proceed|leave)\b", text):
         return True
+    # People near an exit are not the exit: drop "by the door" before testing the subject.
+    text = re.sub(rf"\b{_EXIT_PREPOSITIONS}\s+(?:the|a|an)\s+(?:{exits})\b", " ", text)
     if not re.search(rf"\b(?:{exits})\b", text):
         return False
     state = r"(?:blocked|sealed|impassable|gone)"

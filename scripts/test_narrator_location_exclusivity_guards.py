@@ -312,6 +312,7 @@ class TestExitGroundingNarratorOwnWords(unittest.TestCase):
     def test_narrator_exit_contradiction_still_fails(self):
         for narration in (
             "The door to the street is sealed shut.",
+            "The path to NC02 is blocked.",
             "There is no way out of here.",
         ):
             with self.subTest(narration=narration):
@@ -326,6 +327,8 @@ class TestExitGroundingNarratorOwnWords(unittest.TestCase):
             "You bar the door.",
             "A man stands by the door, watching you.",
             "Kira blocks the doorway with her shoulder.",
+            "The beggar by the door is gone.",
+            "The man near the gate is gone.",
         ):
             with self.subTest(narration=narration):
                 self.assertTrue(self._decision(narration).get("valid"))
