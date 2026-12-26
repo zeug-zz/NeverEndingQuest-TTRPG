@@ -47,6 +47,7 @@
 
 @MAJOR_ISSUES={
   hp_tracking: "Damage must be applied immediately and consistently; track until death",
+  death_detection: "a monster or enemy at 0 HP is dead and cannot act; a party member follows its sheet",
   initiative_order: "Must act in stated initiative sequence; no skips",
   multi_pc_actions: "AI processes turns until it reaches ANY active PC marked with [>]",
   round_tracking: "combat_round increments ONLY after ALL living have acted (including all PCs)",
