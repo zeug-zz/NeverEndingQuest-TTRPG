@@ -15,7 +15,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 _DEAD = ("dead", "defeated")
 _CLAIMS_HP_LOSS = re.compile(
-    r"\b[1-9]\d*\s+(?:\w+\s+)?damage\b|\b(?:takes?|loses?)\s+[1-9]|\d\s*->\s*\d", re.I)
+    r"\b[1-9]\d*\s+(?:\w+\s+)?damage\b"
+    r"|\b(?:takes?|loses?)\s+[1-9]\d*\b(?!\s+(?:attacks?|steps?|actions?|turns?))"
+    r"|\bHP[:\s]*(\d+)\s*->\s*(?!\1\b)\d", re.I)
 _CHANGES_STATE = re.compile(
     _CLAIMS_HP_LOSS.pattern + r"|\b(?:regains?|heals?)\s+[1-9]"
     r"|\b(?:prone|restrained|poisoned|stunned|unconscious|dies|flees|surrenders)\b", re.I)
@@ -153,28 +155,6 @@ def _proven_damage(
     return sum(values[:count]) + int(action.get("damageBonus") or 0) if count <= len(values) else None
 
 
-def _unhittable(
-    creature: Mapping[str, Any], encounter: Mapping[str, Any],
-    definitions: Mapping[str, Any], attackers: Sequence[Mapping[str, Any]],
-) -> bool:
-    """True only when no roll this turn can reach this PC's AC and nothing else can."""
-    rolls = str(encounter.get("preroll_cache", {}).get("rolls", ""))
-    if creature.get("conditions") or not attackers:
-        return False
-    for attacker in attackers:
-        definition = definitions.get(attacker.get("monsterType"), {})
-        actions = definition.get("actions", [])
-        dice = _dice(rolls, str(attacker.get("name")))
-        # A damaging action without an attack bonus may be a saving throw.
-        if not dice or not actions or definition.get("spellcasting") or any(
-                a.get("damageDice") and not a.get("attackBonus") for a in actions):
-            return False
-        best = max(a.get("attackBonus") or 0 for a in actions)
-        if any(d == 20 or (d != 1 and d + best >= (creature.get("armorClass") or 0)) for d in dice):
-            return False
-    return True
-
-
 def check_enemy_reply(
     reply: Dict[str, Any], encounter: Mapping[str, Any],
     definitions: Mapping[str, Any], manager: Any,
@@ -194,8 +174,9 @@ def check_enemy_reply(
         repairs.append("combat_round held at %s" % current)
 
     creatures = {str(c.get("name", "")).lower(): c for c in encounter.get("creatures", [])}
-    pending = [creatures.get(str(n).lower(), {}) for n in manager.get_remaining_enemies_for_round()]
-    attackers = [c for c in pending if c.get("type") == "enemy" and _alive(c)]
+    attackers = [c for c in (creatures.get(str(n).lower(), {})
+                             for n in manager.get_remaining_enemies_for_round())
+                 if c.get("type") == "enemy" and _alive(c)]
     players = [c for c in creatures.values() if c.get("type") == "player"]
     updates: Dict[str, List[Dict[str, Any]]] = {}
     for a in actions:
@@ -255,6 +236,10 @@ def check_enemy_reply(
         clauses = re.split(r"[.;\n]+", text)
         other_clauses = [clause for clause in clauses
                          if not any(_named(clause, c["name"]) for c in heroes)]
+        enemy_loss = r"(?<!\w)(?:%s)\W+(?:takes?|suffers?|loses?)\s+\d+" % "|".join(
+            re.escape(str(c["name"])) for c in creatures.values()
+            if c.get("type") == "enemy" and _alive(c))
+        rest = [re.sub(enemy_loss, "", clause, flags=re.I) for clause in clauses]
         lost = []
         for hero in heroes:
             covered = any(not own.get("ops") or any(
@@ -262,14 +247,23 @@ def check_enemy_reply(
                 for own in updates.get(hero["name"].lower(), []))
             if not covered and any(
                     _named(clause, hero["name"]) and _CLAIMS_HP_LOSS.search(clause)
-                    for clause in clauses) and not _unhittable(
-                        hero, encounter, definitions, attackers):
+                    for clause in rest):
                 lost.append(hero["name"])
-        if ops or lost or any(_CHANGES_STATE.search(clause) for clause in other_clauses):
+        if lost or (not ops and (rest != clauses or any(
+                _CHANGES_STATE.search(clause) for clause in other_clauses))):
             name = (lost or [heroes[0]["name"]])[0]
             return ("Take %s's name out of updateEncounter (enemy changes go in its ops) and, "
                     "if %s lost hit points, say so only in updateCharacterInfo for %s."
                     % (name, name, name)), repairs
+        if ops:
+            # The ops carry the change; only the prose naming a player goes.
+            params["changes"] = "; ".join("%s %s %s" % (
+                op.get("creature") or op.get("name") or op.get("target"), op.get("op"),
+                op.get("delta", op.get("hp", op.get("condition", op.get("status")))))
+                for op in enemy_ops)
+            repairs.append("rewrote the enemy update's text from its ops")
+            kept.append(action)
+            continue
         repairs.append("dropped updateEncounter that changed no enemy")
 
     for name, delta in moved:
@@ -278,15 +272,5 @@ def check_enemy_reply(
         updates[name.lower()] = [params]
         kept.append({"action": "updateCharacterInfo", "parameters": params})
 
-    for hero in players:
-        loses = any(o.get("op") == "hp_delta" and isinstance(o.get("delta"), int)
-                    and o["delta"] < 0
-                    for params in updates.get(str(hero.get("name")).lower(), [])
-                    for o in params.get("ops") or [])
-        allies = any(c.get("type") != "enemy" for c in pending)
-        if loses and not allies and _unhittable(hero, encounter, definitions, attackers):
-            return ("No attack die this turn can reach %s's AC %s, so delete the hp_delta "
-                    "for %s and narrate a miss." % (hero["name"], hero.get("armorClass"),
-                                                    hero["name"])), repairs
     reply["actions"] = kept
     return None, repairs

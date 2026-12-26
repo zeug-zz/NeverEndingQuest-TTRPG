@@ -11,11 +11,9 @@ temporary campaign under tmp/.
 """
 
 import contextlib
-import functools
 import io
 import json
 import os
-import random
 import re
 import signal
 import socket
@@ -30,7 +28,6 @@ from core.combat.enemy_turn import build_enemy_prompt, check_enemy_reply
 from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
 from core.combat.persistence import PARTY_DOWN_LINE
 from core.combat.turn_recovery import TURN_FAILED_LINE
-from core.generators.generate_prerolls import generate_prerolls
 from updates.save_game_manager import SaveGameManager
 from utils.llm_router import LLMRouter
 
@@ -118,14 +115,6 @@ def _router_stub(game):
     return lambda _router, task, messages, *args, **kwargs: game.call(task, messages)
 
 
-class _NoNaturalOnes:
-    """Preroll source for fights whose stub monsters always hit."""
-
-    @staticmethod
-    def randint(low, high):
-        return max(2, random.randint(low, high))
-
-
 class Campaign:
     """A temporary campaign plus the typed lines and model replies for it."""
 
@@ -156,9 +145,7 @@ class Campaign:
                   _character(name, hero_hp))
         _dump(self.root / "modules" / MODULE / "monsters" / "giant_rat.json",
               {"name": "Giant Rat", "hitPoints": 7, "armorClass": 12, "challengeRating": 0.125,
-               # The stub rats always bite home, so their bonus must reach any AC:
-               # Python refuses damage from a roll that cannot hit.
-               "actions": [{"name": "Bite", "attackBonus": 30, "damageDice": "1d4"}]})
+               "actions": [{"name": "Bite", "attackBonus": 4, "damageDice": "1d4"}]})
         _dump(self.root / "modules" / MODULE / "areas" / "A01.json",
               {"areaId": "A01", "locations": [self.location()]})
         _dump(self.root / "party_tracker.json", {
@@ -322,8 +309,6 @@ class Campaign:
         with contextlib.chdir(self.root), \
                 patch("builtins.input", self.read_input), \
                 patch.object(LLMRouter, "call", _router_stub(self)), \
-                patch.object(combat_manager, "generate_prerolls", functools.partial(
-                    generate_prerolls, rng=_NoNaturalOnes())), \
                 contextlib.redirect_stdout(self.out):
             yield
 
@@ -446,10 +431,21 @@ class EnemyTurnCheckTests(unittest.TestCase):
                         (op, _op("Acheron", "hp_delta", "bite", delta=-5))):
             self.assertIsNotNone(_Turn().check(*actions)[0])
 
-    def test_damage_from_a_roll_that_cannot_hit_is_refused(self):
+    def test_damage_is_never_refused_on_the_attack_die(self):
+        # Advantage (Pack Tactics) rolls a second die Python cannot rule out.
         hurt = _op("Acheron", "hp_delta", "bite", delta=-5)
-        self.assertIn("delete the hp_delta", _Turn(dice=(10, 2)).check(hurt)[0])
-        self.assertIsNone(_Turn(dice=(11, 2)).check(hurt)[0])
+        refusal, reply = _Turn(dice=(2, 2)).check(hurt)
+        self.assertIsNone(refusal)
+        self.assertEqual([hurt], reply["actions"])
+
+    def test_enemy_loss_beside_a_player_name_keeps_its_ops(self):
+        action = _enemy_op("Giant Rat_1", -3)
+        action["parameters"]["changes"] = (
+            "Giant Rat_1 takes 3 damage from Acheron's Hellish Rebuke")
+        refusal, reply = _Turn().check(action)
+        self.assertIsNone(refusal)
+        self.assertEqual("Giant Rat_1 hp_delta -3",
+                         reply["actions"][0]["parameters"]["changes"])
 
     def test_round_is_held_while_a_player_has_not_acted(self):
         self.assertEqual(1, _Turn(unacted=["Acheron"]).check()[1]["combat_round"])
