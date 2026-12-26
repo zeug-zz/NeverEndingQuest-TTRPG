@@ -166,7 +166,7 @@ class TestAssumptionSensitivePathContracts(unittest.TestCase):
     def test_adv_summary_get_game_time_reads_tracker_then_dereferences(self):
         """Document the direct dereference assumption in adv_summary get_game_time path."""
         self.assertIn("def get_game_time():", self.adv_summary_source)
-        self.assertIn('party_tracker = load_json_file("party_tracker.json")', self.adv_summary_source)
+        self.assertIn('party_tracker = load_json_file(PARTY_TRACKER_FILE)', self.adv_summary_source)
         self.assertIn('world_conditions = party_tracker.get("worldConditions", {})', self.adv_summary_source)
 
 

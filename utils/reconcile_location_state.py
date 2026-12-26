@@ -36,7 +36,7 @@ def create_area_backup(area_file_path):
         error(f"Failed to create area backup for {area_file_path}", exception=e, category="file_operations")
         return None
 
-def run(area_id, location_id, conversation_history_segment):
+def run(area_id, location_id, conversation_history_segment, module=None):
     """
     Analyzes conversation history for a location and updates the monster list
     in the corresponding area JSON file.
@@ -45,8 +45,10 @@ def run(area_id, location_id, conversation_history_segment):
     debug(f"[RECONCILER] Starting monster reconciliation for {location_id}", category="reconciliation")
 
     # Get the correct module path
-    party_tracker = safe_read_json("party_tracker.json")
-    current_module = party_tracker.get("module", "").replace(" ", "_")
+    # TABLETOP MODE: a deferred caller names the module of the place left.
+    if module is None:
+        module = safe_read_json("party_tracker.json").get("module", "")
+    current_module = module.replace(" ", "_")
     path_manager = ModulePathManager(current_module)
     area_file_path = path_manager.get_area_path(area_id)
 

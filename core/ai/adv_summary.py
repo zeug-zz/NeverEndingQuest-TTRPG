@@ -49,6 +49,9 @@ def _normalize_display_location_name(location_name: str) -> str:
 # Set script name for logging
 set_script_name("adv_summary")
 
+# TABLETOP MODE: argv[5] points this at the tracker as it was before the move.
+PARTY_TRACKER_FILE = "party_tracker.json"
+
 
 def get_current_location():
     try:
@@ -95,7 +98,7 @@ def load_json_file(file_path):
         sys.exit(1)
 
 def get_game_time():
-    party_tracker = load_json_file("party_tracker.json")
+    party_tracker = load_json_file(PARTY_TRACKER_FILE)
     world_conditions = party_tracker.get("worldConditions", {})
     year = world_conditions.get("year", "Unknown")
     month = world_conditions.get("month", "Unknown")
@@ -159,7 +162,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
     # Get the last completed encounter ID from party_tracker
     encounter_id = ""
     try:
-        party_tracker = safe_json_load("party_tracker.json")
+        party_tracker = safe_json_load(PARTY_TRACKER_FILE)
         if party_tracker:
             last_completed_id = party_tracker.get("worldConditions", {}).get("lastCompletedEncounter", "")
             if last_completed_id:
@@ -295,7 +298,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
             # Get current module from party tracker for consistent path resolution
             try:
                 from utils.encoding_utils import safe_json_load
-                party_tracker = safe_json_load("party_tracker.json")
+                party_tracker = safe_json_load(PARTY_TRACKER_FILE)
                 current_module = party_tracker.get("module", "").replace(" ", "_") if party_tracker else None
                 path_manager = ModulePathManager(current_module)
             except:
@@ -511,7 +514,7 @@ Your writing should feel immersive, literary, and grounded-like a historical ent
         return None
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) not in (5, 6):
         debug_print("Usage: python adv_summary.py <conversation_history_file> <current_location_file> <leaving_location_name> <current_area_id>")
         sys.exit(1)
 
@@ -519,13 +522,15 @@ if __name__ == "__main__":
     current_location_file_arg = sys.argv[2] # This is the JSON of the location *being left*
     leaving_location_name_arg = _normalize_display_location_name(sys.argv[3])
     current_area_id_arg = sys.argv[4]
+    if len(sys.argv) == 6:
+        PARTY_TRACKER_FILE = sys.argv[5]
 
     conversation_history_content = load_json_file(conversation_history_file_arg)
     # The 'current_location_file_arg' contains the data for the location being left.
     # 'leaving_location_obj' will be this data.
     # We need to ensure `update_location_json` gets the correct `current_area_id` for loading `all_locations`.
     
-    party_tracker_content = load_json_file("party_tracker.json")
+    party_tracker_content = load_json_file(PARTY_TRACKER_FILE)
 
     adventure_summary_text = generate_adventure_summary(conversation_history_content, party_tracker_content, leaving_location_name_arg)
     if adventure_summary_text is None:
@@ -540,7 +545,7 @@ if __name__ == "__main__":
     # Get current module from party tracker for consistent path resolution
     try:
         from utils.encoding_utils import safe_json_load
-        party_tracker = safe_json_load("party_tracker.json")
+        party_tracker = safe_json_load(PARTY_TRACKER_FILE)
         current_module = party_tracker.get("module", "").replace(" ", "_") if party_tracker else None
         path_manager = ModulePathManager(current_module)
     except:

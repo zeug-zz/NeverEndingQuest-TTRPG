@@ -2161,7 +2161,10 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             category="location_transitions",
         )
 
-        transition_prompt = location_manager.handle_location_transition(origin, destination)
+        transition_prompt = location_manager.handle_location_transition(
+            # TABLETOP MODE: the place left is cleaned up behind the arrival.
+            origin, destination, defer_departure=True
+        )
 
         if transition_prompt:
             # Get the new location ID from party tracker after transition
