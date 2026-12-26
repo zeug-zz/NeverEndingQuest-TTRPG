@@ -133,6 +133,8 @@ class StatusManager:
             event_type: Type of event ('compression_start', 'compression_progress', 'compression_complete')
             data: Event data dictionary
         """
+        if after_move.in_job():  # TABLETOP MODE: input is open
+            return
         if self._compression_callback:
             try:
                 self._compression_callback(event_type, data)
