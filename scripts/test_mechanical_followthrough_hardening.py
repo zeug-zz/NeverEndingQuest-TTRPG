@@ -336,7 +336,13 @@ class TestVisibleHostileExtraction(unittest.TestCase):
                     "source_npc_name": "Thorn-Touched Dryad Sylara",
                     "source_entity_slug": "thorn_touched_dryad_sylara",
                     "character_file_ref": "thorn_touched_dryad_sylara",
-                }
+                },
+                # TABLETOP MODE: Recruited source names may be stored in lower case.
+                {
+                    "name": "scout kira",
+                    "source_npc_name": "scout kira",
+                    "character_file_ref": "scout_kira",
+                },
             ],
             "worldConditions": {
                 "currentAreaId": "RO001",
@@ -362,8 +368,9 @@ class TestVisibleHostileExtraction(unittest.TestCase):
             if path.endswith("modules/The_Thornwood_Watch/areas/RO001.json"):
                 return area_data
             if path.endswith("thorn_touched_dryad_sylara.json"):
-                # TABLETOP MODE: A case-only difference keeps the sheet's spelling.
                 return {"name": "thorn-touched dryad sylara", "class": "NPC", "level": 3}
+            if path.endswith("scout_kira.json"):
+                return {"name": "Scout Kira", "class": "NPC", "level": 3}
             return None
 
         def emit(event_name, payload):
@@ -380,7 +387,7 @@ class TestVisibleHostileExtraction(unittest.TestCase):
         self.assertEqual(payload.get("location_npcs"), [], "Recruited source identity should suppress duplicate location NPC emission")
         self.assertEqual(
             [member["name"] for member in payload["members"] if member["type"] == "npc"],
-            ["thorn-touched dryad sylara"],
+            ["Thorn-Touched Dryad Sylara", "Scout Kira"],
         )
 
 
