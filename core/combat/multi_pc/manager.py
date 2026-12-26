@@ -1515,28 +1515,8 @@ class MultiPCCombatManager:
         """
         results = {}
 
-        if not self.pending_character_updates:
-            # No pending updates - still save current HP state
-            for pc_name, pc_state in self._state.pc_states.items():
-                try:
-                    # Import here to avoid circular dependencies
-                    from updates.update_character_info import update_character_info
-
-                    change_str = f"HP updated to {pc_state.current_hp} after combat"
-                    if pc_state.status == PCStatus.DEAD:
-                        change_str += ", status: dead"
-                    elif pc_state.status == PCStatus.INCAPACITATED:
-                        change_str += ", status: unconscious"
-                    elif pc_state.status == PCStatus.STABLE:
-                        change_str += ", status: stable"
-
-                    success = update_character_info(pc_name, change_str)
-                    results[pc_name] = success
-                except Exception as e:
-                    error(f"Failed to persist combat changes for {pc_name}: {e}", category="combat_persistence")
-                    results[pc_name] = False
-            return results
-
+        # TABLETOP MODE: Each turn already commits the sheets. With nothing
+        # queued there is nothing to write, and no model call to make.
         # Process consolidated updates
         for character_name, changes_list in self.pending_character_updates.items():
             try:
