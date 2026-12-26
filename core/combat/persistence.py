@@ -287,7 +287,8 @@ def process_combat_action_batch(
     dependencies: CombatActionDependencies,
 ) -> CombatActionBatchResult:
     """Apply encounter actions immediately and queue character changes in order."""
-    for action in actions:
+    # TABLETOP MODE: The all-defeated check below runs even with no actions.
+    for action in actions or [{}]:
         action_type = action.get("action", "").lower()
         parameters = action.get("parameters", {})
 
