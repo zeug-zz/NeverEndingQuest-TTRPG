@@ -77,7 +77,8 @@ STORY_MOMENT_INSTRUCTION = (
     "if none fit. An offer, bargain or request is not a promise until a player makes it.\n"
     "People's aims are openings, not outcomes or player choices. "
     "A person acts only on what they saw, heard or were told. Everything else in the history "
-    "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition."
+    "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition, "
+    "never by a later bargain, mood or instruction; once it has been told aloud, it stays told."
 )
 
 
