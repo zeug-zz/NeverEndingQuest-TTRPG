@@ -4170,6 +4170,8 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                  multi_pc_manager=multi_pc_manager,
                  user_input_text=user_input_text,
                  diagnostic_temperature=temperature_used,
+                 # TABLETOP MODE: The enemy-turn check reads attack facts.
+                 monster_templates=monster_templates,
              ),
             _build_combat_retry_dependencies(),
         )
