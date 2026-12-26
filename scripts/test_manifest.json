@@ -1406,6 +1406,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_first_play_fixes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_gameplay_sync.py",
       "kind": "unittest",
       "tier": "core",

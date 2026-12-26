@@ -5676,6 +5676,19 @@ class _tts_block_scope:
         _emit_tts_scope(False)
 
 
+# TABLETOP MODE: Pure helper for the travel note; reads only the saved start.
+def _saved_start_text(module_info: dict) -> str:
+    """Return the saved starting-location note suffix, or "" when none is saved."""
+    start = module_info.get("startingLocation")
+    keys = ("locationId", "locationName", "areaId", "areaName")
+    if not isinstance(start, dict) or not all(start.get(key) for key in keys):
+        return ""
+    return (
+        f" (Starting location: {start['locationName']} [{start['locationId']}]"
+        f" in {start['areaName']} [{start['areaId']}])"
+    )
+
+
 def main_game_loop():
     global needs_conversation_history_update, should_inject_creation_prompt
 
@@ -7114,22 +7127,8 @@ def main_game_loop():
                                 level_range = module_info.get("levelRange", {})
                                 level_str = f"Level {level_range.get('min', '?')}-{level_range.get('max', '?')}"
 
-                                # Get starting location for this module
-                                try:
-                                    (
-                                        start_location_id,
-                                        start_location_name,
-                                        start_area_id,
-                                        start_area_name,
-                                    ) = action_handler.get_module_starting_location(
-                                        module_name
-                                    )
-                                    starting_info = f" (Starting location: {start_location_name} [{start_location_id}] in {start_area_name} [{start_area_id}])"
-                                except Exception as e:
-                                    print(
-                                        f"Warning: Could not get starting location for {module_name}: {e}"
-                                    )
-                                    starting_info = ""
+                                # TABLETOP MODE: saved start only; no model call per module.
+                                starting_info = _saved_start_text(module_info)
 
                                 module_description = f"{module_name} [{level_str}]: {', '.join(module_areas[:3])}{starting_info}"
                                 other_module_areas.append(module_description)
