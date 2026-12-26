@@ -695,20 +695,9 @@ def build_multi_pc_dm_note(
         dm_note_parts.append("Resolved Hostile State: Hostile guardian at this location has been appeased. Do not re-initiate this threat unless the party provokes it.")
     elif _room_lists_monsters(monsters_str):
         dm_note_parts.append("Monsters should be active threats per engagement rules.")
+    # TABLETOP MODE: Keep the separator without repeating the system prompt's rules.
     dm_note_parts.append("")
-    
-    # --- NARRATIVE RULES ---
-    dm_note_parts.append("--- NARRATIVE RULES ---")
-    dm_note_parts.append(
-        "NARRATIVE GUIDANCE: "
-        "- Address the Active PC [>] by name in THIRD PERSON ('Valor looks around...') "
-        "- If player declares action for non-Active PC, acknowledge intent but clarify which PC acts "
-        "- Always specify 'PC_NAME expends resource', never generic ('uses a slot') "
-        "- When switching Active PC, seamlessly transition narrative perspective "
-        "- HP values shown are AUTHORITATIVE from character sheets; NEVER hallucinate different HP "
-        "- Long rest (8+ hours, uninterrupted): Restore ALL HP, spell slots, class features per 5e rules"
-    )
-    
+
     if module_creation_prompt:
         dm_note_parts.append(module_creation_prompt)
     
@@ -801,14 +790,11 @@ def build_standard_dm_note(
         "updatePartyNPCs for party composition changes to the party tracker, "
         "levelUp for advancement, "
         "transitionLocation should always be used when the player expresses a desire to move to a new location, "
-        "Always roleplay the NPC and NPC party rolls without asking the player. "
-        "Always ask the player character to roll for skill checks and other actions. "
-        "Proactively narrate location NPCs, start conversations, and weave plot elements into the adventure. "
-        "Use party NPCs to narrate if possible instead of always narrating from the DM's perspective, but don't overdo it. "
-        "Maintain immersive and engaging storytelling similar to an adventure novel while accurately managing game mechanics. "
-        "Update all relevant information immediately and confirm with the player before major actions. "
-        "Consider whether the party's action trigger traps in this location. "
-        "Consider updating the plot elements on every action the player and NPCs take."
+        # TABLETOP MODE: Keep mechanical reminders in the one-PC footer.
+        "Roll for NPCs and party NPCs yourself; ask player characters to roll for their checks. "
+        "Confirm before anything a player cannot take back. "
+        "Consider whether the party's action triggers traps in this location. "
+        "Update the plot when events in play change it. "
     )
     
     if module_creation_prompt:

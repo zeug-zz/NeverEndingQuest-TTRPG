@@ -7636,15 +7636,11 @@ def main_game_loop():
                     "establishHub when the party gains ownership or control of a location that could serve as a base of operations (stronghold, tavern, keep, etc.) - example: establishHub('The Silver Swan Inn', {hubType: 'tavern', description: 'Our permanent base of operations', services: ['rest', 'information'], ownership: 'party'}), "
                     "exitGame for ending sessions, and "
                     "transitionLocation should always be used when the player expresses a desire to move to a new location, "
-                    "Always roleplay the NPC and NPC party rolls without asking the player. "
-                    "Always ask the player character to roll for skill checks and other actions. "
-                    # TABLETOP MODE: Follow the players; do not push the plot at them.
-                    "Build on what the player says and does, and let people in the scene speak up for their own reasons. "
-                    "Use party NPCs to narrate if possible instead of always narrating from the DM's perspective, but don't overdo it. "
-                    "Maintain immersive and engaging storytelling similar to an adventure novel while accurately managing game mechanics. "
-                    "Update all relevant information immediately and confirm with the player before major actions. "
-                    "Consider whether the party's action trigger traps in this location. "
-                    "Update the plot when events in play change it."
+                    # TABLETOP MODE: Keep mechanical reminders in the one-PC footer.
+                    "Roll for NPCs and party NPCs yourself; ask player characters to roll for their checks. "
+                    "Confirm before anything a player cannot take back. "
+                    "Consider whether the party's action triggers traps in this location. "
+                    "Update the plot when events in play change it. "
                     f"{module_creation_prompt}"
                 )
         else:

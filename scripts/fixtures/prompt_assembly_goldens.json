@@ -19,7 +19,7 @@
       "None listed",
       "Traps in this location:",
       "None listed",
-      "updateCharacterInfo for player and NPC character changes (inventory, stats, abilities), updateTime for time passage, updatePlot for story progression, discovers, and new information, updatePartyNPCs for party composition changes to the party tracker, levelUp for advancement, establishHub when the party gains ownership or control of a location that could serve as a base of operations (stronghold, tavern, keep, etc.) - example: establishHub('The Silver Swan Inn', {hubType: 'tavern', description: 'Our permanent base of operations', services: ['rest', 'information'], ownership: 'party'}), exitGame for ending sessions, and transitionLocation should always be used when the player expresses a desire to move to a new location, Always roleplay the NPC and NPC party rolls without asking the player. Always ask the player character to roll for skill checks and other actions. Build on what the player says and does, and let people in the scene speak up for their own reasons. Use party NPCs to narrate if possible instead of always narrating from the DM's perspective, but don't overdo it. Maintain immersive and engaging storytelling similar to an adventure novel while accurately managing game mechanics. Update all relevant information immediately and confirm with the player before major actions. Consider whether the party's action trigger traps in this location. Update the plot when events in play change it."
+      "updateCharacterInfo for player and NPC character changes (inventory, stats, abilities), updateTime for time passage, updatePlot for story progression, discovers, and new information, updatePartyNPCs for party composition changes to the party tracker, levelUp for advancement, establishHub when the party gains ownership or control of a location that could serve as a base of operations (stronghold, tavern, keep, etc.) - example: establishHub('The Silver Swan Inn', {hubType: 'tavern', description: 'Our permanent base of operations', services: ['rest', 'information'], ownership: 'party'}), exitGame for ending sessions, and transitionLocation should always be used when the player expresses a desire to move to a new location, Roll for NPCs and party NPCs yourself; ask player characters to roll for their checks. Confirm before anything a player cannot take back. Consider whether the party's action triggers traps in this location. Update the plot when events in play change it. "
     ],
     "4pc": [
       "--- WORLD STATE ---",
@@ -69,9 +69,7 @@
       "None listed",
       "Traps:",
       "None listed",
-      "",
-      "--- NARRATIVE RULES ---",
-      "NARRATIVE GUIDANCE: - Address the Active PC [>] by name in THIRD PERSON ('Valor looks around...') - If player declares action for non-Active PC, acknowledge intent but clarify which PC acts - Always specify 'PC_NAME expends resource', never generic ('uses a slot') - When switching Active PC, seamlessly transition narrative perspective - HP values shown are AUTHORITATIVE from character sheets; NEVER hallucinate different HP - Long rest (8+ hours, uninterrupted): Restore ALL HP, spell slots, class features per 5e rules"
+      ""
     ]
   },
   "cases": {
