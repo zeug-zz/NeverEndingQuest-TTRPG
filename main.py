@@ -193,6 +193,7 @@ from utils.authoritative_state_packet import build_authoritative_state_packet, u
 from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
+from utils.turn_fallback import show_exhausted_turn, show_lost_thread  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -7586,6 +7587,7 @@ def main_game_loop():
         # TABLETOP MODE: Retry de-looping state (Task 3.3)
         last_validation_reason = None
         repeated_reason_count = 0
+        last_reply_reason = ""  # TABLETOP MODE: the newest reply's own reason
 
         # TABLETOP MODE: Step 3.2 - Retry-local correction note (not persisted to conversation history)
         retry_correction_note = None
@@ -7596,6 +7598,7 @@ def main_game_loop():
         while retry_count < 5 and not valid_response_received:
             # Pass validation retry count for intelligent model escalation
             # Pass transient correction note if this is a retry
+            last_reply_reason = ""  # TABLETOP MODE
             try:
                 ai_response_content = get_ai_response(
                     conversation_history,
@@ -7608,6 +7611,7 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
                 break
 
@@ -7750,6 +7754,7 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
                 break
 
@@ -7948,6 +7953,7 @@ def main_game_loop():
 
             elif not is_valid and validation_reason:
                 # Validation failed with a reason
+                last_reply_reason = validation_reason  # TABLETOP MODE
                 debug(
                     f"VALIDATION: Validation failed. Reason: {validation_reason}",
                     category="ai_validation",
@@ -8083,9 +8089,11 @@ def main_game_loop():
             )
             # C1.A1: No code path executes invalid combat response as canonical progression
             # Add deterministic error instead of executing invalid response
-            error_message = get_validation_retry_exhaustion_message()
-            conversation_history.append({"role": "system", "content": error_message})
-            save_conversation_history(conversation_history)
+            # TABLETOP MODE: A turn never ends in silence.
+            show_exhausted_turn(
+                ai_response_content, last_reply_reason, conversation_history,
+                save_conversation_history, get_validation_retry_exhaustion_message(),
+            )
             # C1.A2: Encounter init failure does not continue normal combat narration flow
             # Abort turn processing - skip post-turn history update path
             status_ready()

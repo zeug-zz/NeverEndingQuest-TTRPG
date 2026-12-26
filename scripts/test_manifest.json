@@ -3073,6 +3073,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_no_silent_turns.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_normalized_packet_source_refs.py",
       "kind": "unittest",
       "tier": "core",
