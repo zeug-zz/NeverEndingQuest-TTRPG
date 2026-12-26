@@ -73,8 +73,8 @@ STORY_MOMENT_INSTRUCTION = (
     "absent or arriving later. About and hearers are optional. Omit the field if none.\n"
     # TABLETOP MODE: A recap once turned offers and bargains into promises.
     "Asked what was sworn, promised or decided, and in a recap, name only oaths and "
-    "decisions recorded in COMMITTED CONTINUITY: there are no others on record, so say so "
-    "if none fit. An offer, bargain or request is not a promise until a player makes it.\n"
+    "decisions recorded in COMMITTED CONTINUITY; if a player remembers another, take their "
+    "word for it and let the world hold them to it. An offer, bargain or request is not a promise until a player makes it.\n"
     "People's aims are openings, not outcomes or player choices. "
     "A person acts only on what they saw, heard or were told. Everything else in the history "
     "is the Narrator's knowledge, not theirs. A secret comes out only by its revealedWhen condition, "
