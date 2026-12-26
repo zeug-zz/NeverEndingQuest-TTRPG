@@ -3,7 +3,7 @@
 # License: See LICENSE file in the repository root.
 # This software is subject to the terms of the Fair Source License.
 
-"""Provider-free checks of the housekeeping calls: effort, overlap and waits."""
+"""Provider-free checks of the housekeeping calls: overlap and waits."""
 
 import copy
 import hashlib
@@ -21,8 +21,6 @@ from scripts.test_departure_after_move import (
     _adventure_summary, after_move, location_manager, main,
 )
 
-import model_config
-import utils.ai_client_factory as factory
 import utils.llm_router
 from utils.compression.conversation_compressor_parallel import ParallelConversationCompressor
 
@@ -217,33 +215,6 @@ class CompressorTests(unittest.TestCase):
             sent = line.process_conversation_history(str(HISTORY))
             self.assertEqual(call.call_count, 1)
             self.assertIn("@L={1:Hall}", sent[1]["content"])
-
-
-class EffortTests(unittest.TestCase):
-    def test_only_housekeeping_asks_for_low_effort(self):
-        for task in sorted(model_config.HOUSEKEEPING_TASKS):
-            with self.subTest(task=task):
-                routed = factory.finalize_chat_params(
-                    "openrouter/auto", is_openrouter=True, task_id=task)
-                self.assertEqual(routed["extra_body"]["reasoning"], {"effort": "low"})
-                direct = factory.finalize_chat_params("gpt-6-luna", task_id=task)
-                self.assertEqual(direct["reasoning_effort"], "low")
-                self.assertNotIn("extra_body", direct)
-        for task in ("dm_main", "dm_validation", "validation", "combat_main",
-                     "combat_validation", "updates", "summaries"):
-            with self.subTest(task=task):
-                routed = factory.finalize_chat_params(
-                    "openrouter/auto", is_openrouter=True, task_id=task)
-                self.assertNotIn("reasoning", routed.get("extra_body", {}))
-
-    def test_the_departure_reconciler_asks_for_low_effort(self):
-        call = mock.Mock(return_value="[]")
-        with _sandbox(), _model(call):
-            location_manager.reconcile_location_state.run(
-                area_id="CTR001", location_id="A01",
-                conversation_history_segment=[{"role": "user", "content": "x"}],
-                module="Departure_Fixture")
-            self.assertEqual(call.call_args.kwargs["reasoning"], {"effort": "low"})
 
 
 if __name__ == "__main__":

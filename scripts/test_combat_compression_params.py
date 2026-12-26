@@ -282,7 +282,6 @@ class CombatCompressionParamsTests(unittest.TestCase):
                         ),
                     },
                 ],
-                "reasoning": model_config.HOUSEKEEPING_REASONING,
             },
         )
         self.assertEqual(request["top_p"], 1.0)
