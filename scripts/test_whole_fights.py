@@ -965,8 +965,8 @@ class WholeFightTests(unittest.TestCase):
                         lines = ["I stamp on the rat."]
                     # Any further request for input raises Stuck.
                     result = game.run(["/init 20"] + lines)
-                    awards = game.calls.count("updates")
-                    self.assertEqual(pcs, awards)
+                    # TABLETOP MODE: XP is added by Python, no model call.
+                    self.assertEqual(0, game.calls.count("updates"))
                     xp = [game.hero(n)["experience_points"] for n in game.names]
                     self.assertTrue(all(value > 0 for value in xp), xp)
                     self.assertEqual(1, game.calls.count("combat_summary"))
