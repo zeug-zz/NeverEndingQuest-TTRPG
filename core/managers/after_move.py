@@ -81,8 +81,9 @@ def join(timeout: float = LIMIT_SECONDS) -> None:
     if job.done.wait(timeout):
         return
     job.abandoned.set()
-    with job.lock:  # let a write already in progress finish
-        pass
+    # Let a write already in progress finish, but keep shutdown inside its limit.
+    if job.lock.acquire(timeout=1.0):
+        job.lock.release()
     from utils.enhanced_logger import error
 
     error(

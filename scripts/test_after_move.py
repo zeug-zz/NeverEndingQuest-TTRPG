@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import threading
+import time
 import unittest
 from contextlib import contextmanager
 from datetime import datetime
@@ -300,6 +301,29 @@ class AfterMoveFailureTests(unittest.TestCase):
                     model.release.set()
                     self.assertTrue(job.done.wait(WAIT))
                 self.assertEqual(_state_files(), newer)
+
+    def test_join_does_not_wait_out_a_long_held_write_lock(self):
+        held, release = threading.Event(), threading.Event()
+        wrote = []
+
+        def work():
+            with after_move.writing():
+                held.set()
+                release.wait(WAIT)
+            with after_move.writing():
+                wrote.append(True)
+
+        after_move.start(work)
+        job = after_move._job
+        try:
+            self.assertTrue(held.wait(WAIT))
+            started = time.monotonic()
+            after_move.join(0.1)
+            self.assertLess(time.monotonic() - started, 2.0)
+        finally:
+            release.set()
+        self.assertTrue(job.done.wait(WAIT))
+        self.assertEqual(wrote, [])
 
     def test_job_status_never_reaches_the_open_input(self):
         status_manager.status_ready()
