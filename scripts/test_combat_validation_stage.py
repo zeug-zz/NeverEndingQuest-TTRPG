@@ -401,6 +401,23 @@ class CombatValidationStageTests(unittest.TestCase):
             self.assertIn("before enemy batch completion", result)
             self.assertEqual(calls["provider"], [])
 
+    def test_validator_is_told_a_downed_character_is_unconscious_not_dead(self):
+        candidate = {"actions": [{"action": "updateCharacterInfo", "parameters": {
+            "characterName": "Acheron", "ops": [{"op": "hp_delta", "delta": -13}]}}]}
+        deps, calls = _dependencies()
+        sheet = {"hitPoints": 9, "maxHitPoints": 22}
+        with patch("utils.pc_manager.get_character_state", lambda _name: sheet):
+            validate_combat_response(
+                json.dumps(candidate),
+                {"creatures": [{"name": "Acheron", "type": "player"}]},
+                "/dmg 4", dependencies=deps,
+            )
+
+        facts = [m["content"] for m in calls["provider"][0]["messages"]
+                 if m["content"].startswith("Python fact:")]
+        self.assertEqual(1, len(facts))
+        self.assertIn("Acheron is at 0 HP and unconscious (not dead)", facts[0])
+
     def test_authoritative_phase_block_describes_exact_enemy_batch_and_calls_provider_once(self):
         class Manager:
             combat_phase = "ENEMY_PHASE"

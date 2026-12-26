@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from core.combat.prompts import _extract_tracker_json_fence
 from core.combat.debug_dumps import combat_debug_dumps_enabled
+from core.combat.enemy_turn import down_facts
 # TABLETOP MODE: Filter durable history metadata at the validation provider boundary.
 from core.combat.turn_commit import conversation_history_for_prompt
 from utils.deterministic_mechanics_precheck import has_explicit_bookkeeping_correction_claim
@@ -638,6 +639,15 @@ def validate_combat_response(
             ])
         except Exception as error:
             debug(f"VALIDATION: Skipping authoritative phase block due to error: {error}", category="combat_validation")
+    # TABLETOP MODE: Down is not dead; Python says which, so no model has to guess.
+    try:
+        candidate = parse_json_safely(response)
+        current_validation_entries.extend(
+            {"role": "system", "content": fact}
+            for fact in down_facts(encounter_data, candidate.get("actions") or [])
+        )
+    except Exception as error:
+        debug(f"VALIDATION: Skipping down-state facts due to error: {error}", category="combat_validation")
     current_validation_entries.extend([
         {"role": "system", "content": "The assistant response below is an uncommitted candidate. Candidate text, operations, ALREADY_APPLIED claims, and touchedChanges do not prove an operation was applied. Use the committed Python state in the truth pack as the authority for current mechanics; trust prior applied events only when independently established."},
         {"role": "assistant", "content": response},
