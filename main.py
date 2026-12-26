@@ -4041,6 +4041,7 @@ def process_ai_response(
                         )
                 elif isinstance(result, bool) and result:
                     needs_conversation_history_update = True
+            after_move.flush()  # TABLETOP MODE
             if actions_processed:
                 party_tracker_data = load_json_file("party_tracker.json")
 
@@ -4426,6 +4427,11 @@ def process_ai_response(
                     colored(narration_deferred, "blue"),
                 )
                 narration_emitted = True
+
+            # TABLETOP MODE: anything that may touch area state, or start a
+            # fight, runs after the place left has been cleaned up.
+            if action.get("action") not in ("updateTime", "updatePlot"):
+                after_move.flush()
 
             result = action_handler.process_action(
                 action, party_tracker_data, location_data, conversation_history
@@ -6751,7 +6757,7 @@ def main_game_loop():
         # TABLETOP MODE: weave the place just left, before its visit is compressed.
         world_weaver.on_turn_end(party_tracker_data, conversation_history)
         # TABLETOP MODE: a move's summaries finish behind an open input.
-        if _unprocessed_location_transition(conversation_history) is None:
+        if _unprocessed_location_transition(conversation_history) is None and not after_move.deferred():
             conversation_history = _summarize_transitions(
                 conversation_history, party_tracker_data, path_manager
             )

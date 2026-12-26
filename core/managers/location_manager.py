@@ -49,10 +49,13 @@
 # while maintaining performance and data consistency.
 # ============================================================================
 
+import functools
 import json
+import shutil
 import subprocess
 import os
 import sys
+import tempfile
 import unicodedata
 import traceback
 from datetime import datetime
@@ -60,6 +63,7 @@ from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
 from utils.location_path_finder import RoomRef
 import core.ai.cumulative_summary as cumulative_summary
+from core.managers import after_move  # TABLETOP MODE
 import utils.reconcile_location_state as reconcile_location_state
 from utils.encoding_utils import (
     sanitize_text,
@@ -208,7 +212,112 @@ def update_world_conditions(current_conditions: dict, location_info: dict, curre
     else:
         return current_conditions
 
-def handle_location_transition(origin: RoomRef, destination: RoomRef) -> str | None:
+def _leaving_history_segment() -> list:
+    """Return the history of the visit that is ending."""
+    conversation_history = load_json_file("modules/conversation_history/conversation_history.json") or []
+    # Find the start of this location's history by looking for the last transition message
+    start_index = 0
+    for i in range(len(conversation_history) - 1, -1, -1):
+        msg = conversation_history[i]
+        content = msg.get("content", "")
+        if msg.get("role") == "user" and ("Location transition:" in content or "Module transition:" in content):
+            start_index = i + 1
+            break
+    return conversation_history[start_index:]
+
+
+def _finish_departure(area_id: str, room: dict, module: str, history_segment: list | None,
+                      history_file: str, tracker_file: str | None,
+                      from_name: str, new_location: str) -> None:
+    """Update the area state of the room left: reconcile, then adventure summary."""
+    leaving_location_name = room.get('name', from_name)
+    try:
+        if history_segment is not None:
+            # Call the new reconciler for the location we are LEAVING
+            reconcile_location_state.run(
+                area_id=area_id,
+                location_id=room['locationId'],
+                conversation_history_segment=history_segment,
+                module=module,
+            )
+            info(f"STATE_RECONCILIATION: Ran reconciler for {room['name']} ({room['locationId']}).")
+    except Exception as e:
+        error(f"FAILURE: Location State Reconciliation failed for {leaving_location_name}", exception=e)
+
+    # Run adventure summary update
+    try:
+        # Get the path to adv_summary.py relative to the project root
+        project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        adv_summary_path = os.path.join(project_root, "core", "ai", "adv_summary.py")
+
+        command = [sys.executable, adv_summary_path, history_file, "current_location.json",
+                   leaving_location_name, area_id]
+        if tracker_file:
+            command.append(tracker_file)
+        if after_move.in_job():
+            after_move.run_process(command)  # TABLETOP MODE: killable
+        else:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+        info("SUCCESS: Adventure summary updated successfully", category="summary_building")
+    except subprocess.CalledProcessError as e:
+        error(f"FAILURE: Failed to run adv_summary.py", exception=e, category="summary_building")
+        debug(f"SUBPROCESS: stdout: {e.stdout}", category="subprocess_output")
+        debug(f"SUBPROCESS: stderr: {e.stderr}", category="subprocess_output")
+
+    # Log the transition for debugging
+    debug_log_file = "transition_debug.log"
+    try:
+        with open(debug_log_file, "a", encoding="utf-8") as debug_file:
+            debug_file.write(f"\n--- TRANSITION DEBUG: {from_name} to {new_location} ---\n")
+            debug_file.write(f"Timestamp: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+            debug_file.write(f"Area ID: {area_id}\n")
+            debug_file.write(f"Adventure summary has been generated\n")
+    except Exception as e:
+        error(f"FILE_OP: Failed to write to debug log", exception=e, category="file_operations")
+
+
+def _clean_up_departure(area_id: str, room: dict, module: str, from_name: str,
+                        new_location: str, defer: bool) -> None:
+    """Clean up the room left, from what is on disk before the tracker moves."""
+    try:
+        history_segment = _leaving_history_segment()
+    except Exception as e:
+        history_segment = None
+        error(f"FAILURE: Location State Reconciliation failed for {room.get('name', from_name)}", exception=e)
+    history_file = "modules/conversation_history/conversation_history.json"
+    finish = functools.partial(
+        _finish_departure, area_id, room, module, history_segment,
+        from_name=from_name, new_location=new_location,
+    )
+    if defer:
+        # TABLETOP MODE: the tracker and history move on before the job runs.
+        snapshot = None
+        try:
+            os.makedirs("modules/logs", exist_ok=True)
+            snapshot = tempfile.mkdtemp(prefix="departure_", dir="modules/logs")
+            history_copy = os.path.join(snapshot, "conversation_history.json")
+            tracker_copy = os.path.join(snapshot, "party_tracker.json")
+            shutil.copyfile(history_file, history_copy)
+            shutil.copyfile("party_tracker.json", tracker_copy)
+        except OSError as e:
+            warning(f"FILE_OP: No departure snapshot, cleaning up now: {e}", category="file_operations")
+            if snapshot:
+                shutil.rmtree(snapshot, ignore_errors=True)
+        else:
+            def finish_from_snapshot() -> None:
+                try:
+                    finish(history_copy, tracker_copy)
+                finally:
+                    shutil.rmtree(snapshot, ignore_errors=True)
+
+            after_move.defer(finish_from_snapshot)
+            return
+    finish(history_file, None)
+
+
+def handle_location_transition(
+    origin: RoomRef, destination: RoomRef, *, defer_departure: bool = False
+) -> str | None:
     """Commit the room selected by travel authority, never re-resolve a bare ID."""
     # TABLETOP MODE: Validate the tracker origin and load the exact resolved room.
     # The atomic writer needs the unmodified read baseline, including room name punctuation.
@@ -246,63 +355,12 @@ def handle_location_transition(origin: RoomRef, destination: RoomRef) -> str | N
         except Exception as e:
             error(f"FILE_OP: Failed to update current_location.json", exception=e, category="file_operations")
 
-        # =================================================================
-        # NEW RECONCILIATION STEP - INSERT THIS BLOCK
-        # =================================================================
-        try:
-            # Load the full conversation history to find the relevant segment
-            conversation_history = load_json_file("modules/conversation_history/conversation_history.json") or []
-            
-            # Find the start of this location's history by looking for the last transition message
-            start_index = 0
-            for i in range(len(conversation_history) - 1, -1, -1):
-                msg = conversation_history[i]
-                content = msg.get("content", "")
-                if msg.get("role") == "user" and ("Location transition:" in content or "Module transition:" in content):
-                    start_index = i + 1
-                    break
-            
-            history_segment = conversation_history[start_index:]
-
-            # Call the new reconciler for the location we are LEAVING
-            reconcile_location_state.run(
-                area_id=current_area_id, 
-                location_id=current_location_info['locationId'],
-                conversation_history_segment=history_segment
-            )
-            info(f"STATE_RECONCILIATION: Ran reconciler for {current_location_info['name']} ({current_location_info['locationId']}).")
-
-        except Exception as e:
-            error(f"FAILURE: Location State Reconciliation failed for {current_location_info['name']}", exception=e)
-        # =================================================================
-        # END OF NEW STEP
-        # =================================================================
-
-        # Run adventure summary update
-        try:
-            # Get the path to adv_summary.py relative to the project root
-            project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-            adv_summary_path = os.path.join(project_root, "core", "ai", "adv_summary.py")
-            
-            leaving_location_name = current_location_info.get('name', current_location)
-            result = subprocess.run([sys.executable, adv_summary_path, "modules/conversation_history/conversation_history.json", "current_location.json", leaving_location_name, current_area_id],
-                        check=True, capture_output=True, text=True)
-            info("SUCCESS: Adventure summary updated successfully", category="summary_building")
-        except subprocess.CalledProcessError as e:
-            error(f"FAILURE: Failed to run adv_summary.py", exception=e, category="summary_building")
-            debug(f"SUBPROCESS: stdout: {e.stdout}", category="subprocess_output")
-            debug(f"SUBPROCESS: stderr: {e.stderr}", category="subprocess_output")
-
-        # Log the transition for debugging
-        debug_log_file = "transition_debug.log"
-        try:
-            with open(debug_log_file, "a", encoding="utf-8") as debug_file:
-                debug_file.write(f"\n--- TRANSITION DEBUG: {current_location} to {new_location} ---\n")
-                debug_file.write(f"Timestamp: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-                debug_file.write(f"Area ID: {current_area_id}\n")
-                debug_file.write(f"Adventure summary has been generated\n")
-        except Exception as e:
-            error(f"FILE_OP: Failed to write to debug log", exception=e, category="file_operations")
+        # TABLETOP MODE: reconcile and summarize the place being LEFT, now or
+        # behind the arrival text.
+        _clean_up_departure(
+            current_area_id, current_location_info, origin.module,
+            current_location, new_location, defer_departure,
+        )
 
         # Update party tracker with new location information
         if party_tracker and new_location_info:

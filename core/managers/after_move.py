@@ -13,15 +13,20 @@ Architecture:
   shutdown.
 - A job that outlives the time limit is abandoned. Its JSON writes and
   subprocesses run under writing(), which refuses them from then on.
+- defer() holds work that must be done before start()'s work: the cleanup of
+  the place just left. The same job runs it first. join() on the deferring
+  thread (or flush()) runs it there and then, in the old synchronous order;
+  join() on another thread waits until the job has taken it.
 - Status updates from the job thread are dropped (see status_manager), so an
   open input never returns to "processing".
 """
 
 import atexit
 import functools
+import subprocess
 import threading
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, List, Optional
 
 LIMIT_SECONDS = 120.0
 
@@ -37,7 +42,16 @@ class _Job:
         self.abandoned = threading.Event()
 
 
+class _Deferred:
+    def __init__(self, work: Callable[[], None]) -> None:
+        self.work = work
+        self.owner = threading.current_thread()
+        self.running = False
+        self.taken = threading.Event()
+
+
 _local = threading.local()
+_deferred: Optional[_Deferred] = None
 _job: Optional[_Job] = None
 _reload_due = False
 
@@ -68,6 +82,63 @@ def guarded(write: Callable[..., Any]) -> Callable[..., Any]:
     return wrapper
 
 
+def run_process(command: List[str]) -> None:
+    """In a job: run(check=True), killed when the job is abandoned."""
+    job = _local.job
+    # The lock is held so join() returns only after the child is gone.
+    with writing(), subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as child:
+        while True:
+            try:
+                out, err = child.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                if job.abandoned.is_set():
+                    child.kill()
+                    raise Abandoned()
+        if child.returncode:
+            raise subprocess.CalledProcessError(child.returncode, command, out, err)
+
+
+def _run_logged(work: Callable[[], None], what: str) -> None:
+    try:
+        work()
+    except Exception as e:
+        from utils.enhanced_logger import error
+
+        error(
+            f"FAILURE: {what} failed",
+            exception=e,
+            category="conversation_management",
+        )
+
+
+def defer(work: Callable[[], None]) -> None:
+    """Hold work for the next job; any earlier held work runs first, here."""
+    global _deferred
+    flush()
+    _deferred = _Deferred(work)
+
+
+def deferred() -> bool:
+    return _deferred is not None
+
+
+def flush() -> None:
+    """Run held work now, on the thread that deferred it."""
+    global _deferred
+    held = _deferred
+    if held is None or held.running or held.owner is not threading.current_thread():
+        return
+    held.running = True
+    try:
+        _run_logged(held.work, "Cleanup of the place just left")
+    finally:
+        _deferred = None
+        held.taken.set()
+
+
 def running() -> bool:
     job = _job
     return bool(job and not job.done.is_set() and not job.abandoned.is_set())
@@ -75,6 +146,15 @@ def running() -> bool:
 
 def join(timeout: float = LIMIT_SECONDS) -> None:
     """Wait for the job; past the limit, stop it from writing any more."""
+    held = _deferred
+    if held is not None and not in_job():
+        flush()
+        if held.owner is not threading.current_thread():
+            held.taken.wait(timeout)
+    _wait(timeout)
+
+
+def _wait(timeout: float) -> None:
     job = _job
     if job is None or job is getattr(_local, "job", None) or job.abandoned.is_set():
         return
@@ -94,30 +174,29 @@ def join(timeout: float = LIMIT_SECONDS) -> None:
 
 
 def start(work: Callable[[], None]) -> None:
-    global _job, _reload_due
-    join()
+    global _job, _reload_due, _deferred
+    _wait(LIMIT_SECONDS)
+    held = _deferred
     job = _Job()
 
     def run() -> None:
         _local.job = job
         try:
-            work()
+            if held is not None:
+                _run_logged(held.work, "Cleanup of the place just left")
+            _run_logged(work, "After-move summaries")
         except Abandoned:
             pass
-        except Exception as e:
-            from utils.enhanced_logger import error
-
-            error(
-                "FAILURE: After-move summaries failed",
-                exception=e,
-                category="conversation_management",
-            )
         finally:
             job.done.set()
 
     _job = job
     _reload_due = True
     threading.Thread(target=run, name="after-move", daemon=True).start()
+    if held is not None:
+        # Cleared only now, so a waiter always sees the work or the job.
+        _deferred = None
+        held.taken.set()
 
 
 def take_reload() -> bool:
