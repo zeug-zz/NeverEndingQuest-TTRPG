@@ -64,6 +64,40 @@ def generate_generic_dice_pool(rng=None):
     }
     return dice_pool
 
+def _rolls_damage(action):
+    """True for an action that rolls to hit and then rolls damage."""
+    return (action.get("attackBonus") or 0) > 0 and str(
+        action.get("damageDice") or "0") not in ("0", "0d0")
+
+# TABLETOP MODE: One die per attack the monster file gives, never one per action.
+def count_monster_attacks(monster_data, monster_type):
+    """Return (attack names, number of attacks) from a monster file.
+
+    A declared "multiattack" list is taken as written. A bare "Multiattack"
+    entry has no count, so each weapon attack is offered once, never fewer than
+    the two that the word means. A file without either gets one attack.
+    """
+    entries = [a for a in monster_data.get("actions") or [] if isinstance(a, dict)]
+    special = [a for a in monster_data.get("specialAbilities") or [] if isinstance(a, dict)]
+    actions = [a for a in entries if "multiattack" not in str(a.get("name", "")).lower()]
+    fallback = [{"name": f"{monster_type} attack"}]
+
+    declared = monster_data.get("multiattack")
+    if isinstance(declared, list) and declared and all(
+            isinstance(item, dict) and item.get("action")
+            and type(item.get("count")) is int and item["count"] >= 1 for item in declared):
+        names = [{"name": item["action"]} for item in declared for _ in range(item["count"])]
+        return names, len(names)
+
+    if len(actions) < len(entries) or any(
+            "multiattack" in str(a.get("name", "")).lower() for a in special):
+        weapons = [{"name": a.get("name", "attack")} for a in actions if _rolls_damage(a)]
+        return weapons or fallback, max(2, len(weapons))
+
+    options = [{"name": a.get("name", "attack")} for a in actions
+               if (a.get("attackBonus") or 0) > 0]
+    return options or fallback, 1
+
 def get_monster_attacks(monster_type):
     """Load monster attack data from monster file"""
     if not monster_type:
@@ -84,24 +118,7 @@ def get_monster_attacks(monster_type):
         with open(monster_file, "r") as file:
             monster_data = json.load(file)
         
-        # Monsters use 'actions' array
-        actions = monster_data.get("actions", [])
-        if not actions:
-            return [{"name": f"{monster_type} attack"}], 1
-            
-        # Filter to only attack actions (exclude utility abilities)
-        attack_actions = []
-        for action in actions:
-            # Consider it an attack if it has attackBonus > 0 or damage
-            if (action.get("attackBonus", 0) > 0 or 
-                action.get("damageDice", "0") != "0" or
-                "attack" in action.get("name", "").lower()):
-                attack_actions.append({"name": action.get("name", "attack")})
-        
-        if not attack_actions:
-            return [{"name": f"{monster_type} attack"}], 1
-            
-        return attack_actions, len(attack_actions)
+        return count_monster_attacks(monster_data, monster_type)
         
     except Exception as e:
         print(f"Error loading monster {monster_type}: {e}")
@@ -261,7 +278,10 @@ def generate_prerolls(encounter_data, round_num=None, *, rng=None):
         if num_attacks == 1:
             attack_desc = f"Attack[{attack_rolls[0]}] (1 attack available"
             if attacks_info:
-                attack_name = attacks_info[0].get("name", "attack")
+                # TABLETOP MODE: One die may be spent on any of these.
+                attack_name = " or ".join(
+                    attack.get("name", "attack") for attack in attacks_info
+                )
                 attack_desc += f": {attack_name}"
             attack_desc += ")"
         else:
