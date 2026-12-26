@@ -166,6 +166,29 @@ class NarratorBlockTests(_TempCampaign):
             self.assertEqual(names["world_threads"], len(block))
             self.assertEqual(names["dm_note_and_player_input"], len("I look around."))
 
+    def test_signs_are_shown_once_per_visit(self) -> None:
+        self._seed()
+        party = _party("A01")
+        arrival = world_weaver.outbound_block(party)
+        self.assertIn("sign: a new notice", arrival)
+        with mock.patch.object(world_weaver, "_save_state", wraps=world_weaver._save_state) as save:
+            world_weaver.on_turn_end(party, [])
+            world_weaver.on_turn_end(party, [])
+        save.assert_called_once()
+
+        staying = world_weaver.outbound_block(party)
+        self.assertNotIn("sign:", staying)
+        self.assertNotIn("a new notice", staying)
+        self.assertIn("who: The innkeeper; wants: a buyer; discover: ask at the bar", staying)
+        self.assertIn("These signs have already been noticed:", staying)
+
+        world_weaver.on_turn_end(_party("A02"), [])
+        self.assertIsNone(world_weaver._job)
+        self.assertIsNone(world_weaver.outbound_block(_party("A02")))
+        self.assertIn("sign: a new notice", world_weaver.outbound_block(party))
+        world_weaver.on_turn_end(party, [])
+        self.assertIn("sign: a new notice", world_weaver.outbound_block(party))
+
     def test_compose_step_order_with_continuity_and_milestones(self) -> None:
         self._seed()
         messages = [{"role": "system", "content": "@DUNGEON_MASTER"}] + _messages()[1:]

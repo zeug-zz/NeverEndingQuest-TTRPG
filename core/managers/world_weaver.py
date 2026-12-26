@@ -289,6 +289,11 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         seen = {"module": here.module, "areaId": here.area_id,
                 "locationId": here.location_id}
         if last == seen:
+            # TABLETOP MODE: offer signs only until the first turn spent here ends.
+            record = state["records"].get(_key(here.module, here.area_id, here.location_id))
+            if isinstance(record, dict) and not record.get("signsShown"):
+                record["signsShown"] = True
+                _save_state(state)
             return
         state["lastSeen"] = seen
         if not isinstance(last, dict) or "areaId" not in last:
@@ -300,6 +305,7 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         earlier: list[dict[str, str]] = []
         record = state["records"].get(key)
         if isinstance(record, dict):
+            record.pop("signsShown", None)
             record["departedAt"] = departed_at
             earlier = _valid_threads(record.get("threads")) or []
         visit = _visit_text(history, departed_id)
@@ -345,15 +351,22 @@ def _render(record: dict[str, Any], now: str) -> Optional[str]:
     threads = _valid_threads(record.get("threads"))
     if not threads:
         return None
+    # TABLETOP MODE: keep reasons discoverable without repeating the signs.
+    signs_shown = record.get("signsShown")
+    instruction = (
+        "These signs have already been noticed: do not bring them up again unless a player looks into them. "
+        if signs_shown else
+        "Show fitting signs, scaled to time passed (barely any: show nothing). "
+    )
     block = (
         "=== AWAY THREADS (Narrator-only; possibilities, not facts) ===\n"
         "Party left: %s. Now: %s.\n"
-        "Show fitting signs, scaled to time passed (barely any: show nothing). "
+        "%s"
         "Reveal reasons only when the characters discover them. Player "
         "statements and game state win. Take no game action because of this."
-    ) % (str(record.get("departedAt") or "unknown")[:60], now[:60])
+    ) % (str(record.get("departedAt") or "unknown")[:60], now[:60], instruction)
+    line = "\n- who: {who}; wants: {wants}" + ("" if signs_shown else "; sign: {sign}") + "; discover: {discover}"
     for number, thread in enumerate(threads):
-        line = "\n- who: {who}; wants: {wants}; sign: {sign}; discover: {discover}"
         longer = block + line.format(**thread)
         if number and len(longer) > _MAX_BLOCK_CHARS:
             break
