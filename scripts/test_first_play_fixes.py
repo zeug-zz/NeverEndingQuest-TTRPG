@@ -8,7 +8,10 @@ model call per other module; it uses only the saved startingLocation.
 """
 
 import ast
+import json
+import tempfile
 import unittest
+from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -118,6 +121,66 @@ class TestNewPlayerGreetedOnce(unittest.TestCase):
             result = startup_wizard.present_character_options(conversation, [], "X")
         self.assertEqual(result, "create_new")
         self.assertEqual(conversation, [])
+
+
+def _calls_named(nodes, name):
+    return [
+        node
+        for stmt in nodes
+        for node in ast.walk(stmt)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == name
+    ]
+
+
+def _restore_complete_emits(nodes):
+    return [
+        call
+        for call in _calls_named(nodes, "emit")
+        if call.args
+        and isinstance(call.args[0], ast.Constant)
+        and call.args[0].value == "restore_complete"
+    ]
+
+
+class TestRestoreClearsScreenHistory(unittest.TestCase):
+    """Only a successful Load clears the transcript cache, before the reload event."""
+
+    def test_success_branches_clear_cache_before_reload_and_failure_keeps_it(self):
+        tree = ast.parse((REPO_ROOT / "web" / "web_interface.py").read_text(encoding="utf-8"))
+        helper = "_clear_message_cache"
+        success_ifs = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "success"
+            and _restore_complete_emits(node.body)
+        ]
+        self.assertEqual(len(success_ifs), 2, "expected restoreGame and restoreArchiveZip")
+        for node in success_ifs:
+            clears = _calls_named(node.body, helper)
+            self.assertEqual(len(clears), 1)
+            emit_line = _restore_complete_emits(node.body)[0].lineno
+            self.assertLess(clears[0].lineno, emit_line)
+            self.assertEqual(_calls_named(node.orelse, helper), [])
+
+        helper_defs = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == helper
+        ]
+        self.assertEqual(len(helper_defs), 1)
+        body_calls = {
+            f"{call.func.value.id}.{call.func.attr}"
+            if isinstance(call.func, ast.Attribute) and isinstance(call.func.value, ast.Name)
+            else getattr(call.func, "id", None)
+            for call in ast.walk(helper_defs[0])
+            if isinstance(call, ast.Call)
+        }
+        self.assertIn("message_cache.clear", body_calls)
+        self.assertIn("save_message_cache", body_calls)
 
 
 if __name__ == "__main__":

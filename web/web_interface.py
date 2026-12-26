@@ -538,6 +538,12 @@ def add_to_message_cache(message):
         message_cache.append(message)
         save_message_cache()
 
+# TABLETOP MODE: Drop rolled-back transcript lines after a successful save restore.
+def _clear_message_cache():
+    """Empty the message cache and persist the empty list."""
+    message_cache.clear()
+    save_message_cache()
+
 
 # TABLETOP MODE: Browser preference helpers (used by startup auto-open)
 def _get_default_ui_settings():
@@ -3628,6 +3634,7 @@ def handle_action(data):
                 success, message = manager.restore_save_game(save_folder)
 
             if success:
+                _clear_message_cache()  # TABLETOP MODE: rolled-back lines must not reload
                 emit('restore_complete', {'message': 'Game restored successfully. Server restarting...'})
                 socketio.sleep(1)
                 print("INFO: Game restore successful. Server is shutting down for restart.")
@@ -3647,6 +3654,7 @@ def handle_action(data):
             success, message = manager.restore_save_game_archive(zip_name)
 
             if success:
+                _clear_message_cache()  # TABLETOP MODE: rolled-back lines must not reload
                 emit('restore_complete', {'message': 'Game restored successfully. Server restarting...'})
                 socketio.sleep(1)
                 print("INFO: Archive zip restore successful. Server is shutting down for restart.")
@@ -3672,10 +3680,7 @@ def handle_action(data):
     elif action_type == 'nuclearReset':
         try:
             reset_campaign.perform_reset_logic()
-            # Clear the message cache on campaign reset
-            global message_cache
-            message_cache.clear()
-            save_message_cache()
+            _clear_message_cache()
             emit('reset_complete', {'message': 'Campaign has been reset. Reloading...'})
             socketio.sleep(1)
             print("INFO: Campaign reset complete. Server is shutting down for restart.")
