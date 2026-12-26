@@ -3420,7 +3420,11 @@ class RemainingCallsiteContracts(unittest.TestCase):
         calls, area_data, writer = invoke(["invalid response", '[{"name":"Survivor"}]'])
         self.assertEqual(len(calls), 2)
         for request in calls:
-            self._assert_utility_request(request, "updates", "reconcile_location_state")
+            # TABLETOP MODE: after-move housekeeping asks for low effort.
+            self._assert_utility_request(
+                request, "updates", "reconcile_location_state",
+                {"reasoning": {"effort": "low"}},
+            )
         self.assertEqual(area_data["locations"][0]["monsters"], [{"name": "Survivor"}])
         writer.assert_called_once()
 
@@ -3429,7 +3433,11 @@ class RemainingCallsiteContracts(unittest.TestCase):
         )
         self.assertEqual(len(failing_calls), 3)
         for request in failing_calls:
-            self._assert_utility_request(request, "updates", "reconcile_location_state")
+            # TABLETOP MODE: after-move housekeeping asks for low effort.
+            self._assert_utility_request(
+                request, "updates", "reconcile_location_state",
+                {"reasoning": {"effort": "low"}},
+            )
         self.assertEqual(failed_area_data["locations"][0]["monsters"], [{"name": "Wolf"}])
         failed_writer.assert_not_called()
 
