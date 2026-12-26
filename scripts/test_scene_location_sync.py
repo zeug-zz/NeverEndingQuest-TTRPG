@@ -71,6 +71,40 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
         self.assertEqual(params.get("currentLocationId"), "TW04")
         self.assertEqual(params.get("currentLocation"), "Hermit's Refuge")
 
+    def _decide(self, narration):
+        return evaluate_narrated_location_arrival_decision(
+            response_json={"narration": narration, "actions": []},
+            current_location_id="RO01",
+            current_area_id="RO001",
+            known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
+            module_locations=self.module_locations,
+        )
+
+    def test_speech_negation_and_split_sentences_do_not_move_the_party(self):
+        cases = [
+            'Blairen offers her bread. "That caravan never reached us," she says. '
+            '"Bandits took the wagon near Hermit\'s Refuge."',
+            'The trader\'s voice drops. \u201cWe reached Hermit\u2019s Refuge at dusk.\u201d',
+            "The caravan never reached Hermit's Refuge.",
+            "You don't reach Hermit's Refuge before dark.",
+            "You reach for the bread. Hermit's Refuge lies far to the north.",
+            "Hermit's Refuge is where the road reaches its end.",
+        ]
+        for narration in cases:
+            with self.subTest(narration=narration):
+                self.assertEqual(self._decide(narration).get("inferred_actions"), [])
+
+    def test_narrated_arrival_beside_speech_still_syncs(self):
+        cases = [
+            "You arrive at the Hermit's Refuge.",
+            'The trader\'s dog barks. "Not far now." The party steps through the gate into Hermit\'s Refuge.',
+        ]
+        for narration in cases:
+            with self.subTest(narration=narration):
+                self.assertEqual(
+                    self._decide(narration).get("reconciliation"), "narrated_location_arrival_sync"
+                )
+
     def test_progress_only_narration_does_not_sync_location(self):
         response_json = {
             "narration": "Kira says the Hermit's refuge is just ahead and you should be there soon.",
