@@ -5,14 +5,19 @@
 
 """What the player sees, and what a retry is told, when a reply is rejected."""
 
+import functools
 import json
 from typing import Callable, Optional
 
+import openai
 from termcolor import colored
 
+from core.managers.status_manager import status_ready
 from utils.encoding_utils import sanitize_text
+from utils.enhanced_logger import error
 
 LOST_THREAD_LINE = "I lost the thread for a moment. Please say that again."
+UNREACHABLE_LINE = "The storyteller could not be reached. Type your line to go on."
 ROLL_NOTE = (
     "Keep the requestRoll action. Narrate only the attempt, end by asking that "
     "character for the roll, and do not say whether it succeeds."
@@ -65,6 +70,40 @@ def _print_dm(text: str) -> None:
 def show_lost_thread() -> None:
     """Tell the player, in one plain line, to repeat themselves."""
     _print_dm(LOST_THREAD_LINE)
+
+
+def show_storyteller_unreachable() -> None:
+    """Tell the player, in one plain line, that no reply is coming."""
+    _print_dm(UNREACHABLE_LINE)
+    status_ready()
+
+
+def reports_unreachable_storyteller(model_step: Callable) -> Callable:
+    """Turn a provider or transport failure into one line and a None result.
+
+    Terminal outcomes and every other exception pass through unchanged.
+    """
+
+    @functools.wraps(model_step)
+    def wrapper(*args, **kwargs):
+        # Imported here so that showing a fallback line never loads the router.
+        from utils.llm_router import GameLLMError, GameLLMTerminalError
+        from utils.provider_response_recovery import EmptyProviderResponseError
+
+        try:
+            return model_step(*args, **kwargs)
+        except GameLLMTerminalError:
+            raise
+        except (openai.APIError, EmptyProviderResponseError, GameLLMError) as exc:
+            error(
+                f"AI provider unreachable ({type(exc).__name__}); waiting for next player input",
+                exception=exc,
+                category="ai_provider",
+            )
+            show_storyteller_unreachable()
+            return None
+
+    return wrapper
 
 
 def show_exhausted_turn(
