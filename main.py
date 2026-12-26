@@ -201,6 +201,7 @@ from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared pl
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
+from utils.turn_fallback import show_encounter_failed  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -4457,6 +4458,9 @@ def process_ai_response(
                     }
                 )
                 save_conversation_history(conversation_history)
+                # TABLETOP MODE: A failed fight setup must never end in silence.
+                if action.get("action") == "createEncounter":
+                    show_encounter_failed()
                 return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
 
             # Check for pending archive flag from module transitions

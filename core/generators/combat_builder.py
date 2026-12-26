@@ -197,6 +197,21 @@ def load_or_create_monster(monster_type):
         "requested_monster_type": formatted_monster_type,
     }
 
+def _descriptor_free_npc_path(formatted_npc_name, path_manager):
+    """Return the NPC sheet behind leading status words, or None."""
+    # TABLETOP MODE: npc_builder saves 'corrupted_ranger_thane' as 'ranger_thane'.
+    # Require two remaining words so 'bandit_captain' never matches 'captain'.
+    words = formatted_npc_name.split("_")
+    for start in range(1, len(words) - 1):
+        candidate = path_manager.get_character_path("_".join(words[start:]))
+        if not os.path.exists(candidate):
+            continue
+        sheet = load_json(candidate)
+        role = (sheet or {}).get("character_role") or (sheet or {}).get("characterType")
+        if sheet and role != "player":
+            return candidate
+    return None
+
 def load_or_create_npc(npc_name):
     formatted_npc_name = format_type_name(npc_name)
     print(f"[COMBAT_BUILDER] NPC name normalization: '{npc_name}' -> '{formatted_npc_name}'")
@@ -211,6 +226,13 @@ def load_or_create_npc(npc_name):
     # Use the formatted/normalized name for file path
     npc_file = path_manager.get_character_path(formatted_npc_name)
     npc_data = load_json(npc_file)
+
+    # TABLETOP MODE: Reuse an existing sheet named without the status words.
+    if not npc_data:
+        existing_file = _descriptor_free_npc_path(formatted_npc_name, path_manager)
+        if existing_file:
+            npc_file = existing_file
+            npc_data = load_json(npc_file)
     
     # If exact match fails, try fuzzy matching for NPCs
     if not npc_data:
@@ -268,6 +290,10 @@ def load_or_create_npc(npc_name):
         if result.returncode == 0:
             print(f"[COMBAT_BUILDER] NPC creation successful: {npc_name}")
             info(f"SUCCESS: NPC builder ({npc_name}) - PASS", category="combat_builder")
+            # TABLETOP MODE: The builder may save under the NPC's base name.
+            for line in str(result.stdout or "").splitlines():
+                if line.startswith("NPC_SHEET: "):
+                    npc_file = line[len("NPC_SHEET: "):].strip()
             if os.path.exists(npc_file):
                 npc_data = load_json(npc_file)
                 if not npc_data:
