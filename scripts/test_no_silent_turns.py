@@ -101,7 +101,7 @@ class MainLoopTests(unittest.TestCase):
                 self.assertIn("opening scene of a new adventure", messages[-1]["content"])
                 self.assertIn(f"Speak to {', '.join(named)} by name", messages[-1]["content"])
 
-    def _turn(self, party_size, replies, reasons):
+    def _turn(self, party_size, replies, reasons, line_kept=True):
         saved = []
         real_save = shared.main.save_conversation_history
 
@@ -121,10 +121,11 @@ class MainLoopTests(unittest.TestCase):
             )
         self.assertEqual(commit, [])
         history = saved[-1]
-        self.assertTrue(any(
+        # A terminal provider outcome takes the typed line back so it can be retyped.
+        self.assertEqual(any(
             message["role"] == "user" and shared.PLAYER in message["content"]
             for message in history
-        ))
+        ), line_kept)
         shown = [" ".join(call.args) for call in printed.call_args_list]
         return shown, history, narrator
 
@@ -159,7 +160,7 @@ class MainLoopTests(unittest.TestCase):
         self.assertIn(ROLL_NOTE, narrator[1].kwargs["transient_correction"])
 
     def test_terminal_provider_outcome_shows_the_plain_line(self):
-        shown, _, _ = self._turn(1, [GameLLMTerminalError("quota")], [])
+        shown, _, _ = self._turn(1, [GameLLMTerminalError("quota")], [], line_kept=False)
         (line,) = shown
         self.assertIn(LOST_THREAD_LINE, line)
 

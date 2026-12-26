@@ -69,7 +69,7 @@ class TransitionLocationHistoryTests(unittest.TestCase):
                 history,
             )
 
-        commit.assert_called_once_with(origin, destination)
+        commit.assert_called_once_with(origin, destination, defer_departure=True)
         model_call.assert_not_called()
         self.assertEqual(
             history,

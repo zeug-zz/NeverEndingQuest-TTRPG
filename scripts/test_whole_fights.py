@@ -24,10 +24,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.combat import combat_manager
-from core.combat.enemy_turn import build_enemy_prompt, check_enemy_reply
+from core.combat.enemy_turn import build_enemy_prompt, check_enemy_reply, down_facts
 from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
 from core.combat.persistence import PARTY_DOWN_LINE
 from core.combat.turn_recovery import TURN_FAILED_LINE
+from core.generators import generate_prerolls as generate_prerolls_module
+from core.generators.generate_prerolls import count_monster_attacks
 from updates.save_game_manager import SaveGameManager
 from utils.llm_router import LLMRouter
 
@@ -517,6 +519,108 @@ class EnemyTurnCheckTests(unittest.TestCase):
         self.assertNotIn("Giant Rat_3", prompt)
         self.assertIn("Giant Rat_1: STR:9", prompt)
         self.assertIn("d4: [3,2,4]", prompt)
+
+
+class DownIsNotDeadTests(unittest.TestCase):
+    def facts(self, sheet, *ops, name="Acheron"):
+        encounter = {"creatures": [{"name": "Acheron", "type": "player"},
+                                   {"name": "Giant Rat_1", "type": "enemy"}]}
+        actions = [_op(name, "hp_delta", "x", delta=d) for d in ops]
+        return down_facts(encounter, actions, lambda _name: sheet)
+
+    def test_leftover_damage_below_maximum_is_unconscious(self):
+        sheet = {"hitPoints": 9, "maxHitPoints": 22}
+        for delta in (-9, -13, -30):
+            line, = self.facts(sheet, delta)
+            self.assertIn("Acheron is at 0 HP and unconscious (not dead)", line)
+
+    def test_leftover_damage_of_maximum_or_more_is_dead(self):
+        sheet = {"hitPoints": 9, "maxHitPoints": 22}
+        for delta in (-31, -40):
+            self.assertIn("Acheron is at 0 HP and dead", self.facts(sheet, delta)[0])
+        # At 0 HP all of a hit is left over.
+        down = {"hitPoints": 0, "maxHitPoints": 22}
+        self.assertIn("dead", self.facts(down, -22)[0])
+        self.assertIn("unconscious", self.facts(down, -21)[0])
+
+    def test_recorded_state_decides_without_a_change(self):
+        down = {"hitPoints": 0, "maxHitPoints": 22, "status": "unconscious"}
+        self.assertIn("unconscious (not dead)", self.facts(down)[0])
+        for dead in ({"status": "dead"}, {"deathSaves": {"failures": 3}}):
+            self.assertIn("and dead", self.facts(dict(down, **dead))[0])
+
+    def test_nobody_down_gives_no_fact(self):
+        self.assertEqual([], self.facts({"hitPoints": 9, "maxHitPoints": 22}, -8))
+        self.assertEqual([], self.facts({"hitPoints": 0, "maxHitPoints": 22}, 5))
+        self.assertEqual([], self.facts(None, -99))
+        self.assertEqual([], self.facts(
+            {"hitPoints": 9, "maxHitPoints": 22}, -99, name="Giant Rat_1"))
+
+    def test_enemy_prompt_states_who_is_down(self):
+        turn = _Turn()
+        turn.pc_states = dict(turn.pc_states)
+        turn.pc_states["Acheron"] = SimpleNamespace(current_hp=0, max_hp=30)
+        sheets = {"Acheron": {"hitPoints": 0, "maxHitPoints": 30}}
+        with patch("utils.pc_manager.get_character_state", sheets.get):
+            prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+        self.assertEqual(1, prompt.count("Acheron is at 0 HP and unconscious"))
+        self.assertNotIn("Merisiel is at 0 HP", prompt)
+        self.assertIn("One attack die is one attack", prompt)
+
+    def test_restating_that_a_downed_player_is_unconscious_is_not_refused(self):
+        for text in ("Acheron lies unconscious", "Acheron is knocked out"):
+            turn = _Turn()
+            turn.pc_states = dict(turn.pc_states)
+            turn.pc_states["Acheron"] = SimpleNamespace(current_hp=0, max_hp=30)
+            self.assertIsNone(turn.check(_prose(text))[0], text)
+            # A death is still a change that must not be lost.
+            self.assertIsNotNone(turn.check(_prose("Acheron is dead"))[0])
+
+
+def _file_attacks(*names, **extra):
+    """A monster file whose named actions all roll to hit and deal damage."""
+    return dict(actions=[{"name": n, "attackBonus": 0 if n == "Multiattack" else 4,
+                          "damageDice": "0d0" if n == "Multiattack" else "1d6"}
+                         for n in names], **extra)
+
+
+class AttackCountTests(unittest.TestCase):
+    def count(self, definition):
+        names, number = count_monster_attacks(definition, "beast")
+        return number, [a["name"] for a in names]
+
+    def test_one_attack_when_the_file_says_nothing(self):
+        spider = {"actions": [
+            {"name": "Bite", "attackBonus": 5, "damageDice": "1d8"},
+            {"name": "Bite (Poison)", "attackBonus": 0, "damageDice": "2d8"},
+            {"name": "Web (Recharge 5-6)", "attackBonus": 5, "damageDice": ""}]}
+        self.assertEqual((1, ["Bite", "Web (Recharge 5-6)"]), self.count(spider))
+        self.assertEqual((1, ["beast attack"]), self.count({}))
+
+    def test_a_bare_multiattack_gives_each_weapon_once_and_at_least_two(self):
+        for names, number in ((("Multiattack", "Slam"), 2),
+                              (("Multiattack", "Bite", "Claw"), 2),
+                              (("Multiattack", "Scimitar", "Dagger", "Crossbow"), 3)):
+            self.assertEqual(number, self.count(_file_attacks(*names))[0], names)
+        special = _file_attacks("Bite", "Claw", "Tail",
+                                specialAbilities=[{"name": "Multiattack"}])
+        self.assertEqual(3, self.count(special)[0])
+
+    def test_a_declared_multiattack_is_taken_as_written(self):
+        declared = _file_attacks("Multiattack", "Bite", "Claw", multiattack=[
+            {"action": "Claw", "count": 2}, {"action": "Bite", "count": 1}])
+        self.assertEqual((3, ["Claw", "Claw", "Bite"]), self.count(declared))
+
+    def test_the_preroll_line_offers_one_die_for_one_attack(self):
+        encounter = {"creatures": [{"name": "Spider", "type": "enemy",
+                                    "monsterType": "spider"}]}
+        counted = count_monster_attacks(_file_attacks("Bite", "Web"), "spider")
+        with patch.object(generate_prerolls_module, "get_monster_attacks",
+                          return_value=counted):
+            text = generate_prerolls_module.generate_prerolls(encounter, 1)
+        line = next(x for x in text.splitlines() if x.startswith("Spider: Attack"))
+        self.assertEqual(1, line.count("Attack["))
+        self.assertIn("(1 attack available: Bite or Web)", line)
 
 
 class WholeFightTests(unittest.TestCase):

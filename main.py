@@ -198,6 +198,7 @@ from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
+from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -1602,6 +1603,7 @@ def validate_json_structure(response_text):
         return False, None, f"Validation error: {str(e)}"
 
 
+@reports_unreachable_storyteller  # TABLETOP MODE: returns None if unreachable
 def validate_ai_response(
     primary_response,
     user_input,
@@ -3899,6 +3901,10 @@ def process_ai_response(
 ):
     global needs_conversation_history_update
 
+    # TABLETOP MODE: No reply arrived; the player has already been told.
+    if response is None:
+        return None
+
     # TABLETOP MODE: Collect memory contexts from action handlers
     _pending_memory_contexts = []
 
@@ -4035,6 +4041,7 @@ def process_ai_response(
                         )
                 elif isinstance(result, bool) and result:
                     needs_conversation_history_update = True
+            after_move.flush()  # TABLETOP MODE
             if actions_processed:
                 party_tracker_data = load_json_file("party_tracker.json")
 
@@ -4421,6 +4428,11 @@ def process_ai_response(
                 )
                 narration_emitted = True
 
+            # TABLETOP MODE: anything that may touch area state, or start a
+            # fight, runs after the place left has been cleaned up.
+            if action.get("action") not in ("updateTime", "updatePlot"):
+                after_move.flush()
+
             result = action_handler.process_action(
                 action, party_tracker_data, location_data, conversation_history
             )
@@ -4475,7 +4487,9 @@ def process_ai_response(
                 ai_response_after_combat = get_ai_response(post_combat_history)
 
                 # Set flag to indicate we just finished combat (for XP display fix)
-                process_ai_response._just_finished_combat = True
+                process_ai_response._just_finished_combat = (
+                    ai_response_after_combat is not None  # TABLETOP MODE
+                )
 
                 # Process the AI's post-combat response by calling this function again (recursively).
                 # This ensures the post-combat narration is handled just like any other turn,
@@ -4791,6 +4805,7 @@ def save_conversation_history(history) -> bool:
         return False
 
 
+@reports_unreachable_storyteller  # TABLETOP MODE: returns None if unreachable
 def get_ai_response(
     conversation_history, validation_retry_count=0, transient_correction=None
 ):
@@ -5626,6 +5641,19 @@ def _saved_start_text(module_info: dict) -> str:
 
 
 # TABLETOP MODE: Pure helper for the opening scene; the note is never persisted.
+def _startup_narration(messages: list) -> str | None:
+    """Ask for a startup reply; None means the player has been told to go on."""
+    # TABLETOP MODE: A terminal outcome at startup must not end the game loop.
+    from utils.llm_router import GameLLMTerminalError
+
+    try:
+        return get_ai_response(messages)
+    except GameLLMTerminalError as exc:
+        error(f"AI provider terminal outcome ({exc.terminal_kind}) at startup", category="ai_provider")
+        show_storyteller_unreachable()
+        return None
+
+
 def _opening_scene_messages(conversation_history: list, names: list[str]) -> list:
     """Return history plus a one-call opening note for a new game, else history unchanged."""
     if not names or any(msg.get("role") == "user" for msg in conversation_history):
@@ -5686,7 +5714,7 @@ def main_game_loop():
 
     # Ensure debug directories and files exist
     import os
-
+    location_manager.finish_leftover_departures()  # TABLETOP MODE
     os.makedirs("debug/logs", exist_ok=True)
     os.makedirs("debug/api_captures", exist_ok=True)
     os.makedirs("debug/combat", exist_ok=True)
@@ -5892,7 +5920,7 @@ def main_game_loop():
 
         # ** CRITICAL FIX: Get a new AI response for post-combat narration **
         # This makes the resumed flow behave exactly like the normal flow.
-        ai_response_after_combat = get_ai_response(conversation_history)
+        ai_response_after_combat = _startup_narration(conversation_history)  # TABLETOP MODE
         if ai_response_after_combat:
             # Process the AI's post-combat response to get the game moving again.
             # We need to load the fresh location data for this call.
@@ -5930,6 +5958,7 @@ def main_game_loop():
         was_injected = (
             False  # Initialize to track if we generated a response for return message
         )
+        recap_unanswered = False  # TABLETOP MODE
         if not combat_was_resumed:
             conversation_history, was_injected = check_and_inject_return_message(
                 conversation_history, is_combat_active=False
@@ -5941,7 +5970,12 @@ def main_game_loop():
                     "STATE_CHANGE: Generating startup narration after return message injection",
                     category="startup",
                 )
-                ai_response = get_ai_response(conversation_history)
+                ai_response = _startup_narration(conversation_history)  # TABLETOP MODE
+                if ai_response is None:
+                    # TABLETOP MODE: Leave no unanswered recap request behind.
+                    conversation_history.pop()
+                    save_conversation_history(conversation_history)
+                    recap_unanswered = True
                 if ai_response:
                     # Note: We don't call process_ai_response here, just save the response
                     # process_ai_response will be called below with the proper context
@@ -6174,7 +6208,12 @@ def main_game_loop():
             # We already generated a response for the return message above
             # Now we need to process it (extract actions, update UI, etc.)
             # The response is already in conversation history, get it from there
-            if conversation_history and conversation_history[-1]["role"] == "assistant":
+            # TABLETOP MODE: With no recap, the last reply is old; never run it again.
+            if (
+                not recap_unanswered
+                and conversation_history
+                and conversation_history[-1]["role"] == "assistant"
+            ):
                 initial_ai_response = conversation_history[-1]["content"]
                 process_ai_response(
                     initial_ai_response,
@@ -6195,7 +6234,7 @@ def main_game_loop():
                 or slug.replace("_", " ").title()
                 for slug in (party_tracker_data or {}).get("partyMembers", [])
             ]
-            initial_ai_response = get_ai_response(
+            initial_ai_response = _startup_narration(  # TABLETOP MODE
                 _opening_scene_messages(conversation_history, party_names)
             )
             # Ensure location_data passed here is the one loaded for the initial state
@@ -6718,7 +6757,7 @@ def main_game_loop():
         # TABLETOP MODE: weave the place just left, before its visit is compressed.
         world_weaver.on_turn_end(party_tracker_data, conversation_history)
         # TABLETOP MODE: a move's summaries finish behind an open input.
-        if _unprocessed_location_transition(conversation_history) is None:
+        if _unprocessed_location_transition(conversation_history) is None and not after_move.deferred():
             conversation_history = _summarize_transitions(
                 conversation_history, party_tracker_data, path_manager
             )
@@ -7533,9 +7572,10 @@ def main_game_loop():
         )
 
         # TABLETOP MODE: Tag applicable history regardless of party size.
-        conversation_history.append(
-            build_active_pc_user_message(user_input_with_note, party_tracker_data)
+        typed_message = build_active_pc_user_message(
+            user_input_with_note, party_tracker_data
         )
+        conversation_history.append(typed_message)
         save_conversation_history(conversation_history)
 
         retry_count = 0
@@ -7571,8 +7611,19 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                # TABLETOP MODE: Take back the typed line only while nothing follows it.
+                if conversation_history and conversation_history[-1] is typed_message:
+                    conversation_history.pop()
+                    save_conversation_history(conversation_history)
                 show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
+                break
+
+            # TABLETOP MODE: Unreachable: drop the unanswered line so it can be retyped.
+            if ai_response_content is None:
+                conversation_history.pop()
+                save_conversation_history(conversation_history)
+                terminal_llm_failure = True
                 break
 
             # PRE-PROCESSING: Normalize final action authority before validation.
@@ -7714,8 +7765,19 @@ def main_game_loop():
                     category="ai_provider",
                 )
                 terminal_llm_failure = True
+                # TABLETOP MODE: Take back the typed line only while nothing follows it.
+                if conversation_history and conversation_history[-1] is typed_message:
+                    conversation_history.pop()
+                    save_conversation_history(conversation_history)
                 show_lost_thread()  # TABLETOP MODE: never end in silence
                 status_ready()
+                break
+
+            # TABLETOP MODE: Unreachable: drop the unanswered line so it can be retyped.
+            if validation_result is None:
+                conversation_history.pop()
+                save_conversation_history(conversation_history)
+                terminal_llm_failure = True
                 break
 
             # Unpack the validation result tuple

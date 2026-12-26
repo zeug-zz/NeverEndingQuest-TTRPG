@@ -108,6 +108,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_departure_after_move.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_analyze_module_spatial_parity.py",
       "kind": "unittest",
       "tier": "quarantine",
@@ -4387,6 +4396,17 @@
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_storyteller_unreachable.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false

@@ -11,7 +11,9 @@ miss described as a hit without an HP change is not caught here.
 """
 
 import re
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from utils.character_state_hygiene import is_mechanically_dead
 
 _DEAD = ("dead", "defeated")
 _CLAIMS_HP_LOSS = re.compile(
@@ -26,6 +28,7 @@ _HP_WORDS = (r"\b(?:regains?|heals?)\s+[1-9]\d*"
 _CONDITIONS = (r"\b(?:prone|restrained|poisoned|stunned|blinded|charmed|deafened|frightened"
                r"|grappled|incapacitated|paralyzed|petrified|invisible)\b")
 _DOWN = r"\b(?:unconscious|dies|dying|is\s+dead|knocked\s+out)\b"
+_RESTATES_DOWN = re.compile(r"\b(?:unconscious|knocked\s+out)\b", re.I)
 # Each claim a player's text can make, with the ops that would carry it.
 _PLAYER_CLAIMS = (
     (re.compile(_CLAIMS_HP_LOSS.pattern + "|" + _HP_WORDS, re.I), {"hp_delta", "set_hp"}),
@@ -85,6 +88,55 @@ def _state(creature: Mapping[str, Any]) -> str:
     return ", " + ", ".join(map(str, conditions)) if conditions else ""
 
 
+def down_facts(
+    encounter: Mapping[str, Any], actions: Sequence[Any] = (),
+    sheet_of: Optional[Callable[[str], Optional[Mapping[str, Any]]]] = None,
+) -> List[str]:
+    """One sentence per party member who is down once these actions are applied.
+
+    Dead means recorded dead on the sheet, or damage left over after 0 HP of at
+    least maximum HP. Hit points clamp at 0 as the sheet update clamps them.
+    """
+    if sheet_of is None:
+        from utils.pc_manager import get_character_state as sheet_of
+    facts = []
+    for creature in encounter.get("creatures", []):
+        name = creature.get("name")
+        if creature.get("type") == "enemy" or not name:
+            continue
+        sheet = sheet_of(name)
+        if not isinstance(sheet, dict) or not isinstance(sheet.get("hitPoints"), int):
+            continue
+        hp, max_hp, dead = sheet["hitPoints"], sheet.get("maxHitPoints"), is_mechanically_dead(sheet)
+        for op in _ops_for(name, actions):
+            delta, value = op.get("delta"), op.get("value", op.get("hp"))
+            if op.get("op") == "hp_delta" and isinstance(delta, int):
+                dead = dead or bool(delta < 0 and isinstance(max_hp, int)
+                                    and max_hp > 0 and -(hp + delta) >= max_hp)
+                hp = max(0, hp + delta)
+            elif op.get("op") == "set_hp" and isinstance(value, int):
+                hp = max(0, value)
+        if dead or hp <= 0:
+            state = "dead" if dead else "unconscious (not dead)"
+            facts.append("Python fact: %s is at 0 HP and %s. This is correct, even where "
+                         "a rule says 0 HP means dead." % (name, state))
+    return facts
+
+
+def _ops_for(name: str, actions: Sequence[Any]) -> List[Mapping[str, Any]]:
+    """The structured character ops these actions carry for one party member."""
+    ops: List[Mapping[str, Any]] = []
+    for action in actions:
+        if not isinstance(action, dict) or action.get("action") != "updateCharacterInfo":
+            continue
+        params = action.get("parameters")
+        if not isinstance(params, dict) or not isinstance(params.get("ops"), list):
+            continue
+        if _name_key(params.get("characterName", "")) == _name_key(name):
+            ops += [op for op in params["ops"] if isinstance(op, dict)]
+    return ops
+
+
 def may_advance_round(encounter: Mapping[str, Any], manager: Any) -> bool:
     """True when this enemy turn is allowed to close the round."""
     return bool(manager.pc_phase_complete and not manager.get_available_pcs()
@@ -130,12 +182,13 @@ def build_enemy_prompt(
     return "\n".join([
         "--- ROUND INFO ---", "combat_round: %s" % current, "",
         "--- CREATURE STATES ---", "Acting now, in this order:", *enemies,
-        "Targets:", *targets, "",
+        "Targets:", *targets, *down_facts(encounter), "",
         "--- DICE POOLS ---",
         "Damage dice: in list order, for hits only (natural 20: twice as many); "
         "never reuse a die spent this round.",
         pools.group(0) if pools else "",
         *(["Saving throw dice:", *saves] if saves else []),
+        "One attack die is one attack.",
         "Hit: die + bonus >= target AC. Natural 1 misses. A miss has no damage and "
         "no contact in the narration.", "",
         "UPDATES, by target:",
@@ -282,11 +335,16 @@ def check_enemy_reply(
         rest = [enemy_claim.sub("", clause) for clause in clauses]
         for hero in heroes:
             own = updates.get(_name_key(hero["name"]), [])
+            # TABLETOP MODE: Saying a downed player is unconscious changes nothing.
+            state = manager.pc_states.get(hero["name"])
+            down = state is not None and state.current_hp <= 0
             for claim, carriers in _PLAYER_CLAIMS:
                 covered = any(not u.get("ops") or any(
                     o.get("op") in carriers for o in u["ops"]) for u in own)
                 if not covered and any(
-                        _named(clause, hero) and claim.search(clause) for clause in rest):
+                        _named(clause, hero)
+                        and claim.search(_RESTATES_DOWN.sub("", clause) if down else clause)
+                        for clause in rest):
                     return _take_out(hero["name"]), repairs
         if dropped:
             # Every op was for the dead or moved: the text must not claim more.
