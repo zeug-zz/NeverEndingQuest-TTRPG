@@ -23,9 +23,7 @@ _POSSESSION_PATTERNS = [
     r"\bdo\s+i\s+still\s+have\b",
     r"\bdo\s+we\s+still\s+have\b",
     r"\bwho\s+has\b",
-    r"\bwhere\s+is\b",
-    r"\bmissing\b",
-    r"\blost\b",
+    r"\bwhere(\s+is|s)\s+(my|our)\b",
     r"\bcheck\s+my\s+pack\b",
     r"\bcheck\s+our\s+pack\b",
     r"\bcheck\s+inventory\b",
@@ -128,7 +126,8 @@ def _select_target_character(user_utterance: str, party_tracker_data: Dict[str, 
 
 
 def _extract_quoted_item(user_utterance: str) -> Optional[str]:
-    quoted = re.findall(r"['\"]([^'\"]+)['\"]", str(user_utterance or ""))
+    # TABLETOP MODE: Ignore apostrophes that are part of ordinary words.
+    quoted = re.findall(r"(?<![A-Za-z0-9])['\"]([^'\"]+)['\"](?![A-Za-z0-9])", str(user_utterance or ""))
     if len(quoted) == 1:
         candidate = quoted[0].strip()
         if candidate:

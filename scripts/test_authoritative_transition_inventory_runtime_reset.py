@@ -267,6 +267,89 @@ class TestPossessionAuthority(unittest.TestCase):
         self.assertTrue(decision.get("handled"))
         self.assertIn("Xorn currently has Reliquary of Saint Rydal", decision.get("response_text", ""))
 
+    def test_ordinary_dialogue_is_not_a_possession_query(self):
+        from unittest.mock import patch
+
+        from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
+
+        utterances = [
+            "look, i swear to you, Cira - i'll find whoever's gone missing. on my mother's staff.",
+            "whatever's bothering you here, i'll sort it. where is it.",
+        ]
+        with patch("utils.inventory_possession_authority.get_character_state") as mock_get_state:
+            for utterance in utterances:
+                decision = evaluate_tracked_item_possession_query(
+                    user_utterance=utterance,
+                    party_tracker_data={"active_character": "Xorn", "partyMembers": ["Xorn"], "partyNPCs": []},
+                )
+                self.assertFalse(decision.get("is_query"))
+                self.assertFalse(decision.get("handled"))
+
+        mock_get_state.assert_not_called()
+
+    def test_where_is_another_character_is_not_a_possession_query(self):
+        from unittest.mock import patch
+
+        from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
+
+        with patch("utils.inventory_possession_authority.get_character_state") as mock_get_state:
+            decision = evaluate_tracked_item_possession_query(
+                user_utterance="where is Cira?",
+                party_tracker_data={"active_character": "Xorn", "partyMembers": ["Xorn"], "partyNPCs": []},
+            )
+
+        self.assertFalse(decision.get("handled"))
+        mock_get_state.assert_not_called()
+
+    def test_still_have_rope_is_answered_from_committed_state(self):
+        from unittest.mock import patch
+
+        from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
+
+        with patch("utils.inventory_possession_authority.get_character_state") as mock_get_state:
+            mock_get_state.return_value = {
+                "equipment": [{"item_name": "Rope", "quantity": 1}],
+                "ammunition": [],
+            }
+            decision = evaluate_tracked_item_possession_query(
+                user_utterance="do i still have the rope?",
+                party_tracker_data={"active_character": "Xorn", "partyMembers": ["Xorn"], "partyNPCs": []},
+            )
+
+        self.assertTrue(decision.get("handled"))
+        self.assertIn("Xorn currently has Rope", decision.get("response_text", ""))
+
+    def test_who_has_bronze_key_requires_a_tracked_match(self):
+        from unittest.mock import patch
+
+        from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
+
+        party_tracker = {
+            "active_character": "Xorn",
+            "partyMembers": ["Redax", "Xorn"],
+            "partyNPCs": [],
+        }
+        with patch("utils.inventory_possession_authority.get_character_state") as mock_get_state:
+            mock_get_state.return_value = {"equipment": [], "ammunition": []}
+            decision = evaluate_tracked_item_possession_query(
+                user_utterance="who has the bronze key?",
+                party_tracker_data=party_tracker,
+            )
+
+        self.assertFalse(decision.get("handled"))
+
+        with patch("utils.inventory_possession_authority.get_character_state") as mock_get_state:
+            mock_get_state.side_effect = lambda name: {
+                "equipment": [{"item_name": "Bronze Key", "quantity": 1}],
+                "ammunition": [],
+            } if name == "Redax" else {"equipment": [], "ammunition": []}
+            decision = evaluate_tracked_item_possession_query(
+                user_utterance="who has the bronze key?",
+                party_tracker_data=party_tracker,
+            )
+
+        self.assertTrue(decision.get("handled"))
+
 
 class TestActiveCharacterInventoryGrounding(unittest.TestCase):
     def test_get_all_party_inventory_prefers_active_character(self):
