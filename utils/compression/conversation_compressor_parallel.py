@@ -31,6 +31,20 @@ from core.managers import after_move  # TABLETOP MODE
 
 _cache_write_lock = threading.Lock()  # TABLETOP MODE: shared by overlapping warmers
 
+WHOLE_CHRONICLES = 1  # TABLETOP MODE: keep the newest whole chronicle intact
+
+
+def _whole_chronicle_message_indexes(conversation: List[Dict[str, Any]]) -> set[int]:
+    """TABLETOP MODE: Identify the newest whole chronicle messages to leave untouched."""
+    chronicle_indexes = [
+        index
+        for index, message in enumerate(conversation)
+        if isinstance(message.get("content"), str)
+        and "[AI-Generated Chronicle Summary]" in message["content"]
+    ]
+    return set(chronicle_indexes[-WHOLE_CHRONICLES:])
+
+
 class ParallelConversationCompressor:
     # TABLETOP MODE: True on a player's line, which must not wait for a model.
     cache_only = False
@@ -185,8 +199,11 @@ class ParallelConversationCompressor:
         """
         all_sections = {}
         section_counter = 0
+        whole_chronicle_indexes = _whole_chronicle_message_indexes(conversation)
         
         for i, message in enumerate(conversation):
+            if i in whole_chronicle_indexes:
+                continue  # TABLETOP MODE: keep the newest whole chronicle out of cached replacement
             if "content" in message and isinstance(message["content"], str):
                 content = message["content"]
                 message_sections = []

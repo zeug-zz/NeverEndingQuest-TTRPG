@@ -673,7 +673,9 @@ def _scene_transcript(location_name: str, messages: List[Dict[str, Any]]) -> str
     return dialogue
 
 
-def generate_location_summary(location_name, messages):
+def generate_location_summary(
+    location_name, messages, party_tracker_data=None, *, recovered: bool = False
+):
     """Generate a summary for what happened in a specific location"""
     status_generating_summary()
     debug_print(f"Generating summary for {location_name}")
@@ -681,25 +683,37 @@ def generate_location_summary(location_name, messages):
     # Extract conversation content
     dialogue = _scene_transcript(location_name, messages)
 
+    # TABLETOP MODE: the notes read the game's facts first; they outrank the record.
+    facts = "\n".join(
+        _diary_fact_lines(location_name, party_tracker_data, recovered=recovered)
+    )
     # Create summary prompt
     messages = [
         {
             "role": "system",
-            "content": f"""You are a chronicler documenting a 5th edition campaign using only information provided in this location scene. Your task is to write a concise yet vivid summary of what occurred in '{location_name}', formatted as a single narrative entry for a campaign journal or codex.
+            "content": f"""You write the Narrator's memory of one visit to {location_name}. The record below will be deleted: these notes are all the Narrator will know of this visit, hours later. Write short plain notes, not prose.
 
-Your summary should capture the following, as specifically as possible:
-1. What the party did upon arrival
-2. Who they encountered (NPCs, monsters, groups)
-3. Any combat or challenges faced, including tactical choices or emotional stakes
-4. Significant conversations, confessions, or discoveries
-5. Items found, resources used, or abilities expended
-6. How the visit ended or transitioned
-7. Interpersonal moments-conflict, bonding, romantic tension, loyalty shifts, leadership, etc.
-8. Any event that would leave a lasting memory for a character or NPC (such as a heroic act, death, reconciliation, or symbolic gesture)
+Use these headings, with "- " lines under each, and leave out a heading that has nothing:
+Happened: what the party did, in order, and how the visit ended.
+People: who was met, what they said and what they want.
+Promises and debts: promises, debts, agreements, threats and lies, and who made them.
+Given and taken: things and money given, bought, paid, found, offered or refused, with amounts.
+Learned: facts, directions, warnings and clues, and who said them.
+Left undone: open questions, unanswered offers, things seen but not examined.
+Players' words: lines and made-up names others will remember, quoted exactly, with the speaker.
 
-Use past tense and third person. Be vivid, specific, and emotional where appropriate. Focus on what actually happened-not what might happen. Avoid generic phrases. Prioritize character-driven consequences and story-critical developments. Include emotional tone, narrative closure, and forward momentum for what might come next.""",
+Rules:
+- Only what the record says. A "Player:" line is what a player typed; what was tried or asked happened only as far as the Dungeon Master's reply shows. A joke, boast or claim stays that character's words.
+- Use "he" or "she" only where the record does; otherwise use the name.
+- A described feature, warning or possibility is not something that happened.
+- Where the record disagrees with itself, take the latest statement. End where the record ends.
+- Keep every name, price and number, and who did what to whom, including small acts: a gift, a threat, a boast, a gesture, a remark about someone.
+- Spell every name as the FACTS spell it, with the same capitals.
+- Where a price or amount changed, the last one is the price.
+- Say each thing once, in as few words as it takes. A quiet visit gets a few lines; never more than 380 words.
+The FACTS come from the game and outrank anything in the record.""",
         },
-        {"role": "user", "content": dialogue},
+        {"role": "user", "content": f"FACTS\n{facts}\n\nRECORD\n{dialogue}"},
     ]
 
     try:
@@ -879,7 +893,11 @@ def prefetch_transition_summaries(
     messages = _segment_to_compress(conversation_history)[3]
     if messages:
         ready["history"] = after_move.submit(
-            functools.partial(generate_location_summary, leaving_location_name, messages)
+            # TABLETOP MODE: the notes carry the game's facts from the same tracker.
+            functools.partial(
+                generate_location_summary, leaving_location_name, messages,
+                party_tracker_data=party_tracker_data,
+            )
         )
     return ready
 
@@ -911,7 +929,9 @@ def compress_conversation_history_on_transition(
         summary = (
             ready_summary.result()
             if ready_summary is not None
-            else generate_location_summary(leaving_location_name, messages_to_summarize)
+            else generate_location_summary(
+                leaving_location_name, messages_to_summarize, party_tracker_data
+            )
         )
 
         if summary:
@@ -1455,7 +1475,10 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
     # TABLETOP MODE: the calls read nothing of each other; written in order below.
     pending = [
         after_move.submit(functools.partial(
-            generate_location_summary, info["location_name"], info["messages"]
+            generate_location_summary, info["location_name"], info["messages"],
+            party_tracker_data=party_tracker_data,  # TABLETOP MODE: facts for the notes
+            # TABLETOP MODE: recovered notes exclude today's companions and deaths.
+            recovered=True,
         ))
         for info in reversed(missing_summaries)
     ]

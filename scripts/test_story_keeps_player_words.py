@@ -256,6 +256,25 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         cumulative_summary._write_diary_page("Town Square", history, {"partyMembers": ["Aldra"]})
         self.assertIn("Player characters: Aldra", self.requests[-1][1][-1]["content"])
 
+    def test_visit_notes_call_carries_the_facts_and_the_record(self) -> None:
+        party = PARTY[:2]
+        tracker = {"module": "Keep", "partyMembers": party, "partyNPCs": []}
+        self._sheet(party[1], {"name": "Brom", "status": "Dead"})
+        history = self._turns(party, BEFORE_MOVE)
+
+        result = cumulative_summary.generate_location_summary("Town Square", history, tracker)
+
+        self.assertEqual(result, "The party passed the day.")
+        self.assertEqual(len(self.requests), 1, "one visit-notes call, no second call")
+        system, user = (m["content"] for m in self.requests[-1][1])
+        self.assertIn("one visit to Town Square", system)
+        self.assertIn("The FACTS come from the game and outrank anything in the record.", system)
+        self.assertTrue(user.startswith("FACTS\nPlace of this visit: Town Square\n"))
+        self.assertIn("Dead: Brom", user)
+        self.assertIn("\n\nRECORD\nEvents in Town Square:", user)
+        for slot, words in BEFORE_MOVE:
+            self.assertIn(f"Player: [{party[slot % len(party)]}]: {words}", user)
+
     def test_one_pc_move_and_fight(self) -> None:
         self._session_with_move_and_fight(1)
 

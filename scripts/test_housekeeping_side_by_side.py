@@ -141,7 +141,7 @@ class SideBySideTests(unittest.TestCase):
                 self._compare(party_size)
 
     def test_one_failed_call_applies_nothing(self):
-        with _game(_Stub(fail="You are a chronicler documenting a 5th edition"), 1):
+        with _game(_Stub(fail="You write the Narrator's memory of one visit to"), 1):
             _move("A01", "A02", defer=True)
             _arrive()
             before = _files()
@@ -208,7 +208,7 @@ class SideBySideTests(unittest.TestCase):
                 results.append(main.check_and_compact_missing_summaries(
                     copy.deepcopy(history), _read(TRACKER)))
             # History: one chronicle per visit. Journal: one diary page per visit.
-            chronicles = [s for s in stub.systems if s.startswith("You are a chronicler")]
+            chronicles = [s for s in stub.systems if s.startswith("You write the Narrator's memory of one visit to")]
             pages = [s for s in stub.systems if s.startswith(DIARY_PAGE)]
             self.assertEqual(len(chronicles), 6)
             self.assertEqual(len(pages), 6)
