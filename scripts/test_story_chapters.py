@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from flask import Flask
 
-from core.memory.journal_pages import EMPTY_JOURNAL_MESSAGE, read_journal_pages
+from core.memory.journal_pages import EMPTY_JOURNAL_MESSAGE, journal_story_text, read_journal_pages
 from core.memory.story_so_far_compiler import build_journal_story_text
 from utils.llm_router import llm
 from web.routes.memory_routes import register_memory_routes
@@ -39,6 +39,30 @@ class JournalChaptersTests(unittest.TestCase):
 
     def write(self, entries: object) -> None:
         Path("journal.json").write_text(json.dumps({"entries": entries}), encoding="utf-8")
+
+    def _twin_entries(self) -> tuple[dict[str, str], dict[str, str]]:
+        first = {
+            "location": "Rangers' Command Post",
+            "date": "1492 Springmonth 4",
+            "time": "09:00:00",
+            "summary": "Aria scouts the ancient forest and marks a safe route home.",
+        }
+        second = {
+            "location": "Rangers' Command Post (RO01)",
+            "date": "1492 Springmonth 4",
+            "time": "09:20:00",
+            "summary": (
+                "Aria scouts the ancient forest and marks a safe route home. "
+                "The party secures the eastern gate before sunset."
+            ),
+        }
+        return first, second
+
+    def _assert_both_pages_shown(self, entries: list[dict[str, str]]) -> None:
+        self.write(entries)
+        pages = read_journal_pages()
+        self.assertEqual(len(pages), 2)
+        self.assertEqual([page["heading"].split(":", 1)[0] for page in pages], ["Chapter 1", "Chapter 2"])
 
     def test_57_entries_read_in_order_in_under_two_seconds_without_writes(self) -> None:
         for party in (["Aria"], ["Aria", "Bram", "Cass", "Dov"]):
@@ -121,6 +145,95 @@ class JournalChaptersTests(unittest.TestCase):
             [f"Chapter {number}: {part}" for number, (_, part) in enumerate(times, 1)],
         )
 
+    def test_short_visit_page_is_hidden_from_diary_and_story_without_writing_journal(self) -> None:
+        first, second = self._twin_entries()
+        self.write([first, second])
+        before = Path("journal.json").read_bytes()
+
+        pages = read_journal_pages()
+
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(pages[0]["location"], second["location"])
+        self.assertEqual(pages[0]["summary"], second["summary"])
+        expected_story = f"{pages[0]['heading']}\n\n{second['summary']}"
+        self.assertEqual(journal_story_text(pages), expected_story)
+        self.assertEqual(Path("journal.json").read_bytes(), before)
+
+    def test_hidden_visit_page_does_not_leave_a_chapter_number_gap_or_year_context(self) -> None:
+        first, second = self._twin_entries()
+        third = {
+            "location": "Town Square",
+            "date": "1493 Ches 1",
+            "time": "14:00:00",
+            "summary": "The party returns to town.",
+        }
+        self.write([first, second, third])
+
+        pages = read_journal_pages()
+
+        self.assertEqual(
+            [page["heading"] for page in pages],
+            [
+                "Chapter 1: Rangers' Command Post, Springmonth 4, morning",
+                "Chapter 2: Town Square, Ches 1, 1493, afternoon",
+            ],
+        )
+
+    def test_keeps_both_when_first_location_already_has_a_code(self) -> None:
+        first, second = self._twin_entries()
+        first["location"] = "Rangers' Command Post (NC03)"
+        self._assert_both_pages_shown([first, second])
+
+    def test_keeps_both_when_dates_differ(self) -> None:
+        first, second = self._twin_entries()
+        second["date"] = "1492 Springmonth 5"
+        self._assert_both_pages_shown([first, second])
+
+    def test_keeps_both_when_times_are_more_than_thirty_minutes_apart(self) -> None:
+        first, second = self._twin_entries()
+        second["time"] = "09:31:00"
+        self._assert_both_pages_shown([first, second])
+
+    def test_keeps_both_when_fuller_summary_is_not_one_and_a_half_times_long(self) -> None:
+        first, second = self._twin_entries()
+        first["summary"] = "amber birch copper dragon ember forest garden harbor"
+        second["summary"] = "amber birch copper dragon ember forest garden harbor meadow ocean quartz"
+        self._assert_both_pages_shown([first, second])
+
+    def test_keeps_both_when_short_summary_has_player_lines(self) -> None:
+        first, second = self._twin_entries()
+        first["summary"] = (
+            "A quiet ranger studies old maps.\n\n"
+            "What the players typed:\n- Aria: hello there."
+        )
+        second["summary"] = (
+            "A quiet ranger studies old maps. The party guards the old tower through dawn "
+            "under clear skies while everyone rests.\n\n"
+            "What the players typed:\n- Aria: hello there."
+        )
+        self._assert_both_pages_shown([first, second])
+
+    def test_keeps_both_when_too_few_distinct_words_are_shared(self) -> None:
+        first, second = self._twin_entries()
+        first["summary"] = "amber birch copper dragon ember forest garden harbor island jungle"
+        second["summary"] = (
+            "amber birch copper meadow ocean prairie quartz river silver temple "
+            "under velvet willow xenon yellow zephyr"
+        )
+        self._assert_both_pages_shown([first, second])
+
+        first["summary"] = "a to an"
+        second["summary"] = "a to an of is"
+        self._assert_both_pages_shown([first, second])
+
+    def test_hidden_candidate_entries_are_still_validated(self) -> None:
+        first, second = self._twin_entries()
+        second["summary"] = 7
+        self.write([first, second])
+
+        with self.assertRaisesRegex(ValueError, "Journal summary must be text"):
+            read_journal_pages()
+
     def test_display_summary_cleans_prose_but_keeps_player_block_exact(self) -> None:
         player_block = (
             "What the players typed:\n"
@@ -178,6 +291,7 @@ class JournalChaptersTests(unittest.TestCase):
                 payload = self.client.get("/api/journal/diary").get_json()
                 self.assertEqual(payload, {"status": "success", "entries": [], "message": EMPTY_JOURNAL_MESSAGE})
                 self.assertEqual(build_journal_story_text()["story_text"], EMPTY_JOURNAL_MESSAGE)
+                self.assertEqual(journal_story_text(read_journal_pages()), EMPTY_JOURNAL_MESSAGE)
         self.model.assert_not_called()
 
     def test_error_is_not_disguised_as_an_empty_journal(self) -> None:

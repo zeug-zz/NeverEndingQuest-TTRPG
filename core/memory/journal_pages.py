@@ -19,8 +19,11 @@ from utils.player_lines import PLAYER_LINES_HEADER
 
 EMPTY_JOURNAL_MESSAGE = "The journal is empty."
 _JOURNAL_DATE = re.compile(r"(?P<year>\d+)\s+(?P<month>.+)\s+(?P<day>\d{1,2})")
-_JOURNAL_TIME = re.compile(r"(?P<hour>[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?")
+_JOURNAL_TIME = re.compile(
+    r"(?P<hour>[01]?\d|2[0-3]):(?P<minute>[0-5]\d)(?::(?P<second>[0-5]\d))?"
+)
 _LOCATION_CODE = re.compile(r"\s*\([A-Z]+\d+\)\s*$")
+_ASCII_WORD = re.compile(r"\b[A-Za-z]{4,}\b", re.ASCII)
 
 
 def read_journal_pages(journal_path: str = "journal.json") -> list[dict[str, str]]:
@@ -34,17 +37,23 @@ def read_journal_pages(journal_path: str = "journal.json") -> list[dict[str, str
     entries: Any = payload.get("entries", []) if isinstance(payload, dict) else payload
     if not isinstance(entries, list):
         raise ValueError("Journal entries must be a list")
+
+    stored_pages = [_validated_journal_entry(entry) for entry in entries]
     pages = []
     previous_year = None
-    for number, entry in enumerate(entries, 1):
-        page = _journal_page(entry, number, previous_year)
+    for index, entry in enumerate(stored_pages):
+        if index + 1 < len(stored_pages) and _is_short_followed_by_fuller_page(
+            entry, stored_pages[index + 1]
+        ):
+            continue
+        page = _journal_page(entry, len(pages) + 1, previous_year)
         pages.append(page)
         parsed_date = _parse_journal_date(page["date"])
         previous_year = parsed_date[0] if parsed_date else None
     return pages
 
 
-def _journal_page(entry: Any, number: int, previous_year: str | None = None) -> dict[str, str]:
+def _validated_journal_entry(entry: Any) -> dict[str, str]:
     if not isinstance(entry, dict):
         raise ValueError("Journal entry must be an object")
     page = {}
@@ -53,9 +62,13 @@ def _journal_page(entry: Any, number: int, previous_year: str | None = None) -> 
         if not isinstance(value, str):
             raise ValueError(f"Journal {field} must be text")
         page[field] = value
+    return page
 
+
+def _journal_page(entry: dict[str, str], number: int, previous_year: str | None = None) -> dict[str, str]:
+    page = dict(entry)
     page["summary"] = _display_summary(page["summary"])
-    location = _LOCATION_CODE.sub("", page["location"]).strip()
+    location = _strip_location_code(page["location"])
     parsed_date = _parse_journal_date(page["date"])
     if parsed_date:
         year, month, day = parsed_date
@@ -65,10 +78,10 @@ def _journal_page(entry: Any, number: int, previous_year: str | None = None) -> 
     else:
         date = page["date"]
 
-    time_match = _JOURNAL_TIME.fullmatch(page["time"])
     part_of_day = ""
-    if time_match:
-        hour = int(time_match.group("hour"))
+    time_seconds = _parse_journal_time(page["time"])
+    if time_seconds is not None:
+        hour = time_seconds // 3600
         if 5 <= hour <= 11:
             part_of_day = "morning"
         elif 12 <= hour <= 16:
@@ -83,11 +96,52 @@ def _journal_page(entry: Any, number: int, previous_year: str | None = None) -> 
     return page
 
 
+def _is_short_followed_by_fuller_page(first: dict[str, str], second: dict[str, str]) -> bool:
+    first_has_code = bool(_LOCATION_CODE.search(first["location"]))
+    second_has_code = bool(_LOCATION_CODE.search(second["location"]))
+    if first_has_code or not second_has_code:
+        return False
+    if _strip_location_code(first["location"]) != _strip_location_code(second["location"]):
+        return False
+    if not first["date"] or first["date"] != second["date"]:
+        return False
+
+    first_time = _parse_journal_time(first["time"])
+    second_time = _parse_journal_time(second["time"])
+    if first_time is None or second_time is None or not 0 <= second_time - first_time <= 30 * 60:
+        return False
+    if 2 * len(second["summary"].split()) < 3 * len(first["summary"].split()):
+        return False
+    if PLAYER_LINES_HEADER in first["summary"].splitlines():
+        return False
+
+    first_words = {word.lower() for word in _ASCII_WORD.findall(first["summary"])}
+    if not first_words:
+        return False
+    second_words = {word.lower() for word in _ASCII_WORD.findall(second["summary"])}
+    shared_words = len(first_words & second_words)
+    return 20 * shared_words >= 7 * len(first_words)
+
+
 def _parse_journal_date(value: str) -> tuple[str, str, str] | None:
     match = _JOURNAL_DATE.fullmatch(value)
     if not match:
         return None
     return match.group("year"), match.group("month"), match.group("day")
+
+
+def _parse_journal_time(value: str) -> int | None:
+    match = _JOURNAL_TIME.fullmatch(value)
+    if not match:
+        return None
+    hour = int(match.group("hour"))
+    minute = int(match.group("minute"))
+    second = int(match.group("second") or "0")
+    return hour * 3600 + minute * 60 + second
+
+
+def _strip_location_code(value: str) -> str:
+    return _LOCATION_CODE.sub("", value).strip()
 
 
 def _display_summary(summary: str) -> str:
