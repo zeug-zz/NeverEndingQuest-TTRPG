@@ -1458,12 +1458,11 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                 }
                 exec(compile(ast.Module(body=[function_node], type_ignores=[]), "<main-owner-terminal>", "exec"), namespace)
                 with self.subTest(function=function_name, terminal=terminal_kind):
-                    with self.assertRaises(GameLLMTerminalError):
-                        namespace[function_name](*args)
+                    self.assertEqual(namespace[function_name](*args), expected)
                     self.assertEqual(len(calls), 1)
                     self.assertEqual(calls[0]["task"], "dm_main")
                     self.assertIs(calls[0]["json_output"], False)
-                    self.assertFalse(any(event[0] == "error" for event in events))
+                    self.assertEqual(sum(event[0] == "error" for event in events), 1)
 
             events = []
             namespace = {

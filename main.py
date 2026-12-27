@@ -506,9 +506,8 @@ def generate_arrival_narration(
             category="narrative_generation",
         )
         return sanitize_text(arrival_text)
-    except GameLLMTerminalError:
-        raise
     except Exception as e:
+        # TABLETOP MODE: Terminal travel narration failures use the same fallback.
         error(
             f"FAILURE: Failed to generate arrival narration",
             exception=e,
@@ -596,9 +595,8 @@ Now, provide the rewritten, seamless narration.
             category="narrative_generation",
         )
         return sanitize_text(seamless_narration)
-    except GameLLMTerminalError:
-        raise
     except Exception as e:
+        # TABLETOP MODE: Terminal stitching failures still preserve both story beats.
         error(
             f"FAILURE: Failed to generate seamless transition narration",
             exception=e,
@@ -3866,7 +3864,8 @@ def process_ai_response(
                             )
                             or []
                         )
-                        ai_response = get_ai_response(conversation_history)
+                        # TABLETOP MODE: A failed follow-up returns control to the table.
+                        ai_response = _startup_narration(conversation_history)
                         return process_ai_response(
                             ai_response,
                             party_tracker_data,
@@ -4389,7 +4388,8 @@ def process_ai_response(
                         )
                         or []
                     )
-                    ai_response = get_ai_response(conversation_history)
+                    # TABLETOP MODE: A failed follow-up returns control to the table.
+                    ai_response = _startup_narration(conversation_history)
                     return process_ai_response(
                         ai_response,
                         party_tracker_data,

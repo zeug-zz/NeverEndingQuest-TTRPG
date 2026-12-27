@@ -16,6 +16,7 @@ See LICENSE file for full terms.
 """
 
 import builtins
+import copy
 import hashlib
 import io
 import inspect
@@ -623,10 +624,9 @@ class CombatBootstrapTests(unittest.TestCase):
         self.assertEqual(sum(event[0] == "usage" for event in events), 3)
         self.assertEqual(sum(event[0] == "published_output" for event in events), 1)
 
-    def test_real_router_terminal_receipts_stop_startup_without_stale_publish(self):
+    def test_real_router_terminal_receipts_publish_and_save_playable_initial_scene(self):
         from dataclasses import replace
         from unittest.mock import patch
-        from utils.llm_router import GameLLMTerminalError
 
         cases = (
             ("quota", RuntimeError("insufficient_quota")),
@@ -638,8 +638,10 @@ class CombatBootstrapTests(unittest.TestCase):
                 dependencies, factory, router_module, client, sdk_calls, events = self._real_router_startup_dependencies(
                     [terminal_result]
                 )
+                saves = []
                 dependencies = replace(
                     dependencies,
+                    save_json=lambda path, value: saves.append((path, copy.deepcopy(value))),
                     publish_narration=lambda *args, **kwargs: events.append(("published_narration", args)),
                     publish_output=lambda *args, **kwargs: events.append(("published_output", args)),
                 )
@@ -650,21 +652,29 @@ class CombatBootstrapTests(unittest.TestCase):
                 )
                 with patch.object(factory, "_get_actual_provider", return_value=("openai", False)), \
                      patch.object(factory, "create_chat_client", return_value=client):
-                    with self.assertRaises(GameLLMTerminalError):
-                        run_startup_narrative(inputs, dependencies)
+                    result = run_startup_narrative(inputs, dependencies)
                 self.assertEqual(len(sdk_calls), 1)
                 expected_usage = 0 if terminal_kind == "quota" else 1
                 self.assertEqual(sum(event[0] == "usage" for event in events), expected_usage)
                 self.assertTrue(any(event[0] == "trace" for event in events))
                 self.assertFalse(any(event[0] == "api" for event in events))
-                self.assertFalse(any(event[0] in ("published_narration", "published_output") for event in events))
-                self.assertFalse(any(message.get("role") == "assistant" for message in inputs.history))
+                self.assertFalse(result.return_early)
+                self.assertEqual(result.narration, "The fight begins. What do you do?")
+                self.assertEqual(json.loads(result.initial_response), {
+                    "narration": result.narration, "actions": [],
+                })
+                self.assertEqual(
+                    [event for event in events if event[0].startswith("published_")],
+                    [("published_narration", (result.narration,))],
+                )
+                self.assertEqual(len(saves), 2)
+                self.assertEqual(saves[-1], ("history", result.history))
+                self.assertEqual(result.history[-1], {"role": "assistant", "content": result.initial_response})
                 self.assertFalse(any(event[0] == "validate" for event in events))
 
-    def test_real_router_late_terminal_does_not_publish_or_save_prior_nonterminal_text(self):
+    def test_real_router_late_terminal_replaces_prior_nonterminal_text_with_playable_scene(self):
         from dataclasses import replace
         from unittest.mock import patch
-        from utils.llm_router import GameLLMTerminalError
 
         invalid = {"choices": [{"message": {"content": "not json"}}], "model": "fixture"}
         refusal = {"choices": [{"message": {"content": "", "refusal": "refused"}}], "model": "fixture"}
@@ -687,16 +697,18 @@ class CombatBootstrapTests(unittest.TestCase):
         )
         with patch.object(factory, "_get_actual_provider", return_value=("openai", False)), \
              patch.object(factory, "create_chat_client", return_value=client):
-            with self.assertRaises(GameLLMTerminalError):
-                run_startup_narrative(inputs, dependencies)
+            result = run_startup_narrative(inputs, dependencies)
 
         self.assertEqual(len(sdk_calls), 2)
         self.assertEqual([event[0] for event in events if event[0] == "trace"].__len__(), 2)
         self.assertEqual([event[0] for event in events if event[0] == "usage"].__len__(), 2)
-        self.assertEqual(len(saves), 1)
+        self.assertEqual(len(saves), 2)
         self.assertEqual(saves[0][1][-1], {"role": "user", "content": history[-1]["content"]})
         self.assertEqual(history[-1]["role"], "user")
-        self.assertEqual(outputs, [])
+        self.assertEqual(outputs, [("narration", ("The fight begins. What do you do?",))])
+        self.assertEqual(saves[-1], ("history", result.history))
+        self.assertNotIn("not json", result.initial_response)
+        self.assertEqual(json.loads(result.initial_response)["actions"], [])
 
     def _initialization_fakes(self, pc_names=("Acheron",), *, cached_manager=None, missing_character=None,
                               encounter_failure=None, multipc=True):
@@ -1289,37 +1301,56 @@ class CombatBootstrapTests(unittest.TestCase):
         self.assertEqual(session.calls[0][0], "bind_history")
         self.assertEqual(outputs, [])
 
-    def test_terminal_startup_errors_escape_resume_and_initial_scene_before_fallback_or_cleanup(self):
+    def test_terminal_startup_errors_publish_fallback_without_retries_or_state_changes(self):
         from utils.llm_router import GameLLMTerminalError
 
-        for terminal_kind in ("quota", "refusal", "content_filter"):
+        for count, terminal_kind in ((count, kind) for count in (1, 4)
+                                     for kind in ("quota", "refusal", "content_filter")):
             for is_resuming in (True, False):
-                with self.subTest(is_resuming=is_resuming, terminal=terminal_kind):
+                with self.subTest(count=count, is_resuming=is_resuming, terminal=terminal_kind):
                     dependencies, events, requests, _compressed, _validations, saves, _errors, _warnings, outputs, _usage = self._startup_fakes(
                         [GameLLMTerminalError(terminal_kind)]
                     )
                     history = [{"role": "system", "content": "existing"}]
                     session = _Session()
-                    with self.assertRaises(GameLLMTerminalError):
-                        run_startup_narrative(
-                            CombatStartupNarrativeInputs(
-                                history=history, history_file="history", is_resuming=is_resuming,
-                                encounter_data={"creatures": []}, party_tracker_data={}, multi_pc_manager=None,
-                                dynamic_state="d", preroll_text="p", session=session,
-                            ),
-                            dependencies,
-                        )
+                    names = ["Acheron", "Lyra", "Bryn", "Iona"][:count]
+                    encounter = {
+                        "creatures": [{"name": name, "type": "player"} for name in names],
+                        "prerolls": {"fixed": [17, 12]},
+                        "combat_round": 2,
+                    }
+                    party = {"partyMembers": names, "active_character": names[0]}
+                    original_encounter, original_party = copy.deepcopy((encounter, party))
+                    result = run_startup_narrative(
+                        CombatStartupNarrativeInputs(
+                            history=history, history_file="history", is_resuming=is_resuming,
+                            encounter_data=encounter, party_tracker_data=party, multi_pc_manager=None,
+                            dynamic_state="d", preroll_text="p", session=session,
+                        ),
+                        dependencies,
+                    )
                     self.assertEqual(len(requests), 1)
                     self.assertEqual(requests[0]["task"], "combat_main")
                     self.assertIs(requests[0]["json_output"], False)
-                    self.assertFalse(any(message.get("role") == "assistant" for message in history))
-                    self.assertEqual(outputs, [])
+                    self.assertFalse(result.return_early)
+                    self.assertEqual(encounter, original_encounter)
+                    self.assertEqual(party, original_party)
+                    self.assertEqual(_validations, [])
                     if is_resuming:
+                        self.assertFalse(any(message.get("role") == "assistant" for message in result.history))
+                        self.assertEqual(outputs, [
+                            "Dungeon Master: The battle continues! What will you do next?",
+                        ])
                         self.assertEqual([event[0] for event in events].count("save"), 1)
                         self.assertEqual(len(saves), 1)
                     else:
-                        self.assertFalse(any(call[0] == "bind_history" for call in session.calls))
-                        self.assertEqual([event[0] for event in events].count("save"), 1)
+                        self.assertEqual(outputs, ["Dungeon Master: The fight begins. What do you do?"])
+                        self.assertEqual(session.calls[0][0], "bind_history")
+                        self.assertEqual([event[0] for event in events].count("save"), 2)
+                        self.assertEqual(saves[-1], ("history", result.history))
+                        self.assertEqual(result.history[-1], {
+                            "role": "assistant", "content": result.initial_response,
+                        })
 
     def test_current_owner_bindings_and_explicit_result_contract_are_source_anchored(self):
         import ast

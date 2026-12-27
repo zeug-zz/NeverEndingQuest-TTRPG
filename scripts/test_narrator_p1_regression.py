@@ -1460,6 +1460,37 @@ class TestStoryMoments(unittest.TestCase):
 
                 delivery.assert_not_called()
 
+    def test_action_followup_terminal_outcomes_return_to_player(self):
+        from utils.llm_router import GameLLMTerminalError
+        from utils.turn_fallback import UNREACHABLE_LINE
+
+        cases = ((count, kind, seamless) for count in (1, 4)
+                 for kind in ("quota", "refusal", "content_filter")
+                 for seamless in (False, True))
+        for count, kind, seamless in cases:
+            with self.subTest(count=count, kind=kind, seamless=seamless), isolated_campaign():
+                tracker = self._campaign(count)
+                host = self._host()
+                host.ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR = seamless
+                host.action_handler.process_action.return_value = (
+                    {"needs_dm_response": True} if seamless else {"status": "needs_response"}
+                )
+                host.get_ai_response.side_effect = GameLLMTerminalError(kind)
+                history = [{"role": "user", "content": "[Thane]: Go on."}]
+                host.load_json_file.return_value = history
+                payload = {
+                    "narration": "The road leads north.",
+                    "actions": [{
+                        "action": "transitionLocation" if seamless else "updateTime",
+                        "parameters": {},
+                    }],
+                }
+                with redirect_stdout(io.StringIO()) as output:
+                    result = host.process_ai_response(json.dumps(payload), tracker, {}, history)
+                self.assertIsNone(result)
+                self.assertEqual(output.getvalue().count(UNREACHABLE_LINE), 1)
+                host.get_ai_response.assert_called_once_with(history)
+
     def test_combat_followup_terminal_outcome_returns_to_player(self):
         from utils.llm_router import GameLLMTerminalError
         from utils.turn_fallback import UNREACHABLE_LINE

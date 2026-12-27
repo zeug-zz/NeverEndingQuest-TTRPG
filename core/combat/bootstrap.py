@@ -1042,7 +1042,7 @@ def _run_resume_narrative(
         dependencies.debug("RESUME: Successfully displayed re-engagement narration", category="combat_events")
         dependencies.emit("DEBUG: [RESUME] Successfully displayed re-engagement narration and flushed output")
     except Exception as exc:
-        _raise_if_terminal_provider_error(exc)
+        # TABLETOP MODE: Even terminal recap failures must leave a playable prompt.
         dependencies.error("FAILURE: Could not get re-engagement narration.", exception=exc, category="combat_events")
         dependencies.emit(f"DEBUG: [RESUME] Error getting re-engagement: {str(exc)}")
         dependencies.publish_output(
@@ -1197,7 +1197,14 @@ def _run_initial_scene_generation(
                 continue
             break
         except Exception as exc:
-            _raise_if_terminal_provider_error(exc)
+            # TABLETOP MODE: Terminal scene failures prompt play without another call.
+            from utils.llm_router import GameLLMTerminalError
+
+            if isinstance(exc, GameLLMTerminalError):
+                initial_response = json.dumps({
+                    "narration": "The fight begins. What do you do?", "actions": [],
+                })
+                break
             dependencies.error(
                 f"FAILURE: AI call for initial scene failed on attempt {attempt + 1}",
                 exception=exc,
