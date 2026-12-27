@@ -211,6 +211,7 @@ from utils.tracked_transfer_runtime import (
 )
 from core.managers.campaign_manager import CampaignManager
 from core.ai.inventory_context_integration import build_enhanced_dm_note
+from utils.said_lately import said_lately_line  # TABLETOP MODE
 
 # Import training data collection
 # from simple_training_collector import log_complete_interaction  # DISABLED
@@ -7675,6 +7676,10 @@ def main_game_loop():
                 )
         else:
             dm_note = "Dungeon Master Note: Remember to take actions if necessary such as updating the plot, time, character sheets, and location if changes occur."
+
+        # TABLETOP MODE: Name the wording the narrator has repeated lately.
+        if said_lately := said_lately_line(conversation_history, user_input_text):
+            dm_note += f"\n{said_lately}"
 
         # Enhance player input with inventory context
         # Using 'general' context for main conversation (combat has separate manager)

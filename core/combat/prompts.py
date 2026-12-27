@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from core.combat.cover import cover_label, effective_ac_for_creature
 # TABLETOP MODE: The enemy turn has its own short prompt.
 from core.combat.enemy_turn import build_enemy_prompt
+from utils.said_lately import said_lately_line  # TABLETOP MODE
 
 
 def _extract_tracker_json_fence(tracker_text: str) -> Tuple[str, Optional[str]]:
@@ -782,6 +783,9 @@ def assemble_combat_context(
         )
     )
     user_prompt = prompt_result.user_prompt
+    # TABLETOP MODE: Name repeated wording; the enemy prompt below replaces this.
+    if said_lately := said_lately_line(inputs.conversation_history, user_input_text):
+        user_prompt += f"\n\n {said_lately}"
     # TABLETOP MODE: An enemy turn gets its own short prompt.
     if (multi_pc_manager and not all_monsters_defeated
             and str(user_input_text).strip() == "Enemies turn."
