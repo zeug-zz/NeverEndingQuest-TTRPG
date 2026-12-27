@@ -578,7 +578,12 @@ class TestRoundCompression(unittest.TestCase):
         self.assertIn("Round 4 ends and Round 5 begins", [message["content"] for message in first])
 
     def test_failed_boundary_summary_falls_back_for_code_derived_round_transition(self):
-        from core.combat.turn import RoundTransitionDependencies, stage_combat_turn_snapshot
+        from core.combat.turn import (
+            RoundTransitionDependencies,
+            queue_combat_round_compression,
+            stage_combat_turn_snapshot,
+        )
+        from core.managers import after_move
 
         owner = self._combat_owner()
         calls = []
@@ -610,6 +615,14 @@ class TestRoundCompression(unittest.TestCase):
                 opening_batch_pending_before=False,
                 dependencies=dependencies,
             )
+            # TABLETOP MODE: No summary call until the committed turn queues it.
+            self.assertEqual(calls, [])
+            queue_combat_round_compression(
+                result.conversation_history, 3,
+                conversation_history_file="history.json",
+                dependencies=dependencies,
+            )
+            after_move.join(2)
         self.assertTrue(result.phase_transitioned)
         self.assertTrue(result.round_advanced)
         self.assertEqual(result.encounter_data["combat_round"], 3)
@@ -621,7 +634,7 @@ class TestRoundCompression(unittest.TestCase):
         )
         self.assertIs(self._summary_body(deterministic)["deterministic"], True)
         self.assertEqual(bound, [result.conversation_history])
-        self.assertEqual(saved, [])
+        self.assertEqual(saved, [("history.json", result.conversation_history)])
 
     def test_summary_idempotence_and_removed_per_message_cache_write(self):
         owner = self._combat_owner()

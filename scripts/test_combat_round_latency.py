@@ -5,10 +5,12 @@
 
 """Provider-free regressions for Python rounds, verdicts and deferred summaries."""
 
+import ast
 import copy
 import json
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -160,6 +162,15 @@ class CombatRoundLatencyTests(unittest.TestCase):
                         "recommendation": "Apply the missing +4 damage bonus."}})
                     self.assertIsInstance(result, str)
                     self.assertIn(reason, result)
+
+    def test_both_round_advancing_branches_queue_compression(self):
+        tree = ast.parse(Path("core/combat/combat_manager.py").read_text(encoding="utf-8"))
+        owner = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+                     and node.name == "_run_combat_simulation_internal")
+        calls = [node for node in ast.walk(owner) if isinstance(node, ast.Call)
+                 and getattr(node.func, "id", None) == "queue_combat_round_compression"]
+        # The deterministic enemy batch and the normal model turn.
+        self.assertEqual(len(calls), 2)
 
     def test_compression_waits_off_path_and_publishes_only_at_barrier(self):
         for size in (1, 4):

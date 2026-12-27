@@ -4130,6 +4130,8 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                active_world_conditions.get("activeCombatEncounter")
                if isinstance(active_world_conditions, dict) else None
            )
+           # TABLETOP MODE: This branch owns its rounds, so it queues them too.
+           round_before_batch = encounter_data.get("combat_round", 1)
            deterministic_batch = try_execute_deterministic_enemy_batch(
                encounter_data,
                conversation_history,
@@ -4194,6 +4196,14 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                     return (
                         exit_completion.finalization.dialogue_summary,
                         exit_completion.finalization.player_info,
+                    )
+                if encounter_data.get("combat_round", 1) > round_before_batch:
+                    from core.combat.turn import queue_combat_round_compression
+                    queue_combat_round_compression(
+                        conversation_history, encounter_data["combat_round"],
+                        conversation_history_file=conversation_history_file,
+                        dependencies=_build_enemy_batch_orchestration_dependencies(
+                            session).round_transition_dependencies,
                     )
                 trace_stage("turn_end", _turn_trace_start)
                 continue

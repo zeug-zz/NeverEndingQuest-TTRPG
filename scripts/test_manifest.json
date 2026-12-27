@@ -126,6 +126,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_round_latency.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_compression_one_chain.py",
       "kind": "unittest",
       "tier": "core",
@@ -5788,6 +5797,17 @@
       "tier": "core",
       "tripwire_helpers": [],
       "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_type_while_waiting.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
       "browser_markers": [],
       "needs_config": false
     },
