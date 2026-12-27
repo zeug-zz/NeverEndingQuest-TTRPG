@@ -24,6 +24,7 @@ _JOURNAL_TIME = re.compile(
 )
 _LOCATION_CODE = re.compile(r"\s*\([A-Z]+\d+\)\s*$")
 _ASCII_WORD = re.compile(r"\b[A-Za-z]{4,}\b", re.ASCII)
+_OPENING_DATE_TIME = re.compile(r"(?:date|time):", re.IGNORECASE)
 
 
 def read_journal_pages(journal_path: str = "journal.json") -> list[dict[str, str]]:
@@ -168,7 +169,25 @@ def _clean_summary_prose(prose: str) -> str:
         break
 
     cleaned = "".join(lines).replace("**", "")
-    return re.sub(r"(?m)^#+[^\S\r\n]+", "", cleaned)
+    cleaned = re.sub(r"(?m)^#+[^\S\r\n]+", "", cleaned)
+    lines = cleaned.splitlines(keepends=True)
+    first = 0
+    while first < len(lines) and not lines[first].strip():
+        first += 1
+    if first == len(lines) or not _is_opening_date_time_line(lines[first]):
+        return cleaned
+
+    index = first
+    while index < len(lines):
+        if lines[index].strip() and not _is_opening_date_time_line(lines[index]):
+            break
+        index += 1
+    return "".join(lines[index:])
+
+
+def _is_opening_date_time_line(line: str) -> bool:
+    content = line.rstrip("\r\n").lstrip("#* \t")
+    return len(content) <= 120 and _OPENING_DATE_TIME.match(content) is not None
 
 
 def journal_story_text(pages: list[dict[str, str]]) -> str:

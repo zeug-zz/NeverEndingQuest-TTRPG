@@ -283,6 +283,41 @@ class JournalChaptersTests(unittest.TestCase):
             ],
         )
 
+    def test_opening_date_time_lines_are_removed_but_later_prose_and_player_block_stay_exact(self) -> None:
+        player_block = (
+            "What the players typed:\r\n"
+            "- Aria:  **Date:** keep   \r\n"
+            "# **Player heading** remains exact.\r\n"
+        )
+        date_at_limit = "Date: " + "x" * (120 - len("Date: "))
+        long_date = "Date: " + "x" * (121 - len("Date: "))
+        entries = [
+            {
+                "summary": (
+                    "\n## **Journal Entry: Springmonth 4**\n\n"
+                    "  **DATE:** Early Autumn\n\n"
+                    "\tTime: [Insert Date]\n\n"
+                    "The party enters the forest.\n"
+                    "Date: keep this later line.\n\n"
+                    + player_block
+                )
+            },
+            {"summary": f"{date_at_limit}\nTime: [Insert Date]\n\nThe next paragraph."},
+            {"summary": f"{long_date}\nTime: keep this line too.\nThe next paragraph."},
+        ]
+        self.write(entries)
+
+        pages = read_journal_pages()
+
+        self.assertEqual(
+            [page["summary"] for page in pages],
+            [
+                "The party enters the forest.\nDate: keep this later line.\n\n" + player_block,
+                "The next paragraph.",
+                f"{long_date}\nTime: keep this line too.\nThe next paragraph.",
+            ],
+        )
+
     def test_missing_and_empty_journal_are_a_plain_sentence(self) -> None:
         for missing in (True, False):
             with self.subTest(missing=missing):
