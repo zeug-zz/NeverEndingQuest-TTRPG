@@ -14,7 +14,8 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
-from core.memory import session_diary
+from core.memory import memory_ingest
+from utils.llm_router import llm
 from core.memory.journal_pages import read_journal_pages
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
@@ -107,10 +108,9 @@ class SaveFixtureCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         os.chdir(self.root)
         self.addCleanup(os.chdir, self.old_cwd)
-        for name in ("MEMORY_PARITY_ENABLED", "SESSION_DIARY_ENABLED"):
-            patcher = patch.object(save_game_manager, name, False)
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch.object(save_game_manager, "MEMORY_PARITY_ENABLED", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def build(self, pcs=("aria",)):
         for path in SAVED_ESSENTIAL | SAVED_FULL_ONLY | STRAY_PORTRAITS | NEVER_SAVED:
@@ -241,14 +241,12 @@ class LoadWithoutMemoryPackageTests(SaveFixtureCase):
 
     def setUp(self):
         super().setUp()
-        for name in ("MEMORY_PARITY_ENABLED", "SESSION_DIARY_ENABLED"):
-            patcher = patch.object(save_game_manager, name, True)
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        for target, name in ((session_diary.llm, "call"),):
-            patcher = patch.object(target, name, return_value="from a model")
-            self.addCleanup(patcher.stop)
-            setattr(self, "model_" + name.strip("_"), patcher.start())
+        parity = patch.object(save_game_manager, "MEMORY_PARITY_ENABLED", True)
+        parity.start()
+        self.addCleanup(parity.stop)
+        model = patch.object(llm, "call", side_effect=AssertionError("unexpected model call"))
+        self.model_call = model.start()
+        self.addCleanup(model.stop)
 
     def histories(self, tag):
         _write("journal.json", json.dumps({"entries": [{"summary": f"{tag} journal"}]}))
@@ -268,8 +266,9 @@ class LoadWithoutMemoryPackageTests(SaveFixtureCase):
         shutil.rmtree("data", ignore_errors=True)
         self.build(pcs)
         self.histories("saved")
+        # This fixture represents a save made before history sync and memory export.
         with patch.object(save_game_manager, "MEMORY_PARITY_ENABLED", False), \
-                patch.object(save_game_manager, "SESSION_DIARY_ENABLED", False):
+                patch.object(memory_ingest, "sync_memory_from_histories"):
             folder, _copied = self.save()
         for path in lacks:
             os.remove(f"{BASE}/saved_games/{folder}/{path}")

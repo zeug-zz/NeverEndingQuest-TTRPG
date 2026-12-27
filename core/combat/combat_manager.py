@@ -2080,11 +2080,19 @@ def log_conversation_structure(conversation):
 
 
 # TABLETOP MODE: Python-made final statuses; the Narrator must not guess who died.
-def _combat_aftermath_line(party_tracker_data):
-    """Return one line naming who ended the fight dead or down, or an empty string."""
+def _load_aftermath_encounter(party_tracker_data):
     encounter_id = party_tracker_data.get("worldConditions", {}).get("activeCombatEncounter", "")
     encounter = safe_json_load(f"modules/encounters/encounter_{encounter_id}.json") if encounter_id else None
-    if not isinstance(encounter, dict):
+    return encounter if isinstance(encounter, dict) else {}
+
+
+def _combat_aftermath_line(party_tracker_data, *, encounter=None):
+    """Return final statuses and the fight facts that explain how they got there."""
+    from core.combat.fight_blows import fight_blow_lines, fight_blows_block
+
+    if encounter is None:
+        encounter = _load_aftermath_encounter(party_tracker_data)
+    if not encounter:
         return ""
     from utils.module_path_manager import ModulePathManager
 
@@ -2120,9 +2128,11 @@ def _combat_aftermath_line(party_tracker_data):
         ) + "."
         for label, members in buckets.items() if members
     ]
-    if not facts:
-        return ""
-    return "Aftermath (final; overrides older room text such as 'Aggressive'): " + " ".join(facts)
+    status_line = (
+        "Aftermath (final; overrides older room text such as 'Aggressive'): " + " ".join(facts)
+        if facts else ""
+    )
+    return "\n".join(filter(None, (status_line, fight_blows_block(fight_blow_lines(encounter)))))
 
 
 def _summary_player_text(content):
@@ -2189,6 +2199,14 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         {"role": "system", "content": "Your task is to create a vivid, colorful narrative summary of this combat encounter. Capture the dramatic highs and lows - critical hits, narrow misses, clever tactics, desperate moments, and heroic actions. Write it as an exciting story paragraph that captures the flow and feel of the battle. Include: the initial setup, key turning points, memorable moments, the final blow, total XP awarded, and what remains after combat (defeated foes, environmental changes). Write in past tense as a complete narrative summary, not a play-by-play. Make it engaging and memorable - this will be the permanent record of this battle. Also record who was spared or yielded, and what was promised or threatened, and by whom, only if it happened."},
         {"role": "user", "content": clean_text}
     ]
+    # TABLETOP MODE: The summary credits applied HP crossings, not inferred blows.
+    from core.combat.fight_blows import FIGHT_BLOWS_HEADING, fight_blow_lines, fight_blows_block
+
+    encounter = _load_aftermath_encounter(party_tracker_data)
+    blows = fight_blows_block(fight_blow_lines(encounter))
+    if blows:
+        dialogue_summary_prompt[0]["content"] += " Credit the game's fight facts; they outrank the record."
+        dialogue_summary_prompt[1]["content"] = f"{blows}\n\nRECORD\n{clean_text}"
 
     # Generate dialogue summary
     observer = make_legacy_receipt_observer(
@@ -2199,6 +2217,7 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         track_usage=USAGE_TRACKING_AVAILABLE,
         api_log_before_tracker=True,
     )
+    summary_failed = False
     try:
         dialogue_summary = llm.call(
             task="combat_summary",
@@ -2213,19 +2232,24 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         # TABLETOP MODE: A summary failure must not leave the fight active.
         error("COMBAT_SUMMARY_FAILED: ending without a summary", exception=exc, category="ai_operations")
         dialogue_summary = "The fight is over."
+        summary_failed = True
 
     # Extract just the narration if the AI returned JSON
     try:
         parsed_summary = json.loads(dialogue_summary)
-        if isinstance(parsed_summary, dict) and "narration" in parsed_summary:
+        if isinstance(parsed_summary, dict) and isinstance(parsed_summary.get("narration"), str):
             dialogue_summary = parsed_summary["narration"]
             debug("Extracted narration from JSON combat summary", category="combat_summary")
     except (json.JSONDecodeError, KeyError):
         # Not JSON or doesn't have narration field, use as-is
         pass
 
-    # TABLETOP MODE: Facts travel with the handoff only, not the area record.
-    handoff = "\n\n".join(filter(None, (dialogue_summary, _combat_aftermath_line(party_tracker_data))))
+    # TABLETOP MODE: Only Python may mark fight facts in a historical record.
+    dialogue_summary = dialogue_summary.replace(FIGHT_BLOWS_HEADING, "Fight details:")
+    aftermath = _combat_aftermath_line(party_tracker_data, encounter=encounter)
+    handoff = "\n\n".join(filter(None, (dialogue_summary, aftermath)))
+    if summary_failed and blows:
+        dialogue_summary += "\n\n" + blows
 
     current_location_id = party_tracker_data["worldConditions"]["currentLocationId"]
     debug(f"STATE_CHANGE: Current location ID: {current_location_id}", category="encounter_setup")

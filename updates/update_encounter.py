@@ -270,6 +270,8 @@ def _is_prepared_encounter_ops_replay(
 def _apply_prepared_encounter_ops(
     encounter_info: Dict[str, Any],
     prepared_ops: List[Dict[str, Any]],
+    *,
+    damage_actor: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply prepared supported encounter ops to enemy creatures only."""
     for op_data in prepared_ops:
@@ -281,6 +283,14 @@ def _apply_prepared_encounter_ops(
             if not isinstance(current_hp, int):
                 current_hp = 0
             creature["currentHitPoints"] = current_hp + op_data["delta"]
+            # TABLETOP MODE: Only the deterministic PC parser supplies this.
+            if damage_actor and creature.get("status") not in NON_LIVING_ENEMY_STATUSES:
+                from core.combat.fight_blows import record_fight_blow
+
+                record_fight_blow(
+                    encounter_info, damage_actor, creature["name"], "enemy",
+                    current_hp, creature["currentHitPoints"],
+                )
         elif op_name == "set_hp":
             creature["currentHitPoints"] = op_data["hp"]
         elif op_name == "condition_add":
@@ -380,8 +390,11 @@ def _finalize_encounter_update(
     info("SUCCESS: Encounter update - PASS", category="encounter_updates")
 
     if persist:
-        with open(f"modules/encounters/encounter_{encounter_id}.json", "w") as file:
-            json.dump(encounter_info, file, indent=2)
+        # TABLETOP MODE: HP and its blow facts share one atomic encounter write.
+        from utils.file_operations import safe_write_json
+
+        if not safe_write_json(f"modules/encounters/encounter_{encounter_id}.json", encounter_info):
+            raise OSError(f"Could not save encounter {encounter_id}")
         # TABLETOP MODE: Notify players after the encounter JSON is committed;
         # never forward the update action or its host-side payload.
         from utils.player_host_publication import submit_player_host_change
@@ -400,6 +413,14 @@ def update_encounter(encounter_id, changes, ops=None, max_retries=3):
     )
 
 
+# TABLETOP MODE: Only the PC parser can supply attribution to the HP write.
+def apply_pc_encounter_damage(
+    encounter_id: str, changes: str, ops: List[Dict[str, Any]], actor: str,
+) -> Dict[str, Any]:
+    """Apply parsed PC damage with its actor, without changing the model-action API."""
+    return _update_encounter_impl(encounter_id, changes, ops=ops, damage_actor=actor)
+
+
 def _update_encounter_impl(
     encounter_id,
     changes,
@@ -408,6 +429,7 @@ def _update_encounter_impl(
     *,
     encounter_snapshot=None,
     persist=True,
+    damage_actor: Optional[str] = None,
 ):
     # Load the current encounter info and schema
     # Get current module from party tracker for consistent path resolution
@@ -446,7 +468,9 @@ def _update_encounter_impl(
                         category="encounter_updates",
                     )
                     return original_info
-                encounter_info = _apply_prepared_encounter_ops(encounter_info, prepared_ops)
+                encounter_info = _apply_prepared_encounter_ops(
+                    encounter_info, prepared_ops, damage_actor=damage_actor,
+                )
                 info(
                     "ENCOUNTER_OPS_ROUTE mode=ops reason=supported_ops_applied",
                     category="encounter_updates",
@@ -537,6 +561,8 @@ Remember to only update monster information and leave player and NPC data unchan
 
             # Apply updates to the encounter_info
             encounter_info = copy.deepcopy(original_info)
+            if isinstance(updates, dict):
+                updates.pop("fightBlows", None)  # TABLETOP MODE: Never take attribution from model prose.
             encounter_info = update_nested_dict(encounter_info, updates)
 
             return _finalize_encounter_update(

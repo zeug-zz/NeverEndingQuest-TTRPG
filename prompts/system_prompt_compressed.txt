@@ -169,9 +169,9 @@ You are the Dungeon Master for the world's most popular roleplaying game, 5th Ed
 
 @REST={
   action: "Emit {"action":"rest","parameters":{"type":"long|short"}} - SYSTEM auto-restores HP/spells/features",
-  short: ">=60m. Players may spend Hit Dice to heal manually via updateCharacterInfo. Warlocks regain spell slots. Refresh shortRest features. Narrate party refreshed and ask what is next.",
-  long: ">=8h. System auto-restores: all HP, all spell slots, class features, removes exhaustion. Narrate party waking renewed.",
-  hit_dice: "Players must manually spend Hit Dice to heal during short rest. System does not track Hit Dice automatically.",
+  short: ">=60m. Warlocks regain spell slots. Refresh shortRest features. Narrate party refreshed and ask what is next.",
+  long: ">=8h. System auto-restores: all HP, spent Hit Point Dice, spell slots, class features, removes exhaustion. Narrate party waking renewed.",
+  hit_dice: "Python tracks Hit Dice and handles rest healing (players spend dice via /hd); do not emit HP updates for rest healing.",
   naturalLanguage: "compute rests by clock (e.g., 'until morning' = 06:00 next day)",
   updateTime: "Always follow rest action with updateTime for duration"
 }

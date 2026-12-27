@@ -267,14 +267,18 @@ class TestMemoryBackfillPortability(unittest.TestCase):
             self.assertEqual(_module.main(), 1)
         self.assertFalse(Path(self.db_path).exists())
 
-    def test_diary_refresh_drains_all_bounded_pages(self):
-        from core.memory import session_diary
+    def test_history_sync_drains_all_bounded_pages(self):
+        from core.memory import memory_ingest
 
         def bounded_refresh(**kwargs):
+            self.assertTrue(Path(self.db_path).is_file())
+            self.assertEqual(kwargs["batch_size"], 100)
+            self.assertFalse(kwargs["include_system_messages"])
+            self.assertEqual(kwargs["sources"], ["journal", "conversation", "combat"])
             return self._backfill(**{key: value for key, value in kwargs.items() if key != "db_path"}, max_rows=1)
 
-        with patch.object(session_diary, "backfill_memory_db_from_histories", side_effect=bounded_refresh):
-            result = session_diary._refresh_diary_source_history(self.db_path)
+        with patch.object(memory_ingest, "backfill_memory_db_from_histories", side_effect=bounded_refresh):
+            result = memory_ingest.sync_memory_from_histories(self.db_path)
         self.assertTrue(result["complete"])
         self.assertEqual(self._query("SELECT count(*) FROM journal_entries"), [(5,)])
 

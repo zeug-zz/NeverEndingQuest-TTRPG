@@ -6830,6 +6830,19 @@
         // --- END: Custom Scroller Logic ---
         
         // Socket event handlers
+        // TABLETOP MODE: retry immediately when a quiet page returns.
+        function reconnectSocketOnWake() {
+            if (!socket.connected) {
+                socket.disconnect();
+                socket.connect();
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') reconnectSocketOnWake();
+        });
+        window.addEventListener('focus', reconnectSocketOnWake);
+        window.addEventListener('online', reconnectSocketOnWake);
+
         socket.on('connect', () => {
             connected = true;
             document.getElementById('status-text').textContent = 'Connected';
@@ -10413,7 +10426,26 @@
             `;
         }
 
+        function resetJournalPageScroll() {
+            // TABLETOP MODE: Start each journal-tab render at the top of both columns.
+            leftPage.parentElement.scrollTop = 0;
+            rightPage.parentElement.scrollTop = 0;
+        }
+
+        function scrollDiaryToNewestEntry(hasRightEntries) {
+            const journalPage = hasRightEntries ? rightPage.parentElement : leftPage.parentElement;
+            const diaryEntries = journalPage.querySelectorAll('.diary-entry');
+            const lastEntry = diaryEntries[diaryEntries.length - 1];
+            if (!lastEntry) {
+                return;
+            }
+            const entryTop = lastEntry.getBoundingClientRect().top;
+            const pageTop = journalPage.getBoundingClientRect().top;
+            journalPage.scrollTop += entryTop - pageTop;
+        }
+
         function renderDiaryToPages(response) {
+            resetJournalPageScroll();
             if (!response || response.status !== 'success') {
                 leftPage.innerHTML = '<h2>Diary</h2><p class="journal-empty-state">Could not load diary data.</p>';
                 rightPage.innerHTML = '<div class="diary-download-wrap"><button class="diary-download-button" type="button" onclick="downloadStorySoFar(event)">Download the story so far...</button></div>';
@@ -10443,6 +10475,10 @@
 
             leftPage.innerHTML = leftHtml;
             rightPage.innerHTML = rightHtml;
+            // TABLETOP MODE: Open at the newest chapter without moving the window or other column.
+            if (entries.length > 0) {
+                scrollDiaryToNewestEntry(rightEntries.length > 0);
+            }
         }
 
         async function requestDiaryData() {
@@ -10465,6 +10501,7 @@
         }
 
         function setJournalView(viewName) {
+            resetJournalPageScroll();
             currentJournalView = viewName;
             journalTabQuests.classList.toggle('active', viewName === 'quests');
             journalTabDiary.classList.toggle('active', viewName === 'diary');
@@ -10555,6 +10592,7 @@
             if (currentJournalView !== 'quests') {
                 return;
             }
+            resetJournalPageScroll();
 
             if (response.error || !response.data || !response.data.plotPoints) {
                 console.error('Error fetching plot data:', response.error || 'No plot data available.');

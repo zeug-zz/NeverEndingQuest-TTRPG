@@ -6,7 +6,7 @@
 """
 The story follows each player's own typed input.
 
-Drives the real journal, diary and story-so-far paths with a fake provider in a
+Drives the real journal and story-so-far paths with a fake provider in a
 temporary directory, then reads the captured model requests. One PC and four.
 """
 
@@ -20,14 +20,12 @@ from unittest.mock import patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import core.ai.cumulative_summary as cumulative_summary
-import core.memory.session_diary as session_diary
 import core.memory.story_so_far_compiler as compiler
 from utils.combat_summary_history import build_historical_combat_summary_message
 from utils.llm_router import llm
 from utils.module_path_manager import ModulePathManager
 from utils.multi_pc_dm_note import build_multi_pc_dm_note
 
-DB = "data/memory.db"
 HISTORY = "modules/conversation_history/conversation_history.json"
 COMBAT = "modules/conversation_history/combat_conversation_history.json"
 PARTY = ["Aldra", "Brom", "Cassia", "Dorn"]
@@ -79,12 +77,9 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         self.addCleanup(sandbox.cleanup)
         os.chdir(sandbox.name)
         self.addCleanup(os.chdir, previous)
-        for patcher in (
-            patch.object(llm, "call", self._fake_call),
-            patch.object(session_diary, "ENABLE_SESSION_DIARY_LLM", True),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = patch.object(llm, "call", self._fake_call)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         write_json("journal.json", {"entries": []})
         write_json("current_location.json", {
             "name": "Town Square", "locationId": "AE02", "dmInstructions": "DMNOTE-MARK",
@@ -137,15 +132,12 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
     def _expected(self, party: list, turns: list) -> list:
         return [f"{party[slot % len(party)]}: {words}" for slot, words in turns]
 
-    def _diary_and_story(self) -> tuple:
-        saved = session_diary.confirm_diary_for_save(DB, "save-1", {"year": 1492, "month": "Ches", "day": 3})
-        self.assertEqual(saved["status"], "success", saved)
+    def _story(self) -> str:
         before = len(self.requests)
         story = compiler.build_journal_story_text()
         self.assertEqual(story["status"], "success", story)
         self.assertEqual(len(self.requests), before, "export must not call the model")
-        diary = [m[-1]["content"] for source, m in self.requests if "_generate_checkpoint_summary" in source]
-        return diary[-1], story["story_text"]
+        return story["story_text"]
 
     def _assert_in_order(self, text: str, lines: list) -> None:
         # Read the typed-lines section of whichever request or entry this is.
@@ -176,12 +168,12 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         cumulative_summary.update_journal_with_summary(summary, tracker, "Town Square")
         write_json(HISTORY, cumulative_summary.compress_conversation_history_on_transition(history, "Town Square"))
 
-        diary, export = self._diary_and_story()
+        export = self._story()
         said = self._expected(party, BEFORE_MOVE)
         fought = self._expected(party, FIGHT)
         with open("journal.json", "r", encoding="utf-8") as handle:
             journal = json.load(handle)["entries"][0]["summary"]
-        for text in (journal, diary, export):
+        for text in (journal, export):
             self._assert_in_order(text, said + fought)
             for noise in NOISE[:2]:
                 self.assertNotIn(f": {noise}\n", text)
@@ -199,12 +191,8 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         history.append(self._fight(party))
         write_json(HISTORY, history)
 
-        diary, export = self._diary_and_story()
-        said = self._expected(party, BEFORE_MOVE) + self._expected(party, FIGHT)
-        self._assert_in_order(diary, said)
         # No journal page has yet been written: unsaved turns are not an export.
-        self.assertEqual(export, "The journal is empty.")
-        self.assertIn(SUMMARY, diary)
+        self.assertEqual(self._story(), "The journal is empty.")
         self._assert_nothing_unplayed()
 
     def test_diary_prompt_keeps_dice_and_hit_points_out(self) -> None:
@@ -307,107 +295,6 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         keep_typed_lines([old], compressed)
         write_json(COMBAT, compressed + [{"role": "assistant", "content": f"Combat Summary: {SUMMARY}"}])
         self.assertIn("Aldra: I hold the door.", build_historical_combat_summary_message(SUMMARY))
-
-
-class TestLongCampaignKeepsNewLines(unittest.TestCase):
-    """No row limit may let old history push out what was just played."""
-
-    OLD_ROWS = 5100
-
-    def setUp(self) -> None:
-        sandbox = tempfile.TemporaryDirectory(prefix="neq_long_campaign_")
-        self.addCleanup(sandbox.cleanup)
-        path = os.path.join(sandbox.name, "memory.db")
-        self.assertTrue(session_diary.init_memory_db(path))
-        self.conn = session_diary._connect(path)
-        self.addCleanup(self.conn.close)
-        self.added = 0
-
-    def _add(self, source: str, contents: list, place: str = "Town Square") -> int:
-        """Store rows of one source; return the latest entry id."""
-        title = place if source == "journal" else f"{source}:user"
-        rows = []
-        for content in contents:
-            self.added += 1
-            rows.append(("", title, content, source, str(self.added), ""))
-        with self.conn:
-            self.conn.executemany(
-                "INSERT INTO journal_entries (entry_ts, title, content, source_type, checksum, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                rows,
-            )
-        return session_diary._get_latest_journal_entry_id(self.conn)
-
-    def _old_campaign(self) -> int:
-        self._add("journal", [
-            f"Day {i}.\n\nWhat the players typed:\n- Brom: old journal {i}" for i in range(self.OLD_ROWS)
-        ])
-        return self._add("conversation_history", [
-            f"Player: [Aldra]: old talk {i}" for i in range(self.OLD_ROWS)
-        ])
-
-    def test_new_lines_arrive_and_old_ones_are_not_retold(self) -> None:
-        start = self._old_campaign()
-        self._add("journal", ["Night.\n\nWhat the players typed:\n- Cassia: new journal line"])
-        self._add("conversation_history", [
-            "Player: [Aldra]: old talk 0", f"Player: [Aldra]: old talk {self.OLD_ROWS - 1}",
-            "Player: [Dorn]: new talk line",
-        ])
-        end = self._add("combat_history", ["--- PLAYER ACTION ---\n[Brom]: new fight line\n\nRespond."])
-        said = ["Cassia: new journal line", "Dorn: new talk line", "Brom: new fight line"]
-        self.assertEqual(session_diary.collect_player_lines(self.conn, start, end), said)
-        # Several windows read at once must each match a window read alone.
-        windows = [(0, start), (start, end)]
-        self.assertEqual(
-            session_diary.collect_player_lines_by_window(self.conn, windows),
-            [session_diary.collect_player_lines(self.conn, *window) for window in windows],
-        )
-
-    def test_over_the_cap_keeps_the_newest_lines(self) -> None:
-        start = self._add("conversation_history", ["Player: [Aldra]: before"])
-        said = [f"Aldra: line {i}" for i in range(session_diary.MAX_PLAYER_LINES + 50)]
-        end = self._add("conversation_history", [
-            f"Player: [Aldra]: line {i}" for i in range(len(said))
-        ])
-        with patch.object(session_diary, "warning") as logged:
-            kept = session_diary.collect_player_lines(self.conn, start, end)
-        self.assertEqual(kept, said[-session_diary.MAX_PLAYER_LINES:])
-        logged.assert_called_once()
-
-    def test_new_journal_row_and_fight_record_reach_the_diary(self) -> None:
-        many = session_diary.MAX_SOURCE_EVENTS + 30
-        self._add("journal", [f"The party crossed ford number {i}." for i in range(many)])
-        self._add("journal", ["The party reached the newest tower."], place="Tower")
-        self._add("conversation_history", [f"Player: [Aldra]: chatter {i}" for i in range(many)])
-        record = build_historical_combat_summary_message("Combat Summary: The newest troll fell.")
-        end = self._add("conversation_history", [record])
-
-        packet = session_diary._build_checkpoint_source_packet(self.conn, 0, end)
-        chapter = session_diary._build_source_window_summary(packet["beats"])
-        self.assertIn("newest tower", chapter)
-        self.assertIn("newest troll", chapter)
-
-    def test_remediation_keeps_the_stored_window(self) -> None:
-        end = self._add("conversation_history", ["Player: [Aldra]: first words", "Player: [Brom]: later"])
-        counts = session_diary._build_source_counts([], 0, end)
-        with self.conn:
-            self.conn.execute(
-                "INSERT INTO session_diary_entries (status, summary, world_year, world_month,"
-                " world_month_index, world_day, world_time, world_sort_key, source_start_event_id,"
-                " source_end_event_id, source_counts_json, created_at, updated_at)"
-                " VALUES ('confirmed', 'x', 1, 'Ches', 3, 1, '09:00:00', 1, ?, ?, ?, '', '')",
-                (end, end, counts),
-            )
-        path = self.conn.execute("PRAGMA database_list").fetchone()["file"]
-        result = session_diary.remediate_diary_entries(path, dry_run=False)
-        self.assertEqual(result["updated"], 1, result)
-        row = self.conn.execute("SELECT source_counts_json FROM session_diary_entries").fetchone()
-        stored = json.loads(row["source_counts_json"])
-        self.assertEqual(
-            session_diary.collect_player_lines(
-                self.conn, stored["source_start_event_id"], stored["source_end_event_id"]),
-            ["Aldra: first words", "Brom: later"],
-        )
 
 
 if __name__ == "__main__":

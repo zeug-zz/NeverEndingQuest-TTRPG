@@ -944,7 +944,7 @@ Use the following format for updates:
 
 ### Short Rest (1 hour minimum):
 **Universal Benefits:**
-- Characters can spend Hit Dice to recover HP (roll Hit Die + CON modifier per die spent)
+- Python tracks Hit Dice and handles rest healing (players spend dice via /hd); do not emit HP updates for rest healing.
 - Hit Dice are limited resource - characters have maximum equal to their level
 - Some class features recharge (see class-specific rules below)
 
@@ -953,7 +953,7 @@ Use the following format for updates:
 ### Long Rest (8 hours minimum):
 **Universal Benefits:**
 - Recover ALL hit points
-- Recover half of total Hit Dice (minimum 1)
+- Recover all spent Hit Point Dice
 - ALL spell slots recover for most classes
 - ALL class features recharge
 - Remove exhaustion levels (1 level per long rest)
@@ -1025,7 +1025,7 @@ Use the following format for updates:
 - [ ] Appropriate time passage updated
 - [ ] Hit points recovered correctly
 - [ ] Spell slots recovered per class rules
-- [ ] Hit Dice spent/recovered tracked
+- [ ] Leave Hit Dice spending and recovery to Python
 - [ ] Class features recharged appropriately
 - [ ] Conditions and exhaustion addressed
 

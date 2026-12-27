@@ -66,7 +66,8 @@ class CombatSummaryRouterTests(unittest.TestCase):
         self.events = []
         self.owner_ns = {
             "json": json, "re": re, "time": time, "llm": llm,
-            "_combat_aftermath_line": lambda tracker: "",
+            "_combat_aftermath_line": lambda tracker, **kwargs: "",
+            "_load_aftermath_encounter": lambda tracker: {},
             "GameLLMTerminalError": GameLLMTerminalError,
             "make_legacy_receipt_observer": make_legacy_receipt_observer,
             "USAGE_TRACKING_AVAILABLE": True, "TEMPERATURE": 0.8,

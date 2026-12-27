@@ -369,7 +369,6 @@ class TestNarratorIdentity(unittest.TestCase):
             save = SaveGameManager()
             with (
                 patch.object(save, "get_save_directory", return_value="modules/saved_games"),
-                patch.object(save, "_confirm_session_diary_checkpoint", return_value={}),
                 patch("updates.save_game_manager.MEMORY_PARITY_ENABLED", False),
             ):
                 ok, message = save.create_save_game()
@@ -1988,7 +1987,6 @@ class TestNextNarratorRequest(unittest.TestCase):
             save = SaveGameManager()
             with (
                 patch.object(save, "get_save_directory", return_value="modules/saved_games"),
-                patch.object(save, "_confirm_session_diary_checkpoint", return_value={}),
             ):
                 ok, message = save.create_save_game()
                 self.assertTrue(ok, message)

@@ -19,12 +19,6 @@ from utils.llm_runtime import make_legacy_receipt_observer
 
 SUMMARY_SOURCE_CONTRACTS = {
     "main.py": ("main.py:generate_module_summary",),
-    "core/memory/session_diary.py": (
-        "core/memory/session_diary.py:_generate_rebuild_chapter_summary",
-        "core/memory/session_diary.py:_generate_rebuild_chapter_summary",
-        "core/memory/session_diary.py:_generate_checkpoint_summary",
-        "core/memory/session_diary.py:_generate_checkpoint_summary",
-    ),
     "core/managers/campaign_manager.py": (
         "core/managers/campaign_manager.py:CampaignManager._generate_module_summary.summary",
         "core/managers/campaign_manager.py:CampaignManager._generate_module_summary.export_data",

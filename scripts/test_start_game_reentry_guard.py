@@ -54,6 +54,22 @@ class TestStartGameReentryGuard(unittest.TestCase):
         self.assertIn("syncStartButtonState();", self.html_source)
         self.assertIn("startupPending = !!data.game_starting && !gameStarted;", self.html_source)
 
+    def test_socket_keepalive_and_page_wake_reconnect(self):
+        self.assertIn(
+            "SocketIO(app, cors_allowed_origins=SOCKETIO_ALLOWED_ORIGINS, "
+            "ping_interval=25, ping_timeout=120)",
+            self.web_source,
+        )
+        self.assertIn(
+            "if (!socket.connected) {\n"
+            "                socket.disconnect();\n"
+            "                socket.connect();",
+            self.html_source,
+        )
+        self.assertIn("document.visibilityState === 'visible'", self.html_source)
+        self.assertIn("window.addEventListener('focus', reconnectSocketOnWake);", self.html_source)
+        self.assertIn("window.addEventListener('online', reconnectSocketOnWake);", self.html_source)
+
 
 if __name__ == "__main__":
     unittest.main()
