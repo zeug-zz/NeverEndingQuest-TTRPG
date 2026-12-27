@@ -1354,7 +1354,9 @@ def run_input_phase_gate(
         )
 
     pending_death_pc = None
-    if multi_pc_manager and multi_pc_manager.combat_phase == "PC_PHASE":
+    # TABLETOP MODE: Lock initiative before enforcing death-save input ownership.
+    if (multi_pc_manager and multi_pc_manager.combat_phase == "PC_PHASE"
+            and not encounter_data.get("awaitingPcGroupRoll")):
         # TABLETOP MODE: Match this input to any PC still owed a save this phase.
         pending_death_pc = multi_pc_manager.get_next_pending_death_save_pc()
         if pending_death_pc:

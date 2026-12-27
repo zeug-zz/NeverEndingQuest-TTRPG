@@ -926,6 +926,66 @@ class CombatStageBehaviorTests(unittest.TestCase):
         self.assertFalse(dm_state["openingEnemyBatchPending"])
         self.assertEqual(dm_saves[-1][0], "modules/encounters/encounter_fixture.json")
 
+    def test_pending_initiative_precedes_death_save_gate(self):
+        from core.combat.turn import PhaseGateIO, handle_group_initiative_gate, run_input_phase_gate
+
+        for members, pending_pc in (
+            (["Acheron", "Merisiel"], "Merisiel"),
+            (["Acheron"], "Acheron"),
+        ):
+            with self.subTest(members=members):
+                manager = types.SimpleNamespace(
+                    combat_phase="PC_PHASE", current_pc_name="Acheron",
+                    pc_states=dict.fromkeys(members),
+                    get_next_pending_death_save_pc=Mock(return_value=pending_pc),
+                    validate_death_save_input_actor=Mock(return_value=(
+                        pending_pc == "Acheron", pending_pc,
+                        f"{pending_pc} must roll",
+                    )),
+                    get_remaining_enemies_for_round=lambda: [],
+                )
+                output, writes = [], []
+                io = PhaseGateIO(
+                    output.append, lambda: None, lambda *a, **k: None,
+                    lambda path, data: writes.append(path),
+                    lambda text, gate: (False, None, "Death save required"),
+                )
+                encounter = {
+                    "awaitingPcGroupRoll": True,
+                    "initiativeRolls": {"dmGroup": 10},
+                }
+                gate = Mock(side_effect=lambda *args: handle_group_initiative_gate(
+                    *args, apply_opening_batch_marker=lambda data, winner: False,
+                    sync_available=False,
+                ))
+                kwargs = dict(
+                    encounter_data=encounter, multi_pc_manager=manager,
+                    party_tracker_data={"active_character": "Acheron", "partyMembers": members},
+                    json_file_path="encounter.json", conversation_history=[],
+                    conversation_history_file="history.json", io=io, initiative_gate=gate,
+                )
+                result = run_input_phase_gate("[Acheron]: /init 12", **kwargs)
+                gate.assert_called_once()
+                self.assertEqual(gate.call_args.args[0], "/init 12")
+                manager.get_next_pending_death_save_pc.assert_not_called()
+                manager.validate_death_save_input_actor.assert_not_called()
+                self.assertTrue(result.pc_phase_started)
+                self.assertFalse(encounter["awaitingPcGroupRoll"])
+                self.assertEqual(encounter["initiativeRolls"]["pcGroup"], 12)
+                self.assertEqual(writes, ["encounter.json", "party_tracker.json"])
+                self.assertIn("Initiative locked", output[0])
+
+                output.clear()
+                result = run_input_phase_gate("[Acheron]: /init 12", **kwargs)
+                self.assertEqual(result.control_action, "continue")
+                manager.validate_death_save_input_actor.assert_called_once_with(
+                    "Acheron", fallback_actor_name="Acheron",
+                )
+                refusal = "Merisiel must roll" if len(members) > 1 else "Death save required"
+                self.assertIn(refusal, output[0])
+                self.assertEqual(gate.call_count, 1)
+                self.assertEqual(writes, ["encounter.json", "party_tracker.json"])
+
     def test_death_save_wrong_actor_and_valid_roll(self):
         from core.combat.turn import PhaseGateIO, run_input_phase_gate
         from utils.pc_manager import ActivePCWriteResult
