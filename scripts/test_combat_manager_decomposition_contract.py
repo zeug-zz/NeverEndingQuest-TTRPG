@@ -955,6 +955,56 @@ class CombatStageBehaviorTests(unittest.TestCase):
         self.assertIn("resolved", output)
         self.assertEqual(active_pc_writes, ["Merisiel"])
 
+    def test_death_save_gate_accepts_any_pending_pc_and_keeps_single_pending_refusal(self):
+        from core.combat.multi_pc.manager import MultiPCCombatManager, PCStatus
+        from core.combat.turn import PhaseGateIO, run_input_phase_gate
+
+        names = ["Acheron", "Merisiel", "Kira", "Vitreol"]
+        party = {"partyMembers": names, "active_character": "Acheron"}
+        manager = MultiPCCombatManager()
+        manager.initialize_from_party(party)
+        manager._state.current_pc_name = None
+        for name in ("Acheron", "Vitreol"):
+            manager.pc_states[name].status = PCStatus.INCAPACITATED
+            manager.pc_states[name].current_hp = 0
+        self.assertEqual(manager.get_pending_death_save_pcs_for_phase(), ["Acheron", "Vitreol"])
+
+        output = []
+        resolved = []
+        def resolve(pc, roll):
+            resolved.append((pc, roll))
+            manager.mark_death_save_obligation_complete(pc)
+            return True, "resolved"
+        manager.resolve_death_save_roll = resolve
+        io = PhaseGateIO(
+            output.append, lambda: None, lambda *_args, **_kwargs: None,
+            lambda *_args: None, MultiPCCombatManager.parse_death_save_roll_input,
+        )
+
+        def submit(actor, roll):
+            return run_input_phase_gate(
+                "[%s]: /death %s" % (actor, roll), encounter_data={},
+                multi_pc_manager=manager, party_tracker_data=party,
+                json_file_path="encounter.json", conversation_history=[],
+                conversation_history_file="history.json", io=io,
+                initiative_gate=lambda *_args: {"handled": False, "error_message": ""},
+            )
+
+        self.assertEqual(submit("Kira", 12).control_action, "continue")
+        self.assertEqual(output[-1],
+            "[skipTTS] Dungeon Master: [SYSTEM] Acheron and Vitreol must each roll a death saving throw. "
+            "Select your character's tab and enter 1-20 or /death <1-20>.")
+        self.assertEqual(resolved, [])
+
+        self.assertEqual(submit("Vitreol", 14).control_action, "continue")
+        self.assertEqual(resolved, [("Vitreol", 14)])
+        self.assertEqual(submit("Vitreol", 9).control_action, "continue")
+        self.assertEqual(output[-1],
+            "[skipTTS] Dungeon Master: [SYSTEM] Acheron must roll this death saving throw. "
+            "Select Acheron's tab and enter 1-20 or /death <1-20>.")
+        self.assertEqual(submit("Acheron", 10).control_action, "continue")
+        self.assertEqual(resolved, [("Vitreol", 14), ("Acheron", 10)])
+
     def test_stats_hp_save_and_quit_are_stage_owned(self):
         from core.combat.commands import run_deterministic_command_stage
 
