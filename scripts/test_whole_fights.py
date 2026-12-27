@@ -23,7 +23,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from core.combat import combat_manager
+# The runtime uses the routed stub below; import needs neither a client nor logs.
+_makedirs = os.makedirs
+
+
+def _import_makedirs(path, *args, **kwargs):
+    if path != "combat_logs":
+        return _makedirs(path, *args, **kwargs)
+
+
+with patch("utils.ai_client_factory.create_chat_client", return_value=SimpleNamespace()), \
+     patch("os.makedirs", side_effect=_import_makedirs):
+    from core.combat import combat_manager
 from core.combat.commands import split_end_combat
 from core.combat.enemy_turn import build_enemy_prompt, check_enemy_reply, down_facts
 from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
@@ -361,6 +372,7 @@ def _op(name, target, changes, **op):
 class _Turn:
     """An enemy turn of two living rats and one dead one against two PCs."""
 
+    combat_phase = "ENEMY_PHASE"
     pc_phase_complete = True
     pc_states = {name: SimpleNamespace(current_hp=30, max_hp=30)
                  for name in ("Acheron", "Merisiel")}

@@ -1077,6 +1077,13 @@ def run_combat_provider_retry_stage(
             result.actions = result.parsed_response["actions"]
             # TABLETOP MODE: Repair or refuse an enemy turn before any model check.
             manager = inputs.multi_pc_manager
+            # TABLETOP MODE: PC turns cannot advance a Python-owned round either.
+            from core.combat.enemy_turn import repair_reply_round
+            round_repairs = repair_reply_round(
+                result.parsed_response, encounter_data, manager, inputs.user_input_text)
+            if round_repairs:
+                result.ai_response = json.dumps(result.parsed_response)
+                retry_validation_history[-1]["content"] = result.ai_response
             if (inputs.user_input_text.strip() == "Enemies turn." and manager is not None
                     and manager.combat_phase == "ENEMY_PHASE"):
                 refusal, repairs = check_enemy_reply(
@@ -1641,40 +1648,12 @@ def stage_combat_turn_snapshot(
             category="combat_events",
         )
 
-    history = conversation_history
+    # TABLETOP MODE: Compression is queued only after the turn commits.
     round_advanced = final_round > current_round
-    if round_advanced and final_round >= 2:
-        dependencies.log_debug(
-            "COMPRESSION: Checking for round compression (current round: %s)"
-            % final_round,
-            category="combat_events",
-        )
-        try:
-            compressed_history = dependencies.compress_old_rounds(
-                conversation_history,
-                final_round,
-                keep_recent_rounds=1,
-            )
-        except Exception as exc:
-            dependencies.log_warning(
-                "COMPRESSION: Boundary compression failed; retaining combat history: %s"
-                % exc,
-                category="combat_events",
-            )
-            compressed_history = conversation_history
-        if compressed_history != conversation_history:
-            # TABLETOP MODE: Compressed rounds must not lose what players typed.
-            keep_typed_lines(conversation_history, compressed_history)
-            history = compressed_history
-            dependencies.bind_history(compressed_history)
-            dependencies.log_info(
-                "COMPRESSION: Combat history compressed in staged turn state",
-                category="combat_events",
-            )
 
     return RoundTransitionResult(
         encounter_data=projection,
-        conversation_history=history,
+        conversation_history=conversation_history,
         phase_transitioned=(
             final_phase != phase_before
             or final_opening_pending != opening_pending
@@ -1682,6 +1661,40 @@ def stage_combat_turn_snapshot(
         ),
         round_advanced=round_advanced,
     )
+
+
+# TABLETOP MODE: Workers summarize snapshots; barriers publish on a safe pause.
+def queue_combat_round_compression(
+    conversation_history: List[Dict[str, Any]], current_round: int, *,
+    conversation_history_file: str, dependencies: RoundTransitionDependencies,
+) -> None:
+    """Keep input responsive without letting workers mutate canonical history."""
+    from core.managers import after_move
+
+    if current_round <= 2:
+        return
+    before = copy.deepcopy(conversation_history)
+
+    def compute() -> Optional[Callable[[], None]]:
+        with after_move.model_slot():
+            compressed = dependencies.compress_old_rounds(
+                copy.deepcopy(before), current_round, keep_recent_rounds=1)
+        if compressed == before:
+            return None
+        keep_typed_lines(before, compressed)
+
+        def apply() -> None:
+            merged = after_move.splice_history(conversation_history, before, compressed)
+            if merged == conversation_history:
+                return
+            dependencies.save_json(conversation_history_file, merged)
+            # Keep iteration/session references current, including a paused input.
+            conversation_history[:] = merged
+            dependencies.bind_history(conversation_history)
+
+        return apply
+
+    after_move.start(compute)
 
 
 def apply_reported_round_transition(

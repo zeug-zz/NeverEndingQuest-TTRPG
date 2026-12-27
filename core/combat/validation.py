@@ -15,13 +15,14 @@ See LICENSE file for full terms.
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from core.combat.prompts import _extract_tracker_json_fence
 from core.combat.debug_dumps import combat_debug_dumps_enabled
-from core.combat.enemy_turn import down_facts
+from core.combat.enemy_turn import authoritative_reply_round, down_facts, repair_reply_round
 # TABLETOP MODE: Filter durable history metadata at the validation provider boundary.
 from core.combat.turn_commit import conversation_history_for_prompt
 from utils.deterministic_mechanics_precheck import has_explicit_bookkeeping_correction_claim
@@ -108,6 +109,41 @@ _AUTHORITATIVE_PHASE_BLOCK_HEADING = (
 _MAX_AUTHORITATIVE_PHASE_BLOCK_CHARS = 8192
 _MAX_PHASE_CONTEXT_ACTORS = 16
 _MAX_PHASE_CONTEXT_NAME_CHARS = 64
+
+
+# TABLETOP MODE: Explicit self-corrections may be followed by confirming detail.
+_VALID_SELF_STATEMENT = re.compile(
+    r"(?:^|[.!?]\s+)(?:wait[,!.]?\s+)?(?:the|this)\s+(?:response|reply)\s+"
+    r"is\s+(?:actually\s+)?(?:valid|mechanically\s+sound)[.!]?\s*$",
+    re.IGNORECASE,
+)
+_VALID_SELF_CORRECTION = re.compile(
+    r"(?:^|[.!?]\s+)(?:"
+    r"wait[,!.]?\s+(?:the|this)\s+(?:response|reply)\s+is\s+(?:actually\s+)?valid"
+    r"|(?:the|this)\s+(?:response|reply)\s+is\s+actually\s+valid"
+    r")(?:[.!?](?=\s|$)|$)",
+    re.IGNORECASE,
+)
+_REMAINING_PROBLEM = re.compile(
+    r"\b(?:violations?|invalid|incorrect|wrong|errors?|must|fix(?:es|ed)?"
+    r"|mismatch(?:es)?|however|but|not)\b",
+    re.IGNORECASE,
+)
+
+
+def _verdict_calls_reply_valid(verdict: Dict[str, Any]) -> bool:
+    feedback = verdict.get("feedback")
+    feedback = feedback if isinstance(feedback, dict) else {}
+    for text in (verdict.get("reason"), feedback.get("negative"),
+                 feedback.get("recommendation")):
+        if not isinstance(text, str):
+            continue
+        if _VALID_SELF_STATEMENT.search(text) is not None:
+            return True
+        if any(_REMAINING_PROBLEM.search(text[match.end():]) is None
+               for match in _VALID_SELF_CORRECTION.finditer(text)):
+            return True
+    return False
 
 
 def _validation_routing_result(skip: bool, reason: str) -> Tuple[bool, str]:
@@ -337,6 +373,14 @@ def validate_combat_response(
     routing_started_at = dependencies.perf_counter()
     deterministic_prechecks_passed = True
     emit("[COMBAT_MANAGER] Starting validation for combat response")
+
+    # TABLETOP MODE: Counter mistakes are repairs, never grounds for a redo.
+    expected_round = authoritative_reply_round(encounter_data, multi_pc_manager, user_input)
+    if expected_round is not None:
+        candidate = parse_json_safely(response)
+        if isinstance(candidate, dict):
+            repair_reply_round(candidate, encounter_data, multi_pc_manager, user_input)
+            response = json.dumps(candidate)
 
     if multi_pc_manager:
         try:
@@ -623,6 +667,17 @@ def validate_combat_response(
         {"role": "system", "content": f"Encounter Data:\n{json.dumps(encounter_data, indent=2)}"},
         {"role": "user", "content": f"Player Input: {user_input}"},
     ]
+    # TABLETOP MODE: The validator checks model math, not Python's round/phase facts.
+    if expected_round is not None:
+        current_validation_entries.append({"role": "system", "content": (
+            "Python fact: this reply's combat_round is %s. Python has set it, "
+            "including whether this is an opening enemy batch or a completed round. "
+            "Do not reject or recommend a change for round numbering, incrementing, "
+            "or completed-cycle counts. Supplied Python phase/actor and down-state "
+            "facts are authoritative, not matters to re-derive from history. "
+            "Still check attacks, dice-pool consumption, damage bonuses, HP deltas "
+            "and narration against those facts: legacy enemy dice math is model-applied."
+        ) % expected_round})
     if multi_pc_manager and authoritative_phase_context is not None:
         try:
             phase_context_json = json.dumps(
@@ -816,7 +871,8 @@ def validate_combat_response(
             ).strip()
             try:
                 validation_json = parse_json_safely(validation_response)
-                is_valid = validation_json.get("valid", False)
+                is_valid = (validation_json.get("valid", False)
+                            or _verdict_calls_reply_valid(validation_json))
                 feedback_obj = validation_json.get("feedback", {})
                 positive = dependencies.sanitize_for_logging(feedback_obj.get("positive", "None."))
                 negative = dependencies.sanitize_for_logging(feedback_obj.get("negative", "No reason provided."))

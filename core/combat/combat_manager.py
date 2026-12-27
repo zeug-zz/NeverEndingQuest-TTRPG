@@ -1683,7 +1683,8 @@ def _build_turn_iteration_dependencies(safe_json_loader) -> CombatTurnIterationD
         after_move.apply_ready()
         with after_move.input_pause():
             line = input(prompt)
-        after_move.apply_ready()
+        # TABLETOP MODE: The next request needs all queued combat history.
+        after_move.join()
         return line
 
     return CombatTurnIterationDependencies(
@@ -4362,6 +4363,17 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             if 0 <= turn_record_index < len(conversation_history) else None
         )
         turn_id = turn_record.get("turn_id") if isinstance(turn_record, dict) else None
+        # TABLETOP MODE: Share bindings with post-commit deferred compression.
+        round_dependencies = RoundTransitionDependencies(
+            apply_opening_batch_marker=apply_opening_batch_marker,
+            sync_available=COMBAT_STATE_SYNC_AVAILABLE,
+            save_json=save_json_file,
+            compress_old_rounds=compress_old_combat_rounds,
+            log_debug=debug,
+            log_info=info,
+            log_warning=warning,
+            bind_history=session.bind_history,
+        )
         round_result = stage_combat_turn_snapshot(
             encounter_data,
             conversation_history,
@@ -4376,16 +4388,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             opening_batch_pending_before=opening_batch_pending_before,
             authoritative_round_before=round_before_actions,
             round_starts_with_before=round_starts_with_before,
-            dependencies=RoundTransitionDependencies(
-                apply_opening_batch_marker=apply_opening_batch_marker,
-                sync_available=COMBAT_STATE_SYNC_AVAILABLE,
-                save_json=save_json_file,
-                compress_old_rounds=compress_old_combat_rounds,
-                log_debug=debug,
-                log_info=info,
-                log_warning=warning,
-                bind_history=session.bind_history,
-            ),
+            dependencies=round_dependencies,
         )
         encounter_data = round_result.encounter_data
         conversation_history = round_result.conversation_history
@@ -4466,6 +4469,14 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
         )
         if not manifest_persisted:
             save_json_file(conversation_history_file, conversation_history)
+        # TABLETOP MODE: Only durable, continuing rounds may be summarized off-path.
+        if round_result.round_advanced:
+            from core.combat.turn import queue_combat_round_compression
+            queue_combat_round_compression(
+                conversation_history, encounter_data["combat_round"],
+                conversation_history_file=conversation_history_file,
+                dependencies=round_dependencies,
+            )
         # TABLETOP MODE: combat latency trace (Phase 0)
         trace_stage("turn_end", _turn_trace_start)
        except Exception as exc:

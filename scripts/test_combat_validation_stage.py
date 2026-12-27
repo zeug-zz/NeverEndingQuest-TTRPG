@@ -398,8 +398,11 @@ class CombatValidationStageTests(unittest.TestCase):
                 json.dumps(candidate), {"combat_round": 1, "creatures": []}, "Enemies turn.",
                 multi_pc_manager=Manager(), dependencies=deps,
             )
-            self.assertIn("before enemy batch completion", result)
-            self.assertEqual(calls["provider"], [])
+            # Python repairs counters; complete actor coverage still reaches validation.
+            self.assertIs(result, True)
+            self.assertEqual(len(calls["provider"]), 1)
+            validated = json.loads(calls["provider"][0]["messages"][-1]["content"])
+            self.assertEqual(validated, {**candidate, "combat_round": 2})
 
     def test_validator_is_told_a_downed_character_is_unconscious_not_dead(self):
         candidate = {"actions": [{"action": "updateCharacterInfo", "parameters": {
@@ -497,7 +500,8 @@ class CombatValidationStageTests(unittest.TestCase):
         self.assertEqual(block["pending_enemies"], ["Goblin"])
         self.assertEqual(block["current_turn_window"], ["Goblin"])
         self.assertIs(block["full_enemy_batch_intent"], True)
-        self.assertEqual(messages[-1]["content"], json.dumps(candidate))
+        # Only the counter changes; untrusted phase claims cannot change Python state.
+        self.assertEqual(json.loads(messages[-1]["content"]), {**candidate, "combat_round": 3})
 
     def test_phase_precheck_receives_the_same_state_used_for_authoritative_context(self):
         class Manager:

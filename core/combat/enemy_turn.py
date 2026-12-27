@@ -169,6 +169,35 @@ def may_advance_round(encounter: Mapping[str, Any], manager: Any) -> bool:
                 and encounter.get("openingEnemyBatchPending") is not True)
 
 
+# TABLETOP MODE: The same counter requested in the prompt is Python's fact.
+def authoritative_reply_round(
+    encounter: Mapping[str, Any], manager: Any, user_input: str,
+) -> Optional[int]:
+    """Return the certain round for a PC turn or the explicit enemy batch."""
+    current = encounter.get("combat_round", encounter.get("current_round", 1))
+    if type(current) is not int or current < 1 or manager is None:
+        return None
+    phase = getattr(manager, "combat_phase", None)
+    if phase == "PC_PHASE":
+        return current
+    if phase == "ENEMY_PHASE" and user_input.strip() == "Enemies turn.":
+        return current + may_advance_round(encounter, manager)
+    return None
+
+
+def repair_reply_round(
+    reply: Dict[str, Any], encounter: Mapping[str, Any], manager: Any, user_input: str,
+) -> List[str]:
+    """Correct only the counter; never infer or change hit points."""
+    expected = authoritative_reply_round(encounter, manager, user_input)
+    if expected is None or (
+        type(reply.get("combat_round")) is int and reply["combat_round"] == expected
+    ):
+        return []
+    reply["combat_round"] = expected
+    return ["combat_round set to Python fact %s" % expected]
+
+
 def build_enemy_prompt(
     encounter: Mapping[str, Any], definitions: Mapping[str, Any],
     manager: Any, ally_lines: Sequence[str], armor_block: str = "",
@@ -343,11 +372,8 @@ def check_enemy_reply(
             and all(isinstance(o, dict) for o in a.get("parameters", {}).get("ops") or [])
             for a in actions):
         return "Return actions as a list of {action, parameters} objects.", repairs
-    current = encounter.get("combat_round", encounter.get("current_round", 1))
-    if (isinstance(reply.get("combat_round"), int) and reply["combat_round"] > current
-            and not may_advance_round(encounter, manager)):
-        reply["combat_round"] = current
-        repairs.append("combat_round held at %s" % current)
+    # TABLETOP MODE: Correct missing, stale and excessive counters alike.
+    repairs.extend(repair_reply_round(reply, encounter, manager, "Enemies turn."))
 
     creatures = {_name_key(c.get("name", "")): c
                  for c in encounter.get("creatures", [])}
