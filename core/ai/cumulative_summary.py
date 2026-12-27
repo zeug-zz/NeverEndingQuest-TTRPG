@@ -349,7 +349,9 @@ def _is_dead(sheet: Optional[Dict[str, Any]]) -> bool:
     return str((sheet or {}).get("status") or "").strip().lower() == "dead"
 
 
-def _diary_fact_lines(location_name: str, party_tracker_data: Any) -> List[str]:
+def _diary_fact_lines(
+    location_name: str, party_tracker_data: Any, *, recovered: bool = False
+) -> List[str]:
     """TABLETOP MODE: The game's facts for the diary page; unknown parts are left out."""
     tracker = party_tracker_data if isinstance(party_tracker_data, dict) else {}
     module = str(tracker.get("module") or "").strip()
@@ -371,6 +373,9 @@ def _diary_fact_lines(location_name: str, party_tracker_data: Any) -> List[str]:
     lines = [f"Place of this visit: {location_name}"]
     if players:
         lines.append("Player characters: " + ", ".join(players))
+    # TABLETOP MODE: a recovered page is older than today's companions and deaths, so it keeps only the visit's facts.
+    if recovered:
+        return lines
     if companions:
         lines.append("Companions (not players): " + ", ".join(companions))
     if dead:
@@ -382,11 +387,15 @@ def _write_diary_page(
     location_name: str,
     messages: List[Dict[str, Any]],
     party_tracker_data: Optional[Dict[str, Any]],
+    *,
+    recovered: bool = False,
 ) -> Optional[str]:
     """TABLETOP MODE: One diary page, written from the record and the game's facts in one call."""
     status_generating_summary()
     debug_print(f"Writing diary page for {location_name}")
-    facts = "\n".join(_diary_fact_lines(location_name, party_tracker_data))
+    facts = "\n".join(
+        _diary_fact_lines(location_name, party_tracker_data, recovered=recovered)
+    )
     page_messages = [
         {"role": "system", "content": _diary_page_system(location_name)},
         {
@@ -418,12 +427,16 @@ def generate_enhanced_summary_from_messages(
     location_name: str,
     location_messages: List[Dict[str, Any]],
     party_tracker_data: Optional[Dict[str, Any]] = None,
+    *,
+    recovered: bool = False,
 ) -> Optional[str]:
     """Journal entry for one visit: the diary page, then the players' own lines."""
     if not location_messages:
         return None
 
-    page = _write_diary_page(location_name, location_messages, party_tracker_data)
+    page = _write_diary_page(
+        location_name, location_messages, party_tracker_data, recovered=recovered
+    )
     if not page:
         return None
 
@@ -955,7 +968,11 @@ def compress_conversation_history_on_transition(
 
 
 def generate_enhanced_adventure_summary(
-    conversation_history_data, party_tracker_data, leaving_location_name
+    conversation_history_data,
+    party_tracker_data,
+    leaving_location_name,
+    *,
+    recovered: bool = False,
 ):
     """
     Generate an enhanced adventure summary when leaving a location.
@@ -1030,7 +1047,10 @@ def generate_enhanced_adventure_summary(
         return None
 
     return generate_enhanced_summary_from_messages(
-        leaving_location_name, location_messages, party_tracker_data
+        leaving_location_name,
+        location_messages,
+        party_tracker_data,
+        recovered=recovered,
     )
 
 
@@ -1445,6 +1465,8 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
             _visit_history(conversation_history, info),
             party_tracker_data,
             info["location_name"],
+            # TABLETOP MODE: a recovered visit must not read today's companions or deaths.
+            recovered=True,
         ))
         for info in reversed(missing_summaries)
     ]

@@ -55,6 +55,7 @@ class _Model:
         self.meet = meet  # diary pages wait here for each other
         self.met: list = []
         self.chronicles: list = []  # (room, dialogue) for each chronicler prompt
+        self.diaries: list = []  # the user prompt (FACTS and RECORD) of each diary-page call
 
     def __call__(self, *, task, messages, json_output=False, observer=None, **_):
         system, user = str(messages[0]["content"]), str(messages[-1]["content"])
@@ -63,6 +64,7 @@ class _Model:
             self.chronicles.append((room, user))
             return "Chronicle of " + room
         if system.startswith("You write one page of the players' diary"):
+            self.diaries.append(user)
             if self.meet is not None:
                 self.meet.wait()
                 self.met.append(True)
@@ -82,6 +84,20 @@ def _sandbox():
             yield
         finally:
             os.chdir(original)
+
+
+@contextlib.contextmanager
+def _kira_is_dead():
+    """Today's sheets: party NPC Kira is dead; nobody else has a readable sheet."""
+    def sheet(module, name):
+        return {"name": "Kira", "status": "dead"} if name == "Kira" else None
+
+    with mock.patch.object(cumulative_summary, "_character_sheet", side_effect=sheet):
+        yield
+
+
+def _facts(user: str) -> str:
+    return user.split("\n\nRECORD\n", 1)[0]
 
 
 def _run(history: list, model: _Model = None):
@@ -197,6 +213,36 @@ class RecoveryJournalTests(unittest.TestCase):
         self.assertEqual(result[:2], history[:2])
         self.assertIn("Chronicle of Hall", result[2]["content"])
         self.assertEqual(result[3:], history[4:])
+
+    def test_recovered_page_skips_todays_companion_and_death_facts(self):
+        tracker = {
+            **TRACKER,
+            "partyMembers": ["Aldra"],
+            "partyNPCs": [{"name": "Kira", "role": "Rogue"}],
+        }
+        recovered = _Model()
+        with _kira_is_dead(), _sandbox(), mock.patch.object(cumulative_summary.llm, "call", new=recovered):
+            cumulative_summary.check_and_compact_missing_summaries(
+                copy.deepcopy(_hall_history()), copy.deepcopy(tracker)
+            )
+        hall_facts = [_facts(user) for user in recovered.diaries if "Place of this visit: Hall" in user]
+        self.assertEqual(len(hall_facts), 1)
+        self.assertIn("Place of this visit: Hall", hall_facts[0])
+        self.assertIn("Player characters: Aldra", hall_facts[0])
+        self.assertNotIn("Dead:", hall_facts[0])
+        self.assertNotIn("Companions", hall_facts[0])
+
+        live = _Model()
+        with _kira_is_dead(), _sandbox(), mock.patch.object(cumulative_summary.llm, "call", new=live):
+            page = cumulative_summary.generate_enhanced_adventure_summary(
+                copy.deepcopy(_hall_history()), copy.deepcopy(tracker), "Hall"
+            )
+        self.assertIn("Diary page of Hall", page)
+        live_facts = _facts(live.diaries[-1])
+        self.assertIn("Place of this visit: Hall", live_facts)
+        self.assertIn("Player characters: Aldra", live_facts)
+        self.assertIn("Companions (not players): Kira (Rogue)", live_facts)
+        self.assertIn("Dead: Kira", live_facts)
 
 
 if __name__ == "__main__":
