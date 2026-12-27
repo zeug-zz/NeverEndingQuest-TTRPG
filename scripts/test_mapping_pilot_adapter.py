@@ -12,6 +12,7 @@ import ast
 import builtins
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import pathlib
@@ -161,6 +162,19 @@ class MappingPilotAdapterTests(unittest.TestCase):
         self.addCleanup(self._temporary.cleanup)
         self.work = pathlib.Path(self._temporary.name)
         self._workspace_index = 0
+
+    def test_input_boundary_verifies_the_real_main_module(self) -> None:
+        # TABLETOP MODE: the decorated loop must stay verifiable.
+        from scripts.test_prompt_assembly_goldens import main
+
+        boundary = adapter._make_input_boundary(main, ROOT)
+
+        self.assertIs(
+            boundary.main_loop_code, inspect.unwrap(main.main_game_loop).__code__
+        )
+        player_lines, nested_lines = _verified_input_lines(ROOT / "main.py")
+        self.assertEqual(boundary.player_input_lines, frozenset(player_lines))
+        self.assertEqual(boundary.nested_input_lines, frozenset(nested_lines))
 
     def _workspace(
         self,

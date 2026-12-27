@@ -3164,50 +3164,27 @@ def truncate_dm_notes(conversation_history):
     return conversation_history
 
 
-def _unprocessed_location_transition(conversation_history):
-    """Return the text of the latest transition still to be summarized, or None."""
-    # Find the most recent transition that hasn't been processed yet
-    last_transition_index = None
-    last_transition_content = None
-
-    for i in range(len(conversation_history) - 1, -1, -1):
-        msg = conversation_history[i]
-        if msg.get("role") == "user" and "Location transition:" in msg.get(
-            "content", ""
-        ):
-            last_transition_index = i
-            last_transition_content = msg.get("content", "")
-            break
-
-    if last_transition_index is None:
-        # No transitions found
+def _unprocessed_location_transition(
+    conversation_history: list[dict],
+) -> tuple[int, after_move.TransitionKey] | None:
+    """TABLETOP MODE: only the latest location transition can be queued."""
+    latest = None
+    for latest in after_move.keyed_transitions(conversation_history):
+        pass
+    if latest is None:
         return None
-
-    # Check if this transition has already been processed (has a summary right before it)
-    if last_transition_index > 0:
-        prev_msg = conversation_history[last_transition_index - 1]
-        if "=== LOCATION SUMMARY ===" in prev_msg.get("content", ""):
-            # This transition has already been processed
-            return None
-
-    # Check if there's already a summary after this transition
-    # If there are regular conversation messages after the transition, we should process it
-    has_conversation_after = False
-    for i in range(last_transition_index + 1, len(conversation_history)):
-        msg = conversation_history[i]
-        # Skip system messages and DM notes
-        if msg.get("role") == "assistant" or (
-            msg.get("role") == "user"
-            and "Dungeon Master Note:" not in msg.get("content", "")
-        ):
-            has_conversation_after = True
-            break
-
-    if not has_conversation_after:
-        # No conversation after the transition yet, wait for next round
+    index, key = latest
+    if index > 0 and "=== LOCATION SUMMARY ===" in conversation_history[index - 1].get("content", ""):
         return None
-
-    return last_transition_content
+    if after_move.pending(key):
+        return None
+    for message in conversation_history[index + 1:]:
+        if message.get("role") == "assistant" or (
+            message.get("role") == "user"
+            and "Dungeon Master Note:" not in message.get("content", "")
+        ):
+            return latest
+    return None
 
 
 def _parse_leaving_location(last_transition_content):
@@ -3262,100 +3239,48 @@ def _parse_leaving_location(last_transition_content):
 
 
 def check_and_process_location_transitions(
-    conversation_history, party_tracker_data, path_manager, ready=None
-):
-    """
-    Check if there are any unprocessed location transitions in the conversation history
-    and process them to create summaries and compress the history.
-    """
-    last_transition_content = _unprocessed_location_transition(conversation_history)
-    if last_transition_content is None:
-        return conversation_history
-
+    conversation_history: list[dict], party_tracker_data: dict, transition_index: int, ready: dict,
+) -> tuple[list[dict], after_move.Apply]:
+    """TABLETOP MODE: compute the visit compression and defer the journal write."""
+    last_transition_content = conversation_history[transition_index]["content"]
     leaving = _parse_leaving_location(last_transition_content)
     if leaving is None:
-        return conversation_history
+        raise ValueError("Cannot summarize an unreadable location transition")
     leaving_location_name, leaving_location_id = leaving
 
-    debug(
-        f"STATE_CHANGE: Processing transition from {leaving_location_name}",
-        category="location_transitions",
+    # The snapshot ends this visit at its transition; preserve the arrival suffix.
+    visit_history = conversation_history[:transition_index + 1]
+    journal = ready.get("journal")
+    adventure_summary = (
+        journal.result()
+        if journal is not None
+        else generate_enhanced_adventure_summary(
+            visit_history, party_tracker_data, leaving_location_name
+        )
     )
+    if not adventure_summary:
+        raise RuntimeError(f"No journal summary for {leaving_location_name}")
 
-    try:
-        # Generate enhanced adventure summary
-        ready = ready if ready is not None else {}
-        journal = ready.pop("journal", None)
-        adventure_summary = (
-            journal.result()
-            if journal
-            else generate_enhanced_adventure_summary(
-                conversation_history, party_tracker_data, leaving_location_name
-            )
+    metadata = build_transition_checkpoint_metadata(
+        last_transition_content,
+        party_tracker_data,
+        source_location=leaving_location_name,
+        source_location_id=leaving_location_id or "",
+    )
+    compressed = compress_conversation_history_on_transition(
+        visit_history, leaving_location_name, ready.get("history"),
+        party_tracker_data=party_tracker_data,
+    )
+    if len(compressed) < 2 or "=== LOCATION SUMMARY ===" not in compressed[-2].get("content", ""):
+        raise RuntimeError(f"No history summary for {leaving_location_name}")
+
+    def apply_journal() -> None:
+        update_journal_with_summary(
+            adventure_summary, party_tracker_data, leaving_location_name,
+            checkpoint_metadata=metadata, staged=True,
         )
 
-        if adventure_summary:
-            # Update journal with the summary
-            transition_checkpoint_metadata = build_transition_checkpoint_metadata(
-                last_transition_content,
-                party_tracker_data,
-                source_location=leaving_location_name,
-                source_location_id=leaving_location_id or "",
-            )
-            update_journal_with_summary(
-                adventure_summary,
-                party_tracker_data,
-                leaving_location_name,
-                checkpoint_metadata=transition_checkpoint_metadata,
-            )
-
-            # Compress conversation history
-            compressed_history = compress_conversation_history_on_transition(
-                conversation_history, leaving_location_name, ready.pop("history", None)
-            )
-
-            # Check if chunked compression is needed after creating the location summary
-            try:
-                from core.ai.chunked_compression_integration import (
-                    check_and_perform_chunked_compression,
-                )
-
-                if check_and_perform_chunked_compression():
-                    debug(
-                        "SUCCESS: Chunked compression performed after location transition",
-                        category="conversation_management",
-                    )
-                    # Reload the compressed history
-                    compressed_history = load_json_file(json_file) or compressed_history
-            except Exception as e:
-                error(
-                    f"FAILURE: Chunked compression check failed",
-                    exception=e,
-                    category="conversation_management",
-                )
-
-            debug(
-                "SUCCESS: Location summary and compression completed",
-                category="location_transitions",
-            )
-            return compressed_history
-        else:
-            debug(
-                "STATE_CHANGE: No adventure summary generated",
-                category="location_transitions",
-            )
-            return conversation_history
-
-    except Exception as e:
-        error(
-            f"FAILURE: Failed to process location transition",
-            exception=e,
-            category="location_transitions",
-        )
-        import traceback
-
-        traceback.print_exc()
-        return conversation_history
+    return [*compressed, *conversation_history[transition_index + 1:]], apply_journal
 
 
 def check_and_process_module_transitions(conversation_history, party_tracker_data):
@@ -4799,8 +4724,14 @@ def process_ai_response(
         return assistant_message
 
 
-def save_conversation_history(history) -> bool:
+def save_conversation_history(history, *, compress: bool = True) -> bool:
+    if after_move.in_job():  # TABLETOP MODE: the pause/barrier caller owns live history.
+        raise RuntimeError("After-move workers cannot save campaign history")
     try:
+        # TABLETOP MODE: Publishing or saving beside a pending splice must not
+        # run incremental compression. Both paths use the canonical writer.
+        if not compress or after_move.has_work():
+            return safe_json_dump(history, json_file) is True
         # Check if we should compress before saving
         compressor = IncrementalLocationCompressor()
 
@@ -5716,74 +5647,126 @@ def _narrative_compressor(history, inject_module_creation=False):
     return ParallelConversationCompressor(inject_module_creation=inject_module_creation)
 
 
-def _warm_narrative_cache(history):
+def _warm_narrative_cache(history: list[dict], conversation_file: str) -> None:
     """TABLETOP MODE: compress new summaries now, not in front of a line."""
     try:
         from model_config import COMPRESSION_ENABLED
 
         if COMPRESSION_ENABLED:
-            _narrative_compressor(history).warm_cache(json_file)
+            _narrative_compressor(history).warm_cache(conversation_file)
     except Exception as e:
         error("FAILURE: Compressing new summaries failed", exception=e,
               category="conversation_management")
 
 
-def _prefetch_summaries(conversation_history, party_tracker_data, ready):
-    """TABLETOP MODE: start the move's summary calls before anything is written."""
-    content = _unprocessed_location_transition(conversation_history)
-    leaving = _parse_leaving_location(content) if content else None
+def _prefetch_summaries(
+    conversation_history: list[dict], party_tracker_data: dict, ready: dict, transition_index: int,
+) -> None:
+    """TABLETOP MODE: start the visit's two calls before computing departure."""
+    leaving = _parse_leaving_location(conversation_history[transition_index]["content"])
     if leaving:
         ready.update(prefetch_transition_summaries(
-            conversation_history, party_tracker_data, leaving[0]
+            conversation_history[:transition_index + 1], party_tracker_data, leaving[0]
         ))
 
 
-def _summarize_transitions(conversation_history, party_tracker_data, path_manager, ready=None):
-    """Summarize and compress finished visits, saving the history."""
-    # Loop until all unprocessed location transitions are handled
-    transitions_were_processed = False
-    while True:
-        original_length = len(conversation_history)
-        conversation_history = check_and_process_location_transitions(
-            conversation_history, party_tracker_data, path_manager, ready
-        )
-        if len(conversation_history) == original_length:
-            break  # No compression occurred, we're done
+def _summarize_transitions(
+    conversation_history: list[dict], party_tracker_data: dict, transition_index: int, ready: dict,
+) -> after_move.Apply:
+    """TABLETOP MODE: compute both edits; never write live history in this job."""
+    from core.ai.chunked_compression_integration import CREATE_BACKUPS, check_and_perform_chunked_compression
+
+    location_history, apply_journal = check_and_process_location_transitions(
+        conversation_history, party_tracker_data, transition_index, ready,
+    )
+    os.makedirs("tmp", exist_ok=True)
+    final_history = location_history
+    with tempfile.TemporaryDirectory(prefix="after_move_", dir="tmp") as work:
+        scratch_history = os.path.join(work, "history.json")
+        if not safe_write_json(scratch_history, location_history, create_backup=False):
+            raise OSError("Could not write staged conversation history")
+        with after_move.model_slot():
+            chunked = check_and_perform_chunked_compression(scratch_history, staged=True)
+        if chunked:
+            final_history = safe_read_json(scratch_history)
+            if not isinstance(final_history, list):
+                raise ValueError("Invalid staged chronicle history")
+        _warm_narrative_cache(final_history, scratch_history)
+
+    def apply() -> None:
+        current = safe_read_json(json_file)
+        if not isinstance(current, list):
+            raise OSError("Could not read current conversation history")
+        location = after_move.splice_history(current, conversation_history, location_history)
+        rekeys = after_move.pending_rekeys(current, location)
+        if location is current or rekeys is None:
+            # Leave the visit unprocessed if its history changed.
+            debug("AFTER_MOVE: Skipped conflicting visit edit", category="conversation_management")
+            location, rekeys = current, {}
+        merged = after_move.splice_history(location, location_history, final_history)
+        chunk_rekeys = after_move.pending_rekeys(current, merged)
+        if chunk_rekeys is None:
+            merged = location
         else:
-            transitions_were_processed = True  # Mark that we did actual work
-    save_conversation_history(conversation_history)
+            rekeys = chunk_rekeys
+        if merged is current:
+            return
+        if merged is not location and CREATE_BACKUPS:
+            backup = f"conversation_history_backup_{os.path.getmtime(json_file)}.json"
+            if not safe_json_dump(current, backup):
+                raise OSError("Could not back up history before applying chronicle")
+        if location is not current:
+            apply_journal()
+        if not save_conversation_history(merged, compress=False):
+            raise OSError("Could not apply conversation history edit")
+        after_move.rekey_pending(rekeys)
 
-    # Only check for chunked compression if we actually processed transitions
-    if transitions_were_processed:
-        try:
-            from core.ai.chunked_compression_integration import (
-                check_and_perform_chunked_compression,
-            )
-
-            if check_and_perform_chunked_compression():
-                debug(
-                    "SUCCESS: Chunked compression performed after processing old transitions",
-                    category="conversation_management",
-                )
-                # Reload the compressed history
-                conversation_history = (
-                    load_json_file(json_file) or conversation_history
-                )
-        except Exception as e:
-            error(
-                f"FAILURE: Chunked compression check failed",
-                exception=e,
-                category="conversation_management",
-            )
-
-    # DISABLED: Module summary insertion now handled by inject_campaign_summaries with separate system messages
-    # conversation_history = check_and_process_module_transitions(conversation_history, party_tracker_data)
-    save_conversation_history(conversation_history)
-    if after_move.in_job():  # TABLETOP MODE: see _warm_narrative_cache
-        _warm_narrative_cache(conversation_history)
-    return conversation_history
+    return apply
 
 
+def _queue_after_move(history: list[dict], tracker: dict) -> None:
+    """TABLETOP MODE: reserve a unique visit and hand off its immutable inputs."""
+    held = after_move.deferred()
+    transition = _unprocessed_location_transition(history)
+    if transition is None and not held and not after_move.has_work():
+        save_conversation_history(history)
+        return
+    if not save_conversation_history(history, compress=False):
+        return
+    if transition is None:
+        if held:
+            after_move.start(lambda: None)
+        return
+    index, key = transition
+    job_history, job_tracker = copy.deepcopy(history), copy.deepcopy(tracker)
+    ready: dict = {}
+    after_move.start(
+        functools.partial(_summarize_transitions, job_history, job_tracker, index, ready),
+        early=functools.partial(_prefetch_summaries, job_history, job_tracker, ready, index),
+        key=key,
+    )
+
+
+def _read_after_move_reload(history: list[dict]) -> list[dict]:
+    if after_move.take_reload():
+        current = safe_read_json(json_file)
+        if isinstance(current, list):
+            return current
+        warning(
+            "AFTER_MOVE: Could not reload applied conversation history",
+            category="conversation_management",
+        )
+    return history
+
+
+def _refresh_after_move_history(history: list[dict]) -> None:
+    # TABLETOP MODE: Publish ready work and preserve shared history references.
+    refreshed = _read_after_move_reload(history)
+    if refreshed is not history:
+        history[:] = refreshed
+
+
+@after_move.gameplay  # TABLETOP MODE: external barriers can publish at input pauses.
 def main_game_loop():
     global needs_conversation_history_update, should_inject_creation_prompt
 
@@ -6358,6 +6341,7 @@ def main_game_loop():
             print(colored("[SYSTEM] Exiting game...", "yellow"))
             import sys
 
+            after_move.join()  # TABLETOP MODE: also applies for web game-thread exit.
             sys.exit(0)
             return True
 
@@ -6484,9 +6468,13 @@ def main_game_loop():
                             player_name_display = (
                                 f"{SOLID_GREEN}{char_name}{RESET_COLOR}"
                             )
-                            level_up_input = input(
-                                f"{player_name_display} (Leveling Up): "
-                            )
+                            # TABLETOP MODE: Refresh ready work without waiting for the worker.
+                            _refresh_after_move_history(conversation_history)
+                            with after_move.input_pause():
+                                level_up_input = input(
+                                    f"{player_name_display} (Leveling Up): "
+                                )
+                            _refresh_after_move_history(conversation_history)
 
                             if not level_up_input or not level_up_input.strip():
                                 continue
@@ -6814,6 +6802,7 @@ def main_game_loop():
         )
     level_up_announced = set()
     while True:
+        conversation_history = _read_after_move_reload(conversation_history)  # TABLETOP MODE
         conversation_history = truncate_dm_notes(conversation_history)
         conversation_history = remove_duplicate_messages(conversation_history)
 
@@ -6842,29 +6831,8 @@ def main_game_loop():
         # Your essential cleanup script remains here, running every cycle.
         # TABLETOP MODE: weave the place just left, before its visit is compressed.
         world_weaver.on_turn_end(party_tracker_data, conversation_history)
-        # TABLETOP MODE: a move's summaries finish behind an open input.
-        if _unprocessed_location_transition(conversation_history) is None and not after_move.deferred():
-            conversation_history = _summarize_transitions(
-                conversation_history, party_tracker_data, path_manager
-            )
-        else:
-            # On disk first, so nothing is lost if the job never writes.
-            safe_json_dump(conversation_history, json_file)
-            job_history = copy.deepcopy(conversation_history)
-            job_tracker = copy.deepcopy(party_tracker_data)
-            ready = {}  # TABLETOP MODE: summary calls started side by side
-            after_move.start(
-                functools.partial(
-                    _summarize_transitions,
-                    job_history,
-                    job_tracker,
-                    path_manager,
-                    ready,
-                ),
-                early=functools.partial(
-                    _prefetch_summaries, job_history, job_tracker, ready
-                ),
-            )
+        # TABLETOP MODE: snapshot this move; pending work is never rerun inline.
+        _queue_after_move(conversation_history, party_tracker_data)
 
         # Check for expired temporary effects
         try:
@@ -6962,6 +6930,7 @@ def main_game_loop():
                     category="game_loop",
                 )
 
+        # TABLETOP MODE: Keep both input sites visible to the mapping pilot.
         # Display the prompt with the (now correct) stats.
         if player_data_current:
             current_hp = player_data_current.get("hitPoints", "N/A")
@@ -6981,15 +6950,14 @@ def main_game_loop():
             )
             stats_display = f"{LIGHT_OFF_GREEN}[{time_display}][HP:{current_hp}/{max_hp}][XP:{current_xp}/{next_level_xp}]{RESET_COLOR}"
             player_name_display = f"{SOLID_GREEN}{player_name_actual}{RESET_COLOR}"
-            user_input_text = input(f"{stats_display} {player_name_display}: ")
+            _refresh_after_move_history(conversation_history)
+            with after_move.input_pause():
+                user_input_text = input(f"{stats_display} {player_name_display}: ")
         else:
-            user_input_text = input("User: ")
-
-        # TABLETOP MODE: nothing below may run beside the after-move job.
-        if after_move.running():
-            status_processing_ai()
-        if after_move.take_reload():
-            conversation_history = load_json_file(json_file) or conversation_history
+            _refresh_after_move_history(conversation_history)
+            with after_move.input_pause():
+                user_input_text = input("User: ")
+        _refresh_after_move_history(conversation_history)
 
         # Skip processing if input is empty or only whitespace
         if not user_input_text or not user_input_text.strip():
@@ -8018,9 +7986,13 @@ def main_game_loop():
                             player_name_display = (
                                 f"{SOLID_GREEN}{player_name_actual}{RESET_COLOR}"
                             )
-                            level_up_input = input(
-                                f"{player_name_display} (Leveling Up): "
-                            )
+                            # TABLETOP MODE: Refresh ready work without waiting for the worker.
+                            _refresh_after_move_history(conversation_history)
+                            with after_move.input_pause():
+                                level_up_input = input(
+                                    f"{player_name_display} (Leveling Up): "
+                                )
+                            _refresh_after_move_history(conversation_history)
 
                             if not level_up_input or not level_up_input.strip():
                                 continue

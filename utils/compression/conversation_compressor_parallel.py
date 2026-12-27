@@ -24,9 +24,12 @@ sys.path.append('/mnt/c/dungeon_master_v1')
 from utils.compression.ai_narrative_compressor_agentic import compress_with_ai
 from utils.compression.location_compressor import compress_location
 from utils.compression.character_sheet_conversation_compressor import CharacterSheetConversationCompressor
+from utils.file_operations import safe_write_json
 from utils.location_context_hygiene import inject_location_provenance
 from model_config import COMPRESSION_MAX_WORKERS
 from core.managers import after_move  # TABLETOP MODE
+
+_cache_write_lock = threading.Lock()  # TABLETOP MODE: shared by overlapping warmers
 
 class ParallelConversationCompressor:
     # TABLETOP MODE: True on a player's line, which must not wait for a model.
@@ -56,10 +59,12 @@ class ParallelConversationCompressor:
         return {}
     
     def save_cache(self):
-        """Save cache to file (thread-safe)"""
-        with self.cache_lock:
-            with open(self.cache_file, 'w', encoding='utf-8') as f:
-                json.dump(self.cache, f, indent=2, ensure_ascii=False)
+        """TABLETOP MODE: merge independently warmed entries in one atomic write."""
+        with _cache_write_lock, self.cache_lock:
+            merged = {**self.cache, **self.load_cache()}
+            if not safe_write_json(self.cache_file, merged, create_backup=False):
+                raise OSError(f"Could not write compression cache: {self.cache_file}")
+            self.cache = merged
     
     def get_section_hash(self, content: str) -> str:
         """Generate hash for content to use as cache key"""

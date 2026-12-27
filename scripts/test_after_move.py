@@ -146,12 +146,13 @@ class _Model:
 
 def _start_job(model):
     party = json.loads(Path("party_tracker.json").read_text(encoding="utf-8"))
-    paths = main.ModulePathManager("Prompt_Assembly_Golden")
-    after_move.start(partial(main._summarize_transitions, _history(), party, paths))
+    history = _history()
+    index, key = main._unprocessed_location_transition(history)
+    after_move.start(partial(main._summarize_transitions, history, party, index, {}), key=key)
 
 
 class AfterMoveLoopTests(unittest.TestCase):
-    def test_input_opens_first_and_the_next_line_waits(self):
+    def test_input_opens_first_and_the_next_line_does_not_wait(self):
         for party_size in (1, 4):
             with self.subTest(party_size=party_size), _scene(party_size):
                 model = _Model(block_call=1)
@@ -173,30 +174,37 @@ class AfterMoveLoopTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(main.llm, "call", new=model),
-                    # "Thinking" is what a player who types early sees.
-                    mock.patch.object(main, "status_processing_ai", side_effect=model.release.set) as thinking,
+                    mock.patch.object(main, "status_processing_ai") as thinking,
                     mock.patch.object(main, "get_ai_response", new=narrate),
                     mock.patch.object(main, "process_ai_response", return_value="exit"),
                     mock.patch("builtins.input", side_effect=type_line),
                 ):
-                    main.main_game_loop()
+                    try:
+                        main.main_game_loop()
+                    finally:
+                        model.release.set()
+                        after_move.join(WAIT)
 
                 self.assertTrue(seen["open"])
                 self.assertFalse(seen["status"])
-                thinking.assert_called_once()
-                self.assertFalse(seen["running"])
-                self.assertIn("=== LOCATION SUMMARY ===", seen["history"])
+                thinking.assert_not_called()
+                self.assertTrue(seen["running"])
+                self.assertNotIn("=== LOCATION SUMMARY ===", seen["history"])
                 self.assertIn(PLAYER, seen["history"])
-                self.assertNotIn(OLD_LINE, seen["history"])
-                self.assertEqual(len(seen["journal"]), 1)
+                self.assertIn(OLD_LINE, seen["history"])
+                self.assertEqual(seen["journal"], [])
+                self.assertIn(PLAYER, _text(_history()))
+                self.assertNotIn(OLD_LINE, _text(_history()))
+                self.assertEqual(len(_journal()), 1)
 
     def test_result_equals_the_synchronous_path(self):
         for party_size in (1, 4):
             with self.subTest(party_size=party_size):
                 with _scene(party_size), mock.patch.object(main.llm, "call", new=_Model()):
                     party = json.loads(Path("party_tracker.json").read_text(encoding="utf-8"))
-                    paths = main.ModulePathManager("Prompt_Assembly_Golden")
-                    main._summarize_transitions(_history(), party, paths)
+                    history = _history()
+                    index, _ = main._unprocessed_location_transition(history)
+                    main._summarize_transitions(history, party, index, {})()
                     expected = (_history(), _journal())
                 with _scene(party_size), mock.patch.object(main.llm, "call", new=_Model()), \
                         mock.patch("builtins.input", side_effect=_NextPrompt):
@@ -281,18 +289,19 @@ class AfterMoveFailureTests(unittest.TestCase):
                         crash.start()
                         self.addCleanup(crash.stop)
                     _start_job(None)
-                    self.assertTrue(after_move.take_reload())
+                    after_move.join(WAIT)
+                    self.assertFalse(after_move.take_reload())
                 self.assertEqual(_history(), before)
                 self.assertEqual(_journal(), [])
 
     def test_a_timed_out_job_writes_nothing_afterwards(self):
-        # Call 1 precedes the journal write; call 2 precedes compression.
+        # Both staged model calls must finish before any journal/history write.
         for block_call in (1, 2):
             with self.subTest(block_call=block_call), _scene(4):
                 model = _Model(block_call=block_call)
                 with mock.patch.object(main.llm, "call", new=model):
                     _start_job(model)
-                    job = after_move._job
+                    job = after_move._jobs[-1]
                     self.assertTrue(model.blocked.wait(WAIT))
                     after_move.join(0.01)
                     self.assertFalse(after_move.running())
@@ -314,7 +323,7 @@ class AfterMoveFailureTests(unittest.TestCase):
                 wrote.append(True)
 
         after_move.start(work)
-        job = after_move._job
+        job = after_move._jobs[-1]
         try:
             self.assertTrue(held.wait(WAIT))
             started = time.monotonic()
