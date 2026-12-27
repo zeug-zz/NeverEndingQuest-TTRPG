@@ -1176,6 +1176,19 @@ def maybe_create_long_rest_journal_checkpoint(
     }
 
 
+def _visit_history(conversation_history: list, info: dict) -> list:
+    """TABLETOP MODE: system messages, one departed visit and its departure."""
+    return [
+        *(
+            msg for msg in conversation_history[: info["prev_boundary"] + 1]
+            if msg.get("role") == "system"
+        ),
+        *info["messages"],
+        # The visit ends at its departure, as the live path's snapshot does.
+        {"role": "user", "content": info["departure_message"]},
+    ]
+
+
 def check_and_compact_missing_summaries(conversation_history, party_tracker_data):
     """
     Scan conversation history for location transitions without summaries and generate them.
@@ -1316,6 +1329,10 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
                             "location_name": arriving_location_name,
                             "messages": messages_to_summarize,
                             "prev_boundary": trans_idx,  # The transition itself is the boundary
+                            # TABLETOP MODE: the departure ends the visit, as the live path does.
+                            "departure_message": str(
+                                conversation_history[next_boundary].get("content", "")
+                            ),
                         }
                     )
                 else:
@@ -1344,14 +1361,27 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
         ))
         for info in reversed(missing_summaries)
     ]
+    # TABLETOP MODE: journal calls share the same side-by-side model budget.
+    pending_journal = [
+        after_move.submit(functools.partial(
+            generate_enhanced_adventure_summary,
+            _visit_history(conversation_history, info),
+            party_tracker_data,
+            info["location_name"],
+        ))
+        for info in reversed(missing_summaries)
+    ]
+
+    # TABLETOP MODE: the reverse splice meets the newest visit first; journal entries are written oldest first below.
+    journal_writes = []
 
     # Process missing summaries in reverse order to maintain indices
-    for summary_info, ready_summary in zip(reversed(missing_summaries), pending):
+    for summary_info, ready_summary, ready_journal in zip(
+        reversed(missing_summaries), pending, pending_journal
+    ):
         try:
             location_name = summary_info["location_name"]
-            messages = summary_info["messages"]
             transition_index = summary_info["transition_index"]
-            prev_boundary = summary_info["prev_boundary"]
 
             debug_print(f"Generating summary for {location_name}")
 
@@ -1418,10 +1448,6 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
                 for j in range(location_end_boundary, len(conversation_history)):
                     new_history.append(conversation_history[j])
 
-                transition_message = str(
-                    conversation_history[transition_index].get("content", "")
-                )
-
                 # Update conversation history for next iteration
                 conversation_history = new_history
 
@@ -1429,33 +1455,20 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
 
                 # Also update journal
                 try:
-                    # Create a mock conversation history for journal entry generation
-                    mock_history = []
-                    if prev_boundary >= 0:
-                        # Include system messages if any
-                        for j in range(0, prev_boundary + 1):
-                            if conversation_history[j].get("role") == "system":
-                                mock_history.append(conversation_history[j])
-                    mock_history.extend(messages)
-
-                    enhanced_summary = generate_enhanced_adventure_summary(
-                        mock_history, party_tracker_data, location_name
-                    )
+                    enhanced_summary = ready_journal.result()
                     if enhanced_summary:
                         checkpoint_metadata = build_transition_checkpoint_metadata(
-                            transition_message,
+                            # TABLETOP MODE: departure, not arrival
+                            summary_info["departure_message"],
                             party_tracker_data,
                             source_location=location_name,
                             source_location_id=location_id,
                         )
-                        update_journal_with_summary(
-                            enhanced_summary,
-                            party_tracker_data,
-                            location_name,
-                            checkpoint_metadata=checkpoint_metadata,
+                        journal_writes.append(
+                            (enhanced_summary, checkpoint_metadata, location_name)
                         )
                 except Exception as e:
-                    debug_print(f"Failed to update journal: {str(e)}")
+                    debug_print(f"Failed to build journal entry: {str(e)}")
 
             else:
                 debug_print(f"Failed to generate summary for {location_name}")
@@ -1465,6 +1478,18 @@ def check_and_compact_missing_summaries(conversation_history, party_tracker_data
             import traceback
 
             traceback.print_exc()
+
+    # TABLETOP MODE: oldest visit first, as the journal reads.
+    for enhanced_summary, checkpoint_metadata, location_name in reversed(journal_writes):
+        try:
+            update_journal_with_summary(
+                enhanced_summary,
+                party_tracker_data,
+                location_name,
+                checkpoint_metadata=checkpoint_metadata,
+            )
+        except Exception as e:
+            debug_print(f"Failed to update journal: {str(e)}")
 
     # Consolidated summary of location compression scan
     debug_print(

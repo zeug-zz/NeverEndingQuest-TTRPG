@@ -51,6 +51,7 @@ class _Stub:
         self.delay = delay
         self.fail = fail
         self.tasks: list = []
+        self.systems: list = []
         self.active = 0
         self.peak = 0
         self.lock = threading.Lock()
@@ -61,6 +62,7 @@ class _Stub:
         messages = kwargs["messages"]
         with self.lock:
             self.tasks.append(task)
+            self.systems.append(str(messages[0]["content"]))
             self.active += 1
             self.peak = max(self.peak, self.active)
         try:
@@ -197,7 +199,12 @@ class SideBySideTests(unittest.TestCase):
             with _game(stub, 4), mock.patch.object(after_move, "_slots", slots):
                 results.append(main.check_and_compact_missing_summaries(
                     copy.deepcopy(history), _read(TRACKER)))
-            self.assertEqual(len(stub.tasks), 6)
+            # History: one chronicle per visit. Journal: a chronicle and an expansion.
+            chronicles = [s for s in stub.systems if s.startswith("You are a chronicler")]
+            expansions = [s for s in stub.systems if s.startswith("Expand this summary")]
+            self.assertEqual(len(chronicles), 6 + 6)
+            self.assertEqual(len(expansions), 6)
+            self.assertEqual(len(stub.tasks), 18)
             self.assertEqual(stub.peak, side_by_side)
         self.assertEqual(results[0], results[1])
 
