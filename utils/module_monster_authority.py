@@ -1125,6 +1125,12 @@ def materialize_authorized_monster_file(
         }
 
     if result.returncode == 0 and os.path.exists(target_path):
+        if invented:
+            challenge_rating = (_load_json_file(target_path) or {}).get("challengeRating")
+            if type(challenge_rating) not in (int, float) or not 0 <= challenge_rating <= _average_party_level() + 2:
+                os.remove(target_path)
+                return {"ok": False, "error_class": "invented_foe_too_mighty",
+                        "error_message": "Generated invented foe has unreadable or excessive CR.", "target_path": target_path}
         info(
             f"TABLETOP MODE: Hydrated authorized monster '{monster_name}' as canonical '{canonical_name}' into {target_path}",
             category="combat_builder",
