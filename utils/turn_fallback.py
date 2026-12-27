@@ -78,6 +78,11 @@ def show_gift_not_moved(line: str) -> None:
     _print_dm(line)
 
 
+def show_sheet_not_changed(names: str) -> None:
+    """Name the affected characters without exposing model error details."""
+    _print_dm(f"The sheet was not changed for {names}. Please say that again or check the sheet.")
+
+
 def show_storyteller_unreachable() -> None:
     """Tell the player, in one plain line, that no reply is coming."""
     _print_dm(UNREACHABLE_LINE)

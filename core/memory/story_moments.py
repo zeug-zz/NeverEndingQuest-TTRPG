@@ -103,8 +103,9 @@ def save_accepted_story_moment_turn(
         # Frame the scope and content separately so the key can be reproduced.
         persisted_content = sanitize_text(entry["content"])
         source_key = sha256(json.dumps([turn.scope, persisted_content]).encode("utf-8")).hexdigest()
+        position = next(i for i in range(len(history) - 1, -1, -1) if history[i] is entry)
         source = UtteranceSource(
-            source_key, turn.scope, datetime.now(timezone.utc).isoformat(), len(history) - 1,
+            source_key, turn.scope, datetime.now(timezone.utc).isoformat(), position,
             journal_position=turn.journal_position,
         )
         deliver_story_moments(response, turn.player_input, turn.tracker, source)

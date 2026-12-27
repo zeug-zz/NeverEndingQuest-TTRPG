@@ -204,7 +204,7 @@ from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
 from utils.turn_fallback import show_encounter_failed  # TABLETOP MODE
-from utils.turn_fallback import show_gift_not_moved  # TABLETOP MODE
+from utils.turn_fallback import show_gift_not_moved, show_sheet_not_changed  # TABLETOP MODE:
 from utils.gift_handover_check import GiftTurn  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
@@ -4126,6 +4126,27 @@ def process_ai_response(
             except Exception as e:
                 debug(f"Could not update status: {e}", category="status")
 
+        # TABLETOP MODE: Keep failed sheet updates local to this reply.
+        refused_updates: list[tuple[str, str]] = []
+
+        def record_refused_update(action: dict, message: str) -> None:
+            params = action.get("parameters") or {}
+            name = params.get("characterName") or params.get("npcName") or "unknown character"
+            refused_updates.append((" ".join(str(name).split()), message))
+
+        def report_refused_updates(history: list, *, show_deferred: bool = False) -> bool:
+            if not refused_updates:
+                return False
+            if show_deferred and not narration_emitted and narration_deferred:
+                print(colored("Dungeon Master:", "blue"), colored(narration_deferred, "blue"))
+            names = ", ".join(dict.fromkeys(name for name, _ in refused_updates))
+            details = "; ".join(f"{name}: {message}" for name, message in refused_updates)
+            note = f"{details} The sheet was NOT changed by any of these updates, regardless of what the reply said."
+            history.append({"role": "system", "content": prompt_assembly.REFUSED_SHEET_NOTE_PREFIX + note})
+            show_sheet_not_changed(names)
+            refused_updates.clear()
+            return True
+
         # Process character updates concurrently if there are multiple
         if len(char_update_actions) > 1:
             debug(
@@ -4174,17 +4195,8 @@ def process_ai_response(
                                 f"ACTION_ERROR: {error_msg}",
                                 category="action_processing",
                             )
-                            conversation_history.append(
-                                {
-                                    "role": "system",
-                                    "content": f"[SYSTEM] {error_msg}",
-                                }
-                            )
-                            save_conversation_history(conversation_history)
-                            return {
-                                "role": "system",
-                                "content": f"[SYSTEM] {error_msg}",
-                            }
+                            record_refused_update(future_to_action[future], error_msg)  # TABLETOP MODE:
+                            continue
                         if isinstance(result, dict) and result.get("needs_update"):
                             needs_conversation_history_update = True
                         elif isinstance(result, bool) and result:
@@ -4199,6 +4211,7 @@ def process_ai_response(
                             exception=e,
                             category="character_updates",
                         )
+                        record_refused_update(action, f"{type(e).__name__}: {e}")  # TABLETOP MODE:
 
             concurrent_end = time.time()
             debug(
@@ -4226,14 +4239,8 @@ def process_ai_response(
                         "error_message", "Unknown error in character update"
                     )
                     error(f"ACTION_ERROR: {error_msg}", category="action_processing")
-                    conversation_history.append(
-                        {
-                            "role": "system",
-                            "content": f"[SYSTEM] {error_msg}",
-                        }
-                    )
-                    save_conversation_history(conversation_history)
-                    return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
+                    record_refused_update(action, error_msg)  # TABLETOP MODE:
+                    continue
                 if isinstance(result, dict) and result.get("needs_update"):
                     needs_conversation_history_update = True
                 elif isinstance(result, bool) and result:
@@ -4267,6 +4274,8 @@ def process_ai_response(
             if action.get("action") not in ("updateTime", "updatePlot"):
                 after_move.flush()
 
+            if action.get("action") == "exitGame":  # TABLETOP MODE: Handler saves and exits.
+                report_refused_updates(conversation_history)
             result = action_handler.process_action(
                 action, party_tracker_data, location_data, conversation_history
             )
@@ -4280,6 +4289,7 @@ def process_ai_response(
                     "error_message", "Unknown error in action processing"
                 )
                 error(f"ACTION_ERROR: {error_msg}", category="action_processing")
+                report_refused_updates(conversation_history)  # TABLETOP MODE:
                 conversation_history.append(
                     {
                         "role": "system",
@@ -4321,6 +4331,8 @@ def process_ai_response(
                 # We must reload the history from disk to ensure we have the combat summary.
                 # This is necessary because the action_handler modified and saved the history independently.
                 post_combat_history = load_json_file(json_file) or conversation_history
+                if report_refused_updates(post_combat_history):  # TABLETOP MODE:
+                    save_conversation_history(post_combat_history, compress=False)
                 # TABLETOP MODE: Closing narration may fail; it changes no HP.
                 ai_response_after_combat = drop_settled_hp_changes(
                     _startup_narration(post_combat_history)
@@ -4362,6 +4374,11 @@ def process_ai_response(
                 # DO NOT fall through to assistant append - abort response path immediately
                 return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
 
+            # TABLETOP MODE: Preserve the note on control exits, without overwriting a restored save.
+            status = result.get("status") if isinstance(result, dict) else result
+            if status in ("exit", "enter_levelup_mode", "restart"):
+                if report_refused_updates(conversation_history) and status != "restart":
+                    save_conversation_history(conversation_history, compress=False)
             if isinstance(result, dict):
                 if result.get("status") == "exit":
                     return "exit"
@@ -4375,6 +4392,7 @@ def process_ai_response(
                     # CRITICAL FIX: Save the current response to conversation history before getting new response
                     current_response = {"role": "assistant", "content": response}
                     conversation_history.append(current_response)
+                    report_refused_updates(conversation_history, show_deferred=True)  # TABLETOP MODE:
                     # TABLETOP MODE: A note about this reply follows it.
                     note = result.get("response_data", {}).get("note_after_reply")
                     if note:
@@ -4441,6 +4459,7 @@ def process_ai_response(
         # preventing any possibility of the history and game state becoming out of sync.
         assistant_message = {"role": "assistant", "content": response}
         conversation_history.append(assistant_message)
+        report_refused_updates(conversation_history)  # TABLETOP MODE:
         # TABLETOP MODE: Project only from the confirmed ordinary transcript write.
         story_moments.save_accepted_story_moment_turn(
             save_conversation_history, conversation_history, assistant_message,
