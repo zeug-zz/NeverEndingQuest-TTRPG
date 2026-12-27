@@ -16,9 +16,7 @@ from flask import Flask, jsonify, request, send_file
 
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from core.memory.memory_retrieval import get_entity_timeline
-from core.memory.players_diary import get_or_update_players_diary
-from core.memory.session_diary import list_diary_entries
-from core.memory.story_so_far_compiler import MAX_UNCONFIRMED_CALLS, get_or_build_story_pdf
+from core.memory.story_so_far_compiler import get_or_build_story_pdf
 from utils.enhanced_logger import error
 
 
@@ -59,42 +57,16 @@ def register_memory_routes(app: Flask) -> None:
 
     @app.route('/api/journal/diary', methods=['GET'])
     def get_journal_diary() -> Any:
-        """Return draft and confirmed diary entries."""
+        """TABLETOP MODE: Return the running journal, without writes or model calls."""
         try:
-            include_draft_raw = str(request.args.get('include_draft', 'true')).strip().lower()
-            include_draft = include_draft_raw not in ('false', '0', 'no')
+            from core.memory.journal_pages import EMPTY_JOURNAL_MESSAGE, read_journal_pages
 
-            limit_raw = request.args.get('limit', '20')
-            try:
-                limit = int(limit_raw)
-            except (TypeError, ValueError):
-                limit = 20
-
-            before_sort_key_raw = request.args.get('before_sort_key')
-            before_sort_key = None
-            if before_sort_key_raw not in (None, ''):
-                try:
-                    before_sort_key = int(before_sort_key_raw)
-                except (TypeError, ValueError):
-                    before_sort_key = None
-
-            result = list_diary_entries(
-                db_path=DEFAULT_MEMORY_DB_PATH,
-                include_draft=include_draft,
-                limit=limit,
-                before_sort_key=before_sort_key,
-            )
-            players_diary = get_or_update_players_diary()
-            result['players_diary'] = {
-                'status': players_diary.get('status', 'error'),
-                'mode': players_diary.get('mode', ''),
-                'message': players_diary.get('message', ''),
-                'markdown': players_diary.get('markdown', ''),
-                'bookmark': players_diary.get('bookmark', {}),
-                'update': players_diary.get('update', {}),
-            }
-            status_code = 200 if result.get('status') == 'success' else 200
-            return jsonify(result), status_code
+            entries = read_journal_pages()
+            return jsonify({
+                'status': 'success',
+                'entries': entries,
+                'message': '' if entries else EMPTY_JOURNAL_MESSAGE,
+            })
         except Exception as route_error:
             error(
                 f"MEMORY_ROUTE: Failed to fetch journal diary: {route_error}",
@@ -103,55 +75,16 @@ def register_memory_routes(app: Flask) -> None:
             )
             return jsonify({
                 'status': 'error',
-                'draft': None,
                 'entries': [],
-                'players_diary': {
-                    'status': 'error',
-                    'mode': 'error',
-                    'message': 'Players diary unavailable',
-                    'markdown': '',
-                    'bookmark': {},
-                    'update': {},
-                },
-                'next_before_sort_key': None,
                 'message': 'Journal diary unavailable',
-            }), 200
-
-    @app.route('/api/journal/players-diary', methods=['GET'])
-    def get_players_diary() -> Any:
-        """Return confirmed players diary markdown artifact."""
-        try:
-            force_rebuild_raw = str(request.args.get('rebuild', 'false')).strip().lower()
-            force_rebuild = force_rebuild_raw in ('true', '1', 'yes')
-            result = get_or_update_players_diary(force_rebuild=force_rebuild)
-            status_code = 200 if result.get('status') in ('success', 'error') else 200
-            return jsonify(result), status_code
-        except Exception as route_error:
-            error(
-                f"MEMORY_ROUTE: Failed to fetch players diary markdown: {route_error}",
-                exception=route_error,
-                category="web_interface",
-            )
-            return jsonify({
-                'status': 'error',
-                'mode': 'error',
-                'message': 'Players diary unavailable',
-                'markdown': '',
-                'bookmark': {},
-            }), 200
+            }), 500
 
     @app.route('/api/journal/story-so-far/pdf', methods=['GET'])
     def download_story_so_far_pdf() -> Any:
-        """Build or reuse confirmed-only story PDF and return it as an attachment."""
+        """Build or reuse the journal PDF and return it as an attachment."""
         try:
-            # TABLETOP MODE: A long first export asks before it calls the model.
-            confirmed = request.args.get('confirmed') == '1'
-            result = get_or_build_story_pdf(
-                DEFAULT_MEMORY_DB_PATH,
-                call_limit=None if confirmed else MAX_UNCONFIRMED_CALLS,
-            )
-            if result.get('status') == 'confirm_required':
-                return jsonify({'status': 'confirm_required', 'model_calls': int(result['model_calls'])}), 200
+            # TABLETOP MODE: Export the same pages without a model-writing phase.
+            result = get_or_build_story_pdf(DEFAULT_MEMORY_DB_PATH)
             if result.get('status') != 'success':
                 # TABLETOP MODE: Internal messages can hold exception text; log only.
                 error(
@@ -160,8 +93,6 @@ def register_memory_routes(app: Flask) -> None:
                 )
                 # TABLETOP MODE: Reply with route literals only, never the result text.
                 message = 'Story PDF unavailable'
-                if result.get('message') == 'No confirmed diary entries available':
-                    message = 'No confirmed diary entries available'
                 return jsonify({'status': 'error', 'message': message}), 500
 
             pdf_path = result.get('pdf_path')

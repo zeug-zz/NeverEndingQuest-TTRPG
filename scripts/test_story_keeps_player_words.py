@@ -140,11 +140,12 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
     def _diary_and_story(self) -> tuple:
         saved = session_diary.confirm_diary_for_save(DB, "save-1", {"year": 1492, "month": "Ches", "day": 3})
         self.assertEqual(saved["status"], "success", saved)
-        story = compiler.build_confirmed_story_text(DB)
+        before = len(self.requests)
+        story = compiler.build_journal_story_text()
         self.assertEqual(story["status"], "success", story)
+        self.assertEqual(len(self.requests), before, "export must not call the model")
         diary = [m[-1]["content"] for source, m in self.requests if "_generate_checkpoint_summary" in source]
-        export = [m[-1]["content"] for source, m in self.requests if "_generate_story_text_with_llm" in source]
-        return diary[-1], export[-1]
+        return diary[-1], story["story_text"]
 
     def _assert_in_order(self, text: str, lines: list) -> None:
         # Read the typed-lines section of whichever request or entry this is.
@@ -187,9 +188,8 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         chronicle_request = next(m for s, m in self.requests if s == "journal")[-1]["content"]
         for expected in (SUMMARY, "Aftermath: Pip owes them.", FIGHT[0][1], FIGHT[1][1]):
             self.assertIn(expected, chronicle_request)
-        self.assertIn('"title": "A Met Elder"', export)
-        self.assertIn('"title": "Lost Scout"', export)
-        self.assertIn('"place": "Town Square"', export)
+        self.assertIn("Chapter 1: Town Square", export)
+        self.assertNotIn("A Met Elder", export)
         self._assert_nothing_unplayed()
 
     def _session_without_move(self, count: int) -> None:
@@ -201,8 +201,9 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
 
         diary, export = self._diary_and_story()
         said = self._expected(party, BEFORE_MOVE) + self._expected(party, FIGHT)
-        for text in (diary, export):
-            self._assert_in_order(text, said)
+        self._assert_in_order(diary, said)
+        # No journal page has yet been written: unsaved turns are not an export.
+        self.assertEqual(export, "The journal is empty.")
         self.assertIn(SUMMARY, diary)
         self._assert_nothing_unplayed()
 
@@ -381,8 +382,13 @@ class TestLongCampaignKeepsNewLines(unittest.TestCase):
         path = self.conn.execute("PRAGMA database_list").fetchone()["file"]
         result = session_diary.remediate_diary_entries(path, dry_run=False)
         self.assertEqual(result["updated"], 1, result)
-        entry = compiler._load_confirmed_entries(self.conn)[0]
-        self.assertEqual(entry["player_lines"], ["Aldra: first words", "Brom: later"])
+        row = self.conn.execute("SELECT source_counts_json FROM session_diary_entries").fetchone()
+        stored = json.loads(row["source_counts_json"])
+        self.assertEqual(
+            session_diary.collect_player_lines(
+                self.conn, stored["source_start_event_id"], stored["source_end_event_id"]),
+            ["Aldra: first words", "Brom: later"],
+        )
 
 
 if __name__ == "__main__":

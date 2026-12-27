@@ -208,8 +208,6 @@ class TestMemoryCallsiteHelperRouting(unittest.TestCase):
             path: _read(path)
             for path in (
                 "core/memory/session_diary.py",
-                "core/memory/story_so_far_compiler.py",
-                "core/memory/players_diary.py",
             )
         }
 

@@ -60,7 +60,6 @@ _PUBLIC_LOGIN_SHELL_HTTP_ROUTES = (
 
 _PLAYER_PROJECTION_OR_TYPED_COMMAND_HTTP_ROUTES = (
     "/api/character_sheet/pdf",
-    "/api/journal/players-diary",
     "/api/journal/story-so-far/pdf",
     "/api/party",
     "/api/party/set_active",

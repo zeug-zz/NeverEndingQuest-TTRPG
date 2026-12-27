@@ -10391,132 +10391,14 @@
                 .replace(/'/g, '&#39;');
         }
 
-        function formatDiaryWorldMeta(entry) {
-            if (!entry || !entry.world) return 'Unknown time';
-            const world = entry.world;
-            const checkpoint = entry.checkpoint || {};
-            const location = checkpoint.location || 'Unknown Location';
-            const module = checkpoint.module || '';
-            const locationStamp = module ? `${location} (${module})` : location;
-            return `${journalEscapeHtml(world.month || 'Unknown Month')} ${journalEscapeHtml(world.day || 0)}, ${journalEscapeHtml(world.year || 0)} at ${journalEscapeHtml(world.time || '00:00:00')} -- ${journalEscapeHtml(locationStamp)}`;
-        }
-
-        function renderDiaryCreditsHtml(entry) {
-            const credits = (entry.contributions || []);
-            if (credits.length === 0) return '';
-            const lines = credits.map(item => `<p>${journalEscapeHtml(item.credit || '')}</p>`).join('');
-            return `<div class="diary-entry-credits">${lines}</div>`;
-        }
-
-        function renderDiaryEntryHtml(entry, isDraft) {
-            const entryClass = isDraft ? 'diary-entry draft' : 'diary-entry';
-            const titleHtml = isDraft
-                ? '<div class="diary-entry-title">Current Session (Unsaved Draft)</div>'
-                : '';
+        function renderDiaryEntryHtml(entry) {
+            // TABLETOP MODE: Journal prose and typed lines are text, not Markdown.
             return `
-                <div class="${entryClass}">
-                    ${titleHtml}
-                    <div class="diary-entry-meta">${formatDiaryWorldMeta(entry)}</div>
+                <div class="diary-entry">
+                    <div class="diary-entry-meta">${journalEscapeHtml(entry.heading || '')}</div>
                     <div class="diary-entry-body">${journalEscapeHtml(entry.summary || '')}</div>
-                    ${renderDiaryCreditsHtml(entry)}
                 </div>
             `;
-        }
-
-        function formatDiaryInlineMarkdown(text) {
-            let rendered = String(text || '');
-            rendered = rendered.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-            rendered = rendered.replace(/\*(.+?)\*/g, '<em>$1</em>');
-            return rendered;
-        }
-
-        function renderDiaryMarkdownToHtml(markdownText) {
-            const source = journalEscapeHtml(markdownText || '');
-            if (!source.trim()) return '';
-
-            const lines = source.split('\n');
-            let html = '';
-            let inList = false;
-
-            const closeList = () => {
-                if (inList) {
-                    html += '</ul>';
-                    inList = false;
-                }
-            };
-
-            lines.forEach((line) => {
-                const trimmed = line.trim();
-                if (!trimmed) {
-                    closeList();
-                    return;
-                }
-
-                if (/^---+$/.test(trimmed)) {
-                    closeList();
-                    html += '<hr />';
-                    return;
-                }
-
-                if (trimmed.startsWith('### ')) {
-                    closeList();
-                    html += `<h3>${formatDiaryInlineMarkdown(trimmed.slice(4))}</h3>`;
-                    return;
-                }
-
-                if (trimmed.startsWith('## ')) {
-                    closeList();
-                    html += `<h2>${formatDiaryInlineMarkdown(trimmed.slice(3))}</h2>`;
-                    return;
-                }
-
-                if (trimmed.startsWith('# ')) {
-                    closeList();
-                    html += `<h2>${formatDiaryInlineMarkdown(trimmed.slice(2))}</h2>`;
-                    return;
-                }
-
-                if (trimmed.startsWith('- ')) {
-                    if (!inList) {
-                        html += '<ul>';
-                        inList = true;
-                    }
-                    html += `<li>${formatDiaryInlineMarkdown(trimmed.slice(2))}</li>`;
-                    return;
-                }
-
-                closeList();
-                html += `<p>${formatDiaryInlineMarkdown(trimmed)}</p>`;
-            });
-
-            closeList();
-            return html;
-        }
-
-        function splitDiaryMarkdownPages(markdownText) {
-            const source = String(markdownText || '').trim();
-            if (!source) {
-                return {
-                    left: '',
-                    right: '',
-                };
-            }
-
-            const sections = source.split(/\n(?=##\s+)/g);
-            if (sections.length > 1) {
-                const midpoint = Math.ceil(sections.length / 2);
-                return {
-                    left: sections.slice(0, midpoint).join('\n'),
-                    right: sections.slice(midpoint).join('\n'),
-                };
-            }
-
-            const midpoint = Math.ceil(source.length / 2);
-            const splitAt = source.indexOf('\n', midpoint) > 0 ? source.indexOf('\n', midpoint) : midpoint;
-            return {
-                left: source.slice(0, splitAt),
-                right: source.slice(splitAt),
-            };
         }
 
         function renderDiaryToPages(response) {
@@ -10526,53 +10408,25 @@
                 return;
             }
 
-            const playersDiary = response.players_diary || {};
-            const confirmedMarkdown = String(playersDiary.markdown || '').trim();
-
-            if (confirmedMarkdown) {
-                const split = splitDiaryMarkdownPages(confirmedMarkdown);
-                let leftHtml = '<h2>Diary</h2>';
-                if (response.draft) {
-                    leftHtml += renderDiaryEntryHtml(response.draft, true);
-                }
-                leftHtml += `<div class="diary-markdown">${renderDiaryMarkdownToHtml(split.left)}</div>`;
-
-                let rightHtml = '<div class="diary-download-wrap"><button class="diary-download-button" type="button" onclick="downloadStorySoFar(event)">Download the story so far...</button></div>';
-                if (split.right.trim()) {
-                    rightHtml += `<div class="diary-markdown">${renderDiaryMarkdownToHtml(split.right)}</div>`;
-                } else {
-                    rightHtml += '<p class="journal-empty-state">New chronicle entries will appear here as the campaign continues.</p>';
-                }
-
-                leftPage.innerHTML = leftHtml;
-                rightPage.innerHTML = rightHtml;
-                return;
-            }
-
             const entries = Array.isArray(response.entries) ? response.entries : [];
             const midpoint = Math.ceil(entries.length / 2);
             const leftEntries = entries.slice(0, midpoint);
             const rightEntries = entries.slice(midpoint);
 
             let leftHtml = '<h2>Diary</h2>';
-            if (response.draft) {
-                leftHtml += renderDiaryEntryHtml(response.draft, true);
-            }
             if (leftEntries.length > 0) {
                 leftEntries.forEach(entry => {
-                    leftHtml += renderDiaryEntryHtml(entry, false);
+                    leftHtml += renderDiaryEntryHtml(entry);
                 });
-            } else if (!response.draft) {
-                leftHtml += '<p class="journal-empty-state">No confirmed diary entries yet.</p>';
+            } else {
+                leftHtml += '<p class="journal-empty-state">The journal is empty.</p>';
             }
 
             let rightHtml = '<div class="diary-download-wrap"><button class="diary-download-button" type="button" onclick="downloadStorySoFar(event)">Download the story so far...</button></div>';
             if (rightEntries.length > 0) {
                 rightEntries.forEach(entry => {
-                    rightHtml += renderDiaryEntryHtml(entry, false);
+                    rightHtml += renderDiaryEntryHtml(entry);
                 });
-            } else {
-                rightHtml += '<p class="journal-empty-state">Confirmed diary entries will appear here as the campaign grows.</p>';
             }
 
             leftPage.innerHTML = leftHtml;
@@ -10629,15 +10483,7 @@
                 button.disabled = true;
 
                 const storyUrl = '/api/journal/story-so-far/pdf';
-                let response = await fetch(storyUrl);
-                // TABLETOP MODE: JSON with status 200 asks before many model calls.
-                if (response.ok && (response.headers.get('content-type') || '').includes('application/json')) {
-                    const ask = await response.json();
-                    if (!confirm(`Writing the story so far needs ${ask.model_calls} model calls and may take several minutes. Start?`)) {
-                        return;
-                    }
-                    response = await fetch(storyUrl + '?confirmed=1');
-                }
+                const response = await fetch(storyUrl);
                 if (!response.ok) {
                     const error = await response.json();
                     throw new Error(error.message || 'Failed to generate story PDF');
