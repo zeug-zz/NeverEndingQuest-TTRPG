@@ -423,7 +423,10 @@ def build_enemy_prompt(
                     and n in manager.pc_states and manager.pc_states[n].current_hp <= 0]
         standing = any(n in manager.pc_states and manager.pc_states[n].current_hp > 0
                        for n, c in creatures.items() if c.get("type") == "player")
-        restricted = standing and not down_pcs and _player_attacked(encounter, manager)
+        # TABLETOP MODE: Leave opening finishes to players who have not acted yet.
+        restricted = standing and not down_pcs and (
+            encounter.get("openingEnemyBatchPending") is True
+            or _player_attacked(encounter, manager))
         companion_turn = [
             "COMPANION TURN: A companion guards, distracts, binds, heals, warns, or "
             "strikes at what threatens a player character. " + (

@@ -665,6 +665,30 @@ class CompanionDamageFactsTests(unittest.TestCase):
             turn.pc_states["Acheron"].current_hp = 0
             self.assertIn("Companions MAY finish foes", self.prompt(turn))
 
+    def test_opening_finishing_restriction_for_both_party_sizes(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                turn = self.scenario(pcs)
+                turn.encounter["creatures"][1]["currentHitPoints"] = 0
+                turn.pc_phase_event_ledger = []
+                turn.encounter["openingEnemyBatchPending"] = True
+                prompt = self.prompt(turn)
+                self.assertIn("Scout Kira may attack: none; must leave: Giant Rat_1", prompt)
+                self.assertNotIn("Companions MAY finish foes", prompt)
+                turn.pc_states["Acheron"].current_hp = 0
+                prompt = self.prompt(turn)
+                self.assertIn("Companions MAY finish foes", prompt)
+                self.assertNotIn("must leave:", prompt)
+                turn.pc_states["Acheron"].current_hp = 10
+                turn.encounter["openingEnemyBatchPending"] = False
+                prompt = self.prompt(turn)
+                self.assertIn("Companions MAY finish foes", prompt)
+                self.assertNotIn("must leave:", prompt)
+                del turn.encounter["openingEnemyBatchPending"]
+                prompt = self.prompt(turn)
+                self.assertIn("Companions MAY finish foes", prompt)
+                self.assertNotIn("must leave:", prompt)
+
     def test_two_companions_cumulative_damage_uses_initiative_order(self):
         turn = self.scenario(pool="1,2,3,4,5,6")
         turn.encounter["creatures"][0]["currentHitPoints"] = 19

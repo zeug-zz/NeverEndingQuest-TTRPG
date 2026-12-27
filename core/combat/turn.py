@@ -33,6 +33,7 @@ from utils.pc_manager import (
     commit_active_character,
     sync_active_pc_fields,
 )
+from utils.pronouns import handle_pronouns
 from core.combat.commands import FastCommandResult, is_usage_command_input, split_end_combat
 from core.combat.display_tags import (
     display_combatant_names,
@@ -1331,7 +1332,10 @@ def run_input_phase_gate(
             "proceed", raw_input, clean_input, input_actor_name
         )
 
-    # TABLETOP MODE: Refuse Hit Dice before combat phase gates or provider routing.
+    if (pronoun_reply := handle_pronouns(raw_input)) is not None:  # TABLETOP MODE: Consume before phase gates.
+        io.emit(f"Dungeon Master: {pronoun_reply}")
+        io.flush()
+        return InputPhaseGateResult("continue", raw_input, clean_input, input_actor_name)
     if clean_input.lower().split(maxsplit=1)[:1] == ["/hd"]:
         from core.ai.hit_dice import COMBAT_REFUSAL
         io.emit(f"Dungeon Master: {COMBAT_REFUSAL}")
