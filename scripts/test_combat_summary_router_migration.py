@@ -179,20 +179,47 @@ class CombatSummaryRouterTests(unittest.TestCase):
         self.assertTrue(history[-2]["content"].startswith("Combat Summary: The last foe fell."))
         self.assertEqual(self.events[-1][1], "fixture-history")
 
-    def test_dialogue_terminal_stops_before_location_history_and_save_mutations(self):
-        for kind, raw in (("quota", RuntimeError("insufficient_quota")), ("refusal", response("", refusal="no")), ("content_filter", response("", finish_reason="content_filter"))):
-            with self.subTest(kind=kind):
+    def test_dialogue_terminal_preserves_fight_facts_location_history_and_saves(self):
+        cases = (("quota", RuntimeError("insufficient_quota")), ("refusal", response("", refusal="no")), ("content_filter", response("", finish_reason="content_filter")))
+        for count, (kind, raw) in ((count, case) for count in (1, 4) for case in cases):
+            with self.subTest(count=count, kind=kind):
                 self.events.clear()
                 self.client = FakeClient(raw)
                 location = {"locationId": "LOC1", "encounters": []}
                 self._dialogue_persistence(location)
                 history = [{"role": "user", "content": "fight"}]
-                party = {"worldConditions": {"currentLocationId": "LOC1"}}
-                with self.assertRaises(GameLLMTerminalError):
-                    self.owner_ns["summarize_dialogue"](history, location, party)
-                self.assertEqual(location["encounters"], [])
-                self.assertEqual(history, [{"role": "user", "content": "fight"}])
-                self.assertFalse(any(row[0] == "save" for row in self.events))
+                party = {
+                    "partyMembers": ["Thane", "Lyra", "Bryn", "Iona"][:count],
+                    "worldConditions": {
+                        "currentLocationId": "LOC1", "activeCombatEncounter": "E-7",
+                        "year": "1492", "month": "Mirtul", "day": "4", "time": "noon",
+                    },
+                }
+                fact = f"{party['partyMembers'][-1]} felled Goblin."
+                encounter = {"fightBlows": [fact]}
+                blows = f"Fight facts (from the game):\n- {fact}"
+                aftermath = f"Aftermath: Dead: Goblin.\n{blows}"
+                load_encounter = mock.Mock(return_value=encounter)
+                self.owner_ns["_load_aftermath_encounter"] = load_encounter
+                self.owner_ns["_combat_aftermath_line"] = mock.Mock(return_value=aftermath)
+                result = self.owner_ns["summarize_dialogue"](history, location, party)
+                load_encounter.assert_called_once_with(party)
+                self.owner_ns["_combat_aftermath_line"].assert_called_once_with(party, encounter=encounter)
+                self.assertEqual(result, f"The fight is over.\n\n{aftermath}")
+                self.assertEqual(len(self.client.requests), 1)
+                self.assertEqual(len(location["encounters"]), 1)
+                self.assertEqual(location["encounters"][0]["encounterId"], "E-7")
+                self.assertEqual(location["encounters"][0]["summary"], f"The fight is over.\n\n{blows}")
+                self.assertEqual(history, [
+                    {"role": "user", "content": "fight"},
+                    {"role": "assistant", "content": f"Combat Summary: {result}"},
+                    {"role": "user", "content": "The combat has concluded. What would you like to do next?"},
+                ])
+                saves = [row[1:] for row in self.events if row[0] == "save"]
+                self.assertEqual(saves, [
+                    ("fixture-area", {"locations": [location]}),
+                    ("fixture-history", history),
+                ])
 
     def test_round_summary_real_router_json_parse_receipt_and_observer_gating(self):
         self.client = FakeClient(response('{"round":3,"narrative_highlights":[]}'))

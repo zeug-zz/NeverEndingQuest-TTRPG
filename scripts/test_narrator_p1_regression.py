@@ -1460,6 +1460,34 @@ class TestStoryMoments(unittest.TestCase):
 
                 delivery.assert_not_called()
 
+    def test_combat_followup_terminal_outcome_returns_to_player(self):
+        from utils.llm_router import GameLLMTerminalError
+        from utils.turn_fallback import UNREACHABLE_LINE
+
+        for count, kind in ((count, kind) for count in (1, 4)
+                            for kind in ("quota", "refusal", "content_filter")):
+            with self.subTest(count=count, kind=kind), isolated_campaign():
+                tracker = self._campaign(count)
+                host = self._host()
+                host.action_handler.process_action.return_value = {
+                    "status": "needs_post_combat_narration",
+                }
+                host.get_ai_response.side_effect = GameLLMTerminalError(kind)
+                payload = {
+                    "narration": "The fight ends.",
+                    "actions": [{"action": "createEncounter", "parameters": {}}],
+                }
+                with redirect_stdout(io.StringIO()) as output:
+                    result = host.process_ai_response(
+                        json.dumps(payload), tracker, {}, [],
+                        ordinary_player_input="[Thane]: Fight them.",
+                    )
+                self.assertIsNone(result)
+                self.assertEqual(output.getvalue().count(UNREACHABLE_LINE), 1)
+                host.get_ai_response.assert_called_once()
+                host.trace_combat_exit_complete.assert_called_once_with()
+                self.assertFalse(host.process_ai_response._just_finished_combat)
+
     def test_pending_module_archive_turn_delivers_npc_oath(self):
         for count in (1, 4):
             with self.subTest(count=count), isolated_campaign():

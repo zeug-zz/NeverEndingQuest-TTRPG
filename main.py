@@ -4322,9 +4322,9 @@ def process_ai_response(
                 # We must reload the history from disk to ensure we have the combat summary.
                 # This is necessary because the action_handler modified and saved the history independently.
                 post_combat_history = load_json_file(json_file) or conversation_history
-                # TABLETOP MODE: The story after a fight changes no HP.
+                # TABLETOP MODE: Closing narration may fail; it changes no HP.
                 ai_response_after_combat = drop_settled_hp_changes(
-                    get_ai_response(post_combat_history)
+                    _startup_narration(post_combat_history)
                 )
 
                 # Set flag to indicate we just finished combat (for XP display fix)
@@ -5493,16 +5493,16 @@ def _saved_start_text(module_info: dict) -> str:
     )
 
 
-# TABLETOP MODE: Pure helper for the opening scene; the note is never persisted.
+# TABLETOP MODE: Shared guard for opening and post-combat narration.
 def _startup_narration(messages: list) -> str | None:
-    """Ask for a startup reply; None means the player has been told to go on."""
-    # TABLETOP MODE: A terminal outcome at startup must not end the game loop.
+    """Ask for narration; None means the player has been told to go on."""
+    # TABLETOP MODE: A terminal narration outcome must not end the game loop.
     from utils.llm_router import GameLLMTerminalError
 
     try:
         return get_ai_response(messages)
     except GameLLMTerminalError as exc:
-        error(f"AI provider terminal outcome ({exc.terminal_kind}) at startup", category="ai_provider")
+        error(f"AI provider terminal outcome ({exc.terminal_kind}) during narration", category="ai_provider")
         show_storyteller_unreachable()
         return None
 
