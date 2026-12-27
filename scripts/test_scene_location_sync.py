@@ -323,6 +323,61 @@ class TestOneMovementRule(unittest.TestCase):
                     waiting = self._decide(speaker + line, "Trader's Rest lies an hour to the east.")
                     self.assertEqual(waiting["inferred_actions"], [])
 
+    def test_plain_assent_and_follow_lines_ask_to_go(self):
+        lines = [
+            "Yes.",
+            "yes",
+            "Okay, yes.",
+            "Yes please.",
+            "Yes, lead on.",
+            "Let's go.",
+            "Yes, let's go!",
+            "Let us go now.",
+            "We follow.",
+            "We follow Kira",
+            "Yes, we'll follow Kira.",
+            "I want to go to the shrine",
+            "Yes, I want to go to the shrine.",
+            "We would like to head to Trader's Rest.",
+            "I'd like to go to the shrine.",
+        ]
+        for speaker in self.SPEAKERS:
+            for line in lines:
+                with self.subTest(line=speaker + line):
+                    arrived = self._decide(speaker + line, "You arrive at Trader's Rest.")
+                    self.assertEqual(arrived["reconciliation"], "narrated_location_arrival_sync")
+                    for narration in (
+                        "Trader's Rest lies an hour to the east.",
+                        "You arrive at the end of the road.",
+                        "You reach the Waystation and see Trader's Rest beyond.",
+                    ):
+                        self.assertEqual(self._decide(speaker + line, narration)["inferred_actions"], [])
+
+    def test_questions_refusals_and_other_assent_do_not_ask(self):
+        lines = [
+            "",
+            "Yes?",
+            "Shall we go?",
+            "Can you take us?",
+            "Let's go?",
+            "Do I want to go to the shrine?",
+            "I don't want to go",
+            "I don\u2019t want to go to the shrine.",
+            "I want to go to the shrine, but not yet.",
+            "No.",
+            "No, let's not.",
+            "Yes, but not yet.",
+            "Yes, I will take the key.",
+            "Yes, the shrine is old.",
+            "I want to leave the sword.",
+            "I want to know about the shrine.",
+        ]
+        for speaker in self.SPEAKERS:
+            for line in lines:
+                with self.subTest(line=speaker + line):
+                    decision = self._decide(speaker + line, "You arrive at Trader's Rest.")
+                    self.assertEqual(decision["inferred_actions"], [])
+
     def test_the_well_turn_gets_nothing_from_any_guard(self):
         narration = "Far below the dry well you reach the Shrine's old stair."
         for speaker in self.SPEAKERS:

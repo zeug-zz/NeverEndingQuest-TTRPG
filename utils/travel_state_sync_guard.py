@@ -660,13 +660,42 @@ def _narrates_arrival_at(narration: str, location_name: str) -> bool:
 
 
 # TABLETOP MODE: Python moves the party only when the player's line asks to go.
+_ASSENT = r"(?:yes|yeah|yep|aye|ok|okay|sure|alright)"
+_NEGATION = r"\b(?:no|not|never|dont|wont|cant|cannot)\b"
+
+
+def _is_plain_go_line(words: str, known_location_names: List[str]) -> bool:
+    """Return True for bare assent, "let's go", "we follow" or "I want to go to X"."""
+    normalized = _normalize_text(words.replace("'", ""))
+    if "?" in words or re.search(_NEGATION, normalized):
+        return False
+    if re.fullmatch(
+        rf"(?:{_ASSENT}(?: please)?(?: |$))*(?:(?:lets|let us) go(?: then| now)?"
+        r"|(?:we|i)(?: will|ll)? follow)?",
+        normalized,
+    ):
+        return bool(normalized)
+    normalized = re.sub(rf"^(?:{_ASSENT} )+", "", normalized)
+    wish = re.match(
+        r"(?:i|we) (?:want to|wish to|would like to|d like to|id like to) "
+        r"((?:go|head|travel|return|walk|journey|follow|move|proceed|continue)\b.*)",
+        re.sub(r"^(i|we)d ", r"\1 d ", normalized),
+    ) or re.match(r"(?:we|i)(?: will|ll) (follow\b.*)", normalized)
+    return bool(
+        wish
+        and classify_travel_intent(wish.group(1), known_location_names=known_location_names)
+    )
+
+
 def _asks_to_go(user_input: str, known_location_names: List[str]) -> bool:
     """Return True when the typed line asks to travel somewhere."""
     words = str(user_input or "").split("\n[Inventory Context:", 1)[0].strip()
     words = words.replace("\u2019", "'")
     words = re.sub(r"^\[[^\]\n]*\]:\s*", "", words)
+    if _is_plain_go_line(words, known_location_names):
+        return True
     words = re.sub(
-        r"^(?:(?:yes|yeah|aye|ok|okay|sure|alright)\b[\s,.!;:-]*)+",
+        rf"^(?:{_ASSENT}\b[\s,.!;:-]*)+",
         "",
         words,
         flags=re.IGNORECASE,
