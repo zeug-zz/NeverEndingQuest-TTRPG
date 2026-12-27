@@ -35,16 +35,6 @@ from core.memory.party_transition_memory import (
     record_pc_retirement,
     record_pc_return,
 )
-from core.memory.session_diary import (
-    build_fallback_summary,
-    confirm_diary_for_exit,
-    compute_world_sort_key,
-    confirm_diary_for_save,
-    list_diary_entries,
-    remediate_diary_entries,
-    rebuild_diary_from_journal,
-    refresh_draft_if_stale,
-)
 # TABLETOP MODE: The journal pages replace the retired players-diary rewrite.
 from core.memory.story_so_far_compiler import (
     build_journal_story_text,
@@ -73,14 +63,6 @@ __all__ = [
     "record_pc_retirement",
     "record_pc_return",
     "build_return_memory_pack",
-    "compute_world_sort_key",
-    "build_fallback_summary",
-    "refresh_draft_if_stale",
-    "confirm_diary_for_exit",
-    "confirm_diary_for_save",
-    "list_diary_entries",
-    "remediate_diary_entries",
-    "rebuild_diary_from_journal",
     "build_journal_story_text",
     "render_story_pdf",
     "get_or_build_story_pdf",

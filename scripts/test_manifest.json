@@ -1628,6 +1628,15 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_history_sync_without_diary.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_homebrew_entity_seeding.py",
       "kind": "unittest",
       "tier": "core",
@@ -4124,42 +4133,6 @@
     },
     {
       "path": "scripts/test_session_cleanup.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_mvp.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_rebuild.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_remediation.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_runtime_hooks.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],

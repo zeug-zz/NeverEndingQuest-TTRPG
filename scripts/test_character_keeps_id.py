@@ -62,7 +62,7 @@ class CharacterKeepsIdTests(unittest.TestCase):
 
     def _save(self) -> str:
         manager = SaveGameManager()
-        ok, message = manager.create_save_game("keeps id", confirm_diary=False)
+        ok, message = manager.create_save_game("keeps id")
         self.assertTrue(ok, message)
         return manager.last_save_path
 

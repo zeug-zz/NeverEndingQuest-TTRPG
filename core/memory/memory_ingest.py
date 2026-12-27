@@ -892,3 +892,34 @@ def backfill_memory_db_from_histories(
     if result["complete"]:
         result["next_cursor"] = None
     return result
+
+
+def sync_memory_from_histories(db_path: str = DEFAULT_MEMORY_DB_PATH) -> Dict[str, Any]:
+    """Best-effort drain of the runtime history snapshot into memory."""
+    try:
+        from core.memory.memory_db import init_memory_db
+
+        if not init_memory_db(db_path):
+            raise RuntimeError("Memory DB init failed")
+        cursor = None
+        seen_cursors: set[str] = set()
+        while True:
+            result = backfill_memory_db_from_histories(
+                db_path=db_path,
+                sources=["journal", "conversation", "combat"],
+                include_system_messages=False,
+                batch_size=100,
+                cursor=cursor,
+            )
+            if result["status"] != "success":
+                warning(f"MEMORY_SYNC: History backfill degraded: {result.get('message')}", category="memory_db")
+                return result
+            if result["complete"]:
+                return result
+            cursor = result["next_cursor"]
+            if not isinstance(cursor, str) or not cursor or cursor in seen_cursors:
+                raise ValueError("History backfill did not advance to a new cursor")
+            seen_cursors.add(cursor)
+    except Exception as sync_error:
+        warning(f"MEMORY_SYNC: History sync failed: {sync_error}", category="memory_db")
+        return {"status": "error", "message": str(sync_error)}

@@ -247,7 +247,7 @@ class AfterMoveJoinTests(unittest.TestCase):
         with _scene(1):
             manager = SaveGameManager()
             result = self._assert_waits(
-                lambda: manager.create_save_game("after move", confirm_diary=False)
+                lambda: manager.create_save_game("after move")
             )
             self.assertTrue(result[0][0], result[0][1])
             saved = Path(manager.last_save_path) / main.json_file

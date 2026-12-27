@@ -685,7 +685,7 @@ atexit.register(release.set)
                 move_history = _history()
                 saved_before = move_history[:-4]
                 _write(HISTORY, saved_before)
-                success, reason = mgr.create_save_game("before travel", confirm_diary=False)
+                success, reason = mgr.create_save_game("before travel")
                 self.assertTrue(success, reason)
                 folder = Path(mgr.last_save_path).name
                 _write(HISTORY, move_history)
@@ -701,7 +701,7 @@ atexit.register(release.set)
                         with mock.patch.object(mgr, "_create_save_directory", return_value=new_save):
                             Path(new_save).mkdir(parents=True)
                             result = self._release_while_calling(
-                                model, lambda: mgr.create_save_game("travel with input", confirm_diary=False)
+                                model, lambda: mgr.create_save_game("travel with input")
                             )
                         self.assertTrue(result[0], result[1])
                         self.assertEqual(_read(Path(new_save) / HISTORY)[-2:], [LINE, REPLY])
