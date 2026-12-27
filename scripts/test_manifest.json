@@ -3818,6 +3818,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_recovery_journal.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_remediate_background_feature_placeholders.py",
       "kind": "script",
       "tier": "core",
