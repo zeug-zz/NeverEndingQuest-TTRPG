@@ -392,6 +392,31 @@ def _companion_targets(known, foes, leader):
     ] if lines else []
 
 
+# TABLETOP MODE: When players pass, name the figures that end a foe.
+def _companion_finishers(known, foes, creatures):
+    """One line per foe the unused companion attack dice can fell."""
+    able = [(name, o) for name, outcomes in known.items()
+            if not _is_turned(creatures[name]) for o in outcomes if o["damage"]]
+    able.sort(key=lambda pair: pair[1]["damage"])
+    spent, lines = set(), []
+    for foe in sorted((f for f in foes if type(f.get("currentHitPoints")) is int),
+                      key=lambda f: f["currentHitPoints"]):
+        best = {(n, o["die_index"]): o for n, o in able
+                if foe["name"] in o["hits"] and (n, o["die_index"]) not in spent}
+        used, damage = [], 0
+        for key in sorted(best, key=lambda k: -best[k]["damage"]):
+            if damage < foe["currentHitPoints"]:
+                used.append(key)
+                damage += best[key]["damage"]
+        if damage >= foe["currentHitPoints"]:
+            spent.update(used)
+            lines.append("Python fact: finish %s this turn: %s against it now instead of "
+                         "guarding, unless a player asked to spare it." % (foe["name"], ", ".join(
+                             "%s attack %d (%s)" % (n, i + 1, best[n, i]["attack"])
+                             for n, i in used)))
+    return lines
+
+
 def build_enemy_prompt(
     encounter: Mapping[str, Any], definitions: Mapping[str, Any],
     manager: Any, ally_lines: Sequence[str], armor_block: str = "",
@@ -443,7 +468,8 @@ def build_enemy_prompt(
             "Python fact: enemy HP now: " + "; ".join("%s %s/%s" % (
                 c["name"], c.get("currentHitPoints"), c.get("maxHitPoints")) for c in foes),
             *(["Python fact: leader (unique highest maxHitPoints): " + leader] if leader else []),
-            *(_companion_targets(known, living, leader) if restricted else []),
+            *(_companion_targets(known, living, leader) if restricted
+              else _companion_finishers(known, living, creatures)),
         ]
         if down_pcs:
             companion_turn.append(
