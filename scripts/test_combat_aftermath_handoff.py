@@ -61,6 +61,28 @@ class _FixturePaths:
 
 
 class CombatAftermathHandoffTests(unittest.TestCase):
+    def test_record_ends_by_stating_who_in_the_party_is_down(self):
+        for size in (1, 4):
+            party = ["Acheron", "Merisiel", "Vitreol", "Sable"][:size]
+            with self.subTest(party=size):
+                creatures = [{"name": name, "type": "player"} for name in party]
+                creatures.append({"name": "Scout Kira", "type": "npc"})
+                creatures.append({"name": "Bandit", "type": "enemy", "status": "dead"})
+                sheets = {}
+                _, history, _, _ = self._run(creatures, party, sheets=sheets)
+                record = self._next_narrator_message(history)
+                self.assertNotIn("Fact from the character sheets", record)
+
+                sheets[party[0]] = {"hitPoints": 0, "status": "unconscious"}
+                creatures[-2]["status"] = "dead"  # the companion
+                _, history, _, _ = self._run(creatures, party, sheets=sheets)
+                record = self._next_narrator_message(history)
+                fact = record.rsplit("\n\n", 1)[1]
+                self.assertIn(f"{party[0]} (unconscious); dead: Scout Kira.", fact)
+                self.assertIn("must not contradict", fact)
+                for name in (*party[1:], "Bandit"):
+                    self.assertNotIn(name, fact)
+
     def _run(self, creatures, party, history=None, sheets=None):
         files = {
             ENCOUNTER_PATH: {"creatures": creatures},

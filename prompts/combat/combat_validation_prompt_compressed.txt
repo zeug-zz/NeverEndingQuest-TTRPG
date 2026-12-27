@@ -4,6 +4,9 @@
   output_style: "ASCII only; no Unicode; use '->' not arrows, '--' not em dashes; plain quotes"
 }
 
+Python facts override round/cycle rules below: never revalidate a round number set by Python or re-derive supplied Python phase, actor-eligibility or down/dead facts; still validate model-applied dice and HP math.
+Ally NPC companions may legally attack enemies during the non-PC batch; this is not friendly fire or an update-routing violation.
+
 @SCOPE={
   focus: "Validation of ONE AI DM combat response using only the info provided",
   no_assumptions: "Do not assume missing context; do not ask for more info",

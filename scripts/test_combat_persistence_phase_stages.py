@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from core.managers import after_move
 from core.combat.persistence import (
     CharacterUpdateDependencies,
     CombatActionDependencies,
@@ -31,6 +32,7 @@ from core.combat.turn import (
     RoundTransitionDependencies,
     complete_opening_enemy_batch,
     handle_group_initiative_gate,
+    queue_combat_round_compression,
     stage_combat_turn_snapshot,
     sync_committed_combat_turn,
 )
@@ -196,7 +198,7 @@ class CombatPersistencePhaseStageTests(unittest.TestCase):
             with self.subTest(party_size=party_size), _guarded_stage_execution() as tripwire:
                 events = []
                 encounter = {
-                    "combat_round": 1,
+                    "combat_round": 2,
                     "roundStartsWith": "dmGroup",
                     "openingEnemyBatchPending": False,
                 }
@@ -218,6 +220,9 @@ class CombatPersistencePhaseStageTests(unittest.TestCase):
                 def bind_history(messages):
                     events.append("bind_history")
 
+                dependencies = RoundTransitionDependencies(
+                    marker, party_size == 4, save, compress, Mock(), Mock(), Mock(), bind_history
+                )
                 result = stage_combat_turn_snapshot(
                     encounter,
                     history,
@@ -225,23 +230,32 @@ class CombatPersistencePhaseStageTests(unittest.TestCase):
                     phase_after="ENEMY_PHASE",
                     enemy_batch_completed=True,
                     opening_batch_pending_before=False,
-                    dependencies=RoundTransitionDependencies(
-                        marker, party_size == 4, save, compress, Mock(), Mock(), Mock(), bind_history
-                    ),
+                    dependencies=dependencies,
                 )
-                self.assertEqual(result.encounter_data["combat_round"], 2)
-                self.assertEqual(result.encounter_data["current_round"], 2)
+                self.assertEqual(result.encounter_data["combat_round"], 3)
+                self.assertEqual(result.encounter_data["current_round"], 3)
                 # TABLETOP MODE: That batch was the new round's enemy turn, so
                 # the players are up and no second batch is owed.
                 self.assertEqual(result.encounter_data["combat_phase"], "PC_PHASE")
                 self.assertFalse(result.encounter_data["openingEnemyBatchPending"])
                 self.assertTrue(result.round_advanced)
-                self.assertEqual(result.conversation_history, history[:1])
-                self.assertEqual(encounter["combat_round"], 1)
-                self.assertEqual(events, ["compress:2:1", "bind_history"])
+                # TABLETOP MODE: Staging never summarizes; that waits for the commit.
+                self.assertIs(result.conversation_history, history)
+                self.assertEqual(len(history), 2)
+                self.assertEqual(encounter["combat_round"], 2)
+                self.assertEqual(events, [])
                 if manager is not None:
                     self.assertEqual(manager.current_round, 1)
                     self.assertTrue(manager.pc_phase_complete)
+                expected = history[:1]
+                queue_combat_round_compression(
+                    history, 3, conversation_history_file="history.json",
+                    dependencies=dependencies,
+                )
+                after_move.join(2)
+                self.assertEqual(history, expected)
+                self.assertEqual(
+                    events, ["compress:3:1", "save:history.json", "bind_history"])
                 tripwire.assert_untouched(self)
 
     def test_opening_batch_stays_in_round_and_stages_pc_phase(self):

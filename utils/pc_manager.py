@@ -875,6 +875,12 @@ def prepare_canonical_party_tracker_write(
     if not isinstance(merged, dict):
         raise SafeWriteRejected("merged canonical party state is not a dictionary")
 
+    # TABLETOP MODE: Close the rest window in the same commit as movement or combat.
+    before, after = current.get("worldConditions", {}), merged.get("worldConditions", {})
+    if (after.get("activeCombatEncounter") or merged.get("module") != current.get("module")
+        or any(after.get(key) != before.get(key) for key in ("currentAreaId", "currentLocationId", "currentLocation"))):
+        after.pop("shortRestOpen", None)
+
     selected_name = (
         incoming_active
         if mode == "transaction" and incoming_active != baseline_active

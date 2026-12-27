@@ -1679,11 +1679,12 @@ def _build_turn_iteration_dependencies(safe_json_loader) -> CombatTurnIterationD
     # history reload flag for the caller that owns the main transcript.
     def read_input(prompt: str) -> str:
         from core.managers import after_move
-
         after_move.apply_ready()
         with after_move.input_pause():
             line = input(prompt)
-        after_move.apply_ready()
+        # TABLETOP MODE: The next request needs all queued combat history.
+        if after_move.has_work(): update_status("Combat AI processing your action...", True)
+        after_move.join()
         return line
 
     return CombatTurnIterationDependencies(
@@ -2079,18 +2080,26 @@ def log_conversation_structure(conversation):
 
 
 # TABLETOP MODE: Python-made final statuses; the Narrator must not guess who died.
-def _combat_aftermath_line(party_tracker_data):
-    """Return one line naming who ended the fight dead or down, or an empty string."""
+def _load_aftermath_encounter(party_tracker_data):
     encounter_id = party_tracker_data.get("worldConditions", {}).get("activeCombatEncounter", "")
     encounter = safe_json_load(f"modules/encounters/encounter_{encounter_id}.json") if encounter_id else None
-    if not isinstance(encounter, dict):
+    return encounter if isinstance(encounter, dict) else {}
+
+
+def _combat_aftermath_line(party_tracker_data, *, encounter=None):
+    """Return final statuses and the fight facts that explain how they got there."""
+    from core.combat.fight_blows import fight_blow_lines, fight_blows_block
+
+    if encounter is None:
+        encounter = _load_aftermath_encounter(party_tracker_data)
+    if not encounter:
         return ""
     from utils.module_path_manager import ModulePathManager
 
     path_manager = ModulePathManager(str(party_tracker_data.get("module", "")).replace(" ", "_"))
     creatures = [row for row in encounter.get("creatures", []) if isinstance(row, dict)]
     base_names = [re.sub(r"_\d+$", "", str(row.get("name", ""))) for row in creatures]
-    buckets = {"Dead": {}, "Defeated, NOT dead": {}, "Unconscious": {}, "Party down": {}}
+    buckets = {"Dead": {}, "Defeated, NOT dead": {}, "Unconscious": {}, "Party down": {}, "Party dead": {}}
     for row, base in zip(creatures, base_names):
         status = str(row.get("status", "")).lower()
         if row.get("type") != "enemy":
@@ -2101,6 +2110,8 @@ def _combat_aftermath_line(party_tracker_data):
                 status = str(normalize_life_state_fields(sheet).get("status", status)).lower()
         if status == "dead":
             label, suffix = "Dead", ""
+            if row.get("type") != "enemy":  # TABLETOP MODE: tell dead allies from dead foes
+                buckets["Party dead"][(base, "", base_names.count(base) > 1)] = 1
         elif row.get("type") != "enemy" and status in ("unconscious", "defeated"):
             label, suffix = "Party down", f" ({status})"
         elif status == "defeated":
@@ -2119,9 +2130,11 @@ def _combat_aftermath_line(party_tracker_data):
         ) + "."
         for label, members in buckets.items() if members
     ]
-    if not facts:
-        return ""
-    return "Aftermath (final; overrides older room text such as 'Aggressive'): " + " ".join(facts)
+    status_line = (
+        "Aftermath (final; overrides older room text such as 'Aggressive'): " + " ".join(facts)
+        if facts else ""
+    )
+    return "\n".join(filter(None, (status_line, fight_blows_block(fight_blow_lines(encounter)))))
 
 
 def _summary_player_text(content):
@@ -2188,6 +2201,14 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         {"role": "system", "content": "Your task is to create a vivid, colorful narrative summary of this combat encounter. Capture the dramatic highs and lows - critical hits, narrow misses, clever tactics, desperate moments, and heroic actions. Write it as an exciting story paragraph that captures the flow and feel of the battle. Include: the initial setup, key turning points, memorable moments, the final blow, total XP awarded, and what remains after combat (defeated foes, environmental changes). Write in past tense as a complete narrative summary, not a play-by-play. Make it engaging and memorable - this will be the permanent record of this battle. Also record who was spared or yielded, and what was promised or threatened, and by whom, only if it happened."},
         {"role": "user", "content": clean_text}
     ]
+    # TABLETOP MODE: The summary credits applied HP crossings, not inferred blows.
+    from core.combat.fight_blows import FIGHT_BLOWS_HEADING, fight_blow_lines, fight_blows_block
+
+    encounter = _load_aftermath_encounter(party_tracker_data)
+    blows = fight_blows_block(fight_blow_lines(encounter))
+    if blows:
+        dialogue_summary_prompt[0]["content"] += " Credit the game's fight facts; they outrank the record."
+        dialogue_summary_prompt[1]["content"] = f"{blows}\n\nRECORD\n{clean_text}"
 
     # Generate dialogue summary
     observer = make_legacy_receipt_observer(
@@ -2198,6 +2219,7 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         track_usage=USAGE_TRACKING_AVAILABLE,
         api_log_before_tracker=True,
     )
+    summary_failed = False
     try:
         dialogue_summary = llm.call(
             task="combat_summary",
@@ -2212,19 +2234,24 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
         # TABLETOP MODE: A summary failure must not leave the fight active.
         error("COMBAT_SUMMARY_FAILED: ending without a summary", exception=exc, category="ai_operations")
         dialogue_summary = "The fight is over."
+        summary_failed = True
 
     # Extract just the narration if the AI returned JSON
     try:
         parsed_summary = json.loads(dialogue_summary)
-        if isinstance(parsed_summary, dict) and "narration" in parsed_summary:
+        if isinstance(parsed_summary, dict) and isinstance(parsed_summary.get("narration"), str):
             dialogue_summary = parsed_summary["narration"]
             debug("Extracted narration from JSON combat summary", category="combat_summary")
     except (json.JSONDecodeError, KeyError):
         # Not JSON or doesn't have narration field, use as-is
         pass
 
-    # TABLETOP MODE: Facts travel with the handoff only, not the area record.
-    handoff = "\n\n".join(filter(None, (dialogue_summary, _combat_aftermath_line(party_tracker_data))))
+    # TABLETOP MODE: Only Python may mark fight facts in a historical record.
+    dialogue_summary = dialogue_summary.replace(FIGHT_BLOWS_HEADING, "Fight details:")
+    aftermath = _combat_aftermath_line(party_tracker_data, encounter=encounter)
+    handoff = "\n\n".join(filter(None, (dialogue_summary, aftermath)))
+    if summary_failed and blows:
+        dialogue_summary += "\n\n" + blows
 
     current_location_id = party_tracker_data["worldConditions"]["currentLocationId"]
     debug(f"STATE_CHANGE: Current location ID: {current_location_id}", category="encounter_setup")
@@ -4105,6 +4132,8 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                active_world_conditions.get("activeCombatEncounter")
                if isinstance(active_world_conditions, dict) else None
            )
+           # TABLETOP MODE: This branch owns its rounds, so it queues them too.
+           round_before_batch = encounter_data.get("combat_round", 1)
            deterministic_batch = try_execute_deterministic_enemy_batch(
                encounter_data,
                conversation_history,
@@ -4169,6 +4198,14 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                     return (
                         exit_completion.finalization.dialogue_summary,
                         exit_completion.finalization.player_info,
+                    )
+                if encounter_data.get("combat_round", 1) > round_before_batch:
+                    from core.combat.turn import queue_combat_round_compression
+                    queue_combat_round_compression(
+                        conversation_history, encounter_data["combat_round"],
+                        conversation_history_file=conversation_history_file,
+                        dependencies=_build_enemy_batch_orchestration_dependencies(
+                            session).round_transition_dependencies,
                     )
                 trace_stage("turn_end", _turn_trace_start)
                 continue
@@ -4362,6 +4399,17 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             if 0 <= turn_record_index < len(conversation_history) else None
         )
         turn_id = turn_record.get("turn_id") if isinstance(turn_record, dict) else None
+        # TABLETOP MODE: Share bindings with post-commit deferred compression.
+        round_dependencies = RoundTransitionDependencies(
+            apply_opening_batch_marker=apply_opening_batch_marker,
+            sync_available=COMBAT_STATE_SYNC_AVAILABLE,
+            save_json=save_json_file,
+            compress_old_rounds=compress_old_combat_rounds,
+            log_debug=debug,
+            log_info=info,
+            log_warning=warning,
+            bind_history=session.bind_history,
+        )
         round_result = stage_combat_turn_snapshot(
             encounter_data,
             conversation_history,
@@ -4376,16 +4424,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
             opening_batch_pending_before=opening_batch_pending_before,
             authoritative_round_before=round_before_actions,
             round_starts_with_before=round_starts_with_before,
-            dependencies=RoundTransitionDependencies(
-                apply_opening_batch_marker=apply_opening_batch_marker,
-                sync_available=COMBAT_STATE_SYNC_AVAILABLE,
-                save_json=save_json_file,
-                compress_old_rounds=compress_old_combat_rounds,
-                log_debug=debug,
-                log_info=info,
-                log_warning=warning,
-                bind_history=session.bind_history,
-            ),
+            dependencies=round_dependencies,
         )
         encounter_data = round_result.encounter_data
         conversation_history = round_result.conversation_history
@@ -4466,6 +4505,14 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
         )
         if not manifest_persisted:
             save_json_file(conversation_history_file, conversation_history)
+        # TABLETOP MODE: Only durable, continuing rounds may be summarized off-path.
+        if round_result.round_advanced:
+            from core.combat.turn import queue_combat_round_compression
+            queue_combat_round_compression(
+                conversation_history, encounter_data["combat_round"],
+                conversation_history_file=conversation_history_file,
+                dependencies=round_dependencies,
+            )
         # TABLETOP MODE: combat latency trace (Phase 0)
         trace_stage("turn_end", _turn_trace_start)
        except Exception as exc:

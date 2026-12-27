@@ -126,6 +126,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_round_latency.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_compression_one_chain.py",
       "kind": "unittest",
       "tier": "core",
@@ -1490,6 +1499,15 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_fight_blows.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_file_operations_path_safety.py",
       "kind": "unittest",
       "tier": "core",
@@ -1626,6 +1644,24 @@
       "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
       "owner": "repo-owner",
       "clean_only": false
+    },
+    {
+      "path": "scripts/test_history_sync_without_diary.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_hit_dice.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
     },
     {
       "path": "scripts/test_homebrew_entity_seeding.py",
@@ -4132,42 +4168,6 @@
       "needs_config": false
     },
     {
-      "path": "scripts/test_session_diary_mvp.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_rebuild.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_remediation.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_session_diary_runtime_hooks.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
       "path": "scripts/test_shared_place_topology.py",
       "kind": "unittest",
       "tier": "core",
@@ -4566,6 +4566,15 @@
       "first_seen_sha": "ce6fdccde2b5df38cfef94a85e4a1c4d04518189",
       "owner": "repo-owner",
       "clean_only": false
+    },
+    {
+      "path": "scripts/test_table_fights_fixes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
     },
     {
       "path": "scripts/test_task_policy_sampling.py",
@@ -5797,6 +5806,17 @@
       "tier": "core",
       "tripwire_helpers": [],
       "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_type_while_waiting.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [
+        "socket"
+      ],
       "browser_markers": [],
       "needs_config": false
     },

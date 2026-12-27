@@ -390,7 +390,7 @@ SOCKETIO_ALLOWED_ORIGINS = resolve_socketio_origins(
     getattr(_web_config, "WEB_CORS_ALLOWED_ORIGINS", None),
     _configured_web_port,
 )
-socketio = SocketIO(app, cors_allowed_origins=SOCKETIO_ALLOWED_ORIGINS)
+socketio = SocketIO(app, cors_allowed_origins=SOCKETIO_ALLOWED_ORIGINS, ping_interval=25, ping_timeout=120)  # TABLETOP MODE: tolerate backgrounded pages
 
 # TABLETOP MODE: Initialize memory DB foundation as optional startup hook.
 try:
@@ -3751,17 +3751,15 @@ def handle_start_game():
         game_thread = threading.Thread(target=run_game_loop, daemon=True)
         game_thread.start()
 
-        # TABLETOP MODE: Best-effort diary draft refresh after successful start.
-        # This must never block or fail the Start Game success path.
+        # TABLETOP MODE: Best-effort history sync after successful start.
         try:
-            from web.extensions.session_diary_runtime import refresh_session_diary_start_hook
+            from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
+            from core.memory.memory_ingest import sync_memory_from_histories
 
-            diary_result = refresh_session_diary_start_hook()
-            if diary_result.get('status') == 'success' and diary_result.get('action') == 'updated':
-                emit('system_message', {'content': '[SYSTEM] Journal draft updated.'})
-        except Exception as diary_error:
+            sync_memory_from_histories(DEFAULT_MEMORY_DB_PATH)
+        except Exception as sync_error:
             debug(
-                f"SESSION_DIARY: Start-game diary hook suppressed: {diary_error}",
+                f"MEMORY_SYNC: Start-game history sync failed: {sync_error}",
                 category="web_interface"
             )
 
@@ -4183,20 +4181,16 @@ def handle_user_exit():
         print("[Py] User has initiated exit from the game")
         emit('exit_acknowledged', {'message': 'Exit acknowledged'})
 
-        # TABLETOP MODE: Best-effort confirmed diary checkpoint on explicit Exit.
-        # This must never block or fail the shutdown path.
+        # TABLETOP MODE: Best-effort history sync on explicit Exit.
         try:
-            from web.extensions.session_diary_runtime import confirm_session_diary_exit_hook
+            from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
+            from core.memory.memory_ingest import sync_memory_from_histories
 
-            after_move.join()  # TABLETOP MODE: the diary reads the journal
-            diary_result = confirm_session_diary_exit_hook()
+            after_move.join()  # Include any pending journal writes.
+            sync_memory_from_histories(DEFAULT_MEMORY_DB_PATH)
+        except Exception as sync_error:
             debug(
-                f"SESSION_DIARY: Exit hook result status={diary_result.get('status')} action={diary_result.get('action')}",
-                category="web_interface",
-            )
-        except Exception as diary_error:
-            debug(
-                f"SESSION_DIARY: Exit hook suppressed: {diary_error}",
+                f"MEMORY_SYNC: Exit history sync failed: {sync_error}",
                 category="web_interface",
             )
         

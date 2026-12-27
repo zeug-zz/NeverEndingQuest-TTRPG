@@ -35,6 +35,10 @@ _LEGACY_NESTED_OP_KEYS = {
 
 # TABLETOP MODE: Only Python can build this type; parsed model JSON never is one,
 # so an "xp_delta" in a model reply stays an unsupported op.
+class HitDiceBalance(dict):
+    """Python-owned Hit Dice balance update, not a narrator op."""
+
+
 class XPGrant(dict):
     """One code-owned experience award."""
 

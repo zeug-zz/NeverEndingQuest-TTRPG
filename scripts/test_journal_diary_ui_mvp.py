@@ -53,21 +53,60 @@ class TestJournalDiaryUiMVP(unittest.TestCase):
     def test_real_renderer_preserves_order_lines_and_escapes_in_both_book_pages(self) -> None:
         start = self.source.index("        function journalEscapeHtml(")
         end = self.source.index("        async function requestDiaryData()", start)
+        quests_start = self.source.index("        function renderQuestsFromResponse(response) {")
+        quests_end = self.source.index("        // --- Automatically refresh data", quests_start)
         script = (
-            "const leftPage = {}, rightPage = {};\n" + self.source[start:end] +
+            """
+const leftPage = {innerHTML: ''}, rightPage = {innerHTML: ''};
+function mockJournalPage(content, top, entryTop, entryStep) {
+  return {
+    scrollTop: 19,
+    getBoundingClientRect: () => ({top}),
+    querySelectorAll: () => {
+      const count = (content.innerHTML.match(/class="diary-entry"/g) || []).length;
+      return Array.from({length: count}, (_, i) => ({
+        getBoundingClientRect: () => ({top: entryTop + i * entryStep})
+      }));
+    }
+  };
+}
+leftPage.parentElement = mockJournalPage(leftPage, 100, 140, 40);
+rightPage.parentElement = mockJournalPage(rightPage, 200, 260, 50);
+let currentJournalView = 'diary';
+let latestPlotResponse = null;
+function escapeLegacyHtml(value) { return String(value); }
+""" + self.source[start:end] + self.source[quests_start:quests_end] +
             """
 const entries = Array.from({length:57}, (_, i) => ({
   heading: `Chapter ${i+1}: <Hall>, 1492 Ches 3 at 09:00:00`,
   summary: `Entry-${i}\\n\\nWhat the players typed:\\n- Aria:  <img onerror="evil()"> **yes** & 'no'`
 }));
 renderDiaryToPages({status:'success', entries});
-console.log(JSON.stringify({left:leftPage.innerHTML, right:rightPage.innerHTML}));
+console.log(JSON.stringify({
+  left:leftPage.innerHTML, right:rightPage.innerHTML,
+  scroll:[leftPage.parentElement.scrollTop, rightPage.parentElement.scrollTop]
+}));
 renderDiaryToPages({status:'success', entries:[]});
-console.log(JSON.stringify({left:leftPage.innerHTML, right:rightPage.innerHTML}));
+console.log(JSON.stringify({
+  left:leftPage.innerHTML, right:rightPage.innerHTML,
+  scroll:[leftPage.parentElement.scrollTop, rightPage.parentElement.scrollTop]
+}));
+renderDiaryToPages({status:'success', entries:[{heading:'Only', summary:'One page'}]});
+console.log(JSON.stringify({
+  left:leftPage.innerHTML, right:rightPage.innerHTML,
+  scroll:[leftPage.parentElement.scrollTop, rightPage.parentElement.scrollTop]
+}));
+leftPage.parentElement.scrollTop = 19;
+rightPage.parentElement.scrollTop = 29;
+currentJournalView = 'quests';
+renderQuestsFromResponse({data:{plotPoints:[]}});
+console.log(JSON.stringify({
+  scroll:[leftPage.parentElement.scrollTop, rightPage.parentElement.scrollTop]
+}));
 """
         )
         result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=10, check=True)
-        shown, empty = [json.loads(line) for line in result.stdout.splitlines()]
+        shown, empty, one_page, quests = [json.loads(line) for line in result.stdout.splitlines()]
         joined = shown["left"] + shown["right"]
         self.assertNotIn("<img", joined)
         self.assertIn("&lt;img onerror=&quot;evil()&quot;&gt; **yes** &amp; &#39;no&#39;", joined)
@@ -78,7 +117,16 @@ console.log(JSON.stringify({left:leftPage.innerHTML, right:rightPage.innerHTML})
         self.assertNotIn("Chapter 30:", shown["left"])
         self.assertIn("Chapter 30:", shown["right"])
         self.assertIn("Chapter 57:", shown["right"])
+        self.assertEqual(shown["scroll"], [0, 1410])
         self.assertEqual((empty["left"] + empty["right"]).count("The journal is empty."), 1)
+        self.assertEqual(empty["scroll"], [0, 0])
+        self.assertEqual(one_page["scroll"], [40, 0])
+        self.assertEqual(quests["scroll"], [0, 0])
+
+    def test_journal_view_switch_resets_both_page_scrollers(self) -> None:
+        start = self.source.index("        function setJournalView(viewName) {")
+        end = self.source.index("        async function downloadStorySoFar(event)", start)
+        self.assertIn("resetJournalPageScroll();", self.source[start:end])
 
     def test_existing_quest_flow_remains_present(self) -> None:
         self.assertIn("socket.emit('request_plot_data')", self.source)

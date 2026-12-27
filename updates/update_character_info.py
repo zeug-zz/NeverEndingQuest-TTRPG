@@ -135,7 +135,7 @@ from utils.llm_runtime import make_legacy_receipt_observer
 from utils.character_ops_routing import (
     normalize_character_ops_payload,
     classify_character_update_payload,
-    XPGrant,
+    XPGrant, HitDiceBalance,  # TABLETOP MODE: host-only balance operation.
 )
 from utils.character_state_hygiene import (
     LIFE_TRANSITIONS_FIELD, normalize_life_state_fields, public_character_sheet,
@@ -1910,6 +1910,8 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
         op_type = _resolve_op_type(op)
         if op_type == "xp_delta" and isinstance(op, XPGrant):
             continue
+        if op_type == "hit_dice_balance" and isinstance(op, HitDiceBalance):
+            continue
         if not op_type or op_type not in SUPPORTED_CHARACTER_OPS:
             unsupported_ops.append(op_type or "unknown")
 
@@ -1925,6 +1927,13 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
             if op_type == "xp_delta":
                 current_xp = _to_int(updated_data.get("experience_points", 0), "experience_points", op_type)
                 updated_data["experience_points"] = current_xp + _to_int(op.get("delta"), "delta", op_type)
+
+            # TABLETOP MODE: Apply spending and healing in one sheet write.
+            elif op_type == "hit_dice_balance":
+                value = _to_int(op.get("value"), "value", op_type)
+                if not 0 <= value <= updated_data["level"]:
+                    return (False, character_data, "hit dice balance outside level bounds", [])
+                updated_data["hitDiceRemaining"] = value
 
             elif op_type == "set_hp":
                 hp_value = _to_int(op.get("value", op.get("hp")), "value", op_type)
@@ -2614,8 +2623,7 @@ CRITICAL INSTRUCTIONS:
 7. NEVER return partial nested objects that would delete existing important data
 8. If updating spell slots, always include ability, spellSaveDC, spellAttackBonus, and spells fields
 9. SPELL SLOT RULE: Cantrips (0-level spells) do NOT consume spell slots. Only deduct spell slots for leveled spells (1st-9th level).
-10. HIT DICE RULE: IGNORE all references to hit dice, Hit Dice, HD, or hit dice restoration. Do NOT add hitDice, hitDiceRestored, or maxHitDice fields. The system does not track hit dice.
-11. REST HEALING: For long rests, simply restore hitPoints to maxHitPoints and restore spell slots. For short rests, restore some hitPoints based on the description. Do not implement hit dice mechanics.
+10. REST HEALING: Only apply the requested long-rest recovery; do not heal for short rests or change hitDiceRemaining. Python tracks Hit Dice and handles spending via /hd.
 12. CURRENCY MANAGEMENT - CRITICAL RULES:
     a) ALWAYS return the FINAL currency values after ANY transaction
     b) NEVER return just the change amount or partial currency objects
@@ -2968,6 +2976,7 @@ Please provide the CORRECT currency values:
             if 'hitPoints' in updates:
                 debug(f"HP_DEBUG: {character_name} - Before merge HP: {character_data.get('hitPoints')}/{character_data.get('maxHitPoints')}, Update wants HP: {updates.get('hitPoints')}", category="character_updates")
             
+            updates.pop("hitDiceRemaining", None)  # TABLETOP MODE: Python owns the balance.
             updated_data = deep_merge_dict(character_data, updates)
             
             # Debug HP changes AFTER merge

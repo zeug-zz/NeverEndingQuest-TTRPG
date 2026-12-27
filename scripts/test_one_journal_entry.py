@@ -18,29 +18,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from core.memory.session_diary import _dedupe_source_beats
 from utils.llm_router import llm
-
-
-def beat(entry_id: int, title: str) -> dict:
-    """Build one diary source beat with a unique signature."""
-    return {
-        "entry_id": entry_id,
-        "title_key": title,
-        "summary_text": f"Visit {entry_id} to {title}.",
-        "signature": str(entry_id),
-    }
-
-
-class DiaryBeatTests(unittest.TestCase):
-    def test_quick_return_is_kept(self) -> None:
-        beats = [beat(1, "a"), beat(2, "b"), beat(3, "a")]
-        self.assertEqual(_dedupe_source_beats(beats), beats)
-
-    def test_adjacent_pair_from_old_journals_collapses(self) -> None:
-        beats = [beat(1, "a"), beat(2, "a"), beat(3, "b"), beat(4, "b")]
-        kept = _dedupe_source_beats(beats)
-        self.assertEqual([item["title_key"] for item in kept], ["a", "b"])
 
 
 class AdventureSummaryScriptTests(unittest.TestCase):

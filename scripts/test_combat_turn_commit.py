@@ -1678,6 +1678,8 @@ class CombatTurnPhaseCommitTests(unittest.TestCase):
             self._transition_dependencies(),
             compress_old_rounds=combat_manager.compress_old_combat_rounds,
         )
+        from core.combat.turn import queue_combat_round_compression
+        from core.managers import after_move
 
         with patch.object(
             combat_manager, "_combat_round_summary_message",
@@ -1693,8 +1695,21 @@ class CombatTurnPhaseCommitTests(unittest.TestCase):
                 dependencies=dependencies,
             )
 
-        # Compression shortens history, so the accepted position goes stale.
+        # TABLETOP MODE: Staging leaves history whole; summaries follow the commit.
         self.assertEqual(3, result.encounter_data["combat_round"])
+        self.assertEqual(accepted_length + 1, len(result.conversation_history))
+        with patch.object(
+            combat_manager, "_combat_round_summary_message",
+            return_value={"role": "assistant", "content": "COMBAT ROUND 1 SUMMARY:"},
+        ):
+            queue_combat_round_compression(
+                result.conversation_history, 3,
+                conversation_history_file="history.json",
+                dependencies=dependencies,
+            )
+            after_move.join(2)
+
+        # Compression shortens history, so the accepted position goes stale.
         self.assertLessEqual(len(result.conversation_history), accepted_length - 1)
         self.assertIn(
             FIXED_TURN_ID,

@@ -169,6 +169,35 @@ def may_advance_round(encounter: Mapping[str, Any], manager: Any) -> bool:
                 and encounter.get("openingEnemyBatchPending") is not True)
 
 
+# TABLETOP MODE: The same counter requested in the prompt is Python's fact.
+def authoritative_reply_round(
+    encounter: Mapping[str, Any], manager: Any, user_input: str,
+) -> Optional[int]:
+    """Return the certain round for a PC turn or the explicit enemy batch."""
+    current = encounter.get("combat_round", encounter.get("current_round", 1))
+    if type(current) is not int or current < 1 or manager is None:
+        return None
+    phase = getattr(manager, "combat_phase", None)
+    if phase == "PC_PHASE":
+        return current
+    if phase == "ENEMY_PHASE" and user_input.strip() == "Enemies turn.":
+        return current + may_advance_round(encounter, manager)
+    return None
+
+
+def repair_reply_round(
+    reply: Dict[str, Any], encounter: Mapping[str, Any], manager: Any, user_input: str,
+) -> List[str]:
+    """Correct only the counter; never infer or change hit points."""
+    expected = authoritative_reply_round(encounter, manager, user_input)
+    if expected is None or (
+        type(reply.get("combat_round")) is int and reply["combat_round"] == expected
+    ):
+        return []
+    reply["combat_round"] = expected
+    return ["combat_round set to Python fact %s" % expected]
+
+
 def build_enemy_prompt(
     encounter: Mapping[str, Any], definitions: Mapping[str, Any],
     manager: Any, ally_lines: Sequence[str], armor_block: str = "",
@@ -177,6 +206,37 @@ def build_enemy_prompt(
     rolls = str(encounter.get("preroll_cache", {}).get("rolls", ""))
     creatures = {c.get("name"): c for c in encounter.get("creatures", [])}
     pending = manager.get_remaining_enemies_for_round()
+    # TABLETOP MODE: Companions support the players, with this turn's known facts.
+    allies_act = any(creatures.get(n, {}).get("type") == "npc" for n in pending)
+    companion_turn = []
+    if allies_act:
+        foes = [c for c in creatures.values() if c.get("type") == "enemy"]
+        maxima = [c["maxHitPoints"] for c in foes if type(c.get("maxHitPoints")) is int]
+        leaders = [c["name"] for c in foes if maxima and c.get("maxHitPoints") == max(maxima)]
+        many = len(foes) > 1  # TABLETOP MODE: a lone enemy is not a leader.
+        down_pcs = [n for n, c in creatures.items() if c.get("type") == "player"
+                    and n in manager.pc_states and manager.pc_states[n].current_hp <= 0]
+        companion_turn = [
+            "COMPANION TURN: A companion guards, distracts, binds, heals, warns, or "
+            "strikes at what threatens a player character. " + (
+                "The finishing blow and the leader belong to the players; hold back "
+                "from likely finishing blows and leave the leader to them" if many else
+                "The finishing blow belongs to the players; hold back from likely "
+                "finishing blows") + ", unless a player explicitly asks for it "
+            "in the conversation. Follow that request, not an invented order. Before a "
+            "companion attacks, compare its damage with that enemy's current HP; if "
+            "it would reach 0, the companion guards, distracts, binds, or warns instead.",
+            "Python fact: enemy HP now: " + "; ".join("%s %s/%s" % (
+                c["name"], c.get("currentHitPoints"), c.get("maxHitPoints")) for c in foes),
+            *(["Python fact: leader (unique highest maxHitPoints): " + (
+                leaders[0] if len(leaders) == 1 else "none (no unique highest).")]
+              if many else []),
+        ]
+        if down_pcs:
+            companion_turn.append(
+                "Python fact: player character down: %s. Exception this turn: companions "
+                "may finish enemies%s to protect the party." % (
+                    ", ".join(down_pcs), " or fight the leader" if many else ""))
     # The host's AC lines already carry cover.
     armor = dict(line.split(": ", 1) for line in armor_block.splitlines() if ": " in line)
     enemies, targets = [], []
@@ -225,17 +285,21 @@ def build_enemy_prompt(
         "Never name a player there." % encounter.get("encounterId"),
         "- Miss or no change: no action.", "",
         # TABLETOP MODE: What companions do, above all in a brawl a player starts.
+        *companion_turn,
         *(["Ally NPCs (unless charmed, dominated or confused) never attack a player "
            "character or ally; if a player starts a brawl with someone unarmed or helpless, "
            "they hold back, pull them apart or speak, as fits them (the plan sentence says "
            "that instead), and use weapons only when a life is at stake.", ""]
-          if any(creatures.get(n, {}).get("type") != "enemy" for n in pending) else []),
+          if allies_act else []),
         # TABLETOP MODE: Who enemies go for, so a pack does not all focus one hero.
         "Enemies act by their nature and place, usually attacking whoever is nearest "
         "or struck them last, rarely all on one; pack beasts may still pair up.", "",
         "--- PLAYER ACTION ---", "Enemies turn.", "",
         "Return JSON {plan, narration, combat_round, actions}. plan: one sentence "
-        "per actor, each starting \"<name> attacks <target>\". combat_round: %d. "
+        "per actor. Enemies start \"<name> attacks <target>\". "
+        + ("Allies start \"<name> <guards|distracts|binds|heals|warns|attacks> ...\"; "
+           "support without a state change needs no action. " if allies_act else "")
+        + "combat_round: %d. "
         "Narrate only these actors, then stop. Ask no one anything."
         % (int(current) + may_advance_round(encounter, manager)),
     ])
@@ -343,11 +407,8 @@ def check_enemy_reply(
             and all(isinstance(o, dict) for o in a.get("parameters", {}).get("ops") or [])
             for a in actions):
         return "Return actions as a list of {action, parameters} objects.", repairs
-    current = encounter.get("combat_round", encounter.get("current_round", 1))
-    if (isinstance(reply.get("combat_round"), int) and reply["combat_round"] > current
-            and not may_advance_round(encounter, manager)):
-        reply["combat_round"] = current
-        repairs.append("combat_round held at %s" % current)
+    # TABLETOP MODE: Correct missing, stale and excessive counters alike.
+    repairs.extend(repair_reply_round(reply, encounter, manager, "Enemies turn."))
 
     creatures = {_name_key(c.get("name", "")): c
                  for c in encounter.get("creatures", [])}

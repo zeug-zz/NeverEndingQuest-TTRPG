@@ -1125,6 +1125,16 @@ def normalize_character_names_in_response(response_text, party_tracker_data):
         if normalized_name is not None:
             return normalized_name, match_type, None
 
+        # TABLETOP MODE: A companion away on an errand is neither in partyNPCs nor
+        # always a module NPC; their NPC sheet lets them come back.
+        from updates.update_character_info import normalize_character_name
+
+        sheet = safe_json_load(
+            f"characters/{normalize_character_name(str(original_name))}.json"
+        )
+        if isinstance(sheet, dict) and sheet.get("character_role") == "npc":
+            return sheet.get("name") or original_name, "npc_sheet", None
+
         module_name = str(party_tracker_data.get("module", "") or "").strip()
         if not module_name:
             return None, None, "not_found"
@@ -4366,6 +4376,10 @@ def process_ai_response(
                     # CRITICAL FIX: Save the current response to conversation history before getting new response
                     current_response = {"role": "assistant", "content": response}
                     conversation_history.append(current_response)
+                    # TABLETOP MODE: A note about this reply follows it.
+                    note = result.get("response_data", {}).get("note_after_reply")
+                    if note:
+                        conversation_history.append({"role": "system", "content": note})
                     save_conversation_history(conversation_history)
 
                     # Now reload and get the new AI response
@@ -6058,6 +6072,12 @@ def main_game_loop():
 
         cmd = clean_input.lower()
 
+        # TABLETOP MODE: A Hit Dice command is never submitted as player speech.
+        if cmd.split(maxsplit=1)[:1] == ["/hd"]:
+            from core.ai.hit_dice import handle_hit_dice
+            print(f"Dungeon Master: {handle_hit_dice(raw_input)}", flush=True)
+            return True
+
         if cmd == "/save":
             try:
                 from updates.save_game_manager import SaveGameManager
@@ -6092,6 +6112,7 @@ def main_game_loop():
                 "  /check [skill] - Perform skill check\n"
                 "  /travel [location] - Travel to location\n"
                 "  /rest [short/long] - Rest\n"
+                "  /hd [count] - Spend hit dice after a short rest\n"  # TABLETOP MODE:
                 "  /storage - Access storage\n"
                 "  /levelup [character] - Trigger level up if XP requirement met\n"
                 "[SYSTEM] Reference Guides:\n"

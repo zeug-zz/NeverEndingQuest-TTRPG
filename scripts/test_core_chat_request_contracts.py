@@ -227,7 +227,7 @@ PROMPT_ASSEMBLY_BASELINES = {
     ("core/combat/turn.py", "run_combat_provider_retry_stage"): "c409a62b7e421c7a2a5eb0191d1d6a61e3f68dbf9ae0353014ab6aa263465c67",
     ("core/combat/validation.py", "validate_combat_response"): "89cae998836feccb96a14a8adb1e3bb40bcd0d12204f536ef28fd9c611b9ee48",
     # Aftermath ruling: input drops mechanics; prompt asks who was spared and what was sworn.
-    ("core/combat/combat_manager.py", "summarize_dialogue"): "b01c1063ee3b2111e293f95e15d25c6777694113cebfc72a78c0724327a5b76a",
+    ("core/combat/combat_manager.py", "summarize_dialogue"): "d5fa6325dc4f1214d8cc24147a812fbb6ada337c469a230c57af61d51b04ab88",
     ("core/combat/combat_manager.py", "generate_combat_round_summary"): "7decbcf854b892139d6060d3b53f9c1f717df7f4b3682089c4972c721b521f4a",
     ("core/combat/initiative_tracker_ai.py", "generate_live_initiative_tracker"): "f68aef2f99636ddcf64292d4b13b07ee9b51a75b642a1b2926179a497602a9a6",
     ("core/ai/action_handler.py", "_ai_analyze_starting_location"): "d35bf17e581c9f9a4ae48b95fc7b1f0e86ea2943c84e4583d6aeac4fad4c24e8",
@@ -237,9 +237,9 @@ PROMPT_ASSET_BASELINES = {
     "prompts/combat/combat_sim_prompt.txt": "148d4211474c9189ec54b43ee5fa39eb505a3d1a8d284d7d42581e25ccc7e54b",
     "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "c7cd95b931f3038facf5819f570138db15a0d7504e7bb09b7ef992d9c8a15d93",
     "prompts/initiative_tracker_compressed.txt": "de4692d2cbaa6d9dbe0cb252a1f5554582888ac0cbfd13dbca3fcec3f21bad1d",
-    "prompts/combat/combat_validation_prompt.txt": "b9f9049a907a91ddfefcc7353eda423f87897896db4e6553a895b45c55527203",
-    "prompts/combat/combat_validation_prompt_compressed.txt": "6ce1318667dbcc1b7fa383c00f9213f5f0623b7c22219322c469daad7a55cf8c",
-    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "34db4e777d4a69c0f8e6719309501e45afcbc1e6fd5cff16d86a986b0421b385",
+    "prompts/combat/combat_validation_prompt.txt": "71b50257e5571068dd2fd23d5b8aa8397f4f92c2c0b9e90ca0c40c18fd43fea6",
+    "prompts/combat/combat_validation_prompt_compressed.txt": "0710ac705f4181ccc654a83f8d75c0ec4d2a046cc37765cc99f59288e7cf423b",
+    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "175a7b4800fbe72ce810f3151d15eaf48bdfdc0c50876b546f694a11aa5a35ab",
 }
 
 NARRATOR_OWNER = ("main.py", "get_ai_response")
@@ -1039,7 +1039,12 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             "json": json,
             "debug": lambda *args, **kwargs: None,
         }
-        _exec_statement(_assignment(combat["summarize_dialogue"], "dialogue_summary"), dialogue_ns)
+        # TABLETOP MODE: Later lines reassign the name; select the reply itself.
+        reply_assignment = next(
+            node for node in ast.walk(combat["summarize_dialogue"])
+            if isinstance(node, ast.Assign) and "llm.call(" in ast.unparse(node.value)
+        )
+        _exec_statement(reply_assignment, dialogue_ns)
         narration_try = next(
             node for node in ast.walk(combat["summarize_dialogue"])
             if isinstance(node, ast.Try) and "parsed_summary" in ast.unparse(node)

@@ -956,6 +956,7 @@
         
         .input-field {
             flex: 1;
+            min-width: 0; /* TABLETOP MODE: the box gives way to a longer Send label */
             padding: 8px 12px;
             background-color: #1a1a1a;
             border: 1px solid #444;
@@ -979,6 +980,8 @@
             border-radius: 3px;
             cursor: pointer;
             font-weight: bold;
+            white-space: nowrap; /* TABLETOP MODE: "Waiting for the Narrator" stays on one line */
+            flex-shrink: 0;
         }
         
         .send-button:hover {
@@ -5479,14 +5482,17 @@
          * Synchronizes input field and portrait buttons state based on all processing conditions.
          * Ensures chat input and Send button stay disabled during portrait operations,
          * while portrait buttons also remain disabled to prevent duplicate requests.
+         * TABLETOP MODE: while the game answers, the box stays open and only Send waits.
          */
         function syncInputAndPortraitUiState() {
             const input = document.getElementById('user-input');
             const sendButton = document.getElementById('send-button');
             if (!input || !sendButton) return;
 
-            // Disable input/send if: not connected, game not started, backend processing, OR portrait operation active
-            const shouldDisable = !connected || !gameStarted || backendIsProcessing || portraitOperationInFlight;
+            // TABLETOP MODE: Box closes if not connected, not started, or a portrait operation is active.
+            // Send also waits while the backend is processing.
+            const shouldDisable = !connected || !gameStarted || portraitOperationInFlight;
+            const waitingForNarrator = !shouldDisable && backendIsProcessing;
 
             // Set placeholder based on portrait operation, backend processing, or default
             if (portraitOperationInFlight && portraitOperationMessage) {
@@ -5502,13 +5508,14 @@
             }
 
             input.disabled = shouldDisable;
-            sendButton.disabled = shouldDisable;
+            sendButton.disabled = shouldDisable || waitingForNarrator;
+            sendButton.textContent = waitingForNarrator ? 'Waiting for the Narrator' : 'Send';
 
             // Always update portrait button states (disable during any portrait operation)
             setPortraitButtonsDisabled(portraitOperationInFlight);
 
-            // Focus input only if enabled
-            if (!shouldDisable) {
+            // Focus input only when a line can be sent; never steal focus while waiting
+            if (!shouldDisable && !waitingForNarrator) {
                 setTimeout(() => input.focus(), 50);
             }
         }
@@ -5718,8 +5725,8 @@
             const items = document.querySelectorAll('.initiative-item');
             items.forEach(item => item.classList.remove('active'));
 
-            // The input field being enabled is our signal that it's the player's turn.
-            const isPlayerTurn = !document.getElementById('user-input').disabled;
+            // TABLETOP MODE: The Send button being enabled is our signal that it's the player's turn.
+            const isPlayerTurn = !document.getElementById('send-button').disabled;
 
             if (isPlayerTurn && playerName && initiativeOrder.length > 0) {
                 const playerItem = document.querySelector(`.initiative-item[data-name="${playerName}"]`);
@@ -6697,8 +6704,9 @@
                 // TABLETOP MODE: Auto-prefill input field for DM commands (e.g., /dmg after hit)
                 if (message.prefillInput && !skipAutoplay) {
                     const input = document.getElementById('user-input');
-                    input.value = message.prefillInput;
-                    input.focus();
+                    // TABLETOP MODE: never replace a line typed while the game answers, nor take focus then
+                    if (!backendIsProcessing || !input.value.trim()) input.value = message.prefillInput;
+                    if (!backendIsProcessing) input.focus();
                 }
                 
             } else if (message.type === 'user-input') {
@@ -6822,6 +6830,19 @@
         // --- END: Custom Scroller Logic ---
         
         // Socket event handlers
+        // TABLETOP MODE: retry immediately when a quiet page returns.
+        function reconnectSocketOnWake() {
+            if (!socket.connected) {
+                socket.disconnect();
+                socket.connect();
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') reconnectSocketOnWake();
+        });
+        window.addEventListener('focus', reconnectSocketOnWake);
+        window.addEventListener('online', reconnectSocketOnWake);
+
         socket.on('connect', () => {
             connected = true;
             document.getElementById('status-text').textContent = 'Connected';
@@ -6848,6 +6869,7 @@
             document.getElementById('status-indicator').classList.remove('connected');
             document.getElementById('user-input').disabled = true;
             document.getElementById('send-button').disabled = true;
+            document.getElementById('send-button').textContent = 'Send'; // TABLETOP MODE
         });
         
         socket.on('game_started', (data) => {
@@ -6855,8 +6877,6 @@
             gameStarted = true;
             syncStartButtonState();
             syncInputAndPortraitUiState(); // TABLETOP MODE: in-play placeholder at once
-            document.getElementById('user-input').disabled = false;
-            document.getElementById('send-button').disabled = false;
             document.getElementById('save-button').disabled = false;
             document.getElementById('load-button').disabled = false;
             document.getElementById('reset-button').disabled = false;
@@ -7211,6 +7231,8 @@
         function sendInput() {
             const input = document.getElementById('user-input');
             const value = input.value.trim();
+            // TABLETOP MODE: the server queues anything emitted, so hold the line in the box
+            if (backendIsProcessing || portraitOperationInFlight) return;
             if (value && connected && gameStarted) {
                 // In multi-PC mode, include the active character's name to tag the input
                 const characterName = window.active_character || null;
@@ -7239,6 +7261,9 @@
                 console.log('[HELP] Cannot show help - game not started');
                 return;
             }
+            
+            // TABLETOP MODE: do not replace a half-typed line while Send is waiting
+            if (backendIsProcessing || portraitOperationInFlight) return;
             
             input.value = '/help';
             sendInput();
@@ -10401,7 +10426,26 @@
             `;
         }
 
+        function resetJournalPageScroll() {
+            // TABLETOP MODE: Start each journal-tab render at the top of both columns.
+            leftPage.parentElement.scrollTop = 0;
+            rightPage.parentElement.scrollTop = 0;
+        }
+
+        function scrollDiaryToNewestEntry(hasRightEntries) {
+            const journalPage = hasRightEntries ? rightPage.parentElement : leftPage.parentElement;
+            const diaryEntries = journalPage.querySelectorAll('.diary-entry');
+            const lastEntry = diaryEntries[diaryEntries.length - 1];
+            if (!lastEntry) {
+                return;
+            }
+            const entryTop = lastEntry.getBoundingClientRect().top;
+            const pageTop = journalPage.getBoundingClientRect().top;
+            journalPage.scrollTop += entryTop - pageTop;
+        }
+
         function renderDiaryToPages(response) {
+            resetJournalPageScroll();
             if (!response || response.status !== 'success') {
                 leftPage.innerHTML = '<h2>Diary</h2><p class="journal-empty-state">Could not load diary data.</p>';
                 rightPage.innerHTML = '<div class="diary-download-wrap"><button class="diary-download-button" type="button" onclick="downloadStorySoFar(event)">Download the story so far...</button></div>';
@@ -10431,6 +10475,10 @@
 
             leftPage.innerHTML = leftHtml;
             rightPage.innerHTML = rightHtml;
+            // TABLETOP MODE: Open at the newest chapter without moving the window or other column.
+            if (entries.length > 0) {
+                scrollDiaryToNewestEntry(rightEntries.length > 0);
+            }
         }
 
         async function requestDiaryData() {
@@ -10453,6 +10501,7 @@
         }
 
         function setJournalView(viewName) {
+            resetJournalPageScroll();
             currentJournalView = viewName;
             journalTabQuests.classList.toggle('active', viewName === 'quests');
             journalTabDiary.classList.toggle('active', viewName === 'diary');
@@ -10543,6 +10592,7 @@
             if (currentJournalView !== 'quests') {
                 return;
             }
+            resetJournalPageScroll();
 
             if (response.error || !response.data || !response.data.plotPoints) {
                 console.error('Error fetching plot data:', response.error || 'No plot data available.');
@@ -10698,6 +10748,7 @@
             // Disable all controls as the backend is about to do something drastic
             document.getElementById('user-input').disabled = true;
             document.getElementById('send-button').disabled = true;
+            document.getElementById('send-button').textContent = 'Send'; // TABLETOP MODE
             document.querySelectorAll('.save-load-buttons button').forEach(b => b.disabled = true);
         }
 
@@ -10857,6 +10908,7 @@
                 // Disable input controls immediately
                 document.getElementById('user-input').disabled = true;
                 document.getElementById('send-button').disabled = true;
+                document.getElementById('send-button').textContent = 'Send'; // TABLETOP MODE
                 
                 // Attempt to close window (may fail in modern browsers)
                 try {

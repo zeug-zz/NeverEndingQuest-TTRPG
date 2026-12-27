@@ -1142,11 +1142,27 @@ class MultiPCCombatManager:
                         creature["currentHitPoints"] = target.hp
                         creature["status"] = target.status
 
+            # TABLETOP MODE: Keep the blow on the same snapshot as its HP change.
+            from core.combat.fight_blows import record_fight_blow
+
+            blow_actor = next(
+                (name for name in self._state.pc_states
+                 if _normalize_combat_identity(name) == _normalize_combat_identity(actor_name)),
+                None,
+            )
+            if target.type == CombatantType.PC:
+                record_fight_blow(encounter_data, blow_actor, target.name, "player", previous_hp, target.hp)
+
             # Sync enemy HP changes back to encounter_data for persistence
             # TABLETOP MODE: This ensures encounter file has updated HP when saved
             if target.type == CombatantType.ENEMY:
                 for creature in encounter_data.get("creatures", []):
                     if creature.get("name") == target.name:
+                        if creature.get("status") not in {"dead", "defeated", "unconscious"}:
+                            record_fight_blow(
+                                encounter_data, blow_actor, target.name, "enemy",
+                                creature.get("currentHitPoints"), target.hp,
+                            )
                         creature["currentHitPoints"] = target.hp
                         if target.status == "dead":
                             creature["status"] = "dead"

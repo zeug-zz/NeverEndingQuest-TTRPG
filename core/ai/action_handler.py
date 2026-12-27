@@ -1289,6 +1289,33 @@ def _filter_party_members_from_npc_roster(
     return filtered_npcs, removed_party_members
 
 
+# TABLETOP MODE: Said after a fight made only of player characters is dropped.
+NO_PLAYER_FIGHT_NOTE = (
+    "[SYSTEM] No fight was set up: a player character is never listed as an "
+    "enemy. Your narration was already shown; do not repeat it. Resolve the "
+    "shove or blow between player characters with a check and at most a scratch "
+    "through updateCharacterInfo. Do not send createEncounter for it."
+)
+
+
+def _enemy_person_name(label: Any) -> Any:
+    """'Vitreol|Commoner' names the person Vitreol; a plain label names itself."""
+    if not isinstance(label, str) or "|" not in label:
+        return label
+    own_name, _, stat_block = label.rpartition("|")
+    return own_name.strip() or stat_block
+
+
+def _note_given_this_turn(history: list, note: str) -> bool:
+    """True when the note already follows the latest player line."""
+    for message in reversed(history or []):
+        if message.get("role") == "user":
+            return False
+        if message.get("content") == note:
+            return True
+    return False
+
+
 def _get_active_combat_owner(party_tracker_data: Dict[str, Any]) -> str:
     """Resolve active combat encounter owner from in-memory or persisted tracker."""
     try:
@@ -1416,6 +1443,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         print(f"[DEBUG ACTION_HANDLER] Action received: {action}")
         debug("INITIALIZATION: Creating combat encounter", category="combat_processing")
 
+        only_party_enemies = False
         # TABLETOP MODE: Filter canonical party-PC identities from the NPC roster.
         # Party members remain players for every supported party size.
         try:
@@ -1443,10 +1471,42 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     print(
                         f"[DEBUG ACTION_HANDLER] TABLETOP MODE: Filtered party members from NPCs: {removed_party_members}"
                     )
+
+            # TABLETOP MODE: Nor is a party PC ever built a second time as an enemy.
+            monsters_list = parameters.get("monsters", [])
+            if party_members and monsters_list:
+                party_identities = {
+                    _normalize_party_character_identity(member)
+                    for member in party_members
+                } - {""}
+                enemies = [
+                    label
+                    for label in monsters_list
+                    if _normalize_party_character_identity(_enemy_person_name(label))
+                    not in party_identities
+                ]
+                if len(enemies) != len(monsters_list):
+                    parameters["monsters"] = enemies
+                    action["parameters"] = parameters
+                    only_party_enemies = not enemies
+                    info(
+                        f"TABLETOP MODE: Removed party members from encounter enemies; {len(enemies)} left",
+                        category="combat_processing",
+                    )
         except Exception as e:
             debug(
                 f"TABLETOP MODE: Error filtering party members from NPCs: {e}",
                 category="combat_processing",
+            )
+
+        if only_party_enemies:
+            # TABLETOP MODE: One follow-up per player line, so a repeat cannot loop.
+            if _note_given_this_turn(conversation_history, NO_PLAYER_FIGHT_NOTE):
+                return create_return(needs_update=True)
+            return create_return(
+                status="needs_response",
+                needs_update=True,
+                response_data={"note_after_reply": NO_PLAYER_FIGHT_NOTE},
             )
 
         # TABLETOP MODE: Scene-entity contract preflight.
@@ -3368,10 +3428,18 @@ Please use a valid location that exists in the current area ({current_area_id}) 
         try:
             rest_type = parameters.get("type", "short")
             target_characters = parameters.get("characters", [])
+            # TABLETOP MODE: Persist the player's Hit Dice opportunity independently of narration.
+            from core.ai.hit_dice import set_rest_window
+            if rest_type in ("long", "short"):
+                set_rest_window(rest_type == "short")
 
             # If no specific characters, apply to all party members
             if not target_characters:
                 target_characters = party_tracker_data.get("partyMembers", [])
+
+            # TABLETOP MODE: A long rest covers the whole party, whoever was named.
+            if rest_type == "long":
+                target_characters = _long_rest_names(target_characters, party_tracker_data)
 
             if not target_characters:
                 warning(
@@ -3680,6 +3748,26 @@ def _process_resurrect_character(parameters: dict, party_tracker_data: dict) -> 
         return {"applied": False, "error": f"Resurrection processing error: {str(e)}"}
 
 
+def _long_rest_names(named: list, party_tracker_data: dict) -> list:
+    """TABLETOP MODE: party characters, companions, then others named; one per sheet."""
+    from updates.update_character_info import (
+        find_character_file_fuzzy,
+        normalize_character_name,
+    )
+
+    companions = [
+        str(entry.get("name") or "").strip()
+        for entry in party_tracker_data.get("partyNPCs", [])
+        if isinstance(entry, dict)
+    ]
+    names: dict = {}
+    for name in [*party_tracker_data.get("partyMembers", []), *companions, *named]:
+        if name:
+            sheet = find_character_file_fuzzy(name) or name
+            names.setdefault(normalize_character_name(sheet), name)
+    return list(names.values())
+
+
 def _process_character_rest(
     character_name: str, rest_type: str, party_tracker_data: dict
 ) -> dict:
@@ -3783,12 +3871,28 @@ def _process_character_rest(
             current_hp = character_data.get("hitPoints", 0)
             max_hp = character_data.get("maxHitPoints", current_hp)
 
+            # TABLETOP MODE: Python writes restored HP and, for player characters,
+            # spent Hit Point Dice (SRD 5.2.1) in one sheet write; no model call.
+            rest_ops = []
             if current_hp < max_hp:
-                hp_diff = max_hp - current_hp
-                update_actions.append(
-                    f"Restores {hp_diff} hit points (HP {current_hp} -> {max_hp})"
+                rest_ops.append({"op": "hp_delta", "delta": max_hp - current_hp})
+                results["hp_restored"] = max_hp - current_hp
+            role = character_data.get("character_role")
+            if (_normalize_party_character_identity(character_name) in
+                {_normalize_party_character_identity(pc) for pc in party_tracker_data.get("partyMembers", [])}
+                and character_data.get("hitDiceRemaining", character_data["level"]) != character_data["level"]):
+                from utils.character_ops_routing import HitDiceBalance
+                rest_ops.append(HitDiceBalance(op="hit_dice_balance", value=character_data["level"]))
+                role = "player"
+            if rest_ops and not update_character_info(
+                matched_name or character_name, "", character_role=role, ops=rest_ops
+            ):
+                warning(
+                    f"REST: Failed to restore hit points for {character_name}",
+                    category="character_updates",
                 )
-                results["hp_restored"] = hp_diff
+                return None
+
         # Note: Short rest does NOT auto-heal - players must spend Hit Dice manually
 
         # Handle spell slots restoration
@@ -3876,6 +3980,10 @@ def _process_character_rest(
                     f"REST: Failed to update character {character_name}",
                     category="character_updates",
                 )
+                # TABLETOP MODE: Report HP already saved, not the failed rest.
+                if results["hp_restored"]:
+                    return {**results, "spell_slots_restored": 0,
+                            "features_reset": [], "exhaustion_reduced": False}
                 return None
         else:
             # No updates needed - character already fully rested

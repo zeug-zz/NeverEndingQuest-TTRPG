@@ -573,6 +573,7 @@ class TestApplyParseResultFailures(unittest.TestCase):
         """Inject only the encounter persistence function called by orchestration."""
         module = types.ModuleType("updates.update_encounter")
         module.update_encounter = mock.Mock(return_value=return_value)
+        module.apply_pc_encounter_damage = module.update_encounter
         return module, module.update_encounter
 
     def test_character_update_failure_returns_false(self):
@@ -601,7 +602,7 @@ class TestApplyParseResultFailures(unittest.TestCase):
         with mock.patch.dict(sys.modules, {
             "updates.update_character_info": updater_module,
             "updates.update_encounter": encounter_module,
-        }):
+        }), mock.patch("utils.combat_pc_action_parser.get_character_state", return_value={"hitPoints": 0}):
             ok = apply_pc_phase_parse_result(result, manager, SAMPLE_ENCOUNTER, "ENC-1", "Acheron")
 
         self.assertFalse(ok)

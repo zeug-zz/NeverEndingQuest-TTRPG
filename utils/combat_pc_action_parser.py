@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from utils.character_state_hygiene import is_mechanically_dead
 from utils.pc_manager import get_character_state
 from core.combat import narration as combat_narration
+from core.combat.fight_blows import add_fight_blow, fight_blow_line
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -976,6 +977,30 @@ def _extract_target_before_roll(text: str, roll: int) -> Optional[str]:
 # Apply parsed result
 # ---------------------------------------------------------------------------
 
+# TABLETOP MODE: Character HP belongs to the sheet; record only the actual
+# crossing after that sheet write, on the latest canonical encounter.
+def _record_character_blow(
+    encounter_id: str, encounter_data: Dict[str, Any], actor: Optional[str],
+    target: str, hp_before: Any, hp_after: Any,
+) -> None:
+    from utils.encoding_utils import safe_json_load
+    from utils.enhanced_logger import error
+    from utils.file_operations import safe_write_json
+
+    line = fight_blow_line(actor, target, "player", hp_before, hp_after)
+    if not line:
+        return
+    path = f"modules/encounters/encounter_{encounter_id}.json"
+    current = safe_json_load(path)
+    if not isinstance(current, dict):
+        error(f"Cannot load encounter {encounter_id} to record a fight blow", category="combat_persistence")
+        return
+    if add_fight_blow(current, line) and not safe_write_json(path, current):
+        error(f"Cannot save fight blow for encounter {encounter_id}", category="combat_persistence")
+        return
+    encounter_data["fightBlows"] = current["fightBlows"]
+
+
 def apply_pc_phase_parse_result(
     result: Dict[str, Any],
     multi_pc_manager: Any,
@@ -996,16 +1021,29 @@ def apply_pc_phase_parse_result(
     kind = result.get("kind", "")
     target_name = result.get("target_name")
     weapon_name = result.get("weapon_name")
+    # TABLETOP MODE: Do not name the generic actor fallback as a combatant.
+    blow_actor = next(
+        (row["name"] for row in encounter_data.get("creatures", [])
+         if isinstance(row, dict) and row.get("type") == "player"
+         and _normalize_name(row.get("name", "")) == _normalize_name(actor_name)),
+        None,
+    )
 
     # Apply encounter ops (enemy damage)
     encounter_ops = result.get("encounter_ops", [])
     if encounter_ops and encounter_id:
         try:
-            from updates.update_encounter import update_encounter
             changes = result.get("changes_text", "")
-            encounter_result = update_encounter(encounter_id, changes, ops=encounter_ops)
+            if blow_actor:
+                from updates.update_encounter import apply_pc_encounter_damage
+                encounter_result = apply_pc_encounter_damage(encounter_id, changes, encounter_ops, blow_actor)
+            else:
+                from updates.update_encounter import update_encounter
+                encounter_result = update_encounter(encounter_id, changes, ops=encounter_ops)
             if encounter_result is False:
                 return False
+            if isinstance(encounter_result, dict):
+                encounter_data.update(encounter_result)
         except Exception as e:
             from utils.enhanced_logger import error
             error(
@@ -1021,6 +1059,8 @@ def apply_pc_phase_parse_result(
             char_name = str(update.get("characterName", target_name or actor_name)).strip()
             char_ops = update.get("ops", [])
             char_changes = update.get("changes", result.get("changes_text", ""))
+            track_hp = encounter_id and any(op.get("op") == "hp_delta" for op in char_ops)
+            before = _load_authoritative_character_state(char_name) if track_hp else None
             try:
                 from updates.update_character_info import update_character_info
                 if not update_character_info(char_name, char_changes, ops=char_ops):
@@ -1032,6 +1072,12 @@ def apply_pc_phase_parse_result(
                     exception=e, category="combat_events",
                 )
                 return False
+            if before and encounter_id:
+                after = _load_authoritative_character_state(char_name) or {}
+                _record_character_blow(
+                    encounter_id, encounter_data, blow_actor, char_name,
+                    before.get("hitPoints"), after.get("hitPoints"),
+                )
 
     # Update manager state only after required deterministic mutations succeed
     if target_name:

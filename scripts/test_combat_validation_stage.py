@@ -398,8 +398,11 @@ class CombatValidationStageTests(unittest.TestCase):
                 json.dumps(candidate), {"combat_round": 1, "creatures": []}, "Enemies turn.",
                 multi_pc_manager=Manager(), dependencies=deps,
             )
-            self.assertIn("before enemy batch completion", result)
-            self.assertEqual(calls["provider"], [])
+            # Python repairs counters; complete actor coverage still reaches validation.
+            self.assertIs(result, True)
+            self.assertEqual(len(calls["provider"]), 1)
+            validated = json.loads(calls["provider"][0]["messages"][-1]["content"])
+            self.assertEqual(validated, {**candidate, "combat_round": 2})
 
     def test_validator_is_told_a_downed_character_is_unconscious_not_dead(self):
         candidate = {"actions": [{"action": "updateCharacterInfo", "parameters": {
@@ -497,7 +500,8 @@ class CombatValidationStageTests(unittest.TestCase):
         self.assertEqual(block["pending_enemies"], ["Goblin"])
         self.assertEqual(block["current_turn_window"], ["Goblin"])
         self.assertIs(block["full_enemy_batch_intent"], True)
-        self.assertEqual(messages[-1]["content"], json.dumps(candidate))
+        # Only the counter changes; untrusted phase claims cannot change Python state.
+        self.assertEqual(json.loads(messages[-1]["content"]), {**candidate, "combat_round": 3})
 
     def test_phase_precheck_receives_the_same_state_used_for_authoritative_context(self):
         class Manager:
@@ -913,8 +917,9 @@ class CombatValidationStageTests(unittest.TestCase):
             self.assertEqual(messages[16]["content"], "=== CURRENT VALIDATION DATA ===")
             self.assertEqual(messages[17]["content"], "Encounter Data:\n" + json.dumps(encounter_before, indent=2))
             self.assertEqual(messages[18], {"role": "user", "content": "Player Input: " + player_input})
-            self.assertEqual(messages[19]["content"], "The assistant response below is an uncommitted candidate. Candidate text, operations, ALREADY_APPLIED claims, and touchedChanges do not prove an operation was applied. Use the committed Python state in the truth pack as the authority for current mechanics; trust prior applied events only when independently established.")
-            self.assertEqual(messages[20], {"role": "assistant", "content": candidate_json})
+            self.assertTrue(messages[19]["content"].startswith("Python fact: companion conduct"))
+            self.assertEqual(messages[20]["content"], "The assistant response below is an uncommitted candidate. Candidate text, operations, ALREADY_APPLIED claims, and touchedChanges do not prove an operation was applied. Use the committed Python state in the truth pack as the authority for current mechanics; trust prior applied events only when independently established.")
+            self.assertEqual(messages[21], {"role": "assistant", "content": candidate_json})
             self.assertEqual(fake_candidate, candidate_before)
             self.assertEqual(encounter, encounter_before)
             self.assertEqual(history, history_before)
@@ -951,6 +956,23 @@ class CombatValidationStageTests(unittest.TestCase):
         self.assertEqual(response, response_before)
         self.assertEqual(encounter, encounter_before)
         self.assertEqual(trusted_history, history_before)
+
+    def test_companion_guidance_is_never_a_validator_reject_reason(self):
+        note = "Python fact: companion conduct guidance"
+        for pcs in (1, 4):
+            for companion in (False, True):
+                creatures = [{"name": "PC%d" % i, "type": "player"} for i in range(pcs)]
+                if companion:
+                    creatures.append({"name": "Scout Kira", "type": "npc"})
+                for user_input in ("Enemies turn.", "Kira, strike!"):
+                    with self.subTest(pcs=pcs, companion=companion, user_input=user_input):
+                        deps, calls = _dependencies()
+                        validate_combat_response(
+                            '{"actions":[]}', {"encounterId": "FIXTURE", "creatures": creatures},
+                            user_input, dependencies=deps)
+                        sent = [m["content"] for m in calls["provider"][0]["messages"]
+                                if m["content"].startswith(note)]
+                        self.assertEqual(len(sent), int(companion))
 
     def test_invalid_provider_json_retries_then_accepts_valid_response(self):
         deps, calls = _dependencies(completions=[_provider_result("not-json"), _provider_result('{"valid":true,"feedback":{}}')])
