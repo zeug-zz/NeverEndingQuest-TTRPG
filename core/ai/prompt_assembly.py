@@ -45,7 +45,7 @@ _SUMMARY_WRAPPER = re.compile(
 # The roster-layout Dungeon Master note; main.py already trims the other layout.
 _ROSTER_NOTE_START = "--- WORLD STATE ---"
 _NOTE_DATE = re.compile(r"Current date and time: ([^.\n]+)")
-REFUSED_SHEET_NOTE_PREFIX = "[SYSTEM] Character sheet update not applied: "
+FAILED_ACTION_NOTE_PREFIX = "[SYSTEM] Actions not applied: "  # TABLETOP MODE:
 # TABLETOP MODE: Exact starts of the failure notices our code stores as
 # "[SYSTEM] ..." system messages. Anything not listed here is kept.
 _FAILURE_NOTICE_STARTS = tuple(f"[SYSTEM] {text}" for text in (
@@ -668,13 +668,13 @@ def dedupe_main_system_prompt_messages(
 def order_conversation_messages(
     conversation_history: Messages, main_system_prompt_text: str
 ) -> Messages:
-    """Put system context first, but keep turn-bound sheet notes in place."""
+    """Put system context first, but keep turn-bound action notes in place."""
     main_prompt = None
     other_system_prompts = []
     non_system_messages = []
 
     for msg in conversation_history:
-        if msg["role"] == "system" and not msg["content"].startswith(REFUSED_SHEET_NOTE_PREFIX):
+        if msg["role"] == "system" and not msg["content"].startswith(FAILED_ACTION_NOTE_PREFIX):
             if msg["content"].startswith(main_system_prompt_text[:50]):
                 main_prompt = msg
             else:

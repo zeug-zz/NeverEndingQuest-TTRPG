@@ -78,20 +78,21 @@ def show_gift_not_moved(line: str) -> None:
     _print_dm(line)
 
 
-def show_sheet_not_changed(names: str) -> None:
-    """Name the affected characters without exposing model error details."""
-    _print_dm(f"The sheet was not changed for {names}. Please say that again or check the sheet.")
+def show_failed_action(kind: str, subjects: str) -> None:
+    """Report the outcome without exposing internal error details."""
+    lines = {
+        "updateCharacterInfo": f"The sheet was not changed for {subjects}. Please say that again or check the sheet.",
+        "transfer": f"The item did not change hands: {subjects}.",
+        "createEncounter": ENCOUNTER_FAILED_LINE,
+        "transitionLocation": "The party has not moved.",
+    }
+    _print_dm(lines.get(kind, "Part of that did not happen; please say it again."))
 
 
 def show_storyteller_unreachable() -> None:
     """Tell the player, in one plain line, that no reply is coming."""
     _print_dm(UNREACHABLE_LINE)
     status_ready()
-
-
-def show_encounter_failed() -> None:
-    """Tell the player, in one plain line, that no fight was started."""
-    _print_dm(ENCOUNTER_FAILED_LINE)
 
 
 def reports_unreachable_storyteller(model_step: Callable) -> Callable:

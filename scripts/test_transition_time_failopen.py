@@ -68,7 +68,7 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
         injected = next((a for a in dispatched
                          if a["action"] == "updateTime" and a not in actions), None)
         minutes = injected["parameters"]["timeEstimate"] if injected else None
-        log = next((message for message in logs if "Auto-applied updateTime=" in message), None)
+        log = next((message for message in logs if "Scheduled updateTime=" in message), None)
         return dispatched, injected, minutes, log
 
     def test_injects_update_time_when_transition_missing_time_same_area(self):
@@ -87,9 +87,9 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
         self.assertIn("STATE_SYNC", log)
         self.assertIn("cross_area=False", log)
 
-        # Verify synthetic action is first in modified list
-        self.assertEqual(modified[0]["action"], "updateTime")
-        self.assertEqual(modified[1]["action"], "transitionLocation")
+        # Travel time is applied only after the move succeeds.
+        self.assertEqual(modified[0]["action"], "transitionLocation")
+        self.assertEqual(modified[1]["action"], "updateTime")
 
     def test_injects_update_time_when_transition_missing_time_cross_area(self):
         """Test: Cross-area transition without updateTime gets 20-minute fallback."""
@@ -122,6 +122,17 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
         self.assertIsNone(minutes)
         self.assertIsNone(log)
         self.assertEqual(len(modified), 2, "Actions should remain unchanged")
+
+    def test_moves_explicit_time_after_transition_with_other_order_intact(self):
+        time = {"action": "updateTime", "parameters": {"timeEstimate": 15}}
+        move = {"action": "transitionLocation", "parameters": {"newLocation": "V05"}}
+        plot = {"action": "updatePlot"}
+        roll = {"action": "requestRoll"}
+        dispatched, injected, _, _ = self._simulate_fallback_logic(
+            [time, plot, move, roll], self.party_tracker_data, self.location_graph,
+        )
+        self.assertIsNone(injected)
+        self.assertEqual(dispatched, [plot, move, time, roll])
 
     def test_no_injection_for_non_transition_turn(self):
         """Test: No injection when no transitionLocation present."""
@@ -205,7 +216,7 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
         # Check no non-ASCII characters in log
         self.assertTrue(all(ord(c) < 128 for c in log), "Log must be ASCII only")
         self.assertIn("STATE_SYNC:", log)
-        self.assertIn("Auto-applied updateTime=", log)
+        self.assertIn("Scheduled updateTime=", log)
 
 
 if __name__ == "__main__":

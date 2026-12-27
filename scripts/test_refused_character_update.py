@@ -104,12 +104,100 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
             note, = [line for line in harness._contents("system") if REFUSAL in line]
             self.assertIn(f"Could not update {other}.", note)
 
-    def test_later_action_error_preserves_refusal_without_saving_failed_reply(self):
+    def test_later_action_error_shares_the_note_after_the_saved_reply(self):
         with harness._campaign(1, resumed=False):
-            self.assert_refusal(*self.play_turn(1, failure="error", other_status="error"),
-                                narrated=False)
-            self.assertNotIn(NARRATION, str(harness._contents("assistant")))
-            self.assertIn("[SYSTEM] Time update failed.", harness._contents("system"))
+            game, name = self.play_turn(1, failure="error", other_status="error")
+            self.assert_refusal(game, name)
+            note, = [line for line in harness._contents("system") if "Time update failed." in line]
+            self.assertIn(REFUSAL, note)
+
+    def check_failed_actions(self, actions, process, expected_calls, notice, *, seamless=False):
+        tracker = json.loads(Path("party_tracker.json").read_text())
+        history = [*harness._history(), {"role": "user", "content": harness.PLAYER}]
+        game = _Game(actions)
+        with mock.patch.object(harness.main.action_handler, "process_action",
+                               side_effect=process, create=True) as handler, \
+                mock.patch.object(harness.main, "ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR", seamless), \
+                mock.patch.object(harness.main, "generate_arrival_narration") as arrival, \
+                mock.patch("builtins.print", side_effect=game.show):
+            harness.main.process_ai_response(game.reply, tracker, {}, history)
+        arrival.assert_not_called()
+        self.assertEqual([call.args[0]["action"] for call in handler.call_args_list], expected_calls)
+        narration, = [i for i, line in enumerate(game.printed) if NARRATION in line]
+        correction, = [i for i, line in enumerate(game.printed) if notice in line]
+        self.assertLess(narration, correction)
+        self.assertFalse(any(REFUSAL in line for line in game.printed))
+        self.assertEqual(json.loads(Path("party_tracker.json").read_text()), tracker)
+        self.assertEqual(harness._contents("user").count(harness.PLAYER), 1)
+        self.assertFalse(any(line.startswith("Location transition:") for line in harness._contents("user")))
+        saved = harness._history()
+        self.assertEqual(saved[-2], {"role": "assistant", "content": game.reply})
+        self.assertEqual(sum(entry == saved[-2] for entry in saved), 1)
+        self.assertEqual(saved[-1]["role"], "system")
+        self.assertTrue(saved[-1]["content"].startswith("[SYSTEM] "))
+        self.assertIn(REFUSAL, saved[-1]["content"])
+        self.assertNotIn("Outer error", saved[-1]["content"])
+
+    def test_non_move_failures_continue_and_deduplicate(self):
+        for size in (1, 4):
+            for kind, notice in (
+                ("createEncounter", "The moment passes without a fight."),
+                ("updatePlot", "Part of that did not happen"),
+            ):
+                with self.subTest(size=size, kind=kind), harness._campaign(size, resumed=False):
+                    actions = [{"action": kind}, {"action": kind}, {"action": "updateTime"}]
+                    self.check_failed_actions(
+                        actions, lambda a, *_: {"status": "error", "error_message": REFUSAL}
+                        if a["action"] == kind else {"status": "continue"},
+                        [kind, kind, "updateTime"], notice,
+                    )
+
+    def test_move_error_skips_time_and_later_actions(self):
+        move = {"action": "transitionLocation", "parameters": {"newLocation": "V05"}}
+        time = {"action": "updateTime", "parameters": {"timeEstimate": 20}}
+        for size in (1, 4):
+            for seamless, before in ((False, []), (False, [time]), (True, [time])):
+                with self.subTest(size=size, seamless=seamless, explicit=bool(before)), \
+                        harness._campaign(size, resumed=False):
+                    self.check_failed_actions(
+                        [*before, move, {"action": "createEncounter"}],
+                        lambda *_: {"status": "error", "response_data": {"error_message": REFUSAL},
+                                    "error_message": "Outer error"},
+                        ["transitionLocation"], "The party has not moved.", seamless=seamless,
+                    )
+
+    def test_failed_transfer_names_both_characters_and_item(self):
+        with harness._campaign(4, resumed=False):
+            giver, receiver, *_ = json.loads(Path("party_tracker.json").read_text())["partyMembers"]
+            item = "Reliquary of Saint Rydal"
+            actions = [
+                {"action": "updateCharacterInfo", "parameters": {
+                    "characterName": name, "ops": [{"op": op, "item": item, "quantity": 1}],
+                }}
+                for name, op in ((giver, "inventory_remove"), (receiver, "inventory_add"))
+            ]
+            with mock.patch.object(harness.main, "execute_atomic_transfer_pair",
+                                   return_value={"ok": False, "error": REFUSAL}) as execute:
+                self.check_failed_actions(
+                    [*actions, {"action": "updateTime"}], lambda *_: {"status": "continue"},
+                    ["updateTime"], f"The item did not change hands: {item} from {giver} to {receiver}",
+                )
+            execute.assert_called_once()
+
+    def test_refused_move_hands_off_without_advancing_time(self):
+        move = {"action": "transitionLocation", "parameters": {"newLocation": "V05"}}
+        time = {"action": "updateTime", "parameters": {"timeEstimate": 20}}
+        for seamless in (False, True):
+            with self.subTest(seamless=seamless), harness._campaign(1, resumed=False):
+                tracker = json.loads(Path("party_tracker.json").read_text())
+                game = _Game([time, move])
+                with mock.patch.object(harness.main, "ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR", seamless), \
+                        mock.patch.object(harness.main.action_handler, "process_action", create=True,
+                                          return_value={"status": "needs_response"}) as handler, \
+                        mock.patch.object(harness.main, "_startup_narration", return_value=None) as handoff:
+                    harness.main.process_ai_response(game.reply, tracker, {}, harness._history())
+                self.assertEqual([call.args[0] for call in handler.call_args_list], [move])
+                handoff.assert_called_once()
 
     def test_recursive_followup_receives_the_note_once(self):
         with harness._campaign(1, resumed=False):
