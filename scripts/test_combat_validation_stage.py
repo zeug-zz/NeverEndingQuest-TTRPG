@@ -421,6 +421,52 @@ class CombatValidationStageTests(unittest.TestCase):
         self.assertEqual(1, len(facts))
         self.assertIn("Acheron is at 0 HP and unconscious (not dead)", facts[0])
 
+    def test_validator_gets_exact_prompt_companion_figures_without_rederiving(self):
+        # TABLETOP MODE: Effective cover AC and reserved dice have one Python owner.
+        from core.combat.enemy_turn import build_enemy_prompt, companion_damage_facts
+
+        class Manager:
+            combat_phase = "ENEMY_PHASE"
+            pc_phase_complete = True
+            pc_phase_event_ledger = []
+            pc_states = {}
+
+            def get_available_pcs(self): return []
+            def get_forbidden_actors(self): return []
+            def get_remaining_enemies_for_round(self): return ["Scout", "Bandit"]
+            def format_initiative_tracker(self, encounter_data):
+                return _initiative_tracker_text(["Scout", "Bandit"])
+
+        for pcs in (1, 4):
+            manager = Manager()
+            manager.pc_states = {"Hero%s" % n: SimpleNamespace(current_hp=10, max_hp=10)
+                                 for n in range(pcs)}
+            encounter = {"encounterId": "test", "combat_round": 1, "creatures": [
+                {"name": "Scout", "type": "npc"},
+                {"name": "Bandit", "type": "enemy", "currentHitPoints": 8, "armorClass": 12},
+                *[{"name": name, "type": "player"} for name in manager.pc_states],
+            ], "preroll_cache": {"rolls": (
+                "d4: [1] | d6: [1,2,5,6]\nScout: Attack[20] (1 attack available: Bow)")}}
+            sheet = {"attacksAndSpellcasting": [
+                {"name": "Bow", "attackBonus": 4, "damageDice": "1d6", "damageBonus": 4}]}
+            deps, calls = _dependencies()
+            with patch("utils.pc_manager.get_character_state",
+                       side_effect=lambda n: sheet if n == "Scout" else None):
+                prompt = build_enemy_prompt(encounter, {}, manager, [],
+                                            "Bandit: 17 (effective AC; base 12, half cover)")
+                expected = companion_damage_facts(encounter, manager)
+                self.assertIn("damage on a hit 15", "\n".join(expected))
+                self.assertIn("d6: [1,2]", prompt)
+                validate_combat_response(
+                    '{"combat_round":2,"actions":[]}', encounter, "Enemies turn.",
+                    multi_pc_manager=manager, dependencies=deps,
+                )
+            messages = [m["content"] for m in calls["provider"][0]["messages"]]
+            for fact in expected:
+                self.assertIn(fact, prompt)
+                self.assertIn(fact, messages)
+            self.assertTrue(any("never a reason to reject" in m for m in messages))
+
     def test_authoritative_phase_block_describes_exact_enemy_batch_and_calls_provider_once(self):
         class Manager:
             combat_phase = "ENEMY_PHASE"

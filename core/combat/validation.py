@@ -22,7 +22,9 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from core.combat.prompts import _extract_tracker_json_fence
 from core.combat.debug_dumps import combat_debug_dumps_enabled
-from core.combat.enemy_turn import authoritative_reply_round, down_facts, repair_reply_round
+from core.combat.enemy_turn import (
+    authoritative_reply_round, companion_damage_facts, down_facts, repair_reply_round,
+)
 # TABLETOP MODE: Filter durable history metadata at the validation provider boundary.
 from core.combat.turn_commit import conversation_history_for_prompt
 from utils.deterministic_mechanics_precheck import has_explicit_bookkeeping_correction_claim
@@ -679,6 +681,11 @@ def validate_combat_response(
             "and narration against those facts: legacy enemy dice math is model-applied."
         ) % expected_round})
     # TABLETOP MODE: Companion conduct is narrator guidance, not a rule to enforce.
+    if multi_pc_manager and user_input.strip() == "Enemies turn.":
+        current_validation_entries.extend(
+            {"role": "system", "content": fact}
+            for fact in companion_damage_facts(encounter_data, multi_pc_manager)
+        )
     if any(c.get("type") == "npc" for c in encounter_data.get("creatures", [])):
         current_validation_entries.append({"role": "system", "content": (
             "Python fact: companion conduct guidance (holding back, finishing blows, "

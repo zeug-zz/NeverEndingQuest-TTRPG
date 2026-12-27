@@ -198,6 +198,182 @@ def repair_reply_round(
     return ["combat_round set to Python fact %s" % expected]
 
 
+# TABLETOP MODE: Reserve companion damage at the tail, leaving enemy front reads intact.
+def _companion_attacks(name, rolls, foes, armor, sheet, pools):
+    """Return known per-die outcomes and a new pool, or fall back for the whole NPC."""
+    dice = _dice(rolls, name)
+    line = re.search(r"^" + re.escape(name) + r": Attack\[.*? \([^:]+: (.*)\)$", rolls, re.M)
+    attacks = sheet.get("attacksAndSpellcasting") if isinstance(sheet, Mapping) else None
+    if not dice or not line or not isinstance(attacks, list):
+        return None
+    names = line[1].split(" or " if len(dice) == 1 else ", ")
+    by_name = {a.get("name"): a for a in attacks if isinstance(a, Mapping)}
+    chosen = [by_name.get(n) for n in names]
+    if not chosen or (len(dice) > 1 and len(chosen) != len(dice)):
+        return None
+    if any(not a or type(a.get("attackBonus")) is not int
+           or type(a.get("damageBonus", 0)) is not int
+           or str(a.get("type", "")).lower() in ("spell", "spellcasting")
+           or not re.fullmatch(r"[1-9]\d*d[1-9]\d*", str(a.get("damageDice")))
+           for a in chosen):
+        return None
+    if any(type(armor.get(f["name"])) is not int for f in foes):
+        return None
+    remaining = {size: list(values) for size, values in pools.items()}
+    outcomes = []
+    # At most the generated attack dice and named sheet attacks are considered.
+    for index, die in enumerate(dice):
+        options = chosen if len(dice) == 1 else [chosen[index]]
+        # Alternative weapons share this die's reservation; reserve the largest
+        # tail slice needed per size, not one separate attack per option.
+        slot_pools = {size: list(values) for size, values in remaining.items()}
+        used = {}
+        for attack in options:
+            total = die + attack["attackBonus"]
+            hits = [f["name"] for f in foes if die == 20 or (
+                die != 1 and total >= armor[f["name"]])]
+            count, size = map(int, attack["damageDice"].split("d"))
+            count = count * (2 if die == 20 else 1) if hits else 0
+            values = slot_pools.get(size, [])
+            if count > len(values):
+                return None
+            spent = values[-count:] if count else []
+            used[size] = max(used.get(size, 0), count)
+            outcomes.append({
+                "die_index": index, "die": die, "attack": attack["name"],
+                "total": total, "hits": hits, "dice": spent,
+                "bonus": attack.get("damageBonus", 0),
+                "shape": (attack["attackBonus"], attack["damageDice"], attack.get("damageBonus", 0)),
+                "damage": max(0, sum(spent) + attack.get("damageBonus", 0)) if hits else 0,
+            })
+        for size, count in used.items():
+            if count:
+                del remaining[size][-count:]
+    return outcomes, remaining
+
+
+def _companion_context_key(encounter, manager):
+    return (encounter.get("encounterId"), encounter.get("combat_round", encounter.get("current_round", 1)),
+            str(encounter.get("preroll_cache", {}).get("rolls", "")),
+            tuple(manager.get_remaining_enemies_for_round()),
+            tuple((c.get("name"), c.get("type"), c.get("currentHitPoints"),
+                   c.get("armorClass"), c.get("status"))
+                  for c in encounter.get("creatures", [])))
+
+
+def companion_damage_facts(encounter: Mapping[str, Any], manager: Any) -> List[str]:
+    """Read the exact Python figures supplied to this pending enemy batch's prompt."""
+    context = getattr(manager, "companion_damage_context", None)
+    if not isinstance(context, dict) or context.get("key") != _companion_context_key(encounter, manager):
+        return []
+    return list(context["facts"])
+
+
+def _prepare_companion_damage(encounter, manager, armor):
+    from utils.pc_manager import get_character_state
+
+    context = getattr(manager, "companion_damage_context", None)
+    key = _companion_context_key(encounter, manager)
+    if isinstance(context, dict) and context.get("key") == key and context.get("armor") == armor:
+        return context["known"], context["pool"]
+    rolls = str(encounter.get("preroll_cache", {}).get("rolls", ""))
+    pool_line = re.search(r"^d4: \[.*$", rolls, re.M)
+    pools = {int(size): [int(v) for v in re.findall(r"\d+", values)]
+             for size, values in re.findall(r"\bd(\d+): \[([\d,\s]*)\]", pool_line[0] if pool_line else "")}
+    creatures = {c.get("name"): c for c in encounter.get("creatures", [])}
+    foes = [c for c in creatures.values() if c.get("type") == "enemy" and _alive(c)]
+    facts, known = [], {}
+    for name in manager.get_remaining_enemies_for_round():
+        creature = creatures.get(name, {})
+        if creature.get("type") != "npc" or not _alive(creature):
+            continue
+        result = _companion_attacks(name, rolls, foes, armor, get_character_state(name), pools)
+        if result is None:
+            continue
+        outcomes, pools = result
+        known[name] = outcomes
+        differs = len({o["shape"] for o in outcomes}) > 1
+        for o in outcomes:
+            facts.append("Python fact: %s attack %s%s: die %s, total to hit %s; hits %s; "
+                         "damage on a hit %s (reserved dice %s, bonus %+d)%s." % (
+                             name, o["die_index"] + 1, " (%s)" % o["attack"] if differs else "",
+                             o["die"], o["total"], ", ".join(o["hits"]) or "none",
+                             o["damage"], o["dice"], o["bonus"],
+                             "; critical: doubled damage dice" if o["die"] == 20 else ""))
+    if facts:
+        facts.insert(0, "Python fact: companion attack figures below are authoritative. Use "
+                     "these exact totals, hit targets and damage; narrate them, do not "
+                     "recalculate. Their reserved dice are unavailable to every other actor "
+                     "even if a companion holds back. Alternatives for one die are choices, not extra attacks.")
+    pool_text = " | ".join("d%s: [%s]" % (size, ",".join(map(str, values)))
+                           for size, values in pools.items())
+    pool_text = pool_text if pools else (pool_line[0] if pool_line else "")
+    manager.companion_damage_context = {
+        "key": key, "armor": armor, "facts": facts, "known": known, "pool": pool_text,
+    }
+    return known, pool_text
+
+
+# TABLETOP MODE: Only current-round structured PC actions protect the last blow.
+def _player_attacked(encounter, manager):
+    current = encounter.get("combat_round", encounter.get("current_round", 1))
+    return any(e.get("round") == current and e.get("phase") == "PC_PHASE"
+               and e.get("actor") in manager.pc_states
+               and e.get("kind") in {
+                   "attack_miss", "attack_hit_pending_damage", "attack_damage", "spell_damage",
+               } for e in getattr(manager, "pc_phase_event_ledger", []))
+
+
+def record_pc_enemy_hp_loss(
+    before: Mapping[str, Any], after: Mapping[str, Any], manager: Any, source_key: str,
+) -> None:
+    """Record model-resolved enemy HP loss only after a successful PC-phase commit."""
+    if manager is None or manager.combat_phase != "PC_PHASE" or not manager.current_pc_name:
+        return
+    old = {c.get("name"): c.get("currentHitPoints") for c in before.get("creatures", [])
+           if c.get("type") == "enemy"}
+    losses = [c["name"] for c in after.get("creatures", []) if c.get("type") == "enemy"
+              and type(old.get(c.get("name"))) is int
+              and type(c.get("currentHitPoints")) is int
+              and c["currentHitPoints"] < old[c["name"]]]
+    if losses:
+        manager.record_pc_phase_event(
+            "attack_damage", manager.current_pc_name,
+            facts={"enemy_hp_loss": losses, "source": "committed_pc_phase_hp_loss"},
+            source_key="companion-last-blow:" + source_key,
+            round_number=before.get("combat_round", before.get("current_round", 1)),
+            phase="PC_PHASE",
+        )
+
+
+def _companion_targets(known, foes, leader):
+    """Conservative maximum per foe; one attack die cannot spend two alternatives."""
+    possible, lines = {}, []
+    for name, outcomes in known.items():
+        held = []
+        for foe in foes:
+            target = foe["name"]
+            per_die = {}
+            for outcome in outcomes:
+                if target in outcome["hits"]:
+                    index = outcome["die_index"]
+                    per_die[index] = max(per_die.get(index, 0), outcome["damage"])
+            damage = sum(per_die.values())
+            hp = foe.get("currentHitPoints")
+            if target == leader or (damage and type(hp) is int
+                                     and possible.get(target, 0) + damage >= hp):
+                held.append(target)
+            possible[target] = possible.get(target, 0) + damage
+        allowed = [f["name"] for f in foes if f["name"] not in held]
+        hits = {target for outcome in outcomes for target in outcome["hits"]}
+        lines.append("%s may attack: %s; must leave: %s, unless a player asked it to. %s" % (
+            name, ", ".join(allowed) or "none", ", ".join(held) or "none",
+            "Every possible hit is on a foe to leave: do not attack; guard, distract, "
+            "bind or warn instead." if hits and hits.issubset(held) else
+            "Against foes to leave, guard, distract, bind or warn instead."))
+    return lines
+
+
 def build_enemy_prompt(
     encounter: Mapping[str, Any], definitions: Mapping[str, Any],
     manager: Any, ally_lines: Sequence[str], armor_block: str = "",
@@ -206,6 +382,14 @@ def build_enemy_prompt(
     rolls = str(encounter.get("preroll_cache", {}).get("rolls", ""))
     creatures = {c.get("name"): c for c in encounter.get("creatures", [])}
     pending = manager.get_remaining_enemies_for_round()
+    # TABLETOP MODE: Read the very same effective AC (including cover) as the prompt.
+    armor = dict(line.split(": ", 1) for line in armor_block.splitlines() if ": " in line)
+    numeric_armor = {c["name"]: c.get("armorClass") for c in creatures.values()}
+    for name, value in armor.items():
+        match = re.match(r"^\d+\b", value)
+        if match:
+            numeric_armor[name] = int(match[0])
+    known, pool_text = _prepare_companion_damage(encounter, manager, numeric_armor)
     # TABLETOP MODE: Companions support the players, with this turn's known facts.
     allies_act = any(creatures.get(n, {}).get("type") == "npc" for n in pending)
     companion_turn = []
@@ -213,32 +397,39 @@ def build_enemy_prompt(
         foes = [c for c in creatures.values() if c.get("type") == "enemy"]
         maxima = [c["maxHitPoints"] for c in foes if type(c.get("maxHitPoints")) is int]
         leaders = [c["name"] for c in foes if maxima and c.get("maxHitPoints") == max(maxima)]
-        many = len(foes) > 1  # TABLETOP MODE: a lone enemy is not a leader.
+        living = [c for c in foes if _alive(c)]
+        many = len(living) > 1  # TABLETOP MODE: Dead foes do not make a leader.
+        leader = (leaders[0] if many and len(leaders) == 1
+                  and any(c["name"] == leaders[0] for c in living) else None)
         down_pcs = [n for n, c in creatures.items() if c.get("type") == "player"
                     and n in manager.pc_states and manager.pc_states[n].current_hp <= 0]
+        standing = any(n in manager.pc_states and manager.pc_states[n].current_hp > 0
+                       for n, c in creatures.items() if c.get("type") == "player")
+        restricted = standing and not down_pcs and _player_attacked(encounter, manager)
         companion_turn = [
             "COMPANION TURN: A companion guards, distracts, binds, heals, warns, or "
             "strikes at what threatens a player character. " + (
                 "The finishing blow and the leader belong to the players; hold back "
-                "from likely finishing blows and leave the leader to them" if many else
+                "from likely finishing blows and leave the leader to them" if leader else
                 "The finishing blow belongs to the players; hold back from likely "
                 "finishing blows") + ", unless a player explicitly asks for it "
-            "in the conversation. Follow that request, not an invented order. Before a "
-            "companion attacks, compare its damage with that enemy's current HP; if "
-            "it would reach 0, the companion guards, distracts, binds, or warns instead.",
+            "in the conversation. Follow that request, not an invented order."
+            if restricted else
+            "COMPANION TURN: Players passed without attacking this round or a player is "
+            "down. Companions MAY finish foes, including a lone foe"
+            + (" and fight the leader" if leader else "")
+            + "; a fight where players only /end must still be able to end.",
             "Python fact: enemy HP now: " + "; ".join("%s %s/%s" % (
                 c["name"], c.get("currentHitPoints"), c.get("maxHitPoints")) for c in foes),
-            *(["Python fact: leader (unique highest maxHitPoints): " + (
-                leaders[0] if len(leaders) == 1 else "none (no unique highest).")]
-              if many else []),
+            *(["Python fact: leader (unique highest maxHitPoints): " + leader] if leader else []),
+            *(_companion_targets(known, living, leader) if restricted else []),
         ]
         if down_pcs:
             companion_turn.append(
                 "Python fact: player character down: %s. Exception this turn: companions "
                 "may finish enemies%s to protect the party." % (
-                    ", ".join(down_pcs), " or fight the leader" if many else ""))
+                    ", ".join(down_pcs), " or fight the leader" if leader else ""))
     # The host's AC lines already carry cover.
-    armor = dict(line.split(": ", 1) for line in armor_block.splitlines() if ": " in line)
     enemies, targets = [], []
     for name in pending:
         creature = creatures.get(name, {})
@@ -260,7 +451,6 @@ def build_enemy_prompt(
                 ", down" if state.current_hp <= 0 else ""))
     targets += ["- %s (ally NPC), AC %s" % (line, armor.get(line.split(":")[0], "?"))
                 for line in ally_lines]
-    pools = re.search(r"^d4: \[.*$", rolls, re.M)
     saves = [line for line in rolls.splitlines() if "STR:" in line and any(
         line.startswith("%s:" % n) and (c.get("type") == "npc" or (
             c.get("type") == "enemy" and _alive(c))) for n, c in creatures.items())]
@@ -272,7 +462,8 @@ def build_enemy_prompt(
         "--- DICE POOLS ---",
         "Damage dice: in list order, for hits only (natural 20: twice as many); "
         "never reuse a die spent this round.",
-        pools.group(0) if pools else "",
+        pool_text,
+        *companion_damage_facts(encounter, manager),
         *(["Saving throw dice:", *saves] if saves else []),
         "One attack die is one attack.",
         "Hit: die + bonus >= target AC. Natural 1 misses. A miss has no damage and "

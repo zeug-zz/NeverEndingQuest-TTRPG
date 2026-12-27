@@ -36,7 +36,10 @@ with patch("utils.ai_client_factory.create_chat_client", return_value=SimpleName
      patch("os.makedirs", side_effect=_import_makedirs):
     from core.combat import combat_manager
 from core.combat.commands import split_end_combat
-from core.combat.enemy_turn import build_enemy_prompt, check_enemy_reply, down_facts
+from core.combat.enemy_turn import (
+    build_enemy_prompt, check_enemy_reply, companion_damage_facts, down_facts,
+    record_pc_enemy_hp_loss,
+)
 from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
 from core.combat.persistence import PARTY_DOWN_LINE
 from core.combat.turn_recovery import TURN_FAILED_LINE
@@ -541,6 +544,169 @@ class EnemyTurnCheckTests(unittest.TestCase):
         self.assertEqual(1, prompt.count("rarely all on one"))
 
 
+class CompanionDamageFactsTests(unittest.TestCase):
+    """TABLETOP MODE: Real prompt math, with no sheet IO or model calls."""
+
+    def scenario(self, pcs=1, dice=(12,), pool="1,2,3,4,5,6"):
+        turn = CompanionAttackTests().companion_turn(pcs)
+        turn.encounter["preroll_cache"]["rolls"] += (
+            "\nScout Kira: %s (%s attack%s available: %s)\n"
+            % (", ".join("Attack[%s]" % die for die in dice), len(dice),
+               "s" if len(dice) != 1 else "", ", ".join(["Bow"] * len(dice))))
+        turn.encounter["preroll_cache"]["rolls"] = turn.encounter["preroll_cache"]["rolls"].replace(
+            "d4: [3,2,4] | d6: [1]", "d4: [3,2,4] | d6: [%s]" % pool)
+        self.sheets = {"Scout Kira": {"attacksAndSpellcasting": [
+            {"name": "Bow", "attackBonus": 4, "damageDice": "1d6", "damageBonus": 4}]}}
+        return turn
+
+    def prompt(self, turn, armor=""):
+        with patch("utils.pc_manager.get_character_state", self.sheets.get):
+            return build_enemy_prompt(turn.encounter, turn.definitions, turn, [], armor)
+
+    def test_bonus_crit_and_tail_reservation_for_one_and_four_pcs(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                turn = self.scenario(pcs, (12, 20, 1))
+                before = json.dumps(turn.encounter, sort_keys=True)
+                prompt = self.prompt(turn)
+                self.assertIn("die 12, total to hit 16; hits Giant Rat_1, Giant Rat_2", prompt)
+                self.assertIn("damage on a hit 10 (reserved dice [6], bonus +4)", prompt)
+                self.assertIn("damage on a hit 13 (reserved dice [4, 5], bonus +4)", prompt)
+                self.assertIn("critical: doubled damage dice", prompt)
+                self.assertIn("die 1, total to hit 5; hits none; damage on a hit 0", prompt)
+                self.assertIn("d6: [1,2,3]", prompt)
+                self.assertNotIn("d6: [1,2,3,4,5,6]", prompt)
+                self.assertEqual(before, json.dumps(turn.encounter, sort_keys=True))
+                for fact in companion_damage_facts(turn.encounter, turn):
+                    self.assertIn(fact, prompt)
+                # Retries use the same facts even if a sheet is no longer readable.
+                self.sheets.clear()
+                self.assertEqual(prompt, self.prompt(turn))
+                turn.encounter["combat_round"] = 2
+                self.assertEqual([], companion_damage_facts(turn.encounter, turn))
+
+    def test_cover_and_natural_rolls_use_prompt_ac(self):
+        turn = self.scenario(dice=(12, 20, 1))
+        prompt = self.prompt(turn, "Giant Rat_1: 17 (effective AC; base 12, three-quarters cover)\n"
+                                  "Giant Rat_2: 100")
+        self.assertIn("die 12, total to hit 16; hits none", prompt)
+        self.assertIn("die 20, total to hit 24; hits Giant Rat_1, Giant Rat_2", prompt)
+        self.assertIn("die 1, total to hit 5; hits none", prompt)
+        self.assertIn("d6: [1,2,3,4]", prompt)
+
+    def test_exact_ac_boundary_zero_bonus_and_natural_one(self):
+        turn = self.scenario(dice=(12, 1))
+        attack = self.sheets["Scout Kira"]["attacksAndSpellcasting"][0]
+        attack.update(attackBonus=0, damageBonus=0)
+        prompt = self.prompt(turn)
+        self.assertIn("die 12, total to hit 12; hits Giant Rat_1, Giant Rat_2", prompt)
+        self.assertIn("damage on a hit 6 (reserved dice [6], bonus +0)", prompt)
+        turn = self.scenario(dice=(1,))
+        self.sheets["Scout Kira"]["attacksAndSpellcasting"][0]["attackBonus"] = 100
+        prompt = self.prompt(turn)
+        self.assertIn("die 1, total to hit 101; hits none", prompt)
+        self.assertIn("d6: [1,2,3,4,5,6]", prompt)
+
+    def test_fallback_is_whole_companion_and_does_not_reserve_dice(self):
+        for bad in ({}, {"name": "Bow", "attackBonus": 4, "damageDice": "spell"},
+                    {"name": "Bow", "type": "spell", "attackBonus": 4, "damageDice": "1d6"},
+                    {"name": "Bow", "damageDice": "1d6"},
+                    {"name": "Bow", "attackBonus": "4", "damageDice": "1d6"}):
+            turn = self.scenario()
+            self.sheets["Scout Kira"] = {"attacksAndSpellcasting": [bad]}
+            prompt = self.prompt(turn)
+            self.assertEqual([], companion_damage_facts(turn.encounter, turn))
+            self.assertIn("d6: [1,2,3,4,5,6]", prompt)
+        turn = self.scenario(dice=(12, 20), pool="6,5")
+        self.assertIn("d6: [6,5]", self.prompt(turn))
+        self.assertEqual([], companion_damage_facts(turn.encounter, turn))
+
+    def test_attack_names_only_when_mechanics_differ(self):
+        turn = self.scenario(dice=(12, 12))
+        self.sheets["Scout Kira"]["attacksAndSpellcasting"].append(
+            {"name": "Dagger", "attackBonus": 2, "damageDice": "1d4", "damageBonus": 1})
+        turn.encounter["preroll_cache"]["rolls"] = turn.encounter["preroll_cache"]["rolls"].replace(
+            "available: Bow, Bow", "available: Bow, Dagger")
+        prompt = self.prompt(turn)
+        self.assertIn("attack 1 (Bow):", prompt)
+        self.assertIn("attack 2 (Dagger):", prompt)
+        self.assertIn("damage on a hit 5 (reserved dice [4], bonus +1)", prompt)
+
+    def test_alternative_attacks_share_one_die_reservation(self):
+        turn = self.scenario(pool="6")
+        self.sheets["Scout Kira"]["attacksAndSpellcasting"].append(
+            {"name": "Dagger", "attackBonus": 4, "damageDice": "1d6", "damageBonus": 1})
+        turn.encounter["preroll_cache"]["rolls"] = turn.encounter["preroll_cache"]["rolls"].replace(
+            "available: Bow)", "available: Bow or Dagger)")
+        prompt = self.prompt(turn)
+        self.assertIn("attack 1 (Bow):", prompt)
+        self.assertIn("attack 1 (Dagger):", prompt)
+        self.assertIn("d6: []", prompt)
+        self.assertIn("damage on a hit 10", prompt)
+        self.assertIn("damage on a hit 7", prompt)
+
+    def test_finishing_restriction_and_pass_exception_for_both_party_sizes(self):
+        for pcs in (1, 4):
+            turn = self.scenario(pcs)
+            # Keep a dead foe in the encounter; this is still a lone living foe.
+            turn.encounter["creatures"][1]["currentHitPoints"] = 0
+            prompt = self.prompt(turn)
+            self.assertIn("Scout Kira may attack: none; must leave: Giant Rat_1", prompt)
+            self.assertIn("Every possible hit is on a foe to leave: do not attack", prompt)
+            self.assertNotIn("leader (unique highest", prompt)
+            turn.pc_phase_event_ledger = []
+            prompt = self.prompt(turn)
+            self.assertIn("Companions MAY finish foes, including a lone foe", prompt)
+            self.assertNotIn("must leave:", prompt)
+            turn.pc_phase_event_ledger = [
+                {"round": 0, "phase": "PC_PHASE", "actor": "Acheron", "kind": "attack_damage"}]
+            self.assertIn("Companions MAY finish foes", self.prompt(turn))
+            turn.pc_phase_event_ledger[0]["round"] = 1
+            turn.pc_states["Acheron"].current_hp = 0
+            self.assertIn("Companions MAY finish foes", self.prompt(turn))
+
+    def test_two_companions_cumulative_damage_uses_initiative_order(self):
+        turn = self.scenario(pool="1,2,3,4,5,6")
+        turn.encounter["creatures"][0]["currentHitPoints"] = 19
+        turn.encounter["creatures"][1]["currentHitPoints"] = 0
+        turn.encounter["creatures"].append({"name": "Dunn", "type": "npc"})
+        self.sheets["Dunn"] = self.sheets["Scout Kira"]
+        turn.encounter["preroll_cache"]["rolls"] += "\nDunn: Attack[12] (1 attack available: Bow)"
+        turn.get_remaining_enemies_for_round = lambda: ["Scout Kira", "Dunn", "Giant Rat_1"]
+        prompt = self.prompt(turn)
+        self.assertIn("Scout Kira may attack: Giant Rat_1; must leave: none", prompt)
+        self.assertIn("Dunn may attack: none; must leave: Giant Rat_1", prompt)
+        self.assertIn("d6: [1,2,3,4]", prompt)
+
+    def test_dead_leader_is_not_replaced_by_next_highest(self):
+        turn = self.scenario()
+        turn.encounter["creatures"].append({
+            "name": "Dead Boss", "type": "enemy", "currentHitPoints": 0, "maxHitPoints": 100})
+        turn.encounter["creatures"][0]["maxHitPoints"] = 12
+        prompt = self.prompt(turn)
+        self.assertNotIn("leader (unique highest", prompt)
+        self.assertNotIn("and the leader belong", prompt)
+
+    def test_committed_pc_hp_loss_records_round_scoped_attack(self):
+        from core.combat.multi_pc.manager import MultiPCCombatManager
+        manager = MultiPCCombatManager()
+        manager.initialize_from_party({"partyMembers": ["Acheron"]})
+        manager.current_round = 3
+        manager.pc_phase_complete = False
+        before = {"combat_round": 3, "creatures": [
+            {"name": "Bandit", "type": "enemy", "currentHitPoints": 10}]}
+        after = {"creatures": [{"name": "Bandit", "type": "enemy", "currentHitPoints": 4}]}
+        record_pc_enemy_hp_loss(before, after, manager, "turn-1")
+        record_pc_enemy_hp_loss(before, after, manager, "turn-1")
+        events = manager.pc_phase_event_ledger
+        self.assertEqual(1, len(events))
+        self.assertEqual(("attack_damage", "PC_PHASE", 3, "Acheron"),
+                         tuple(events[0][k] for k in ("kind", "phase", "round", "actor")))
+        manager.pc_phase_complete = True
+        record_pc_enemy_hp_loss(before, after, manager, "turn-2")
+        self.assertEqual(1, len(events))
+
+
 class DownIsNotDeadTests(unittest.TestCase):
     def facts(self, sheet, *ops, name="Acheron"):
         encounter = {"creatures": [{"name": "Acheron", "type": "player"},
@@ -611,6 +777,8 @@ class CompanionAttackTests(unittest.TestCase):
         turn.encounter["creatures"].append({"name": "Scout Kira", "type": "npc"})
         pending = ["Giant Rat_1", "Giant Rat_2"] + (["Scout Kira"] if acting else [])
         turn.get_remaining_enemies_for_round = lambda: pending
+        turn.pc_phase_event_ledger = [
+            {"round": 1, "phase": "PC_PHASE", "actor": "Acheron", "kind": "attack_miss"}]
         return turn
 
     def test_companion_support_rule_and_turn_facts_for_one_and_four_pcs(self):
@@ -622,7 +790,7 @@ class CompanionAttackTests(unittest.TestCase):
                     prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
                 self.assertIn("The finishing blow and the leader belong to the players", prompt)
                 self.assertIn("unless a player explicitly asks", prompt)
-                self.assertIn("compare its damage with that enemy's current HP", prompt)
+                self.assertNotIn("compare its damage with that enemy's current HP", prompt)
                 self.assertIn("leader (unique highest maxHitPoints): Giant Rat_1", prompt)
                 self.assertIn("Giant Rat_1 7/12; Giant Rat_2 7/7", prompt)
                 self.assertIn("<guards|distracts|binds|heals|warns|attacks>", prompt)
@@ -650,15 +818,15 @@ class CompanionAttackTests(unittest.TestCase):
                     prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
                 companion = prompt[prompt.index("COMPANION TURN"):prompt.index("Ally NPCs (")]
                 self.assertNotIn("leader", companion)
-                self.assertIn("The finishing blow belongs to the players", companion)
-                self.assertIn("compare its damage with that enemy's current HP", companion)
+                self.assertIn("Companions MAY finish foes", companion)
+                self.assertNotIn("compare its damage", companion)
                 self.assertIn("companions may finish enemies to protect the party", companion)
 
     def test_tied_enemies_have_no_leader(self):
         turn = self.companion_turn(4)
         with patch("utils.pc_manager.get_character_state", return_value=None):
             prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
-        self.assertIn("none (no unique highest)", prompt)
+        self.assertNotIn("leader (unique highest", prompt)
 
     def test_non_attack_companion_plans_are_accepted(self):
         for pcs in (1, 4):

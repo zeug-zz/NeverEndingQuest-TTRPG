@@ -198,6 +198,8 @@ class MultiPCCombatManager:
     pc_phase_event_ledger: List[Dict[str, Any]] = field(default_factory=list)
     pc_phase_event_keys: Dict[str, int] = field(default_factory=dict)
     pc_phase_event_sequence: int = 0
+    # TABLETOP MODE: Transient figures shared by the enemy prompt and validator.
+    companion_damage_context: Optional[Dict[str, Any]] = None
 
     # TABLETOP MODE: Deterministic death-save tracking
     # Maps PC name -> round number when death save was resolved this PC phase.

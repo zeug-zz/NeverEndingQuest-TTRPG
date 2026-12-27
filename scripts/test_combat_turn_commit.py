@@ -442,7 +442,17 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
                         for name in names
                     ],
                 }
+                # TABLETOP MODE: Free-text damage has no command-parser ledger entry.
+                encounter["creatures"].append({
+                    "name": "Bandit", "type": "enemy", "currentHitPoints": 10,
+                })
                 state = {encounter_path: copy.deepcopy(encounter)}
+                encounter["creatures"][-1]["currentHitPoints"] = 4
+                ledger = []
+                manager = SimpleNamespace(
+                    combat_phase="PC_PHASE", current_pc_name="Acheron",
+                    record_pc_phase_event=lambda *args, **kwargs: ledger.append((args, kwargs)),
+                )
                 for name, path in path_manager.character_paths.items():
                     state[path] = build_capture_character_payload(name, 18)
                 events = []
@@ -467,6 +477,7 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
                     for name in names
                 }
                 with (
+                    patch.object(combat_manager, "get_combat_manager", return_value=manager),
                     patch.object(combat_manager, "safe_json_load", side_effect=read_json),
                     patch.object(combat_manager, "safe_write_json", side_effect=write_json),
                     patch.object(
@@ -503,6 +514,9 @@ class CombatTurnCommitCoordinatorTests(unittest.TestCase):
                 self.assertFalse(result.replayed)
                 self.assertTrue(replay.replayed)
                 self.assertEqual(events, [])
+                self.assertEqual(1, len(ledger))
+                self.assertEqual(("attack_damage", "Acheron"), ledger[0][0])
+                self.assertEqual(["Bandit"], ledger[0][1]["facts"]["enemy_hp_loss"])
                 for name, path in path_manager.character_paths.items():
                     self.assertEqual(state[path]["hitPoints"], 19)
                     self.assertEqual(
