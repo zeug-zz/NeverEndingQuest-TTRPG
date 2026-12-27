@@ -61,11 +61,65 @@ class JournalChaptersTests(unittest.TestCase):
                 self.assertEqual(len(shown["entries"]), 57)
                 for i, (page, entry) in enumerate(zip(shown["entries"], entries), 1):
                     self.assertEqual(page["summary"], entry["summary"])
-                    self.assertEqual(page["heading"], f"Chapter {i}: Hall {i-1}, 1492 Ches {58-i} at 09:15:00")
+                    self.assertEqual(page["heading"], f"Chapter {i}: Hall {i-1}, Ches {58-i}, morning")
                 self.assertNotIn("draft", shown)
                 self.assertNotIn("players_diary", shown)
                 self.assertEqual(before, {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in Path(".").rglob("*") if p.is_file()})
                 self.model.assert_not_called()
+
+    def test_headings_format_places_dates_and_real_time_without_changing_entries(self) -> None:
+        entries = [
+            {"location": "Rangers' Command Post (RO01)", "date": "1492 Springmonth 4",
+             "time": "20:34:00", "summary": "First"},
+            {"location": "North (Hall)(NC03)", "date": "1492 Springmonth 5",
+             "time": "04:59:59", "summary": "Second"},
+            {"location": "South (Hall)", "date": "1493 Ches 1",
+             "time": "12:00:00", "summary": "Third"},
+            {"location": "Quiet (TW05)", "date": "not a date",
+             "time": "17:15:00", "summary": "Fourth"},
+            {"location": "", "date": "", "time": "not a time", "summary": "Fifth"},
+            {"summary": "Sixth"},
+        ]
+        self.write(entries)
+        before = Path("journal.json").read_bytes()
+
+        pages = read_journal_pages()
+
+        self.assertEqual(
+            [page["heading"] for page in pages],
+            [
+                "Chapter 1: Rangers' Command Post, Springmonth 4, evening",
+                "Chapter 2: North (Hall), Springmonth 5, night",
+                "Chapter 3: South (Hall), Ches 1, 1493, afternoon",
+                "Chapter 4: Quiet, not a date, evening",
+                "Chapter 5",
+                "Chapter 6",
+            ],
+        )
+        for page, entry in zip(pages, entries):
+            for field in ("location", "date", "time", "summary"):
+                self.assertEqual(page[field], entry.get(field, ""))
+        self.assertEqual(Path("journal.json").read_bytes(), before)
+
+    def test_time_ranges_use_hour_and_omit_clock_values(self) -> None:
+        times = (
+            ("05:00:00", "morning"),
+            ("11:59:59", "morning"),
+            ("12:00:00", "afternoon"),
+            ("16:59:59", "afternoon"),
+            ("17:00:00", "evening"),
+            ("20:59:59", "evening"),
+            ("21:00:00", "night"),
+        )
+        entries = [{"time": time} for time, _ in times]
+        self.write(entries)
+
+        pages = read_journal_pages()
+
+        self.assertEqual(
+            [page["heading"] for page in pages],
+            [f"Chapter {number}: {part}" for number, (_, part) in enumerate(times, 1)],
+        )
 
     def test_missing_and_empty_journal_are_a_plain_sentence(self) -> None:
         for missing in (True, False):
