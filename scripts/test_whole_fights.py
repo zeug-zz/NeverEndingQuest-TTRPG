@@ -600,6 +600,75 @@ class DownIsNotDeadTests(unittest.TestCase):
 class CompanionAttackTests(unittest.TestCase):
     """A companion or player striking an enemy is not a change to the striker."""
 
+    def companion_turn(self, pcs, acting=True):
+        turn = _Turn()
+        turn.pc_states = {n: SimpleNamespace(current_hp=30, max_hp=30)
+                          for n in HERO_NAMES[:pcs]}
+        turn.encounter["creatures"] = [
+            c for c in turn.encounter["creatures"] if c["type"] == "enemy"]
+        turn.encounter["creatures"] += [
+            {"name": n, "type": "player", "armorClass": 15} for n in turn.pc_states]
+        turn.encounter["creatures"].append({"name": "Scout Kira", "type": "npc"})
+        pending = ["Giant Rat_1", "Giant Rat_2"] + (["Scout Kira"] if acting else [])
+        turn.get_remaining_enemies_for_round = lambda: pending
+        return turn
+
+    def test_companion_support_rule_and_turn_facts_for_one_and_four_pcs(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                turn = self.companion_turn(pcs)
+                turn.encounter["creatures"][0]["maxHitPoints"] = 12
+                with patch("utils.pc_manager.get_character_state", return_value=None):
+                    prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+                self.assertIn("The finishing blow and the leader belong to the players", prompt)
+                self.assertIn("unless a player explicitly asks", prompt)
+                self.assertIn("leader (unique highest maxHitPoints): Giant Rat_1", prompt)
+                self.assertIn("Giant Rat_1 7/12; Giant Rat_2 7/7", prompt)
+                self.assertIn("<guards|distracts|binds|heals|warns|attacks>", prompt)
+                self.assertNotIn("Exception this turn", prompt)
+                turn.pc_states["Acheron"].current_hp = 0
+                with patch("utils.pc_manager.get_character_state", return_value=None):
+                    prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+                self.assertIn("player character down: Acheron", prompt)
+                self.assertIn("Exception this turn", prompt)
+                turn.get_remaining_enemies_for_round = lambda: ["Giant Rat_1"]
+                with patch("utils.pc_manager.get_character_state", return_value=None):
+                    prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+                self.assertNotIn("COMPANION TURN", prompt)
+                self.assertNotIn("Exception this turn", prompt)
+
+    def test_tied_enemies_have_no_leader(self):
+        turn = self.companion_turn(4)
+        with patch("utils.pc_manager.get_character_state", return_value=None):
+            prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+        self.assertIn("none (no unique highest)", prompt)
+
+    def test_non_attack_companion_plans_are_accepted(self):
+        for pcs in (1, 4):
+            turn = self.companion_turn(pcs)
+            for verb in ("guards", "distracts", "binds", "heals", "warns"):
+                with self.subTest(pcs=pcs, verb=verb):
+                    reply = {"plan": "Scout Kira %s near Acheron." % verb,
+                             "narration": "Scout Kira holds the line.",
+                             "combat_round": 2, "actions": []}
+                    self.assertEqual((None, []), check_enemy_reply(
+                        reply, turn.encounter, turn.definitions, turn))
+
+    def test_typed_companion_request_survives_enemy_turn_history_projection(self):
+        from core.combat.turn_commit import conversation_history_for_prompt
+
+        request = "Scout Kira, finish Giant Rat_1 for me!"
+        history = [
+            {"role": "user", "content": "--- CURRENT COMBAT STATE ---\n"
+             "--- END OF STATE & DICE ---\nPlayer: " + request},
+            {"role": "user", "content": "--- CURRENT COMBAT STATE ---\nPlayer: /end"},
+        ]
+        history = combat_manager.clean_old_dm_notes(history)
+        history = combat_manager.clean_combat_state_blocks(history)
+        history.append({"role": "user", "content": "Enemies turn."})
+        visible = conversation_history_for_prompt(history)
+        self.assertIn(request, visible[0]["content"])
+
     def check(self, pcs, text, *extra):
         turn = _Turn()
         turn.encounter["creatures"] = [
