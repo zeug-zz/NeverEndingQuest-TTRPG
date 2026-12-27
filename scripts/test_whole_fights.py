@@ -638,6 +638,22 @@ class CompanionAttackTests(unittest.TestCase):
                 self.assertNotIn("COMPANION TURN", prompt)
                 self.assertNotIn("Exception this turn", prompt)
 
+    def test_a_lone_enemy_is_not_a_leader_for_one_and_four_pcs(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                turn = self.companion_turn(pcs)
+                turn.encounter["creatures"] = [c for c in turn.encounter["creatures"]
+                                               if c["type"] != "enemy" or c["name"] == "Giant Rat_1"]
+                turn.get_remaining_enemies_for_round = lambda: ["Giant Rat_1", "Scout Kira"]
+                turn.pc_states["Acheron"].current_hp = 0
+                with patch("utils.pc_manager.get_character_state", return_value=None):
+                    prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
+                companion = prompt[prompt.index("COMPANION TURN"):prompt.index("Ally NPCs (")]
+                self.assertNotIn("leader", companion)
+                self.assertIn("The finishing blow belongs to the players", companion)
+                self.assertIn("compare its damage with that enemy's current HP", companion)
+                self.assertIn("companions may finish enemies to protect the party", companion)
+
     def test_tied_enemies_have_no_leader(self):
         turn = self.companion_turn(4)
         with patch("utils.pc_manager.get_character_state", return_value=None):

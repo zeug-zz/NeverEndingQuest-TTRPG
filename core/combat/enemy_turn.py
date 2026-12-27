@@ -213,25 +213,30 @@ def build_enemy_prompt(
         foes = [c for c in creatures.values() if c.get("type") == "enemy"]
         maxima = [c["maxHitPoints"] for c in foes if type(c.get("maxHitPoints")) is int]
         leaders = [c["name"] for c in foes if maxima and c.get("maxHitPoints") == max(maxima)]
+        many = len(foes) > 1  # TABLETOP MODE: a lone enemy is not a leader.
         down_pcs = [n for n, c in creatures.items() if c.get("type") == "player"
                     and n in manager.pc_states and manager.pc_states[n].current_hp <= 0]
         companion_turn = [
             "COMPANION TURN: A companion guards, distracts, binds, heals, warns, or "
-            "strikes at what threatens a player character. The finishing blow and "
-            "the leader belong to the players; hold back from likely finishing blows "
-            "and leave the leader to them, unless a player explicitly asks for it "
+            "strikes at what threatens a player character. " + (
+                "The finishing blow and the leader belong to the players; hold back "
+                "from likely finishing blows and leave the leader to them" if many else
+                "The finishing blow belongs to the players; hold back from likely "
+                "finishing blows") + ", unless a player explicitly asks for it "
             "in the conversation. Follow that request, not an invented order. Before a "
             "companion attacks, compare its damage with that enemy's current HP; if "
             "it would reach 0, the companion guards, distracts, binds, or warns instead.",
             "Python fact: enemy HP now: " + "; ".join("%s %s/%s" % (
                 c["name"], c.get("currentHitPoints"), c.get("maxHitPoints")) for c in foes),
-            "Python fact: leader (unique highest maxHitPoints): " + (
-                leaders[0] if len(leaders) == 1 else "none (no unique highest)."),
+            *(["Python fact: leader (unique highest maxHitPoints): " + (
+                leaders[0] if len(leaders) == 1 else "none (no unique highest).")]
+              if many else []),
         ]
         if down_pcs:
             companion_turn.append(
                 "Python fact: player character down: %s. Exception this turn: companions "
-                "may finish enemies or fight the leader to protect the party." % ", ".join(down_pcs))
+                "may finish enemies%s to protect the party." % (
+                    ", ".join(down_pcs), " or fight the leader" if many else ""))
     # The host's AC lines already carry cover.
     armor = dict(line.split(": ", 1) for line in armor_block.splitlines() if ": " in line)
     enemies, targets = [], []

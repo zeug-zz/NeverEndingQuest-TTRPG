@@ -1679,11 +1679,11 @@ def _build_turn_iteration_dependencies(safe_json_loader) -> CombatTurnIterationD
     # history reload flag for the caller that owns the main transcript.
     def read_input(prompt: str) -> str:
         from core.managers import after_move
-
         after_move.apply_ready()
         with after_move.input_pause():
             line = input(prompt)
         # TABLETOP MODE: The next request needs all queued combat history.
+        if after_move.has_work(): update_status("Combat AI processing your action...", True)
         after_move.join()
         return line
 

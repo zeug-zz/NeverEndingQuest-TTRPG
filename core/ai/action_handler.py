@@ -3437,6 +3437,10 @@ Please use a valid location that exists in the current area ({current_area_id}) 
             if not target_characters:
                 target_characters = party_tracker_data.get("partyMembers", [])
 
+            # TABLETOP MODE: A long rest covers the whole party, whoever was named.
+            if rest_type == "long":
+                target_characters = _long_rest_names(target_characters, party_tracker_data)
+
             if not target_characters:
                 warning(
                     "REST: No characters specified for rest action",
@@ -3744,6 +3748,26 @@ def _process_resurrect_character(parameters: dict, party_tracker_data: dict) -> 
         return {"applied": False, "error": f"Resurrection processing error: {str(e)}"}
 
 
+def _long_rest_names(named: list, party_tracker_data: dict) -> list:
+    """TABLETOP MODE: party characters, companions, then others named; one per sheet."""
+    from updates.update_character_info import (
+        find_character_file_fuzzy,
+        normalize_character_name,
+    )
+
+    companions = [
+        str(entry.get("name") or "").strip()
+        for entry in party_tracker_data.get("partyNPCs", [])
+        if isinstance(entry, dict)
+    ]
+    names: dict = {}
+    for name in [*party_tracker_data.get("partyMembers", []), *companions, *named]:
+        if name:
+            sheet = find_character_file_fuzzy(name) or name
+            names.setdefault(normalize_character_name(sheet), name)
+    return list(names.values())
+
+
 def _process_character_rest(
     character_name: str, rest_type: str, party_tracker_data: dict
 ) -> dict:
@@ -3847,22 +3871,28 @@ def _process_character_rest(
             current_hp = character_data.get("hitPoints", 0)
             max_hp = character_data.get("maxHitPoints", current_hp)
 
-            # TABLETOP MODE: SRD 5.2.1 restores all spent Hit Point Dice.
+            # TABLETOP MODE: Python writes restored HP and, for player characters,
+            # spent Hit Point Dice (SRD 5.2.1) in one sheet write; no model call.
+            rest_ops = []
+            if current_hp < max_hp:
+                rest_ops.append({"op": "hp_delta", "delta": max_hp - current_hp})
+                results["hp_restored"] = max_hp - current_hp
+            role = character_data.get("character_role")
             if (_normalize_party_character_identity(character_name) in
                 {_normalize_party_character_identity(pc) for pc in party_tracker_data.get("partyMembers", [])}
                 and character_data.get("hitDiceRemaining", character_data["level"]) != character_data["level"]):
                 from utils.character_ops_routing import HitDiceBalance
-                if not update_character_info(character_name, "", character_role="player", ops=[
-                    HitDiceBalance(op="hit_dice_balance", value=character_data["level"])
-                ]):
-                    return None
-
-            if current_hp < max_hp:
-                hp_diff = max_hp - current_hp
-                update_actions.append(
-                    f"Restores {hp_diff} hit points (HP {current_hp} -> {max_hp})"
+                rest_ops.append(HitDiceBalance(op="hit_dice_balance", value=character_data["level"]))
+                role = "player"
+            if rest_ops and not update_character_info(
+                matched_name or character_name, "", character_role=role, ops=rest_ops
+            ):
+                warning(
+                    f"REST: Failed to restore hit points for {character_name}",
+                    category="character_updates",
                 )
-                results["hp_restored"] = hp_diff
+                return None
+
         # Note: Short rest does NOT auto-heal - players must spend Hit Dice manually
 
         # Handle spell slots restoration
@@ -3950,6 +3980,10 @@ def _process_character_rest(
                     f"REST: Failed to update character {character_name}",
                     category="character_updates",
                 )
+                # TABLETOP MODE: Report HP already saved, not the failed rest.
+                if results["hp_restored"]:
+                    return {**results, "spell_slots_restored": 0,
+                            "features_reset": [], "exhaustion_reduced": False}
                 return None
         else:
             # No updates needed - character already fully rested

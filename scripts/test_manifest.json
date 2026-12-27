@@ -4568,6 +4568,15 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_table_fights_fixes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_task_policy_sampling.py",
       "kind": "unittest",
       "tier": "quarantine",
