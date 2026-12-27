@@ -20,7 +20,7 @@ from flask import Flask
 from core.memory.journal_pages import read_journal_pages
 from core.memory.memory_db import init_memory_db
 from core.memory.story_so_far_compiler import (
-    PDF_LAYOUT_VERSION, _build_pdf_pages, _fits_line, build_journal_story_text,
+    PDF_LAYOUT_VERSION, _build_pdf_pages, _fits_line, _pdf_bytes, build_journal_story_text,
     get_or_build_story_pdf, render_story_pdf,
 )
 from utils.llm_router import llm
@@ -71,7 +71,7 @@ class JournalPdfTests(unittest.TestCase):
         self.model.assert_not_called()
 
     def test_cache_reuses_only_unchanged_journal_and_current_layout(self) -> None:
-        self.assertGreater(PDF_LAYOUT_VERSION, 2)
+        self.assertEqual(PDF_LAYOUT_VERSION, 4)
         self.assertTrue(init_memory_db(self.db))
         story = build_journal_story_text()
         old = hashlib.sha256(json.dumps([2, story["title"], story["story_text"]]).encode("utf-8")).hexdigest()
@@ -107,13 +107,24 @@ class JournalPdfTests(unittest.TestCase):
         lines = [line for page in _build_pdf_pages("Title", "W" * 200 + "\n" + "word " * 200) for line in page]
         self.assertEqual([line for line in lines if not _fits_line(line)], [])
 
+    def test_unmapped_characters_are_removed_before_wrapping_but_question_marks_stay(self) -> None:
+        self.assertEqual(
+            _build_pdf_pages("Title", "left\u4e2dright \u4e2d ?"),
+            [["Title", "", "leftright ?"]],
+        )
+        self.assertEqual(_build_pdf_pages("Title", "a" * 69 + "\u4e2d"), [["Title", "", "a" * 69]])
+        self.assertEqual(_pdf_bytes("? \u4e2d"), b"? ")
+
     def test_pdf_keeps_existing_encoding_and_literal_escaping(self) -> None:
-        result = render_story_pdf("Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s \u0101 \u4e2d \u0153\n(a)\\b", "accents.pdf")
+        result = render_story_pdf(
+            "Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s \u0101 \u4e2d \u0153 ?\n(a)\\b",
+            "accents.pdf",
+        )
         self.assertEqual(result["status"], "success", result)
         data = Path("accents.pdf").read_bytes()
         self.assertIn(b"/Encoding /WinAnsiEncoding", data)
         self.assertIn("Caf\u00e9 \u201cgreat\u201d \u2014 it\u2019s".encode("cp1252"), data)
-        self.assertIn(b"a ? \x9c) Tj", data)
+        self.assertIn(b"a \x9c ?) Tj", data)
         self.assertIn(b"\\(a\\)\\\\b", data)
 
     def test_route_downloads_pdf_without_confirmation_and_sanitizes_errors(self) -> None:

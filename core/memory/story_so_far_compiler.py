@@ -41,7 +41,7 @@ HELVETICA_WIDTHS = dict(zip(range(32, 127), (
     556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 )))
 # TABLETOP MODE: Retire every PDF of the old model-written story.
-PDF_LAYOUT_VERSION = 3
+PDF_LAYOUT_VERSION = 4
 DEFAULT_PDF_TITLE = "Story So Far"
 
 
@@ -60,15 +60,23 @@ def build_journal_story_text(journal_path: str = "journal.json") -> Dict[str, An
     }
 
 
-def _pdf_bytes(text: str) -> bytes:
-    """Encode for /WinAnsiEncoding: cp1252 as-is, else an ASCII equivalent, else '?'."""
-    encoded = bytearray()
+def _pdf_font_text(text: str) -> str:
+    """Keep cp1252 characters, then ASCII NFKD fallbacks, dropping the rest."""
+    characters: List[str] = []
     for char in text:
         try:
-            encoded += char.encode("cp1252")
+            char.encode("cp1252")
+            characters.append(char)
         except UnicodeEncodeError:
-            encoded += unicodedata.normalize("NFKD", char).encode("ascii", "ignore") or b"?"
-    return bytes(encoded)
+            fallback = unicodedata.normalize("NFKD", char).encode("ascii", "ignore")
+            if fallback:
+                characters.append(fallback.decode("ascii"))
+    return "".join(characters)
+
+
+def _pdf_bytes(text: str) -> bytes:
+    """Encode text for /WinAnsiEncoding without inventing replacement marks."""
+    return _pdf_font_text(text).encode("cp1252")
 
 
 def _escape_pdf_text(data: bytes) -> bytes:
@@ -125,9 +133,9 @@ def _pdf_wrap(paragraph: str) -> List[str]:
 
 def _build_pdf_pages(title: str, story_text: str) -> List[List[str]]:
     """Wrap title and story into pages, with one blank line between paragraphs."""
-    title_lines = _pdf_wrap(title.strip()) or [DEFAULT_PDF_TITLE]
+    title_lines = _pdf_wrap(_pdf_font_text(title).strip()) or [DEFAULT_PDF_TITLE]
     lines: List[str] = [*title_lines, ""]
-    for paragraph in story_text.split("\n"):
+    for paragraph in _pdf_font_text(story_text).split("\n"):
         clean = paragraph.strip()
         if clean:
             lines.extend(_pdf_wrap(clean))
