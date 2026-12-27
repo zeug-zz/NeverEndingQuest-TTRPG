@@ -3368,6 +3368,10 @@ Please use a valid location that exists in the current area ({current_area_id}) 
         try:
             rest_type = parameters.get("type", "short")
             target_characters = parameters.get("characters", [])
+            # TABLETOP MODE: Persist the player's Hit Dice opportunity independently of narration.
+            from core.ai.hit_dice import set_rest_window
+            if rest_type in ("long", "short"):
+                set_rest_window(rest_type == "short")
 
             # If no specific characters, apply to all party members
             if not target_characters:
@@ -3782,6 +3786,16 @@ def _process_character_rest(
         if rest_type == "long":
             current_hp = character_data.get("hitPoints", 0)
             max_hp = character_data.get("maxHitPoints", current_hp)
+
+            # TABLETOP MODE: SRD 5.2.1 restores all spent Hit Point Dice.
+            if (_normalize_party_character_identity(character_name) in
+                {_normalize_party_character_identity(pc) for pc in party_tracker_data.get("partyMembers", [])}
+                and character_data.get("hitDiceRemaining", character_data["level"]) != character_data["level"]):
+                from utils.character_ops_routing import HitDiceBalance
+                if not update_character_info(character_name, "", character_role="player", ops=[
+                    HitDiceBalance(op="hit_dice_balance", value=character_data["level"])
+                ]):
+                    return None
 
             if current_hp < max_hp:
                 hp_diff = max_hp - current_hp

@@ -70,7 +70,7 @@
     },
     "hitDiceRemaining": {
       "type": "integer",
-      "description": "Current number of hit dice available for short rests. Reset to level on long rest (half rounded up). For future GUI automation."
+      "description": "Current number of Hit Point Dice available for short rests. Defaults to level and resets to level after a long rest."
     },
     "armorClass": {
       "type": "integer"

@@ -1646,6 +1646,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_hit_dice.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_homebrew_entity_seeding.py",
       "kind": "unittest",
       "tier": "core",

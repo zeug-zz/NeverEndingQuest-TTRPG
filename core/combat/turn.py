@@ -1324,6 +1324,13 @@ def run_input_phase_gate(
             "proceed", raw_input, clean_input, input_actor_name
         )
 
+    # TABLETOP MODE: Refuse Hit Dice before combat phase gates or provider routing.
+    if clean_input.lower().split(maxsplit=1)[:1] == ["/hd"]:
+        from core.ai.hit_dice import COMBAT_REFUSAL
+        io.emit(f"Dungeon Master: {COMBAT_REFUSAL}")
+        io.flush()
+        return InputPhaseGateResult("continue", raw_input, clean_input, input_actor_name)
+
     # TABLETOP MODE: Anyone may end the fight, past every phase gate; the other
     # words on the line are kept for the story of leaving.
     words = split_end_combat(clean_input)
