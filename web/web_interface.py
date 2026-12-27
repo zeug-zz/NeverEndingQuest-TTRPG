@@ -3596,11 +3596,14 @@ def handle_action(data):
                         emit('error', {'message': f"Archive generation failed: {str(archive_e)}"})
                         return
                 
+                # TABLETOP MODE: Players get plain words; file counts, paths and memory details stay in the logs.
+                description_text = str(description or "").strip()
+                saved_text = f'Game saved as "{description_text}".' if description_text else "Game saved."
                 # TABLETOP MODE: Build success payload with archive info for full saves
                 if save_mode == "full" and archive_result:
                     # Full save: include archive artifact info for operator guidance
                     payload = {
-                        'content': f"Game saved: {message}\nArchive created: {archive_result.get('zip_name')} ({archive_result.get('bytes')} bytes)",
+                        'content': f"{saved_text}\nAn archive copy was made.",
                         'save_mode': 'full',
                         'archive': {
                             'status': archive_result.get('status'),
@@ -3612,7 +3615,7 @@ def handle_action(data):
                 else:
                     # Essential save: legacy payload shape (unchanged from before archive work)
                     payload = {
-                        'content': f"Game saved: {message}"
+                        'content': saved_text
                     }
                 emit('system_message', payload)
             else:

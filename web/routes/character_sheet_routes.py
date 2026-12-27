@@ -15,6 +15,7 @@ See LICENSE file for full terms.
 
 import io
 import os
+import re
 import threading
 import time
 from typing import Any, Dict, Tuple
@@ -69,6 +70,25 @@ PDF_EXPORT_FONT10_FIELDS = (
     "Backstory",
     "Treasure",
 )
+
+
+# TABLETOP MODE: display-only weapon damage text ("1d6-1", "1d8", "1d4+1").
+_DAMAGE_DICE_PATTERN = re.compile(r"(\d+d\d+)(?:\s*([+-])\s*(\d+))?")
+
+
+def _format_weapon_damage(damage_dice: Any, damage_bonus: Any) -> str:
+    """Fold a bonus written into the dice string into the separate bonus; omit a zero bonus."""
+    text = str(damage_dice).strip()
+    match = _DAMAGE_DICE_PATTERN.fullmatch(text)
+    base = match.group(1) if match else text
+    inline = 0
+    if match and match.group(3):
+        inline = int(match.group(3)) if match.group(2) == "+" else -int(match.group(3))
+    total = inline + int(damage_bonus or 0)
+    if total == 0:
+        return base
+    sign = "+" if total > 0 else "-"
+    return f"{base}{sign}{abs(total)}"
 
 
 def _normalize_requested_character(request: Any) -> Tuple[str, str]:
@@ -563,10 +583,7 @@ def export_character_pdf_impl(request):
                 damage_dice = wpn1.get("damageDice", "")
                 damage_bonus = wpn1.get("damageBonus", 0)
                 if damage_dice:
-                    if damage_bonus != 0:
-                        fields["Wpn1 Damage"] = f"{damage_dice}+{damage_bonus}"
-                    else:
-                        fields["Wpn1 Damage"] = damage_dice
+                    fields["Wpn1 Damage"] = _format_weapon_damage(damage_dice, damage_bonus)
 
             # Weapon 2
             if len(attacks) >= 2:
@@ -576,10 +593,7 @@ def export_character_pdf_impl(request):
                 damage_dice = wpn2.get("damageDice", "")
                 damage_bonus = wpn2.get("damageBonus", 0)
                 if damage_dice:
-                    if damage_bonus != 0:
-                        fields["Wpn2 Damage "] = f"{damage_dice}+{damage_bonus}"
-                    else:
-                        fields["Wpn2 Damage "] = damage_dice
+                    fields["Wpn2 Damage "] = _format_weapon_damage(damage_dice, damage_bonus)
 
             # Weapon 3
             if len(attacks) >= 3:
@@ -589,10 +603,7 @@ def export_character_pdf_impl(request):
                 damage_dice = wpn3.get("damageDice", "")
                 damage_bonus = wpn3.get("damageBonus", 0)
                 if damage_dice:
-                    if damage_bonus != 0:
-                        fields["Wpn3 Damage "] = f"{damage_dice}+{damage_bonus}"
-                    else:
-                        fields["Wpn3 Damage "] = damage_dice
+                    fields["Wpn3 Damage "] = _format_weapon_damage(damage_dice, damage_bonus)
 
         # AttacksSpellcasting text area
         attacks_spellcasting_lines = []

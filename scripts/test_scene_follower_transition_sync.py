@@ -417,6 +417,7 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
                 traps_str="None",
                 travel_hints="",
             )
+            self.assertIn("STANDING FACTS:", dm_note)
             projected_lines.append(
                 [
                     line

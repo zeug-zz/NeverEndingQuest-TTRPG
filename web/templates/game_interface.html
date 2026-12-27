@@ -1256,6 +1256,12 @@
         .save-item:last-child {
             margin-bottom: 0;
         }
+
+        /* TABLETOP MODE: .save-item is also a sheet row; load rows stack */
+        #save-list .save-item {
+            display: block;
+            overflow-wrap: anywhere;
+        }
         
         .save-item:hover {
             background-color: #3a3a3a;
@@ -1300,7 +1306,8 @@
         .save-detail-label {
             color: #aaa; /* Brighter gray for readability */
             font-weight: 600;
-            width: 75px; /* Fixed width for perfect alignment */
+            width: 90px; /* Fixed width for perfect alignment; wide enough for "Adventure:" on one line */
+            white-space: nowrap;
             flex-shrink: 0;
         }
         
@@ -5017,6 +5024,13 @@
             user-select: all;
         }
 
+        /* TABLETOP MODE: below 1500px the buttons take their own row, so the
+           place, date and time stay readable beside the title. */
+        @media (max-width: 1499px) {
+            .header { height: auto; flex-shrink: 0; flex-wrap: wrap; row-gap: 6px; padding: 6px 20px; }
+            .header .status { flex-basis: 100%; justify-content: flex-end; }
+            .main-container { height: auto; min-height: 0; }
+        }
     </style>
 </head>
 <body>
@@ -6818,6 +6832,11 @@
             requestPartyData(); // Load party display on connect
             // Request current status on connect to ensure input state is synced
             socket.emit('request_status');
+            // TABLETOP MODE: first connect after a Load
+            if (sessionStorage.getItem('neqGameLoaded')) {
+                sessionStorage.removeItem('neqGameLoaded');
+                addMessage('game-output', { type: 'system', content: 'Loaded. Click Start Game to go on.' });
+            }
         });
         
         socket.on('disconnect', () => {
@@ -6835,6 +6854,7 @@
             startupPending = false;
             gameStarted = true;
             syncStartButtonState();
+            syncInputAndPortraitUiState(); // TABLETOP MODE: in-play placeholder at once
             document.getElementById('user-input').disabled = false;
             document.getElementById('send-button').disabled = false;
             document.getElementById('save-button').disabled = false;
@@ -7592,6 +7612,18 @@
             }
         }
 
+        // TABLETOP MODE: display-only weapon damage text ("1d6-1", "1d8", "1d4+1"); folds a bonus written into the dice string.
+        function formatWeaponDamage(damageDice, damageBonus) {
+            const text = String(damageDice ?? '').trim();
+            const match = /^(\d+d\d+)(?:\s*([+-])\s*(\d+))?$/.exec(text);
+            const base = match ? match[1] : text;
+            const sign = match && match[2] === '-' ? -1 : 1;
+            const inline = match && match[3] ? sign * Number(match[3]) : 0;
+            const total = inline + (Number(damageBonus) || 0);
+            if (total === 0) return base;
+            return `${base}${total > 0 ? '+' : '-'}${Math.abs(total)}`;
+        }
+
         function displayCharacterStats(data, error) {
             // TABLETOP MODE: Null-guard first with deterministic waiting/error states
             const container = document.getElementById('stats-content');
@@ -7794,7 +7826,7 @@
                 html += '<div class="stat-group"><h4>Weapons & Attacks</h4><div class="stat-group-content">';
                 data.attacksAndSpellcasting.forEach(weapon => { 
                     const description = escapeLegacyHtml(weapon.description || 'No description available.');
-                    const damageString = weapon.damage || `${weapon.damageDice}+${weapon.damageBonus}`;
+                    const damageString = formatWeaponDamage(weapon.damageDice, weapon.damageBonus);
                     html += `<div class="feature-item" data-tooltip-title="${escapeLegacyHtml(weapon.name)}" data-tooltip-content="${description}">
                                 <span class="feature-name" style="color: #4CAF50;">${escapeLegacyHtml(weapon.name)} (${damageString})</span>
                              </div>`; 
@@ -8183,9 +8215,10 @@
             const areaDisplay = data.currentArea || 'Unknown Area';
             locationName.textContent = locationDisplay;
             locationName.title = `${locationDisplay} (${areaDisplay})`;
-            const timeStr = data.time ? `${data.day} ${data.month} ${data.year} - ${data.time}` : 'Time Unknown';
-            const idStr = data.currentLocationId ? `[${data.currentAreaId}:${data.currentLocationId}]` : '';
-            locationDetails.textContent = `${timeStr} ${idStr}`;
+            // TABLETOP MODE: header shows hours and minutes only; no area/location codes.
+            const clock = data.time ? String(data.time).split(':').slice(0, 2).join(':') : '';
+            const timeStr = data.time ? `${data.day} ${data.month} ${data.year} - ${clock}` : 'Time Unknown';
+            locationDetails.textContent = timeStr;
             
             // Update time-of-day image based on game time
             updateTimeOfDayImage(data.time);
@@ -9484,46 +9517,42 @@
                 <label for="save-mode">Save Type:</label>
                 <div class="save-mode-container">
                     <select id="save-mode" onchange="updateSaveModeInfo()">
-                        <option value="essential">Game State - Complete Save (Recommended)</option>
-                        <option value="full">Archive Edition - Includes Historical Data</option>
+                        <option value="essential">Normal save (recommended)</option>
+                        <option value="full">Archive save (keeps more history)</option>
                     </select>
                     
                     <div id="save-mode-info" class="save-mode-info">
                         <div class="save-mode-details" id="essential-details">
                             <div class="save-mode-title">
-                                <span class="save-icon">[SAVE]</span>
-                                <strong>Game State Save</strong>
+                                <strong>Normal save</strong>
                                 <span class="recommended-badge">RECOMMENDED</span>
                             </div>
                             <div class="save-mode-description">
-                                Complete game restoration with all essential data:
+                                Keeps everything needed to carry on:
                                 <ul>
-                                    <li>[PASS] Character progress and inventory</li>
-                                    <li>[PASS] Story progress and quest states</li>
-                                    <li>[PASS] Party location and module data</li>
-                                    <li>[PASS] All conversation history</li>
-                                    <li>[PASS] Active encounters and game state</li>
+                                    <li>Character progress and inventory</li>
+                                    <li>Story progress and quest states</li>
+                                    <li>Where the party is, and the adventure</li>
+                                    <li>All conversation history</li>
+                                    <li>Any fight still going on</li>
                                 </ul>
-                                <div class="save-note">Perfect for regular gameplay saves. Faster and smaller file size.</div>
+                                <div class="save-note">Best for everyday saving. Quicker and smaller.</div>
                             </div>
                         </div>
                         
                         <div class="save-mode-details" id="full-details" style="display: none;">
                             <div class="save-mode-title">
-                                <span class="save-icon">[BOOKS]</span>
-                                <strong>Archive Edition Save</strong>
-                                <span class="archive-badge">COMPLETE ARCHIVE</span>
+                                <strong>Archive save</strong>
+                                <span class="archive-badge">MORE HISTORY</span>
                             </div>
                             <div class="save-mode-description">
-                                Everything from Game State Save plus:
+                                Everything in a normal save, plus:
                                 <ul>
-                                    <li>[SCROLL] Extended conversation archives</li>
-                                    <li>[COMBAT] Detailed combat logs and analysis</li>
-                                    <li>[ARCHIVE] Campaign transition summaries</li>
-                                    <li>[AI] Multi-AI conversation tracking</li>
-                                    <li>[STATS] Historical data for review</li>
+                                    <li>Older conversations</li>
+                                    <li>Detailed records of fights</li>
+                                    <li>Summaries of earlier adventures</li>
                                 </ul>
-                                <div class="save-note">Ideal for DMs, campaign analysis, or long-term archival. Larger file size.</div>
+                                <div class="save-note">For keeping a long-term record. Larger.</div>
                             </div>
                         </div>
                     </div>
@@ -9532,7 +9561,6 @@
             <div class="dialog-buttons">
                 <button class="dialog-button secondary" onclick="closeSaveDialog()">Cancel</button>
                 <button class="dialog-button primary" onclick="performSave()">
-                    <span class="button-icon">[SAVE]</span>
                     Save Game
                 </button>
             </div>
@@ -9544,8 +9572,8 @@
             <!-- TABLETOP MODE: Filter controls for unified timeline -->
             <div class="load-dialog-filters" id="load-dialog-filters">
                 <button class="filter-chip active" data-filter="all" onclick="setLoadDialogFilter('all')">All</button>
-                <button class="filter-chip" data-filter="save_folders" onclick="setLoadDialogFilter('save_folders')">Save Folders</button>
-                <button class="filter-chip" data-filter="archive_zips" onclick="setLoadDialogFilter('archive_zips')">Archive Zips</button>
+                <button class="filter-chip" data-filter="save_folders" onclick="setLoadDialogFilter('save_folders')">Saves</button>
+                <button class="filter-chip" data-filter="archive_zips" onclick="setLoadDialogFilter('archive_zips')">Archive copies</button>
             </div>
             <div id="save-list" class="save-list"></div>
             <div class="dialog-buttons">
@@ -10059,11 +10087,11 @@
             const filteredEntries = getFilteredUnifiedEntries();
             if (filteredEntries.length === 0) {
                 if (loadDialogFilter === 'all') {
-                    saveList.innerHTML = '<div style="padding: 40px; text-align: center; color: #999; font-size: 16px;">No save games or archive zips found.</div>';
+                    saveList.innerHTML = '<div style="padding: 40px; text-align: center; color: #999; font-size: 16px;">No saved games yet.</div>';
                 } else if (loadDialogFilter === 'save_folders') {
-                    saveList.innerHTML = '<div style="padding: 40px; text-align: center; color: #999; font-size: 16px;">No save folders found.</div>';
+                    saveList.innerHTML = '<div style="padding: 40px; text-align: center; color: #999; font-size: 16px;">No saved games yet.</div>';
                 } else if (loadDialogFilter === 'archive_zips') {
-                    saveList.innerHTML = '<div style="padding: 40px; text-align: center; color: #999; font-size: 16px;">No archive zips found.</div>';
+                    saveList.innerHTML = '<div style="padding: 40px; text-align: center; color: #999; font-size: 16px;">No archive copies yet.</div>';
                 }
                 return;
             }
@@ -10073,37 +10101,29 @@
             filteredEntries.forEach(entry => {
                 if (entry.entry_type === 'save_folder') {
                     const save = entry.source_data;
-                    const modeClass = save.save_mode === 'full' ? 'full' : 'essential';
-                    const modeBadge = save.save_mode ? `<span class="save-mode-badge ${modeClass}">${save.save_mode}</span>` : '';
-                    // TABLETOP MODE: Source module and memory parity indicator
-                    const sourceModule = save.source_module || save.module || 'Unknown Module';
-                    const memoryIndicator = save.memory_package_present ?
-                        '<span class="memory-badge" title="Memory package present">[M]</span>' : '';
+                    // TABLETOP MODE: plain rows, only what the save metadata knows
+                    const state = save.game_state || {};
+                    const name = save.description || 'Unnamed save';
+                    const modeBadge = save.save_mode === 'full' ? '<span class="save-mode-badge full">archive save</span>' : '';
+                    const detailRow = (label, value, cssClass) => value ? `
+                                <div class="save-detail-row">
+                                    <span class="save-detail-label">${label}:</span>
+                                    <span class="save-detail-value ${cssClass}">${escapeLegacyHtml(value)}</span>
+                                </div>` : '';
+                    const party = (state.party_members || [])
+                        .map(member => String(member).replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()))
+                        .join(', ');
                     html += `
                         <div class="save-item" onclick="selectSaveGame(${legacyJsonAttribute(save.save_folder)}, this)" data-save="${legacyJsonAttribute(save)}">
                             <div class="save-item-header">
-                                ${save.save_folder}
+                                ${escapeLegacyHtml(name)}
                                 ${modeBadge}
-                                ${memoryIndicator}
                             </div>
                             <div class="save-item-details">
-                                <div class="save-detail-row">
-                                    <span class="save-detail-label">Date:</span>
-                                    <span class="save-detail-value date">${save.save_date_readable || 'Unknown'}</span>
-                                </div>
-                                <div class="save-detail-row">
-                                    <span class="save-detail-label">Source Module:</span>
-                                    <span class="save-detail-value module">${sourceModule}</span>
-                                </div>
-                                <div class="save-detail-row">
-                                    <span class="save-detail-label">Location:</span>
-                                    <span class="save-detail-value location">${save.game_state?.current_location || 'Unknown Location'}</span>
-                                </div>
-                                ${save.description ? `
-                                <div class="save-detail-row">
-                                    <span class="save-detail-label">Notes:</span>
-                                    <span class="save-detail-value description">${escapeLegacyHtml(save.description)}</span>
-                                </div>` : ''}
+                                ${detailRow('Date', save.save_date_readable, 'date')}
+                                ${detailRow('Place', state.location_name || state.current_location, 'location')}
+                                ${detailRow('Party', party, '')}
+                                ${detailRow('Adventure', String(save.source_module || save.module || '').replace(/_/g, ' '), 'module')}
                             </div>
                         </div>
                     `;
@@ -10122,7 +10142,7 @@
                         <div class="save-item" onclick="selectArchiveZip(${legacyJsonAttribute(archive.zip_name)}, this)" data-save="${legacyJsonAttribute(archiveData)}">
                             <div class="save-item-header">
                                 ${escapeLegacyHtml(archive.zip_name)}
-                                <span class="save-mode-badge full">archive zip</span>
+                                <span class="save-mode-badge full">archive copy</span>
                             </div>
                             <div class="save-item-details">
                                 <div class="save-detail-row">
@@ -10132,10 +10152,6 @@
                                 <div class="save-detail-row">
                                     <span class="save-detail-label">Modified:</span>
                                     <span class="save-detail-value date">${formatArchiveModified(archive.modified_timestamp)}</span>
-                                </div>
-                                <div class="save-detail-row">
-                                    <span class="save-detail-label">Source:</span>
-                                    <span class="save-detail-value module">archive_exports</span>
                                 </div>
                             </div>
                         </div>
@@ -10155,7 +10171,8 @@
         // TABLETOP MODE: a save without memory is loaded differently, so say so
         function loadWarning(save) {
             if (save.memory_package_present !== false) {
-                return 'This will restore the selected save and restart the server. Your current progress will be lost. Continue?';
+                // TABLETOP MODE: restore backups are not in the Load list
+                return 'Your current game is replaced by this save. Save first if you want to keep it. Continue?';
             }
             return 'This save has no memory of its own.\n\n' +
                 `Your current game is saved first as "Before loading ${save.save_folder}". If that save fails, nothing is loaded. Most of what the campaign remembers now stays only in the "Before loading ${save.save_folder}" save.\n\n` +
@@ -10873,6 +10890,8 @@
             addMessage('game-output', { type: 'system', content: 'Game restored successfully. The page will now reload to sync with the new state.' });
             
             setTimeout(() => {
+                // TABLETOP MODE: the reloaded chat is empty, so it says what to do
+                sessionStorage.setItem('neqGameLoaded', '1');
                 window.location.reload();
             }, 2000); 
         });
