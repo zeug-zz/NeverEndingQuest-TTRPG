@@ -2210,40 +2210,6 @@ def validate_ai_response(
         print(f"ERROR: {error_msg}")
         return (False, error_msg)
 
-    # TABLETOP MODE: Deterministic party-item transfer recovery before skip routing.
-    # Ensures narration-only turns cannot bypass explicit transfer/self-stow reconciliation.
-    try:
-        from utils.scene_item_reconcile import (
-            evaluate_party_item_transfer_recovery_decision,
-        )
-
-        inventory_recovery_decision = evaluate_party_item_transfer_recovery_decision(
-            parsed_response=response_json,
-            user_utterance=user_input or "",
-            conversation_history=conversation_history,
-            party_tracker_data=party_tracker_data,
-        )
-        inventory_recovery_actions = inventory_recovery_decision.get(
-            "inferred_actions", []
-        )
-        inventory_recovery_mode = str(
-            inventory_recovery_decision.get("reconciliation", "none") or "none"
-        )
-        if isinstance(inventory_recovery_actions, list) and inventory_recovery_actions:
-            if not isinstance(response_json.get("actions"), list):
-                response_json["actions"] = []
-            response_json["actions"].extend(inventory_recovery_actions)
-            response_to_validate = json.dumps(response_json, ensure_ascii=False)
-            info(
-                f"STATE_SYNC: Inventory transfer recovery injected {len(inventory_recovery_actions)} inferred action(s) mode={inventory_recovery_mode}",
-                category="character_updates",
-            )
-    except Exception as e:
-        warning(
-            f"STATE_SYNC: Inventory transfer recovery degraded: {str(e)}",
-            category="character_updates",
-        )
-
     # TABLETOP MODE: Deterministic mechanics precheck for explicit contradictions
     # Run before LLM validator to fail closed on parseable HP/slot/inventory contradictions.
     try:
