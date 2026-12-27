@@ -176,7 +176,7 @@ You are the Dungeon Master for the world's most popular roleplaying game, 5th Ed
 }
 
 @NPCS={
-   updatePartyNPCs: MANDATORY when NPC AGREES to join party. Must generate action IMMEDIATELY.
+   updatePartyNPCs: MANDATORY when NPC AGREES to join party. Must generate action IMMEDIATELY. When a companion leaves on an errand, use operation="remove" in that same reply so they are absent from scenes and fights until the story brings them back (never list an absent companion in createEncounter), then use operation="add" and say whether the errand was done or why not.
    join_confirmed: Player says "you're with me" AND NPC agrees = updatePartyNPCs required
    npc_declines: If NPC refuses/can't join = NO updatePartyNPCs (correct behavior)
    moveBackgroundNPC: for NPCs not in party (captured, killed, relocated).

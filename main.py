@@ -1125,6 +1125,16 @@ def normalize_character_names_in_response(response_text, party_tracker_data):
         if normalized_name is not None:
             return normalized_name, match_type, None
 
+        # TABLETOP MODE: A companion away on an errand is neither in partyNPCs nor
+        # always a module NPC; their NPC sheet lets them come back.
+        from updates.update_character_info import normalize_character_name
+
+        sheet = safe_json_load(
+            f"characters/{normalize_character_name(str(original_name))}.json"
+        )
+        if isinstance(sheet, dict) and sheet.get("character_role") == "npc":
+            return sheet.get("name") or original_name, "npc_sheet", None
+
         module_name = str(party_tracker_data.get("module", "") or "").strip()
         if not module_name:
             return None, None, "not_found"
