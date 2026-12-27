@@ -18,7 +18,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from utils.travel_state_sync_guard import (
     evaluate_narrated_location_arrival_decision,
     prioritize_pre_encounter_location_actions,
-    evaluate_startup_scene_location_recovery_decision,
     evaluate_travel_state_sync_decision,
 )
 from utils.travel_intent_cues import classify_travel_intent
@@ -342,49 +341,6 @@ class TestOneMovementRule(unittest.TestCase):
                 self.assertTrue(travel["valid"])
                 self.assertEqual(travel["inferred_actions"], [])
                 self.assertEqual(self._decide(line, narration)["inferred_actions"], [])
-
-
-class TestStartupSceneLocationRecoveryDecision(unittest.TestCase):
-    """Behavior tests for restart-oriented location recovery after corrected commit."""
-
-    def test_transition_history_recovers_cathedral_storage_on_startup(self):
-        conversation_history = [
-            {
-                "role": "user",
-                "content": "Location transition: Ruined Cathedral Main Hall (NIG02) to Cathedral Storage (NIG03)",
-            },
-            {
-                "role": "assistant",
-                "content": "The party descends into the catacombs and regroups in Cathedral Storage.",
-            },
-        ]
-        module_locations = [
-            {
-                "id": "NIG02",
-                "name": "Ruined Cathedral Main Hall",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
-            {
-                "id": "NIG03",
-                "name": "Cathedral Storage",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG02",
-            current_area_id="NIG001",
-            known_location_names=["Ruined Cathedral Main Hall", "Cathedral Storage"],
-            module_locations=module_locations,
-        )
-
-        self.assertEqual(decision.get("reconciliation"), "startup_transition_replay")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("currentLocationId"), "NIG03")
 
 
 class TestSceneLocationSyncSourceContract(unittest.TestCase):

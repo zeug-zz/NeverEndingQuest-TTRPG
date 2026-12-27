@@ -8,8 +8,7 @@ NeverEndingQuest - Runtime Inventory/Location Recovery Regressions
 Copyright (c) 2024 MoonlightByte
 Licensed under Fair Source License 1.0
 
-Lock tests for deterministic party-item transfer recovery and startup scene
-location recovery.
+Lock tests for deterministic party-item transfer recovery.
 """
 
 import os
@@ -158,87 +157,6 @@ class TestPartyItemTransferRecovery(unittest.TestCase):
         self.assertEqual(decision.get("inferred_actions"), [])
 
 
-class TestStartupSceneLocationRecovery(unittest.TestCase):
-    def setUp(self):
-        self.module_locations = [
-            {
-                "id": "NIG01",
-                "name": "Room 1: Ma's Watering Hole",
-                "area_id": "NIG001",
-                "area_name": "Night_of_the_Restless_Dead Main Area",
-                "source_room_title": "Ma's Watering Hole",
-            },
-            {
-                "id": "NIG04",
-                "name": "Room 4: Priest's Lodging",
-                "area_id": "NIG001",
-                "area_name": "Night_of_the_Restless_Dead Main Area",
-                "source_room_title": "Priest's Lodging",
-            },
-        ]
-
-    def test_startup_recovers_priests_lodging_from_recent_scene(self):
-        from utils.travel_state_sync_guard import evaluate_startup_scene_location_recovery_decision
-
-        conversation_history = [
-            {"role": "assistant", "content": "You are now in the priest's lodging, and the room goes still."},
-            {"role": "user", "content": "We bar the door and inspect the room."},
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG01",
-            current_area_id="NIG001",
-            known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
-            module_locations=self.module_locations,
-        )
-
-        inferred = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred), 1)
-        self.assertEqual(inferred[0].get("action"), "updatePartyTracker")
-        self.assertEqual(inferred[0].get("parameters", {}).get("currentLocationId"), "NIG04")
-
-    def test_ambiguous_recent_scene_evidence_does_not_rewrite_location(self):
-        from utils.travel_state_sync_guard import evaluate_startup_scene_location_recovery_decision
-
-        conversation_history = [
-            {"role": "assistant", "content": "You are in the priest's lodging, but then you return to Ma's Watering Hole."},
-            {"role": "assistant", "content": "Both rooms remain in view as you move between them."},
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG01",
-            current_area_id="NIG001",
-            known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-    def test_startup_transition_replay_trusts_latest_transition_destination(self):
-        from utils.travel_state_sync_guard import evaluate_startup_scene_location_recovery_decision
-
-        conversation_history = [
-            {"role": "assistant", "content": "The priest's lodging falls quiet behind you."},
-            {"role": "user", "content": "Location transition: Priest's Lodging (NIG04) to Ma's Watering Hole (NIG01)"},
-            {"role": "assistant", "content": "You gather at Ma's Watering Hole and bar the shutters."},
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG04",
-            current_area_id="NIG001",
-            known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
-            module_locations=self.module_locations,
-        )
-
-        inferred = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred), 1)
-        self.assertEqual(decision.get("reconciliation"), "startup_transition_replay")
-        self.assertEqual(inferred[0].get("parameters", {}).get("currentLocationId"), "NIG01")
-
-
 class TestRuntimeInventoryLocationRecoverySourceContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -263,9 +181,8 @@ class TestRuntimeInventoryLocationRecoverySourceContracts(unittest.TestCase):
         skip_index = self.main_source.index("should_skip_llm_validation")
         self.assertLess(recovery_index, skip_index)
 
-    def test_main_runs_startup_scene_location_recovery_before_history_refresh(self):
-        self.assertIn("evaluate_startup_scene_location_recovery_decision", self.main_source)
-        self.assertIn("STATE_SYNC: Startup scene location recovered", self.main_source)
+    def test_main_has_no_startup_location_guess(self):
+        self.assertNotIn("evaluate_startup_scene_location_recovery_decision", self.main_source)
 
     def test_main_uses_effective_location_context_for_npc_validation(self):
         self.assertIn("effective_location_data = location_data", self.main_source)
