@@ -121,6 +121,55 @@ class JournalChaptersTests(unittest.TestCase):
             [f"Chapter {number}: {part}" for number, (_, part) in enumerate(times, 1)],
         )
 
+    def test_display_summary_cleans_prose_but_keeps_player_block_exact(self) -> None:
+        player_block = (
+            "What the players typed:\n"
+            "- Aria: **#3** remains exactly as typed.\n"
+            "# **Player heading** remains exact too.\n"
+        )
+        summary = (
+            "## **Journal Entry: Springmonth 4**\n\n"
+            "**The party** entered.\n"
+            "# A heading\n"
+            "A #3 remains in prose.\n"
+            "Date: keep this line.\n\n"
+            + player_block
+        )
+        self.write([{"summary": summary}])
+        before = Path("journal.json").read_bytes()
+
+        page = read_journal_pages()[0]
+
+        self.assertEqual(
+            page["summary"],
+            "The party entered.\n"
+            "A heading\n"
+            "A #3 remains in prose.\n"
+            "Date: keep this line.\n\n"
+            + player_block,
+        )
+        self.assertEqual(Path("journal.json").read_bytes(), before)
+
+    def test_long_or_noninitial_journal_entry_lines_remain_as_prose(self) -> None:
+        long_title = "Journal Entry " + "x" * (121 - len("Journal Entry "))
+        entries = [
+            {"summary": f"**{long_title}**\n## **Still prose**"},
+            {"summary": "Opening prose.\n\n# Journal Entry: not the first line"},
+            {"summary": "**Journal Entry**"},
+        ]
+        self.write(entries)
+
+        pages = read_journal_pages()
+
+        self.assertEqual(
+            [page["summary"] for page in pages],
+            [
+                f"{long_title}\nStill prose",
+                "Opening prose.\n\nJournal Entry: not the first line",
+                "",
+            ],
+        )
+
     def test_missing_and_empty_journal_are_a_plain_sentence(self) -> None:
         for missing in (True, False):
             with self.subTest(missing=missing):

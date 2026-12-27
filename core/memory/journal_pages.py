@@ -6,13 +6,15 @@
 """TABLETOP MODE: Read-only pages shared by the Diary and Story PDF.
 
 The running game's journal is authoritative. Never fall back to an installed
-campaign, memory DB, generated rewrite, or unsaved draft.
+campaign, memory DB, generated rewrite, or unsaved draft. Summary cleanup is
+display-only; the stored journal is never rewritten.
 """
 
 import re
 from typing import Any
 
 from utils.file_operations import safe_read_json
+from utils.player_lines import PLAYER_LINES_HEADER
 
 
 EMPTY_JOURNAL_MESSAGE = "The journal is empty."
@@ -22,12 +24,12 @@ _LOCATION_CODE = re.compile(r"\s*\([A-Z]+\d+\)\s*$")
 
 
 def read_journal_pages(journal_path: str = "journal.json") -> list[dict[str, str]]:
-    """Return chapters in file order, preserving the journal's text verbatim."""
+    """Return chapters in file order with display-cleaned summaries."""
     from pathlib import Path
 
     if not Path(journal_path).exists():
         return []
-    # safe_json_load sanitizes punctuation; the players' own text must stay exact.
+    # Display cleanup must not rewrite the players' typed block or the journal.
     payload = safe_read_json(journal_path)
     entries: Any = payload.get("entries", []) if isinstance(payload, dict) else payload
     if not isinstance(entries, list):
@@ -52,6 +54,7 @@ def _journal_page(entry: Any, number: int, previous_year: str | None = None) -> 
             raise ValueError(f"Journal {field} must be text")
         page[field] = value
 
+    page["summary"] = _display_summary(page["summary"])
     location = _LOCATION_CODE.sub("", page["location"]).strip()
     parsed_date = _parse_journal_date(page["date"])
     if parsed_date:
@@ -85,6 +88,33 @@ def _parse_journal_date(value: str) -> tuple[str, str, str] | None:
     if not match:
         return None
     return match.group("year"), match.group("month"), match.group("day")
+
+
+def _display_summary(summary: str) -> str:
+    lines = summary.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.rstrip("\r\n") == PLAYER_LINES_HEADER:
+            prose = "".join(lines[:index])
+            player_block = "".join(lines[index:])
+            return _clean_summary_prose(prose) + player_block
+    return _clean_summary_prose(summary)
+
+
+def _clean_summary_prose(prose: str) -> str:
+    lines = prose.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        content = line.rstrip("\r\n")
+        if not content.strip():
+            continue
+        title = content.lstrip("#* ")
+        if len(title) <= 120 and title.lower().startswith("journal entry"):
+            del lines[index]
+            while index < len(lines) and not lines[index].strip():
+                del lines[index]
+        break
+
+    cleaned = "".join(lines).replace("**", "")
+    return re.sub(r"(?m)^#+[^\S\r\n]+", "", cleaned)
 
 
 def journal_story_text(pages: list[dict[str, str]]) -> str:
