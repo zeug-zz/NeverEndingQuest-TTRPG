@@ -1385,7 +1385,7 @@ BACKSTORY: {member_data.get('backstory', 'N/A')[:120] if member_data.get('backst
 
                     # TABLETOP MODE: Keep each companion's stated pronouns with its facts.
                     formatted_data = f"""
-NPC: {npc_data['name']} | {pronoun_line(npc_data)}
+NPC: {npc_data['name']} | {pronoun_line(npc_data, npc=True)}
 ROLE: {npc['role']} | TYPE: {npc_data['character_type'].capitalize()} | LVL: {npc_data['level']} | RACE: {npc_data['race']} | CLASS: {npc_data['class']} | ALIGN: {npc_data['alignment'][:2].upper()} | BG: {npc_data['background']}
 AC: {npc_data['armorClass']} | SPD: {npc_data['speed']}
 STATUS: {npc_data['status']} | CONDITION: {npc_data['condition']} | AFFECTED: {', '.join(npc_data['condition_affected'])}

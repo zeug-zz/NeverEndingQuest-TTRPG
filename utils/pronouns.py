@@ -9,13 +9,18 @@ from utils.pc_manager import get_character_state, get_party_tracker, update_char
 from utils.player_lines import party_name
 
 
-def pronoun_line(sheet: dict) -> str:
+def pronoun_line(sheet: dict, *, npc: bool = False) -> str:
     value = sheet.get("pronouns")
-    return f"PRONOUNS: {value.strip()}" if isinstance(value, str) and value.strip() else 'PRONOUNS: not given; use the name or "they", never guess'
+    if isinstance(value, str) and value.strip():
+        return f"PRONOUNS: {value.strip()}"
+    is_npc = npc or any(str(sheet.get(key) or "").strip().lower() == "npc" for key in ("character_type", "character_role"))
+    return 'PRONOUNS: not given; as the story has called them so far, otherwise the name or "they"' if is_npc else 'PRONOUNS: not given; use the name or "they", never guess'
 
 def party_pronouns() -> str:
     tracker = get_party_tracker() or {}
-    return "\n".join(f"{name}: {pronoun_line(get_character_state(name) or {})}" for name in tracker.get("partyMembers", []) + [entry.get("name") if isinstance(entry, dict) else entry for entry in tracker.get("partyNPCs", [])] if name)
+    npc_names = {entry.get("name") if isinstance(entry, dict) else entry for entry in tracker.get("partyNPCs", [])}
+    names = tracker.get("partyMembers", []) + [entry.get("name") if isinstance(entry, dict) else entry for entry in tracker.get("partyNPCs", [])]
+    return "\n".join(f"{name}: {pronoun_line(get_character_state(name) or {}, npc=name in npc_names)}" for name in names if name)
 
 def handle_pronouns(raw_input: str) -> Optional[str]:  # TABLETOP MODE: Store stated pronouns only.
     text = raw_input.strip()

@@ -27,6 +27,7 @@ from utils.pronouns import handle_pronouns, party_pronouns, pronoun_line
 
 ROOT = Path(__file__).resolve().parents[1]
 NOT_GIVEN = 'not given; use the name or "they", never guess'
+NPC_NOT_GIVEN = 'not given; as the story has called them so far, otherwise the name or "they"'
 
 
 class PronounTests(unittest.TestCase):
@@ -118,21 +119,32 @@ class PronounTests(unittest.TestCase):
         missing = {"name": "Faye"}
         self.assertEqual(pronoun_line(given), "PRONOUNS: she/her")
         self.assertEqual(pronoun_line(missing), f"PRONOUNS: {NOT_GIVEN}")
+        self.assertEqual(pronoun_line({"name": "Rowan", "character_role": "npc"}), f"PRONOUNS: {NPC_NOT_GIVEN}")
+        self.assertEqual(pronoun_line({"name": "Rowan", "character_type": "npc", "pronouns": "they/them"}), "PRONOUNS: they/them")
         self.assertIn("PRONOUNS: she/her", format_flatlist(given))
         self.assertIn(f"PRONOUNS: {NOT_GIVEN}", format_flatlist(missing))
-        for formatter in (format_character_for_combat, format_npc_for_combat):
-            self.assertIn("PRONOUNS: she/her", formatter(given))
-            self.assertIn(f"PRONOUNS: {NOT_GIVEN}", formatter(missing))
+        self.assertIn("PRONOUNS: she/her", format_character_for_combat(given))
+        self.assertIn(f"PRONOUNS: {NOT_GIVEN}", format_character_for_combat(missing))
+        self.assertIn(f"PRONOUNS: {NPC_NOT_GIVEN}", format_character_for_combat(missing, char_type="npc"))
+        self.assertIn("PRONOUNS: she/her", format_npc_for_combat(given))
+        self.assertIn(f"PRONOUNS: {NPC_NOT_GIVEN}", format_npc_for_combat(missing))
+
+    def test_missing_party_npc_sheet_uses_npc_pronoun_fallback(self):
+        tracker = self.make_party(companion=True)
+        Path("characters/rowan.json").unlink()
+        self.assertIn(f"Rowan: PRONOUNS: {NPC_NOT_GIVEN}", party_pronouns())
+        facts = cumulative_summary._diary_fact_lines("Hall", tracker, recovered=True)
+        self.assertIn(f"Rowan: {NPC_NOT_GIVEN}", "\n".join(facts))
 
     def test_conversation_pc_and_npc_sheets_include_pronouns(self):
         tracker = self.make_party(
-            2, companion=True, pronouns={"Acheron": "she/her", "Rowan": "they/them"}
+            2, companion=True, pronouns={"Acheron": "she/her"}
         )
         blocks = update_character_data([], tracker)
         text = "\n".join(message["content"] for message in blocks)
         self.assertIn("CHAR: Acheron | PRONOUNS: she/her", text)
         self.assertIn(f"CHAR: Faye | PRONOUNS: {NOT_GIVEN}", text)
-        self.assertIn("NPC: Rowan | PRONOUNS: they/them", text)
+        self.assertIn(f"NPC: Rowan | PRONOUNS: {NPC_NOT_GIVEN}", text)
 
     def test_enemy_targets_and_diary_facts_include_given_and_missing(self):
         tracker = self.make_party(

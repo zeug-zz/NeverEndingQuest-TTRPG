@@ -362,7 +362,9 @@ def _diary_fact_lines(
     companions: List[str] = []
     dead: List[str] = []
     lines = [f"Place of this visit: {location_name}"]
-    lines.append("Pronouns: " + "; ".join(f"{name}: {pronoun_line(_character_sheet(module, name) or {})[10:]}" for name, _ in _party_entries(tracker.get("partyMembers")) + _party_entries(unique_companions(tracker.get("partyNPCs")))))
+    pronoun_entries = [(name, False) for name, _ in _party_entries(tracker.get("partyMembers"))]
+    pronoun_entries.extend((name, True) for name, _ in _party_entries(unique_companions(tracker.get("partyNPCs"))))
+    lines.append("Pronouns: " + "; ".join(f"{name}: {pronoun_line(_character_sheet(module, name) or {}, npc=is_npc)[10:]}" for name, is_npc in pronoun_entries))
     for name, _role in _party_entries(tracker.get("partyMembers")):
         sheet = _character_sheet(module, name)
         # The sheet's own name gives the capitalisation; the tracker string is the fallback.

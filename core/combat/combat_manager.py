@@ -2638,7 +2638,7 @@ def format_character_for_combat(char_data, char_type="player", role=None):
         skills_display = 'none'
 
     # TABLETOP MODE: Include the sheet's stated pronouns in combat facts.
-    formatted_data = f"""{header} | {pronoun_line(char_data)}
+    formatted_data = f"""{header} | {pronoun_line(char_data, npc=char_type != "player")}
 {type_line} | LVL: {char_data.get('level', 1)} | RACE: {char_data.get('race', 'Unknown')} | CLASS: {char_data.get('class', 'Unknown')} | ALIGN: {char_data.get('alignment', 'neutral')[:2].upper()} | BG: {char_data.get('background', 'None')}
 AC: {char_data.get('armorClass', 10)} | SPD: {char_data.get('speed', 30)}
 STATUS: {char_data.get('status', 'alive')} | CONDITION: {char_data.get('condition', 'none')} | AFFECTED: {', '.join(char_data.get('condition_affected', []))}
@@ -2790,7 +2790,7 @@ def format_npc_for_combat(npc_data, npc_role=None):
         )
 
     # TABLETOP MODE: Keep companion pronouns in the same facts as conversation_utils.
-    formatted_data = f"""NPC: {npc_data.get('name', 'Unknown')} | {pronoun_line(npc_data)}
+    formatted_data = f"""NPC: {npc_data.get('name', 'Unknown')} | {pronoun_line(npc_data, npc=True)}
 ROLE: {npc_role if npc_role else 'Adventurer'} | TYPE: {npc_data.get('character_type', 'npc').capitalize()} | LVL: {npc_data.get('level', 1)} | RACE: {npc_data.get('race', 'Unknown')} | CLASS: {npc_data.get('class', 'Unknown')} | ALIGN: {npc_data.get('alignment', 'neutral')[:2].upper()} | BG: {npc_data.get('background', 'None')}
 AC: {npc_data.get('armorClass', 10)} | SPD: {npc_data.get('speed', 30)}
 STATUS: {npc_data.get('status', 'alive')} | CONDITION: {npc_data.get('condition', 'none')} | AFFECTED: {', '.join(npc_data.get('condition_affected', []))}
