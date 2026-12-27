@@ -230,6 +230,9 @@ def build_enemy_prompt(
            "they hold back, pull them apart or speak, as fits them (the plan sentence says "
            "that instead), and use weapons only when a life is at stake.", ""]
           if any(creatures.get(n, {}).get("type") != "enemy" for n in pending) else []),
+        # TABLETOP MODE: Who enemies go for, so a pack does not all focus one hero.
+        "Enemies act by their nature and place, usually attacking whoever is nearest "
+        "or struck them last, rarely all on one; pack beasts may still pair up.", "",
         "--- PLAYER ACTION ---", "Enemies turn.", "",
         "Return JSON {plan, narration, combat_round, actions}. plan: one sentence "
         "per actor, each starting \"<name> attacks <target>\". combat_round: %d. "

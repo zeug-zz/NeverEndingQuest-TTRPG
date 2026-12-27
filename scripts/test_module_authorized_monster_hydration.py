@@ -23,6 +23,7 @@ from utils.module_monster_authority import (
     build_module_monster_authority,
     materialize_authorized_monster_file,
     resolve_authorized_monster_reference,
+    role_block_for_person,
 )
 
 
@@ -743,6 +744,71 @@ class TestMadeUpLeaderByPartyLevel(unittest.TestCase):
         result = self._resolve_in_party({"Aria": 1}, "Bandit Captain", self.BOTH)
         self.assertEqual(result["resolution_mode"], "exact")
         self.assertEqual(result["canonical_slug"], "bandit_captain")
+
+
+class TestNamedPersonRoleBlock(unittest.TestCase):
+    """TABLETOP MODE: a named person with a role does not fight as a commoner."""
+
+    BLOCK = {"size": "Medium", "alignment": "Any", "armorClass": 12}
+
+    def _role_block(self, person, levels, module_blocks=(), other_blocks=(), npcs=()):
+        previous_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.chdir(tmpdir)
+            try:
+                os.makedirs("characters")
+                names = [f"pc{index}" for index in range(len(levels))]
+                files = {"party_tracker.json": {"module": "Here", "partyMembers": names}}
+                for name, level in zip(names, levels):
+                    files[f"characters/{name}.json"] = {"level": level}
+                files["modules/Here/module_context.json"] = {
+                    "npcs": [{"name": name} for name in npcs]
+                }
+                for module, blocks in (("Here", module_blocks), ("Other", other_blocks)):
+                    for slug in blocks:
+                        files[f"modules/{module}/monsters/{slug}.json"] = self.BLOCK
+                for path, payload in files.items():
+                    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                    with open(path, "w", encoding="utf-8") as handle:
+                        json.dump(payload, handle)
+                slug = role_block_for_person("Here", person)
+                if slug:
+                    self.assertTrue(os.path.exists(f"modules/Here/monsters/{slug}.json"))
+                return slug
+            finally:
+                os.chdir(previous_cwd)
+
+    def test_ranger_takes_guard_and_never_a_named_monster(self):
+        for levels in ([1], [1, 2, 2, 2]):
+            slug = self._role_block(
+                "Ranger Marcus", levels, ["corrupted_ranger_thane", "guard"]
+            )
+            self.assertEqual(slug, "guard")
+        self.assertIsNone(
+            self._role_block("Ranger Marcus", [1], ["corrupted_ranger_thane"])
+        )
+
+    def test_block_is_borrowed_from_another_module(self):
+        self.assertEqual(
+            self._role_block("Ranger Marcus", [1], other_blocks=["guard"]), "guard"
+        )
+
+    def test_module_npc_data_gives_the_role_and_level_picks_the_block(self):
+        blocks = ["bandit", "bandit_captain"]
+        npcs = ["Captured Bandit Leader Rusk"]
+        for levels, expected in (
+            ([1], "bandit"),
+            ([2, 2, 3, 3], "bandit"),
+            ([3], "bandit_captain"),
+            ([3, 3, 4, 4], "bandit_captain"),
+        ):
+            with self.subTest(levels=levels):
+                slug = self._role_block("Rusk", levels, blocks, npcs=npcs)
+                self.assertEqual(slug, expected)
+
+    def test_person_without_a_role_or_block_stays_a_commoner(self):
+        self.assertIsNone(self._role_block("Old Tom", [1], ["guard"]))
+        self.assertIsNone(self._role_block("Priest Ama", [1], ["cultist"]))
 
 
 class TestCombatBuilderSourceContracts(unittest.TestCase):

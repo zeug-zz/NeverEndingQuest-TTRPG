@@ -1811,14 +1811,13 @@ class SaveGameManager:
             else:
                 info("FILE_OP: Save has no companion memories; keeping the current ones", category="save_game")
 
-            # Add module-specific directories if we have a current module
+            # TABLETOP MODE: Overlay saved areas and monsters without deleting
+            # installed files that the save does not contain.
             if self.current_module:
                 module_base = f"modules/{self.current_module}"
                 directories_to_clean.extend([
                     f"{module_base}/encounters/",
                     f"{module_base}/characters/",
-                    f"{module_base}/areas/",
-                    f"{module_base}/monsters/",
                 ])
 
             # Clean each directory
@@ -1887,7 +1886,16 @@ class SaveGameManager:
                             if not restore_campaign_state(dest_file, restored_campaign):
                                 raise OSError("Canonical campaign restore failed")
                         else:
-                            shutil.copy2(source_file, dest_file)
+                            # TABLETOP MODE: Publish only a complete copy; staging is not game data.
+                            fd, staged = tempfile.mkstemp(
+                                dir=dest_dir or ".", prefix=".restore_", suffix=".tmp",
+                            )
+                            try:
+                                os.close(fd)
+                                shutil.copy2(source_file, staged)
+                                os.replace(staged, dest_file)
+                            finally:
+                                Path(staged).unlink(missing_ok=True)
                         restored_files.append(dest_file)
                         debug(f"FILE_OP: Restored: {dest_file}", category="save_game")
                     except Exception as e:

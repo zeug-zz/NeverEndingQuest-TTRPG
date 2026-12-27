@@ -55,6 +55,7 @@ import json
 import subprocess
 import os
 import random
+import string
 import sys
 from datetime import datetime
 from typing import Dict, Any
@@ -729,7 +730,12 @@ def _resolve_party_npc_recruitment_identity(
             if module_npc_names:
                 module_resolution = resolve_npc_identity(display_name, module_npc_names)
                 if module_resolution.status == "matched" and module_resolution.canonical_name:
-                    display_name = str(module_resolution.canonical_name).strip() or display_name
+                    canonical = str(module_resolution.canonical_name).strip() or display_name
+                    # TABLETOP MODE: Module names load in lowercase; give the companion capitals.
+                    if canonical.islower():
+                        same = canonical.casefold() == display_name.casefold() and not display_name.islower()
+                        canonical = display_name if same else string.capwords(canonical)
+                    display_name = canonical
                     metadata["source_module"] = module_name
                     metadata["source_npc_name"] = display_name
                     metadata["source_entity_slug"] = normalize_character_name(display_name)

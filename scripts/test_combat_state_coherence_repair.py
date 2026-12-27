@@ -148,6 +148,44 @@ def tearDownModule():
 
 
 class TestCombatStateCoherenceRepair(unittest.TestCase):
+    def test_xp_grant_calls_no_model_and_text_without_xp_cannot_repeat_it(self):
+        from updates import update_character_info as owner
+
+        sheet = {"name": "Acheron", "experience_points": 290, "level": 1}
+        replies = Mock(return_value='{"experience_points": 315, "hitPoints": 3}')
+        with patch.object(owner.llm, "call", replies), \
+                patch.object(owner, "validate_character_data", return_value=(True, "")), \
+                patch.object(owner, "purge_invalid_fields", lambda data, *_: (data, [])), \
+                patch.object(owner, "load_schema", return_value={}), \
+                patch.object(owner.os, "makedirs"), \
+                patch.object(owner, "safe_json_load", return_value={}), \
+                patch.object(owner, "get_character_path", return_value="acheron.json"), \
+                patch.object(owner, "fuzzy_match_character_name", return_value=None), \
+                patch.object(owner, "format_schema_for_prompt", return_value=""), \
+                patch.object(owner, "load_conversation_history", return_value=[]):
+            def stage(changes, ops=None):
+                return owner.update_character_info(
+                    "Acheron", changes, "player", ops=ops, _stage_only=True, _stage_data=sheet)
+
+            sheet = stage("", [owner.XPGrant(25)])
+            self.assertEqual(sheet["experience_points"], 315)
+            replies.assert_not_called()
+            replies.return_value = '{"experience_points": 340, "hitPoints": 3}'
+            self.assertEqual(stage("Takes 2 damage.")["experience_points"], 315)
+            self.assertEqual(stage("Awarded 25 XP for the rescue.")["experience_points"], 340)
+
+    def test_python_xp_grant_adds_once_and_model_copy_is_refused(self):
+        from utils.character_ops_routing import XPGrant
+
+        for role in ("player", "npc"):
+            sheet = {"name": role, "character_role": role, "experience_points": 290, "level": 1}
+            ok, updated, error_message, unsupported = _apply_character_ops_deterministic(sheet, [XPGrant(25)])
+            self.assertEqual((ok, updated["experience_points"], error_message, unsupported), (True, 315, "", []))
+            self.assertEqual(sheet["experience_points"], 290)
+        model_op = json.loads(json.dumps(XPGrant(25)))
+        ok, updated, _, unsupported = _apply_character_ops_deterministic(sheet, [model_op])
+        self.assertEqual((ok, updated["experience_points"], unsupported), (False, 290, ["xp_delta"]))
+
     def test_initialize_from_party_dedupes_canonical_identities(self):
         state_mgr = CombatStateManager()
         party_data = {

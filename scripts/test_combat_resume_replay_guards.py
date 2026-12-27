@@ -139,6 +139,9 @@ class TestCombatSummaryHistoryContracts(unittest.TestCase):
         self.assertIn(HISTORICAL_COMBAT_REWARD_GUARD, message)
         self.assertIn("Combat Summary: skeleton falls.", message)
 
+    def test_guard_asks_for_the_aftermath_not_a_retelling(self):
+        self.assertIn("do not retell the fight", HISTORICAL_COMBAT_REWARD_GUARD)
+
     def test_main_resume_path_uses_historical_summary_helper(self):
         main_path = os.path.join(PROJECT_ROOT, "main.py")
         with open(main_path, "r", encoding="utf-8") as handle:

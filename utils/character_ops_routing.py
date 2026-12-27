@@ -33,6 +33,15 @@ _LEGACY_NESTED_OP_KEYS = {
 }
 
 
+# TABLETOP MODE: Only Python can build this type; parsed model JSON never is one,
+# so an "xp_delta" in a model reply stays an unsupported op.
+class XPGrant(dict):
+    """One code-owned experience award."""
+
+    def __init__(self, amount: int) -> None:
+        super().__init__(op="xp_delta", delta=amount)
+
+
 def _normalize_legacy_nested_op(op: Dict[str, Any]) -> Dict[str, Any]:
     """Normalize legacy one-key nested op wrapper into canonical flat op.
 
