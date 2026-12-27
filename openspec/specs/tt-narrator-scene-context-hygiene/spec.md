@@ -2,15 +2,20 @@
 
 ## Purpose
 TBD - created by archiving change narrator-scene-context-hygiene-and-failclosed-ux. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Live narrator payload SHALL exclude historical location summaries and chronicles
-Outbound payload assembly for the live narrator SHALL omit assistant historical location-summary and location-chronicle blocks from prior scenes, and SHALL reuse derived location-memory blocks only when their provenance matches the active scene.
+Outbound payload assembly for the live narrator SHALL NOT send historical
+location-summary or location-chronicle blocks as assistant turns or as part of
+the present scene. Their content SHALL be carried only in the labelled
+past-record message defined by `narrator-long-session-context`.
 
 #### Scenario: Historical location summaries exist in retained conversation history
 - **GIVEN** canonical conversation history still contains prior `=== LOCATION SUMMARY ===` or `=== LOCATION CHRONICLE ===` assistant messages
 - **WHEN** the runtime assembles the outbound payload for the main narrator turn
-- **THEN** historical summary or chronicle blocks whose provenance does not match the active module and current location SHALL be excluded from the live narrator payload
-- **AND** same-location derived blocks with matching provenance MAY remain available
+- **THEN** none of those assistant messages SHALL be in the payload
+- **AND** their content SHALL appear once in the past-record system message
 - **AND** recent raw scene turns SHALL remain present
 
 ### Requirement: Live narrator payload SHALL exclude full remote-location atlas context
@@ -38,4 +43,3 @@ Scene-context hygiene for the narrator SHALL be applied only to the live narrato
 - **WHEN** narrator payload sanitation excludes historical summaries, atlas content, or verbose completed-plot prose
 - **THEN** canonical stored conversation history SHALL remain unchanged
 - **AND** validator fail-closed behavior for deterministic scene/state checks SHALL remain unchanged
-

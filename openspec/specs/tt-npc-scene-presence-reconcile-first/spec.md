@@ -2,18 +2,8 @@
 
 ## Purpose
 TBD - created by archiving change npc-scene-presence-reconcile-first. Update Purpose after archive.
+
 ## Requirements
-### Requirement: Runtime SHALL reconcile clear scene-compatible NPC presence
-
-When narration clearly presents one canonical NPC as present in the current scene and the identity is safely resolvable, runtime SHALL reconcile that scene presence instead of failing solely because the explicit movement action was omitted.
-
-#### Scenario: Maelo-style refuge reveal without explicit movement action
-- **GIVEN** current turn context makes contact with the hermit's refuge or immediate scene plausible
-- **AND** narration clearly presents `Spirit-Touched Hermit Maelo` as present in the scene
-- **AND** no explicit `moveBackgroundNPC` action is emitted
-- **WHEN** deterministic NPC scene-presence reconciliation runs
-- **THEN** runtime SHALL accept or normalize that scene presence
-- **AND** the turn SHALL NOT fail solely for missing explicit arrival plumbing
 
 ### Requirement: Runtime SHALL preserve foreshadowing and informational mentions as action-free
 
@@ -53,4 +43,3 @@ Reconcile-first scene presence SHALL be additive and SHALL preserve explicit mov
 - **WHEN** narration includes a valid explicit `moveBackgroundNPC` for the same NPC
 - **THEN** runtime SHALL continue to accept the explicit action path normally
 - **AND** reconcile-first inference SHALL NOT override it unnecessarily
-

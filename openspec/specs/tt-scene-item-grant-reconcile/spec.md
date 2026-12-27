@@ -4,18 +4,6 @@ Ensure explicit narrated scene gifts (item transfers from scene actors to party 
 
 ## Requirements
 
-### Requirement: Runtime SHALL reconcile explicit narrated scene gifts into canonical inventory updates
-
-When narration clearly states that a known scene actor gives a specific item to a named party recipient, runtime SHALL reconcile that gift into canonical inventory state even if the explicit inventory action was omitted from the candidate response.
-
-#### Scenario: Scene actor gifts named items to named party members
-- **GIVEN** the current scene includes a known scene actor
-- **AND** narration explicitly states that party members receive specific items
-- **AND** the candidate response omits matching inventory actions
-- **WHEN** deterministic scene-item reconciliation runs
-- **THEN** runtime SHALL synthesize canonical inventory updates for the named recipients
-- **AND** those updates SHALL occur before later inventory-dependent turns rely on the items
-
 ### Requirement: Explicit inventory actions SHALL remain authoritative
 
 Scene-item reconciliation SHALL be additive and SHALL preserve explicit canonical inventory actions when they are already present.

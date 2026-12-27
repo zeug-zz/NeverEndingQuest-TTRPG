@@ -41,37 +41,11 @@ The validation pipeline SHALL support skipping or narrowing LLM validation for c
 - **WHEN** a turn includes a failed `transitionLocation` attempt or other authoritative movement failure
 - **THEN** the pipeline SHALL NOT downgrade that turn into a low-risk narration-only outcome
 
-### Requirement: Narration-only skip SHALL occur only after deterministic recovery opportunities are exhausted
+### Requirement: Narration-only skip SHALL NOT accept a claimed bookkeeping correction
+Validation routing SHALL NOT skip as narration-only when the triggering turn or candidate narration claims a currency or inventory correction has already been applied.
 
-The validation-efficiency routing path SHALL NOT finalize a turn as low-risk narration-only until deterministic inventory and location recovery hooks have had an opportunity to reconcile uniquely resolvable state drift and until explicit bookkeeping-correction guards report no missing committed state mutation.
-
-#### Scenario: Candidate response is narration-only but transfer/location recovery is still possible
+#### Scenario: Claimed correction without actions
 - **GIVEN** the candidate response has `actions: []`
-- **AND** the triggering turn or recent transcript contains uniquely resolvable inventory-transfer or scene-location recovery evidence
-- **WHEN** validation routing evaluates whether to skip the LLM validator as `narration_only`
-- **THEN** deterministic recovery SHALL run first
-- **AND** the low-risk skip decision SHALL occur only after that recovery path reports no remaining applicable reconciliation
-
-#### Scenario: Candidate response is narration-only but claims a committed bookkeeping correction
-- **GIVEN** the candidate response has `actions: []`
-- **AND** the triggering turn or candidate narration explicitly claims that a currency or inventory correction has already been applied
+- **AND** the narration claims a currency or inventory correction was applied
 - **WHEN** validation routing evaluates the turn
-- **THEN** runtime SHALL reject `narration_only` skip eligibility for that turn
-
-#### Scenario: Pure narration-only turn with no recoverable state drift still skips normally
-- **GIVEN** the candidate response has `actions: []`
-- **AND** deterministic recovery finds no uniquely resolvable inventory or location repair opportunity
-- **AND** no explicit bookkeeping correction claim is present
-- **WHEN** validation routing evaluates the turn
-- **THEN** runtime MAY still skip the LLM validator as low-risk narration-only
-
-### Requirement: Validation skip SHALL require resolved committed movement
-The validation pipeline SHALL NOT accept a narration-only skip when the candidate response clearly commits the party to a different authored location and no matching canonical location transition has been inferred or applied.
-
-#### Scenario: Empty action bundle cannot skip unresolved location movement
-- **GIVEN** the party is canonically at `CA02`
-- **AND** a candidate response has no action names and synthetic narration clearly places the party at `CA01`
-- **AND** deterministic recovery has not inferred a matching location transition
-- **WHEN** validation routing evaluates the response
-- **THEN** routing SHALL NOT return a successful narration-only skip
-- **AND** the response SHALL be reconciled or rejected before acceptance
+- **THEN** runtime SHALL reject `narration_only` skip eligibility
