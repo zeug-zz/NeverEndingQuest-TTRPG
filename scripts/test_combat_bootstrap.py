@@ -1200,6 +1200,28 @@ class CombatBootstrapTests(unittest.TestCase):
             ],
         )
 
+    def test_initial_scene_quick_flag_is_first_try_only_for_one_and_four_pc_parties(self):
+        response = '{"narration":"A valid scene.","combat_round":1,"actions":[]}'
+        for party_members in (["PC1"], ["PC1", "PC2", "PC3", "PC4"]):
+            with self.subTest(party_size=len(party_members)):
+                dependencies, _events, requests, *_rest = self._startup_fakes(
+                    ["not json", response], validation=True
+                )
+                result = run_startup_narrative(
+                    CombatStartupNarrativeInputs(
+                        history=[{"role": "system", "content": "fresh head"}], history_file="history",
+                        is_resuming=False, encounter_data={"creatures": []},
+                        party_tracker_data={"partyMembers": party_members, "active_character": party_members[0]},
+                        multi_pc_manager=None, dynamic_state="dynamic byte string",
+                        preroll_text="preroll byte string", session=_Session(), temperature_used=0.63,
+                    ),
+                    dependencies,
+                )
+                self.assertEqual(result.narration, "A valid scene.")
+                self.assertEqual(len(requests), 2)
+                self.assertIs(requests[0].get("quick"), True)
+                self.assertNotIn("quick", requests[1])
+
     def test_initial_scene_multipc_keeps_initiative_handoff_and_active_pc_prompt(self):
         response = '{"narration":"The party faces the goblin.","combat_round":1,"actions":[]}'
         dependencies, events, requests, compressed, validations, saves, errors, warnings, outputs, usage = self._startup_fakes(

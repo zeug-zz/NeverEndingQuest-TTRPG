@@ -1316,6 +1316,30 @@ class TestRouterCallContract(unittest.TestCase):
         self.assertEqual(finalize.call_args_list[0].kwargs["retry_tier"], "high")
         self.assertNotIn("provider", fallback.calls[0])
 
+    def test_quick_reasoning_medium_is_openrouter_only_and_keeps_plugins(self) -> None:
+        import utils.ai_client_factory as factory
+        from utils.llm_router import llm
+
+        plugin = {"id": "web"}
+        openrouter = SequenceProviderClient([_response("ok"), _response("ok")])
+        with mock.patch.object(factory, "_get_actual_provider", return_value=("openrouter", True)):
+            with mock.patch.object(factory, "create_chat_client", return_value=openrouter):
+                self.assertEqual(llm.call("combat_main", [], quick=True, plugins=[plugin]), "ok")
+                self.assertEqual(llm.call("combat_main", [], plugins=[plugin]), "ok")
+        quick_body = openrouter.calls[0]["extra_body"]
+        self.assertEqual(quick_body["reasoning"], {"effort": "medium"})
+        self.assertIn(plugin, quick_body["plugins"])
+        self.assertNotIn("quick", openrouter.calls[0])
+        self.assertNotIn("reasoning", openrouter.calls[1].get("extra_body", {}))
+        self.assertNotIn("quick", openrouter.calls[1])
+
+        direct = SequenceProviderClient([_response("ok")])
+        with mock.patch.object(factory, "_get_actual_provider", return_value=("openai", False)):
+            with mock.patch.object(factory, "create_chat_client", return_value=direct):
+                self.assertEqual(llm.call("combat_main", [], quick=True), "ok")
+        self.assertNotIn("reasoning", direct.calls[0].get("extra_body", {}))
+        self.assertNotIn("quick", direct.calls[0])
+
     def test_real_factory_notification_preserves_original_provider_once(self) -> None:
         import utils.ai_client_factory as factory
         from utils.llm_router import llm

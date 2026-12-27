@@ -230,6 +230,20 @@ class CombatRetryStageTests(unittest.TestCase):
         self.assertEqual(self.calls["provider"][2]["retry_tier"], "high")
         self.assertNotIn("timeout", self.calls["provider"][0])
 
+    def test_quick_flag_is_first_try_only_for_one_and_four_pc_parties(self):
+        for use_gpt5 in (False, True):
+            for party_members in (["Acheron"], ["Acheron", "Brann", "Cressa", "Dorn"]):
+                with self.subTest(use_gpt5=use_gpt5, party_size=len(party_members)):
+                    self.calls["provider"].clear()
+                    self.dependencies = replace(self.dependencies, use_gpt5_models=use_gpt5)
+                    self.inputs = replace(self.inputs, party_tracker_data={"partyMembers": party_members})
+                    self.replies = ["not-json", '{"narration":"ok","actions":[]}']
+                    result = self._run_guarded()
+                    self.assertTrue(result.valid_response)
+                    self.assertEqual(len(self.calls["provider"]), 2)
+                    self.assertIs(self.calls["provider"][0]["quick"], True)
+                    self.assertNotIn("quick", self.calls["provider"][1])
+
     def test_incoming_diagnostic_temperature_survives_gpt_json_and_validation_retries(self):
         self.dependencies = replace(self.dependencies, use_gpt5_models=True)
         self.inputs = replace(self.inputs, diagnostic_temperature=0.63)

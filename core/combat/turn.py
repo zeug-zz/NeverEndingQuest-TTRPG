@@ -985,6 +985,8 @@ def run_combat_provider_retry_stage(
                 dependencies.debug(f"Could not update status: {exc}", category="status")
 
             combat_model = dependencies.gpt5_mini_model if dependencies.use_gpt5_models else dependencies.combat_main_model
+            # TABLETOP MODE: only the first try of a combat reply is quick; redos keep default effort.
+            quick_kwargs: Dict[str, Any] = {"quick": True} if attempt == 0 else {}
             if dependencies.use_gpt5_models:
                 if attempt >= 1 and dependencies.gpt5_high_reasoning_on_retry:
                     dependencies.emit(f"DEBUG: [COMBAT] GPT-5 - Using HIGH reasoning effort after {attempt} attempts")
@@ -1000,6 +1002,7 @@ def run_combat_provider_retry_stage(
                     response_text = dependencies.llm_call(
                         "combat_main", messages_to_send, json_output=False,
                         observer=observer, retry_tier="high", json_contract=True,
+                        **quick_kwargs,
                     )
                 else:
                     dependencies.emit(f"DEBUG: [COMBAT] Using GPT-5 model: {combat_model} (default medium reasoning)")
@@ -1014,7 +1017,7 @@ def run_combat_provider_retry_stage(
                     # TABLETOP MODE: Combat-turn validation parses a JSON object response.
                     response_text = dependencies.llm_call(
                         "combat_main", messages_to_send, json_output=False, observer=observer,
-                        json_contract=True,
+                        json_contract=True, **quick_kwargs,
                     )
             else:
                 result.temperature_used = dependencies.get_temperature(encounter_data, validation_attempt=attempt)
@@ -1037,7 +1040,7 @@ def run_combat_provider_retry_stage(
                 response_text = dependencies.llm_call(
                     "combat_main", messages_to_send, json_output=False,
                     observer=observer, temperature=result.temperature_used,
-                    json_contract=True,
+                    json_contract=True, **quick_kwargs,
                 )
 
             result.ai_response = response_text.strip()

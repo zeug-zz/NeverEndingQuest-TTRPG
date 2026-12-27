@@ -1167,9 +1167,11 @@ def _run_initial_scene_generation(
                 trace_site="combat_main",
                 track_usage=dependencies.usage_tracking_available,
             )
+            # TABLETOP MODE: only the first startup try is quick; redos keep default effort.
+            quick_kwargs: Dict[str, Any] = {"quick": True} if attempt == 0 else {}
             response_text = dependencies.llm_call(
                 "combat_main", messages_to_send, json_output=False, observer=observer,
-                temperature=temperature_used,
+                temperature=temperature_used, **quick_kwargs,
             )
             initial_response = response_text.strip()
             retry_validation_history = list(retry_local_history)

@@ -639,9 +639,15 @@ class LLMRouter:
         max_tokens: Optional[int],
         retry_tier: Optional[str],
         extra_kwargs: Mapping[str, Any],
+        quick: bool = False,
     ) -> Dict[str, Any]:
         """Build detached SDK kwargs through the factory finalizer."""
         params = copy.deepcopy(dict(profile.get("params") or {}))
+        # TABLETOP MODE: quick (first-attempt combat) replies ask OpenRouter for
+        # medium reasoning effort; finalize_chat_params moves it into extra_body
+        # beside plugins, which are left untouched.
+        if quick and profile.get("is_openrouter"):
+            params["reasoning"] = {**dict(params.get("reasoning") or {}), "effort": "medium"}
         profile_plugins = params.get("plugins")
         request_plugins = extra_kwargs.get("plugins")
         has_plugins = "plugins" in params or "plugins" in extra_kwargs
@@ -910,6 +916,7 @@ class LLMRouter:
         json_contract: bool = False,
         g10_source_id: Optional[str] = None,
         allow_fallback: bool = True,
+        quick: bool = False,
         **kwargs: Any,
     ) -> Any:
         """Call the selected provider and account each response receipt once.
@@ -918,7 +925,11 @@ class LLMRouter:
         to the provider and is ignored outside an identified G10 trace.
         ``allow_fallback=False`` is for background work: one provider attempt,
         and any failure raises without a fallback or a player notice.
+        ``quick=True`` asks OpenRouter profiles for medium reasoning effort;
+        other providers ignore it.
         """
+        if type(quick) is not bool:
+            raise TypeError("quick must be a bool")
         if model_tier not in (None, "simple", "complex"):
             raise ValueError("model_tier must be 'simple', 'complex', or None")
         if type(json_contract) is not bool:
@@ -1020,6 +1031,7 @@ class LLMRouter:
                 max_tokens=max_tokens,
                 retry_tier=retry_tier,
                 extra_kwargs=kwargs,
+                quick=quick,
             )
             attempt_id: Optional[str] = None
             started_at: Optional[float] = None

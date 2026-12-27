@@ -385,6 +385,8 @@ def _request_fixture_namespace(events):
         "summary_prompt": "fixture summary prompt bytes",
         "prompt": "fixture round summary prompt bytes",
         "temperature_used": 0.37,
+        # TABLETOP MODE: first-try combat boundaries spread quick kwargs into the router.
+        "quick_kwargs": {"quick": True},
         "result": SimpleNamespace(temperature_used=0.37),
         "dependencies": deps,
         "llm": SimpleNamespace(call=fake_router_call),
