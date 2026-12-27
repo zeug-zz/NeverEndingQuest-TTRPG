@@ -1490,6 +1490,15 @@
       "clean_only": false
     },
     {
+      "path": "scripts/test_fight_blows.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_file_operations_path_safety.py",
       "kind": "unittest",
       "tier": "core",

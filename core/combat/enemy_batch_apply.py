@@ -600,6 +600,15 @@ def apply_enemy_batch(
     final_encounter = _build_encounter_projection(
         ledger, encounter_projection, pc_final_states
     )
+    # TABLETOP MODE: Facts commit with the receipt, not with proposed narration.
+    from core.combat.fight_blows import record_fight_blow
+
+    for entry in ledger.entries:
+        if entry.hit and entry.target.kind in {"enemy", "player"}:
+            record_fight_blow(
+                final_encounter, entry.actor.name, entry.target.name, entry.target.kind,
+                entry.target_hp_before, entry.target_hp_after,
+            )
 
     try:
         history_path = str(conversation_history_file)

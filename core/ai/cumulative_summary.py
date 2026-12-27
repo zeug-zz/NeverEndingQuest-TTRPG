@@ -349,7 +349,8 @@ def _is_dead(sheet: Optional[Dict[str, Any]]) -> bool:
 
 
 def _diary_fact_lines(
-    location_name: str, party_tracker_data: Any, *, recovered: bool = False
+    location_name: str, party_tracker_data: Any, *,
+    messages: Optional[List[Dict[str, Any]]] = None, recovered: bool = False,
 ) -> List[str]:
     """TABLETOP MODE: The game's facts for the diary page; unknown parts are left out."""
     from utils.authoritative_state_packet import unique_companions  # TABLETOP MODE: imported on use; loading it early splits the path finder module
@@ -374,6 +375,16 @@ def _diary_fact_lines(
     lines = [f"Place of this visit: {location_name}"]
     if players:
         lines.append("Player characters: " + ", ".join(players))
+    # TABLETOP MODE: Recover these from this visit only, never today's encounter.
+    from core.combat.fight_blows import FIGHT_BLOWS_HEADING
+
+    for message in messages or []:
+        content = message.get("content")
+        if message.get("role") != "user" or not isinstance(content, str) or not content.startswith(HISTORICAL_COMBAT_PREFIX):
+            continue
+        summary, _ = split_player_block(historical_combat_summary(content))
+        block = summary.partition("\n" + FIGHT_BLOWS_HEADING + "\n")[2]
+        lines.extend(line[2:] for line in block.splitlines() if line.startswith("- "))
     # TABLETOP MODE: a recovered page is older than today's companions and deaths, so it keeps only the visit's facts.
     if recovered:
         return lines
@@ -395,7 +406,7 @@ def _write_diary_page(
     status_generating_summary()
     debug_print(f"Writing diary page for {location_name}")
     facts = "\n".join(
-        _diary_fact_lines(location_name, party_tracker_data, recovered=recovered)
+        _diary_fact_lines(location_name, party_tracker_data, messages=messages, recovered=recovered)
     )
     page_messages = [
         {"role": "system", "content": _diary_page_system(location_name)},
@@ -685,7 +696,7 @@ def generate_location_summary(
 
     # TABLETOP MODE: the notes read the game's facts first; they outrank the record.
     facts = "\n".join(
-        _diary_fact_lines(location_name, party_tracker_data, recovered=recovered)
+        _diary_fact_lines(location_name, party_tracker_data, messages=messages, recovered=recovered)
     )
     # Create summary prompt
     messages = [
