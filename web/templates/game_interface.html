@@ -6822,6 +6822,19 @@
         // --- END: Custom Scroller Logic ---
         
         // Socket event handlers
+        // TABLETOP MODE: retry immediately when a quiet page returns.
+        function reconnectSocketOnWake() {
+            if (!socket.connected) {
+                socket.disconnect();
+                socket.connect();
+            }
+        }
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') reconnectSocketOnWake();
+        });
+        window.addEventListener('focus', reconnectSocketOnWake);
+        window.addEventListener('online', reconnectSocketOnWake);
+
         socket.on('connect', () => {
             connected = true;
             document.getElementById('status-text').textContent = 'Connected';

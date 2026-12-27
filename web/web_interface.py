@@ -390,7 +390,8 @@ SOCKETIO_ALLOWED_ORIGINS = resolve_socketio_origins(
     getattr(_web_config, "WEB_CORS_ALLOWED_ORIGINS", None),
     _configured_web_port,
 )
-socketio = SocketIO(app, cors_allowed_origins=SOCKETIO_ALLOWED_ORIGINS)
+# TABLETOP MODE: Let backgrounded pages miss heartbeats longer before disconnect.
+socketio = SocketIO(app, cors_allowed_origins=SOCKETIO_ALLOWED_ORIGINS, ping_interval=25, ping_timeout=120)
 
 # TABLETOP MODE: Initialize memory DB foundation as optional startup hook.
 try:
