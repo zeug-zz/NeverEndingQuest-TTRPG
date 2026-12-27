@@ -14,15 +14,16 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
-from core.memory import players_diary, session_diary
+from core.memory import session_diary
+from core.memory.journal_pages import read_journal_pages
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from updates import save_game_manager
 
 MODULE = "Test_Mod"
 BASE = f"modules/{MODULE}"
-DIARY = players_diary.PLAYERS_DIARY_PATH
-BOOKMARK = players_diary.PLAYERS_DIARY_BOOKMARK_PATH
+DIARY = "data/players_diary.md"
+BOOKMARK = "data/players_diary_bookmark.json"
 
 SAVED_ESSENTIAL = {
     "party_tracker.json",
@@ -102,7 +103,7 @@ def _files_under(folder):
 class SaveFixtureCase(unittest.TestCase):
     def setUp(self):
         self.old_cwd = os.getcwd()
-        self.root = tempfile.mkdtemp(prefix="save_select_")
+        self.root = tempfile.mkdtemp(prefix="save_select_", dir=os.path.abspath("tmp"))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         os.chdir(self.root)
         self.addCleanup(os.chdir, self.old_cwd)
@@ -133,11 +134,13 @@ class SaveSelectionTests(SaveFixtureCase):
         self.build()
         _write(DIARY, "chronicle")
         _write(BOOKMARK, "{}")
-        expected = SAVED_ESSENTIAL | {DIARY, BOOKMARK}
+        expected = SAVED_ESSENTIAL
         for mode, wanted in (("essential", expected), ("full", expected | SAVED_FULL_ONLY)):
             with self.subTest(mode=mode):
                 folder, copied = self.save(mode=mode)
                 self.assertEqual(wanted, copied)
+                self.assertEqual(_read(DIARY), "chronicle")
+                self.assertEqual(_read(BOOKMARK), "{}")
                 shutil.rmtree(f"{BASE}/saved_games/{folder}")
 
     def test_essential_list_is_built_once(self):
@@ -156,41 +159,25 @@ class DiaryRestoreTests(SaveFixtureCase):
         _write("journal.json", json.dumps({"entries": [{"summary": text} for text in summaries]}))
 
     def save_without_diary(self):
-        """A save as made before saves held the Diary."""
+        """New saves omit the retired Diary without touching the owner's files."""
         _write(DIARY, "saved chronicle")
         _write(BOOKMARK, "{}")
         folder, _copied = self.save()
         save_path = f"{BASE}/saved_games/{folder}"
-        os.remove(f"{save_path}/{DIARY}")
-        os.remove(f"{save_path}/{BOOKMARK}")
+        self.assertFalse(os.path.exists(f"{save_path}/{DIARY}"))
+        self.assertFalse(os.path.exists(f"{save_path}/{BOOKMARK}"))
         return folder
 
     def restore(self, folder):
         ok, message = save_game_manager.SaveGameManager().restore_save_game(folder)
         self.assertTrue(ok, message)
 
-    def open_diary(self, generation):
-        with patch.object(players_diary, "_generate_markdown_from_prompt", return_value=generation) as model:
-            shown = players_diary.get_or_update_players_diary(
-                journal_path=os.path.abspath("journal.json"),
-                diary_path=os.path.abspath(DIARY),
-                bookmark_path=os.path.abspath(BOOKMARK),
-            )
-        return shown, model
-
     def play_on(self):
         self.journal("saved beat", "NEWER beat")
         _write(DIARY, "NEWER chronicle")
         _write(BOOKMARK, '{"last_processed_index": 1}')
 
-    def assert_newer_diary_backed_up(self):
-        backups = os.listdir("modules/backups")
-        backups = [name for name in backups if os.path.exists(f"modules/backups/{name}/{DIARY}")]
-        self.assertEqual(1, len(backups))
-        self.assertEqual("NEWER chronicle", _read(f"modules/backups/{backups[0]}/{DIARY}"))
-        self.assertTrue(os.path.exists(f"modules/backups/{backups[0]}/{BOOKMARK}"))
-
-    def test_load_brings_back_that_games_diary(self):
+    def test_old_save_with_retired_diary_loads_without_touching_owners_files(self):
         for pcs in self.PARTIES:
             with self.subTest(pcs=len(pcs)):
                 self.build(pcs)
@@ -198,18 +185,20 @@ class DiaryRestoreTests(SaveFixtureCase):
                 _write(DIARY, "saved chronicle")
                 _write(BOOKMARK, '{"last_processed_index": 0}')
                 folder, _copied = self.save()
+                # Simulate a historical package that carries both old artifacts.
+                save_path = f"{BASE}/saved_games/{folder}"
+                _write(f"{save_path}/{DIARY}", "saved chronicle")
+                _write(f"{save_path}/{BOOKMARK}", '{"last_processed_index": 0}')
                 self.play_on()
 
                 self.restore(folder)
 
-                self.assertEqual("saved chronicle", _read(DIARY))
-                self.assert_newer_diary_backed_up()
-                shown, model = self.open_diary({"status": "error"})
-                self.assertEqual("saved chronicle", shown["markdown"])
-                model.assert_not_called()
+                self.assertEqual("NEWER chronicle", _read(DIARY))
+                self.assertEqual('{"last_processed_index": 1}', _read(BOOKMARK))
+                self.assertEqual(["saved beat"], [p["summary"] for p in read_journal_pages()])
                 shutil.rmtree("modules")
 
-    def test_old_save_rebuilds_from_the_loaded_journal(self):
+    def test_load_without_retired_diary_keeps_owners_files_and_reads_restored_journal(self):
         for pcs in self.PARTIES:
             with self.subTest(pcs=len(pcs)):
                 self.build(pcs)
@@ -221,27 +210,24 @@ class DiaryRestoreTests(SaveFixtureCase):
 
                 self.restore(folder)
 
-                self.assertFalse(os.path.exists(DIARY))
-                self.assertFalse(os.path.exists(BOOKMARK))
+                self.assertEqual("NEWER chronicle", _read(DIARY))
+                self.assertEqual('{"last_processed_index": 1}', _read(BOOKMARK))
                 self.assertEqual(before, _files_under(save_path))
-                self.assert_newer_diary_backed_up()
-                shown, model = self.open_diary({"status": "success", "markdown": "rebuilt"})
-                self.assertEqual("rebuilt", shown["markdown"].strip())
-                self.assertIn("saved beat", model.call_args.args[0])
-                self.assertNotIn("NEWER", model.call_args.args[0])
+                self.assertEqual(["saved beat"], [p["summary"] for p in read_journal_pages()])
                 shutil.rmtree("modules")
 
-    def test_old_save_without_a_model_leaves_the_saved_entries_view(self):
+    def test_load_without_retired_files_does_not_create_them(self):
         self.build()
         self.journal("saved beat")
         folder = self.save_without_diary()
         self.play_on()
+        os.remove(DIARY)
+        os.remove(BOOKMARK)
 
         self.restore(folder)
-        shown, _model = self.open_diary({"status": "error", "message": "no provider"})
-
-        # Empty markdown makes the Diary tab list the confirmed entries.
-        self.assertEqual("", shown["markdown"])
+        self.assertFalse(os.path.exists(DIARY))
+        self.assertFalse(os.path.exists(BOOKMARK))
+        self.assertEqual(["saved beat"], [p["summary"] for p in read_journal_pages()])
 
 
 class LoadWithoutMemoryPackageTests(SaveFixtureCase):
@@ -259,7 +245,7 @@ class LoadWithoutMemoryPackageTests(SaveFixtureCase):
             patcher = patch.object(save_game_manager, name, True)
             patcher.start()
             self.addCleanup(patcher.stop)
-        for target, name in ((session_diary.llm, "call"), (players_diary, "_generate_markdown_from_prompt")):
+        for target, name in ((session_diary.llm, "call"),):
             patcher = patch.object(target, name, return_value="from a model")
             self.addCleanup(patcher.stop)
             setattr(self, "model_" + name.strip("_"), patcher.start())
@@ -319,7 +305,6 @@ class LoadWithoutMemoryPackageTests(SaveFixtureCase):
                 self.assertEqual(before, self.remembered())
                 self.assertEqual(set(saves), set(self.listed()))
         self.model_call.assert_not_called()
-        self.model_generate_markdown_from_prompt.assert_not_called()
 
     def test_histories_the_save_lacks_do_not_keep_newer_play(self):
         folder = self.old_save(("aria",), lacks=self.HISTORIES)

@@ -3113,6 +3113,15 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_narrator_memory_notes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_narrator_prompt_structure.py",
       "kind": "unittest",
       "tier": "core",
@@ -3724,15 +3733,6 @@
         "websocket",
         "openai"
       ],
-      "browser_markers": [],
-      "needs_config": false
-    },
-    {
-      "path": "scripts/test_players_diary_append_markdown.py",
-      "kind": "unittest",
-      "tier": "core",
-      "tripwire_helpers": [],
-      "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false
     },

@@ -25,14 +25,6 @@ SUMMARY_SOURCE_CONTRACTS = {
         "core/memory/session_diary.py:_generate_checkpoint_summary",
         "core/memory/session_diary.py:_generate_checkpoint_summary",
     ),
-    "core/memory/players_diary.py": (
-        "core/memory/players_diary.py:_generate_markdown_from_prompt",
-        "core/memory/players_diary.py:_generate_markdown_from_prompt",
-    ),
-    "core/memory/story_so_far_compiler.py": (
-        "core/memory/story_so_far_compiler.py:_generate_story_text_with_llm",
-        "core/memory/story_so_far_compiler.py:_generate_story_text_with_llm",
-    ),
     "core/managers/campaign_manager.py": (
         "core/managers/campaign_manager.py:CampaignManager._generate_module_summary.summary",
         "core/managers/campaign_manager.py:CampaignManager._generate_module_summary.export_data",

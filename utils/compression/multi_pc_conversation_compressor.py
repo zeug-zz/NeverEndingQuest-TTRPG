@@ -24,7 +24,10 @@ import re
 from typing import Dict, Any, List, Tuple, Optional
 from pathlib import Path
 
-from utils.compression.conversation_compressor_parallel import ParallelConversationCompressor
+from utils.compression.conversation_compressor_parallel import (
+    ParallelConversationCompressor,
+    _whole_chronicle_message_indexes,
+)
 from utils.enhanced_logger import debug, info, warning
 from utils.location_context_hygiene import inject_location_provenance
 
@@ -128,10 +131,13 @@ class MultiPCConversationCompressor(ParallelConversationCompressor):
         
         all_sections = {}
         section_counter = 0
+        whole_chronicle_indexes = _whole_chronicle_message_indexes(conversation)
         
         for i, message in enumerate(conversation):
             if "content" not in message or not isinstance(message.get("content"), str):
                 continue
+            if i in whole_chronicle_indexes:
+                continue  # TABLETOP MODE: keep the newest whole chronicle out of cached replacement
             
             content = message.get("content", "")
             role = message.get("role", "")

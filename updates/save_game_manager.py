@@ -87,7 +87,8 @@ from utils.pc_manager import (
 from utils.module_path_manager import ModulePathManager
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
-from core.memory.players_diary import PLAYERS_DIARY_BOOKMARK_PATH, PLAYERS_DIARY_PATH
+# TABLETOP MODE: Retired rewrite artifacts are inert, including in old saves.
+RETIRED_DIARY_FILES = frozenset(("data/players_diary.md", "data/players_diary_bookmark.json"))
 
 # TABLETOP MODE: Memory foundation integration for Many Worlds support
 try:
@@ -315,9 +316,6 @@ class SaveGameManager:
             "characters/",
             # TABLETOP MODE: what companions remember belongs to the timeline
             "data/companion_memories/",
-            # TABLETOP MODE: the Diary text the players read, and how far it got
-            PLAYERS_DIARY_PATH,
-            PLAYERS_DIARY_BOOKMARK_PATH,
             
             # Character portraits (added for portrait system)
             "web/static/portraits/",
@@ -446,9 +444,9 @@ class SaveGameManager:
         if _PORTRAIT_PATH.match(filepath) and filepath.endswith(".png"):
             return True
 
-        # TABLETOP MODE: the one markdown file that is game state
-        if filepath == PLAYERS_DIARY_PATH:
-            return True
+        # TABLETOP MODE: Leave retired artifacts lying in the owner's folder.
+        if filepath in RETIRED_DIARY_FILES:
+            return False
 
         # Check exclusion patterns
         excluded_patterns = self.get_excluded_patterns()
@@ -1843,13 +1841,6 @@ class SaveGameManager:
             world_weaver.discard()
             after_move.discard_departures()  # TABLETOP MODE
 
-            # TABLETOP MODE: the Diary text from the game being left must not
-            # survive (both files are in the backup above). A save without them
-            # leaves none, so the Diary is rebuilt from the restored journal.
-            for diary_file in (PLAYERS_DIARY_PATH, PLAYERS_DIARY_BOOKMARK_PATH):
-                if os.path.exists(diary_file):
-                    os.remove(diary_file)
-
             # TABLETOP MODE: memory is refilled from these files, so none from
             # the game being left may remain (all are in the backup above).
             if memory_result.get("status") == "legacy_fallback":
@@ -1919,6 +1910,10 @@ class SaveGameManager:
                     # Calculate relative path from save directory
                     rel_path = os.path.relpath(source_file, save_path)
                     dest_file = rel_path.replace("\\", "/")
+                    # TABLETOP MODE: Old packages still load, but never replace
+                    # or resurrect an unused rewrite in the owner's folder.
+                    if dest_file in RETIRED_DIARY_FILES:
+                        continue
 
                     try:
                         # Ensure destination directory exists

@@ -59,7 +59,7 @@ class _Model:
 
     def __call__(self, *, task, messages, json_output=False, observer=None, **_):
         system, user = str(messages[0]["content"]), str(messages[-1]["content"])
-        if system.startswith("You are a chronicler"):
+        if system.startswith("You write the Narrator's memory of one visit to"):
             room = user.split("Events in ", 1)[1].split(":", 1)[0]
             self.chronicles.append((room, user))
             return "Chronicle of " + room
@@ -231,6 +231,15 @@ class RecoveryJournalTests(unittest.TestCase):
         self.assertIn("Player characters: Aldra", hall_facts[0])
         self.assertNotIn("Dead:", hall_facts[0])
         self.assertNotIn("Companions", hall_facts[0])
+
+        notes_facts = [
+            _facts(user) for room, user in recovered.chronicles if room == "Hall"
+        ]
+        self.assertEqual(len(notes_facts), 1)
+        self.assertIn("Place of this visit: Hall", notes_facts[0])
+        self.assertIn("Player characters: Aldra", notes_facts[0])
+        self.assertNotIn("Dead:", notes_facts[0])
+        self.assertNotIn("Companions", notes_facts[0])
 
         live = _Model()
         with _kira_is_dead(), _sandbox(), mock.patch.object(cumulative_summary.llm, "call", new=live):

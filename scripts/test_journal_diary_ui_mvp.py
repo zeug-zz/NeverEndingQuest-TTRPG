@@ -8,6 +8,8 @@ Journal diary UI MVP source-contract tests.
 """
 
 import os
+import json
+import subprocess
 import sys
 import unittest
 
@@ -38,25 +40,45 @@ class TestJournalDiaryUiMVP(unittest.TestCase):
         self.assertIn("/api/journal/diary", self.source)
         self.assertIn("renderDiaryToPages", self.source)
 
-    def test_diary_meta_uses_checkpoint_location_stamp_for_draft_surface(self) -> None:
-        self.assertIn("const checkpoint = entry.checkpoint || {};", self.source)
-        self.assertIn("Unknown Location", self.source)
-        self.assertIn("locationStamp", self.source)
+    def test_journal_headings_and_bodies_are_escaped_not_rewritten(self) -> None:
+        self.assertIn("journalEscapeHtml(entry.heading", self.source)
+        self.assertIn("journalEscapeHtml(entry.summary", self.source)
+        self.assertIn("white-space: pre-wrap", self.source)
 
-    def test_confirmed_diary_prefers_markdown_artifact_rendering(self) -> None:
-        self.assertIn("const playersDiary = response.players_diary || {};", self.source)
-        self.assertIn("const confirmedMarkdown = String(playersDiary.markdown || '').trim();", self.source)
-        self.assertIn("renderDiaryMarkdownToHtml", self.source)
-        self.assertIn("splitDiaryMarkdownPages", self.source)
+    def test_rewrite_drafts_and_many_call_confirmation_are_gone(self) -> None:
+        for retired in ("response.players_diary", "response.draft", "renderDiaryMarkdownToHtml",
+                        "splitDiaryMarkdownPages", "ask.model_calls", "?confirmed=1"):
+            self.assertNotIn(retired, self.source)
 
-    def test_confirmed_diary_entries_show_credits_escaped_under_their_text(self) -> None:
-        self.assertIn("diary-entry-credits", self.source)
-        self.assertIn("(entry.contributions || [])", self.source)
-        self.assertIn("journalEscapeHtml(item.credit", self.source)
-
-    def test_confirmed_diary_entries_no_longer_use_fixed_title(self) -> None:
-        self.assertIn("const titleHtml = isDraft", self.source)
-        self.assertNotIn("Confirmed Chronicle", self.source)
+    def test_real_renderer_preserves_order_lines_and_escapes_in_both_book_pages(self) -> None:
+        start = self.source.index("        function journalEscapeHtml(")
+        end = self.source.index("        async function requestDiaryData()", start)
+        script = (
+            "const leftPage = {}, rightPage = {};\n" + self.source[start:end] +
+            """
+const entries = Array.from({length:57}, (_, i) => ({
+  heading: `Chapter ${i+1}: <Hall>, 1492 Ches 3 at 09:00:00`,
+  summary: `Entry-${i}\\n\\nWhat the players typed:\\n- Aria:  <img onerror="evil()"> **yes** & 'no'`
+}));
+renderDiaryToPages({status:'success', entries});
+console.log(JSON.stringify({left:leftPage.innerHTML, right:rightPage.innerHTML}));
+renderDiaryToPages({status:'success', entries:[]});
+console.log(JSON.stringify({left:leftPage.innerHTML, right:rightPage.innerHTML}));
+"""
+        )
+        result = subprocess.run(["node", "-"], input=script, capture_output=True, text=True, timeout=10, check=True)
+        shown, empty = [json.loads(line) for line in result.stdout.splitlines()]
+        joined = shown["left"] + shown["right"]
+        self.assertNotIn("<img", joined)
+        self.assertIn("&lt;img onerror=&quot;evil()&quot;&gt; **yes** &amp; &#39;no&#39;", joined)
+        self.assertIn("\n\nWhat the players typed:\n- Aria:  ", joined)
+        positions = [joined.index(f"Entry-{i}\n") for i in range(57)]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("Chapter 29:", shown["left"])
+        self.assertNotIn("Chapter 30:", shown["left"])
+        self.assertIn("Chapter 30:", shown["right"])
+        self.assertIn("Chapter 57:", shown["right"])
+        self.assertEqual((empty["left"] + empty["right"]).count("The journal is empty."), 1)
 
     def test_existing_quest_flow_remains_present(self) -> None:
         self.assertIn("socket.emit('request_plot_data')", self.source)

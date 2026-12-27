@@ -89,7 +89,6 @@ ENABLE_SESSION_DIARY_LLM = True                       # Use LLM prompt path for 
 # TABLETOP MODE: places the party leaves can change (core/managers/world_weaver.py).
 ENABLE_WORLD_WEAVER = True
 WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN = 500
-ENABLE_PLAYERS_DIARY_APPEND_LLM = True                # Use LLM append/rebuild path for players diary markdown artifact
 
 # --- Accurate Ingest Settings ---
 # TABLETOP MODE: Enable multipass section extraction, identity adjudication,

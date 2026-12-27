@@ -44,7 +44,7 @@ from core.ai import (
     transition_validator,
 )
 from core.generators.module_builder import ModuleBuilder, parse_narrative_to_module_params
-from core.memory import players_diary, session_diary, story_so_far_compiler
+from core.memory import session_diary
 from core.validation import (
     character_effects_validator,
     character_validator,
@@ -2108,9 +2108,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
             "core/managers/campaign_manager.py",
             "core/managers/level_up_manager.py",
             "core/managers/storage_processor.py",
-            "core/memory/players_diary.py",
             "core/memory/session_diary.py",
-            "core/memory/story_so_far_compiler.py",
             "core/validation/character_effects_validator.py",
             "core/validation/character_validator.py",
             "core/validation/npc_codex_generator.py",
@@ -2475,10 +2473,6 @@ class RemainingCallsiteContracts(unittest.TestCase):
         entry = {"source_index": 1, "summary": "The party crossed the old bridge.", "world_fields": {"world_month": "Hammer", "world_day": 1, "world_year": 1492, "world_time": "08:00:00"}, "checkpoint_location": "Old Bridge"}
         group = [entry]
         cases = (
-            ("players", players_diary, lambda: players_diary._generate_markdown_from_prompt("PROMPT", "ctx"), "A new chronicle.", [
-                {"role": "system", "content": "Write only markdown chronicle content suitable for direct GUI display."},
-                {"role": "user", "content": "PROMPT"},
-            ]),
             ("rebuild", session_diary, lambda: session_diary._generate_rebuild_chapter_summary(group, 1), "The party crossed the old bridge in triumph.", [
                 {"role": "system", "content": "Write concise in-world chapter recap prose and return only the paragraph."},
                 {"role": "user", "content": "Chapter prompt"},
@@ -2486,10 +2480,6 @@ class RemainingCallsiteContracts(unittest.TestCase):
             ("checkpoint", session_diary, lambda: session_diary._generate_checkpoint_summary([{"summary_text": "The party crossed the old bridge."}], {"checkpoint_location": "Old Bridge"}, {}, "save"), "The party crossed the old bridge in triumph.", [
                 {"role": "system", "content": "You write concise in-world checkpoint diary prose and return only the diary text."},
                 {"role": "user", "content": "Checkpoint prompt"},
-            ]),
-            ("story", story_so_far_compiler, lambda: story_so_far_compiler._generate_story_text_with_llm([], {}), "The campaign's story continues.", [
-                {"role": "system", "content": "You produce grounded campaign chronicle prose and return only the requested narrative."},
-                {"role": "user", "content": "Story prompt"},
             ]),
         )
         for name, owner, operation, response, expected_messages in cases:
@@ -2510,8 +2500,6 @@ class RemainingCallsiteContracts(unittest.TestCase):
                 self.assertEqual(len(failing.calls), 2)
                 self.assertEqual(failing.calls[0], failing.calls[1])
 
-        with mock.patch.object(players_diary, "ENABLE_PLAYERS_DIARY_APPEND_LLM", False), mock.patch.object(llm_router.llm, "call", side_effect=AssertionError("provider branch entered")):
-            self.assertEqual(players_diary._generate_markdown_from_prompt("PROMPT", "ctx")["status"], "error")
         with mock.patch.object(session_diary, "ENABLE_SESSION_DIARY_LLM", False), mock.patch.object(llm_router.llm, "call", side_effect=AssertionError("provider branch entered")):
             self.assertEqual(session_diary._generate_checkpoint_summary([], {}, {}, "save")["generation_mode"], "fallback")
 
