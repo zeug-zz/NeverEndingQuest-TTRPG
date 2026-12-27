@@ -311,7 +311,10 @@ class CombatBootstrapTests(unittest.TestCase):
             player_info={"name": "A"},
             monster_templates={"goblin": {"name": "Goblin"}},
             npc_templates={"ally.json": {"name": "Ally"}},
-            party_tracker_data={"partyNPCs": [{"name": "Ally", "role": "Scout"}]},
+            party_tracker_data={
+                "partyNPCs": [{"name": "Ally", "role": "Scout"}],
+                "worldConditions": {"season": "Spring"},
+            },
             location_info={"name": "Cave", "encounters": [1]},
             multi_pc_manager=None,
             history_file="history",
@@ -319,6 +322,10 @@ class CombatBootstrapTests(unittest.TestCase):
             dependencies=self.dependencies,
         )
         self.assertTrue(ready)
+        self.assertEqual(
+            session.calls[0][1]["location"],
+            {"name": "Cave", "today": "Spring (game date). This overrides season or weather words in the place text."},
+        )
         self.assertEqual(session.calls[-1][0], "apply")
         self.assertEqual(session.calls[-1][1]["monsters"], "Monster Templates")
         self.assertEqual(history[-2]["content"], "Here's the NPC data for Ally:\n\nNPC:Ally:Scout\n")

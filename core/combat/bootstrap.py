@@ -33,6 +33,8 @@ from core.combat.turn_commit import (
     validate_combat_turn_commit_manifest,
     with_turn_receipt,
 )
+# TABLETOP MODE: combat location text follows the same game calendar as the narrator.
+from utils.game_date_context import game_date_context
 
 
 
@@ -777,6 +779,16 @@ def _npc_messages(
     return messages
 
 
+def _combat_location_payload(location_info: Dict[str, Any], party_tracker_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Location block for combat history, carrying the game date when a season is recorded."""
+    payload = {key: value for key, value in location_info.items() if key not in ["adventureSummary", "encounters"]}
+    # TABLETOP MODE: the calendar overrides season or weather words in the place text.
+    today = game_date_context(party_tracker_data)
+    if today:
+        payload["today"] = today
+    return payload
+
+
 def hydrate_fresh_combat_history(
     *,
     history: List[Dict[str, Any]],
@@ -807,14 +819,11 @@ def hydrate_fresh_combat_history(
     head_context = _initial_head_context(
         player_info=player_info, multi_pc_manager=multi_pc_manager, dependencies=dependencies
     )
-    location_for_combat = {
-        key: value for key, value in location_info.items() if key not in ["adventureSummary", "encounters"]
-    }
     session.apply_history_payloads(
         session.history_payloads(
             head_context=head_context,
             monster_templates=monster_templates,
-            location=location_for_combat,
+            location=_combat_location_payload(location_info, party_tracker_data),
             filter_dynamic_fields=dependencies.filter_dynamic_fields,
         )
     )
@@ -850,14 +859,11 @@ def refresh_resumed_combat_history(
     resumed_head_context = _initial_head_context(
         player_info=player_info, multi_pc_manager=multi_pc_manager, dependencies=dependencies
     )
-    resumed_location = {
-        key: value for key, value in location_info.items() if key not in ["adventureSummary", "encounters"]
-    }
     session.apply_history_payloads(
         session.history_payloads(
             head_context=resumed_head_context,
             monster_templates=monster_templates,
-            location=resumed_location,
+            location=_combat_location_payload(location_info, party_tracker_data),
             filter_dynamic_fields=dependencies.filter_dynamic_fields,
         )
     )
