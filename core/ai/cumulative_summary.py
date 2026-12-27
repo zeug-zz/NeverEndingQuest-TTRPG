@@ -50,6 +50,7 @@
 # ============================================================================
 
 import functools
+from concurrent.futures import Future
 import json
 import hashlib
 import re
@@ -377,7 +378,7 @@ def _typed_lines(messages: List[Dict[str, Any]]) -> List[str]:
 def debug_print(text, log_to_file=True):
     """Print debug message and optionally log to file"""
     debug(f"PROCESSING: {text}", category="cumulative_summary")
-    if log_to_file:
+    if log_to_file and not after_move.in_job():  # TABLETOP MODE: no shared debug dump from a job.
         try:
             with open("modules/logs/cumulative_summary_debug.log", "a") as log_file:
                 log_file.write(
@@ -775,8 +776,10 @@ def _segment_to_compress(conversation_history):
     return conversation_history, transition_index, previous_marker_index, messages_to_summarize
 
 
-def prefetch_transition_summaries(conversation_history, party_tracker_data, leaving_location_name):
-    """TABLETOP MODE: start a move's journal and history summaries side by side."""
+def prefetch_transition_summaries(
+    conversation_history: list[dict], party_tracker_data: dict, leaving_location_name: str,
+) -> dict[str, Future]:
+    """TABLETOP MODE: start independent journal and history summaries side by side."""
     ready = {
         "journal": after_move.submit(functools.partial(
             generate_enhanced_adventure_summary,
@@ -792,7 +795,8 @@ def prefetch_transition_summaries(conversation_history, party_tracker_data, leav
 
 
 def compress_conversation_history_on_transition(
-    conversation_history, leaving_location_name, ready_summary=None
+    conversation_history, leaving_location_name, ready_summary=None, *,
+    party_tracker_data: dict | None = None,
 ):
     """
     Compress conversation history when transitioning out of a location.
@@ -816,7 +820,7 @@ def compress_conversation_history_on_transition(
     if len(messages_to_summarize) > 0:
         summary = (
             ready_summary.result()
-            if ready_summary
+            if ready_summary is not None
             else generate_location_summary(leaving_location_name, messages_to_summarize)
         )
 
@@ -832,7 +836,11 @@ def compress_conversation_history_on_transition(
             summary_content = f"=== LOCATION SUMMARY ===\n\n{leaving_location_name}:\n{'-' * len(leaving_location_name + ':')}\n{summary}"
             location_id_match = re.search(r"\(([A-Z]+\d+)\)", leaving_location_name)
             location_id = location_id_match.group(1) if location_id_match else "unknown"
-            party_tracker = safe_json_load("party_tracker.json") or {}
+            # TABLETOP MODE: later moves must not change a queued visit's provenance.
+            party_tracker = (
+                party_tracker_data if party_tracker_data is not None
+                else safe_json_load("party_tracker.json") or {}
+            )
             world_conditions = (
                 party_tracker.get("worldConditions", {})
                 if isinstance(party_tracker, dict)
@@ -955,12 +963,17 @@ def update_journal_with_summary(
     party_tracker_data,
     location_name,
     checkpoint_metadata=None,
+    *,
+    staged: bool = False,
 ):
     """
     Update the journal with the new adventure summary.
     This adds to the journal but doesn't affect conversation history.
     """
-    status_updating_journal()
+    if after_move.in_job():  # TABLETOP MODE: the pause/barrier caller owns the journal.
+        raise RuntimeError("After-move workers cannot write the journal")
+    if not staged:  # TABLETOP MODE: apply must not interrupt the ready prompt.
+        status_updating_journal()
     debug_print(f"Updating journal with summary for {location_name}")
 
     journal_data = safe_read_json("journal.json")
@@ -1031,14 +1044,12 @@ def update_journal_with_summary(
                     try:
                         import subprocess
 
-                        # TABLETOP MODE: an abandoned job starts no writer.
-                        with after_move.writing():
-                            result = subprocess.run(
-                                [sys.executable, "scripts/memory_management/compress_memories.py"],
-                                capture_output=True,
-                                text=True,
-                                timeout=5,
-                            )
+                        result = subprocess.run(
+                            [sys.executable, "scripts/memory_management/compress_memories.py"],
+                            capture_output=True,
+                            text=True,
+                            timeout=5,
+                        )
                         if result.returncode == 0:
                             debug_print("Compressed memories for AI consumption")
                     except Exception as compress_error:
@@ -1052,6 +1063,8 @@ def update_journal_with_summary(
         return True
     else:
         debug_print("Failed to update journal")
+        if staged:
+            raise OSError("Could not write journal checkpoint")
         return False
 
 

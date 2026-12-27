@@ -51,6 +51,7 @@ set_script_name("adv_summary")
 
 # TABLETOP MODE: argv[5] points this at the tracker as it was before the move.
 PARTY_TRACKER_FILE = "party_tracker.json"
+DEBUG_LOG_FILE: str | None = "modules/logs/adv_summary_debug.log"
 
 
 def get_current_location():
@@ -63,9 +64,9 @@ def get_current_location():
 def debug_print(text, log_to_file=True):
     """Print debug message and optionally log to file"""
     debug(f"PROCESSING: {text}", category="adventure_summary")
-    if log_to_file:
+    if log_to_file and DEBUG_LOG_FILE is not None:
         try:
-            with open("modules/logs/adv_summary_debug.log", "a", encoding="utf-8") as log_file:
+            with open(DEBUG_LOG_FILE, "a", encoding="utf-8") as log_file:
                 log_file.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - {text}\n")
         except Exception as e:
             error(f"FAILURE: Could not write to debug log file: {str(e)}", category="file_operations")
@@ -156,7 +157,8 @@ def _restore_omitted_person_fields(original_npcs: object, rewritten_npcs: object
                 person.setdefault(field, previous[field])
 
 
-def update_location_json(adventure_summary, location_info, current_area_id_from_main):
+def update_location_json(adventure_summary, location_info, current_area_id_from_main, *,
+                         area_file: str | None = None) -> dict:
     debug_print(f"Updating location JSON for {location_info['name']} with all changes")
 
     # Get the last completed encounter ID from party_tracker
@@ -296,6 +298,16 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
             # TABLETOP MODE: recorded players' view, not the rewrite's to change.
             if "playersLastHeardHere" in location_info:
                 updated_location["playersLastHeardHere"] = location_info["playersLastHeardHere"]
+
+            # TABLETOP MODE: the staged CLI owns the single write to its copy.
+            # A narrative rewrite cannot restore monsters removed by reconciliation.
+            if area_file is not None:
+                updated_location["locationId"] = location_info["locationId"]
+                if "monsters" in location_info:
+                    updated_location["monsters"] = location_info["monsters"]
+                else:
+                    updated_location.pop("monsters", None)
+                return updated_location
 
             debug_print(f"Getting area path for ID: {current_area_id_from_main}")
             # Get current module from party tracker for consistent path resolution
@@ -438,7 +450,8 @@ def convert_to_dialogue(trimmed_data):
         {"role": "user", "content": dialogue.strip()}
     ]
 
-def generate_adventure_summary(conversation_history_data, party_tracker_data, leaving_location_name):
+def generate_adventure_summary(conversation_history_data, party_tracker_data, leaving_location_name, *,
+                               write_diagnostics: bool = True) -> str | None:
     status_generating_summary()
     messages = [
         {
@@ -473,26 +486,29 @@ Your writing should feel immersive, literary, and grounded-like a historical ent
         *conversation_history_data
     ]
     dump_file_path = "summary_dump.json"
-    if os.path.exists(dump_file_path):
+    if write_diagnostics and os.path.exists(dump_file_path):
         try:
             os.remove(dump_file_path)
         except OSError as e:
             debug_print(f"Error removing {dump_file_path}: {e}")
 
     try:
-        safe_json_dump(messages, dump_file_path)
+        if write_diagnostics:
+            safe_json_dump(messages, dump_file_path)
     except IOError as e:
         debug_print(f"Error writing to {dump_file_path}: {e}")
 
     trimmed_data = trim_conversation(messages)
     try:
-        safe_json_dump(trimmed_data, 'trimmed_summary_dump.json')
+        if write_diagnostics:
+            safe_json_dump(trimmed_data, 'trimmed_summary_dump.json')
     except IOError as e:
         debug_print(f"Error writing to trimmed_summary_dump.json: {e}")
 
     dialogue_data = convert_to_dialogue(trimmed_data)
     try:
-        safe_json_dump(dialogue_data, 'dialogue_summary.json')
+        if write_diagnostics:
+            safe_json_dump(dialogue_data, 'dialogue_summary.json')
     except IOError as e:
         debug_print(f"Error writing to dialogue_summary.json: {e}")
 
@@ -517,16 +533,20 @@ Your writing should feel immersive, literary, and grounded-like a historical ent
         return None
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (5, 6):
-        debug_print("Usage: python adv_summary.py <conversation_history_file> <current_location_file> <leaving_location_name> <current_area_id>")
+    if len(sys.argv) not in (5, 6, 8):
+        debug_print("Usage: python adv_summary.py <conversation_history_file> <current_location_file> <leaving_location_name> <current_area_id> [tracker_file [area_file location_id]]")
         sys.exit(1)
 
     conversation_history_file_arg = sys.argv[1]
     current_location_file_arg = sys.argv[2] # This is the JSON of the location *being left*
     leaving_location_name_arg = _normalize_display_location_name(sys.argv[3])
     current_area_id_arg = sys.argv[4]
-    if len(sys.argv) == 6:
+    if len(sys.argv) >= 6:
         PARTY_TRACKER_FILE = sys.argv[5]
+    # TABLETOP MODE: staged mode bypasses all live area resolution and writes.
+    area_override, location_id = sys.argv[6:8] if len(sys.argv) == 8 else (None, None)
+    if area_override is not None:
+        DEBUG_LOG_FILE = None
 
     conversation_history_content = load_json_file(conversation_history_file_arg)
     # The 'current_location_file_arg' contains the data for the location being left.
@@ -535,7 +555,10 @@ if __name__ == "__main__":
     
     party_tracker_content = load_json_file(PARTY_TRACKER_FILE)
 
-    adventure_summary_text = generate_adventure_summary(conversation_history_content, party_tracker_content, leaving_location_name_arg)
+    adventure_summary_text = generate_adventure_summary(
+        conversation_history_content, party_tracker_content, leaving_location_name_arg,
+        write_diagnostics=area_override is None,
+    )
     if adventure_summary_text is None:
         debug_print("ERROR: Unable to generate adventure summary. Exiting.")
         sys.exit(1)
@@ -543,6 +566,17 @@ if __name__ == "__main__":
 
     # TABLETOP MODE: journal.json gets one entry per visit, written by
     # cumulative_summary; this summary only feeds the area-state update.
+
+    if area_override is not None:
+        staged_area = load_json_file(area_override)
+        for index, room in enumerate(staged_area["locations"]):
+            if room.get("locationId") != location_id:
+                continue
+            staged_area["locations"][index] = update_location_json(
+                adventure_summary_text, room, current_area_id_arg, area_file=area_override,
+            )
+            sys.exit(0 if safe_json_dump(staged_area, area_override) else 1)
+        sys.exit(f"Staged area has no location {location_id}")
 
     # Load the full data for the area being updated
     # Get current module from party tracker for consistent path resolution

@@ -108,6 +108,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_after_move_apply.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_compression_one_chain.py",
       "kind": "unittest",
       "tier": "core",

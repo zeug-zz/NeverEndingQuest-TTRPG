@@ -1675,6 +1675,17 @@ def _build_turn_iteration_dependencies(safe_json_loader) -> CombatTurnIterationD
         from core.managers.status_manager import status_manager
         return status_manager.update_status(message, is_processing=is_processing)
 
+    # TABLETOP MODE: Combat pauses can publish departures, but leave the
+    # history reload flag for the caller that owns the main transcript.
+    def read_input(prompt: str) -> str:
+        from core.managers import after_move
+
+        after_move.apply_ready()
+        with after_move.input_pause():
+            line = input(prompt)
+        after_move.apply_ready()
+        return line
+
     return CombatTurnIterationDependencies(
         safe_json_load=safe_json_loader,
         perf_counter=time.perf_counter,
@@ -1693,7 +1704,7 @@ def _build_turn_iteration_dependencies(safe_json_loader) -> CombatTurnIterationD
         filter_encounter=filter_encounter_for_system_prompt,
         filter_dynamic_fields=filter_dynamic_fields,
         save_json=save_json_file,
-        read_input=input,
+        read_input=read_input,
         flush=sys.stdout.flush,
     )
 
