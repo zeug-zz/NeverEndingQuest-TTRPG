@@ -678,6 +678,43 @@ class CompanionDamageFactsTests(unittest.TestCase):
         self.assertIn("Dunn may attack: none; must leave: Giant Rat_1", prompt)
         self.assertIn("d6: [1,2,3,4]", prompt)
 
+    def test_two_attacks_offer_one_safe_shot_per_foe_for_one_and_four_pcs(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                turn = self.scenario(pcs, dice=(12, 12), pool="2,5,4")
+                for foe in turn.encounter["creatures"]:
+                    if foe["type"] == "enemy" and foe["currentHitPoints"] > 0:
+                        foe.update(currentHitPoints=11, maxHitPoints=11)
+                turn.encounter["creatures"].append({"name": "Dunn", "type": "npc"})
+                self.sheets["Dunn"] = {"attacksAndSpellcasting": [
+                    {"name": "Bow", "attackBonus": 4, "damageDice": "1d6", "damageBonus": 0}]}
+                turn.encounter["preroll_cache"]["rolls"] += (
+                    "\nDunn: Attack[12] (1 attack available: Bow)")
+                turn.get_remaining_enemies_for_round = lambda: ["Scout Kira", "Dunn"]
+                prompt = self.prompt(turn)
+                self.assertIn(
+                    "Scout Kira may attack: Giant Rat_1 (attack 1 only), "
+                    "Giant Rat_2 (attack 1 only); must leave: none", prompt)
+                self.assertIn("Each listed limit is per foe", prompt)
+                # Only the offered 8 counts, not the withheld 9: 8 + 2 < 11.
+                self.assertIn("Dunn may attack: Giant Rat_1, Giant Rat_2; must leave: none", prompt)
+                for foe in turn.encounter["creatures"]:
+                    if foe["type"] == "enemy" and foe["currentHitPoints"] > 0:
+                        foe["currentHitPoints"] = 18
+                self.assertIn(
+                    "Scout Kira may attack: Giant Rat_1, Giant Rat_2; must leave: none",
+                    self.prompt(turn))
+
+    def test_safe_attacks_choose_the_largest_set_not_an_initiative_prefix(self):
+        turn = self.scenario(dice=(12, 12, 12), pool="1,2,6")
+        self.sheets["Scout Kira"]["attacksAndSpellcasting"][0]["damageBonus"] = 0
+        for foe in turn.encounter["creatures"]:
+            if foe["type"] == "enemy" and foe["currentHitPoints"] > 0:
+                foe["currentHitPoints"] = 4
+        self.assertIn(
+            "Scout Kira may attack: Giant Rat_1 (attacks 2, 3 only), "
+            "Giant Rat_2 (attacks 2, 3 only); must leave: none", self.prompt(turn))
+
     def test_dead_leader_is_not_replaced_by_next_highest(self):
         turn = self.scenario()
         turn.encounter["creatures"].append({

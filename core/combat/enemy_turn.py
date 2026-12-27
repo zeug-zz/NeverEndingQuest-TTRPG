@@ -346,32 +346,50 @@ def record_pc_enemy_hp_loss(
         )
 
 
+# TABLETOP MODE: Offer the largest safe set of attack dice, not all or nothing.
+def _safe_companion_attacks(outcomes, target, hp, earlier):
+    per_die = {}
+    for outcome in outcomes:
+        if target in outcome["hits"]:
+            index = outcome["die_index"]
+            per_die[index] = max(per_die.get(index, 0), outcome["damage"])
+    offered, damage = [], 0
+    # Nonnegative damage: cheapest first maximizes cardinality; ties use die order.
+    for index in sorted(per_die, key=lambda i: (per_die[i], i)):
+        if type(hp) is int and earlier + damage + per_die[index] >= hp:
+            break
+        offered.append(index)
+        damage += per_die[index]
+    return sorted(offered), damage, len(per_die)
+
+
 def _companion_targets(known, foes, leader):
-    """Conservative maximum per foe; one attack die cannot spend two alternatives."""
+    """Per-foe limits; later companions count only earlier offered damage."""
     possible, lines = {}, []
     for name, outcomes in known.items():
-        held = []
+        held, allowed = [], []
         for foe in foes:
             target = foe["name"]
-            per_die = {}
-            for outcome in outcomes:
-                if target in outcome["hits"]:
-                    index = outcome["die_index"]
-                    per_die[index] = max(per_die.get(index, 0), outcome["damage"])
-            damage = sum(per_die.values())
-            hp = foe.get("currentHitPoints")
-            if target == leader or (damage and type(hp) is int
-                                     and possible.get(target, 0) + damage >= hp):
+            offered, damage, count = _safe_companion_attacks(
+                outcomes, target, foe.get("currentHitPoints"), possible.get(target, 0))
+            if target == leader or (count and not offered):
                 held.append(target)
+                continue
+            limit = "" if len(offered) == count else " (%s %s only)" % (
+                "attack" if len(offered) == 1 else "attacks",
+                ", ".join(str(i + 1) for i in offered))
+            allowed.append(target + limit)
             possible[target] = possible.get(target, 0) + damage
-        allowed = [f["name"] for f in foes if f["name"] not in held]
         hits = {target for outcome in outcomes for target in outcome["hits"]}
         lines.append("%s may attack: %s; must leave: %s, unless a player asked it to. %s" % (
             name, ", ".join(allowed) or "none", ", ".join(held) or "none",
             "Every possible hit is on a foe to leave: do not attack; guard, distract, "
             "bind or warn instead." if hits and hits.issubset(held) else
             "Against foes to leave, guard, distract, bind or warn instead."))
-    return lines
+    return lines + [
+        "Each listed limit is per foe; never reuse an attack die or combine safe "
+        "attacks across foes in a way that fells one."
+    ] if lines else []
 
 
 def build_enemy_prompt(
