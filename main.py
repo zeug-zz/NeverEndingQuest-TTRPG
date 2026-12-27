@@ -204,6 +204,8 @@ from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
 from utils.turn_fallback import show_encounter_failed  # TABLETOP MODE
+from utils.turn_fallback import show_gift_not_moved  # TABLETOP MODE
+from utils.gift_handover_check import GiftTurn  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
     execute_atomic_transfer_pair,
@@ -1628,6 +1630,7 @@ def validate_ai_response(
     validation_prompt_text,
     conversation_history,
     party_tracker_data,
+    gift_turn=None,
 ):
     print("DEBUG: NPC validation running...")
     status_validating()
@@ -2190,6 +2193,26 @@ def validate_ai_response(
         print(f"ERROR: {error_msg}")
         return (False, error_msg)
 
+    # TABLETOP MODE: A gift moves the item. Judged before skip routing and the
+    # LLM validator, so neither can pass or suppress a first failure.
+    gift_stands = False
+    if gift_turn is not None:
+        try:
+            gift_verdict = gift_turn.judge(
+                response_json, user_input or "", party_tracker_data
+            )
+            if gift_verdict.reason:
+                print(f"ERROR: {gift_verdict.reason}")
+                return (False, gift_verdict.reason)
+            gift_stands = gift_verdict.stands
+            if gift_verdict.changed:
+                response_to_validate = json.dumps(response_json, ensure_ascii=False)
+        except Exception as e:
+            warning(
+                f"STATE_SYNC: Gift handover check degraded: {e}",
+                category="ai_validation",
+            )
+
     # TABLETOP MODE: Deterministic mechanics precheck for explicit contradictions
     # Run before LLM validator to fail closed on parseable HP/slot/inventory contradictions.
     try:
@@ -2201,6 +2224,7 @@ def validate_ai_response(
             response_json,
             party_tracker_data=party_tracker_data,
             user_input=user_input or "",
+            check_bookkeeping_claim=not gift_stands,
         )
         if not mechanics_ok:
             print(f"ERROR: {mechanics_reason}")
@@ -7389,6 +7413,9 @@ def main_game_loop():
         # TABLETOP MODE: Step 3.2 - Track deterministic redirect for new-PC creation misroutes.
         new_pc_creation_redirected = False
 
+        # TABLETOP MODE: One gift judgement per typed line.
+        gift_turn = GiftTurn()
+
         while retry_count < 5 and not valid_response_received:
             # Pass validation retry count for intelligent model escalation
             # Pass transient correction note if this is a retry
@@ -7552,6 +7579,7 @@ def main_game_loop():
                     validation_prompt_text,
                     conversation_history,
                     party_tracker_data,
+                    gift_turn=gift_turn,
                 )
             except GameLLMTerminalError as exc:
                 error(
@@ -7620,6 +7648,10 @@ def main_game_loop():
                         user_input_text if not should_inject_creation_prompt else None
                     ),
                 )
+
+                # TABLETOP MODE: Say plainly that a gift did not move.
+                if gift_turn.notice and final_result != "creation_retry":
+                    show_gift_not_moved(gift_turn.notice)
 
                 # After processing, we only need to check for control flow signals.
                 # Everything else (including history updates) has been handled by process_ai_response.

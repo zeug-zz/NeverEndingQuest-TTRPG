@@ -449,6 +449,7 @@ def validate_deterministic_mechanics_precheck(
     party_tracker_data: Optional[Dict[str, Any]] = None,
     character_loader: Optional[CharacterLoader] = None,
     user_input: str = "",
+    check_bookkeeping_claim: bool = True,
 ) -> Tuple[bool, str]:
     """Validate explicit mechanics contradictions in updateCharacterInfo actions.
 
@@ -462,7 +463,8 @@ def validate_deterministic_mechanics_precheck(
     loader = character_loader or _default_character_loader
 
     party_members = (party_tracker_data or {}).get("partyMembers", [])
-    if has_explicit_bookkeeping_correction_claim(
+    # TABLETOP MODE: A gift that stands unmoved must not be rejected again here.
+    if check_bookkeeping_claim and has_explicit_bookkeeping_correction_claim(
         response_json, user_input=user_input, party_member_names=party_members
     ):
         if not has_bookkeeping_update_action_coverage(response_json):

@@ -73,6 +73,11 @@ def show_lost_thread() -> None:
     _print_dm(LOST_THREAD_LINE)
 
 
+def show_gift_not_moved(line: str) -> None:
+    """Tell the player, in one plain line, where a gifted item still is."""
+    _print_dm(line)
+
+
 def show_storyteller_unreachable() -> None:
     """Tell the player, in one plain line, that no reply is coming."""
     _print_dm(UNREACHABLE_LINE)
