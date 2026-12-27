@@ -66,17 +66,23 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         self.assertEqual(sum(harness.PLAYER in line for line in game.prompts[-1]["users"]), 1)
         return game, names[0]
 
-    def assert_refusal(self, game, name, *, narrated=True):
+    def assert_refusal(self, game, name, *, narrated=True, changed=None):
         notices = [i for i, line in enumerate(game.printed) if "sheet was not changed" in line]
         self.assertEqual(len(notices), 1)
         self.assertIn(name, game.printed[notices[0]])
-        self.assertIn("say that again or check the sheet", game.printed[notices[0]])
+        self.assertIn("tell me only what is missing, or check the sheet", game.printed[notices[0]])
         history = harness._history()
         notes = [(i, entry["content"]) for i, entry in enumerate(history)
                  if entry["role"] == "system" and REFUSAL in entry["content"]]
         (index, note), = notes
         self.assertTrue(note.startswith("[SYSTEM] "))
         self.assertIn("sheet was NOT changed", note)
+        self.assertIn("Do not repeat applied changes; re-send only the missing change.", note)
+        if changed:
+            self.assertIn(f"Changes were applied to the sheets for {changed}.", game.printed[notices[0]])
+            self.assertIn(f"Confirmed sheet changes: {changed}.", note)
+        else:
+            self.assertNotIn("Confirmed sheet changes:", note)
         if narrated:
             narration_indices = [i for i, line in enumerate(game.printed)
                                  if "Dungeon Master:" in line and NARRATION in line]
@@ -88,11 +94,14 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
     def test_single_refusal_and_partial_batch_refusal(self):
         for party_size, updates in ((1, 1), (4, 2)):
             with self.subTest(party_size=party_size), harness._campaign(party_size, resumed=False):
-                self.assert_refusal(*self.play_turn(updates, failure="error"))
+                names = json.loads(Path("party_tracker.json").read_text())["partyMembers"]
+                self.assert_refusal(*self.play_turn(updates, failure="error"),
+                                    changed=names[1] if updates == 2 else None)
 
     def test_concurrent_exception(self):
         with harness._campaign(4, resumed=False):
-            self.assert_refusal(*self.play_turn(2, failure="exception"))
+            other = json.loads(Path("party_tracker.json").read_text())["partyMembers"][1]
+            self.assert_refusal(*self.play_turn(2, failure="exception"), changed=other)
 
     def test_two_refusals_share_one_notice_and_one_note(self):
         with harness._campaign(4, resumed=False):
@@ -111,6 +120,12 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
             note, = [line for line in harness._contents("system") if "Time update failed." in line]
             self.assertIn(REFUSAL, note)
 
+    def test_single_success_is_named_when_another_action_fails(self):
+        with harness._campaign(1, resumed=False):
+            _, name = self.play_turn(1, other_status="error")
+            note, = [line for line in harness._contents("system") if "Time update failed." in line]
+            self.assertIn(f"Confirmed sheet changes: {name}.", note)
+
     def check_failed_actions(self, actions, process, expected_calls, notice, *, seamless=False):
         tracker = json.loads(Path("party_tracker.json").read_text())
         history = [*harness._history(), {"role": "user", "content": harness.PLAYER}]
@@ -126,6 +141,7 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         narration, = [i for i, line in enumerate(game.printed) if NARRATION in line]
         correction, = [i for i, line in enumerate(game.printed) if notice in line]
         self.assertLess(narration, correction)
+        self.assertNotRegex(game.printed[correction].lower(), r"say .*again|type your line")
         self.assertFalse(any(REFUSAL in line for line in game.printed))
         self.assertEqual(json.loads(Path("party_tracker.json").read_text()), tracker)
         self.assertEqual(harness._contents("user").count(harness.PLAYER), 1)
@@ -137,12 +153,14 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         self.assertTrue(saved[-1]["content"].startswith("[SYSTEM] "))
         self.assertIn(REFUSAL, saved[-1]["content"])
         self.assertNotIn("Outer error", saved[-1]["content"])
+        self.assertIn("Do not repeat applied changes; re-send only the missing change.", saved[-1]["content"])
+        return saved[-1]["content"]
 
     def test_non_move_failures_continue_and_deduplicate(self):
         for size in (1, 4):
             for kind, notice in (
-                ("createEncounter", "The moment passes without a fight."),
-                ("updatePlot", "Part of that did not happen"),
+                ("createEncounter", "The fight did not go ahead as planned."),
+                ("updatePlot", "Part of that did not happen. The changes that went through stand; tell me only what is missing."),
             ):
                 with self.subTest(size=size, kind=kind), harness._campaign(size, resumed=False):
                     actions = [{"action": kind}, {"action": kind}, {"action": "updateTime"}]
@@ -159,12 +177,14 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
             for seamless, before in ((False, []), (False, [time]), (True, [time])):
                 with self.subTest(size=size, seamless=seamless, explicit=bool(before)), \
                         harness._campaign(size, resumed=False):
-                    self.check_failed_actions(
+                    note = self.check_failed_actions(
                         [*before, move, {"action": "createEncounter"}],
                         lambda *_: {"status": "error", "response_data": {"error_message": REFUSAL},
                                     "error_message": "Outer error"},
-                        ["transitionLocation"], "The party has not moved.", seamless=seamless,
+                        ["transitionLocation"], "The attempted move did not happen.", seamless=seamless,
                     )
+                    self.assertIn("The attempted move did not happen; actions after it were not run.", note)
+                    self.assertNotIn("everything else was applied", note.lower())
 
     def test_failed_transfer_names_both_characters_and_item(self):
         with harness._campaign(4, resumed=False):

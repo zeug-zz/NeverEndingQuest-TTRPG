@@ -3802,8 +3802,13 @@ def process_ai_response(
 
         # TABLETOP MODE: One turn-bound note, with one player notice per failed kind.
         failures: dict[str, list[tuple[str, str]]] = {}
+        changed_sheets: set[str] = set()
         narration_deferred = ""
         narration_emitted = False
+
+        def sheet_name(action: dict) -> str:
+            params = action.get("parameters") or {}
+            return " ".join(str(params.get("characterName") or params.get("npcName") or "unknown character").split())
 
         def record_failure(action: dict, result: object, subject: str = "") -> bool:
             if not isinstance(result, dict) or result.get("status") != "error":
@@ -3811,7 +3816,7 @@ def process_ai_response(
             kind = action.get("action", "unknown action")
             params = action.get("parameters") or {}
             if kind == "updateCharacterInfo":
-                subject = str(params.get("characterName") or params.get("npcName") or "unknown character")
+                subject = sheet_name(action)
             message = (result.get("response_data") or {}).get("error_message") or result.get("error_message") or "Unknown action error."
             error(f"ACTION_ERROR: {message}", category="action_processing")
             failures.setdefault(kind, []).append((" ".join(subject.split()) or (str(params) if params else ""), message))
@@ -3827,13 +3832,19 @@ def process_ai_response(
             if reply_position is not None:
                 history.insert(reply_position, {"role": "assistant", "content": response})
             details = []
+            changed = ", ".join(sorted(changed_sheets))
             for kind, failures_of_kind in failures.items():
                 subjects = ", ".join(dict.fromkeys(subject for subject, _ in failures_of_kind))
-                show_failed_action(kind, subjects)
+                show_failed_action(kind, subjects, changed)
                 messages = "; ".join(f"{subject}: {msg}" if subject else msg for subject, msg in failures_of_kind)
                 outcome = " (the sheet was NOT changed)" if kind == "updateCharacterInfo" else ""
                 details.append(f"{kind}{outcome}: {messages}")
             note = "; ".join(details) + ". These actions were not applied, regardless of what the reply said."
+            if changed:
+                note += f" Confirmed sheet changes: {changed}."
+            if "transitionLocation" in failures:
+                note += " The attempted move did not happen; actions after it were not run."
+            note += " All applied changes stand. Do not repeat applied changes; re-send only the missing change."
             history.append({"role": "system", "content": prompt_assembly.FAILED_ACTION_NOTE_PREFIX + note})
             failures.clear()
             return True
@@ -4196,9 +4207,8 @@ def process_ai_response(
                         # Handle result same as sequential processing
                         if record_failure(future_to_action[future], result):  # TABLETOP MODE:
                             continue
-                        if isinstance(result, dict) and result.get("needs_update"):
-                            needs_conversation_history_update = True
-                        elif isinstance(result, bool) and result:
+                        if result is True or (isinstance(result, dict) and result.get("needs_update")):
+                            changed_sheets.add(sheet_name(future_to_action[future]))  # TABLETOP MODE:
                             needs_conversation_history_update = True
                     except Exception as e:
                         action = future_to_action[future]
@@ -4230,9 +4240,8 @@ def process_ai_response(
                 actions_processed = True
                 if record_failure(action, result):  # TABLETOP MODE:
                     continue
-                if isinstance(result, dict) and result.get("needs_update"):
-                    needs_conversation_history_update = True
-                elif isinstance(result, bool) and result:
+                if result is True or (isinstance(result, dict) and result.get("needs_update")):
+                    changed_sheets.add(sheet_name(action))  # TABLETOP MODE:
                     needs_conversation_history_update = True
                 # TABLETOP MODE: Collect memory context from character updates
                 if isinstance(result, dict) and result.get("response_data", {}).get("memory_context"):
