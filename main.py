@@ -6098,6 +6098,7 @@ def main_game_loop():
                 "  /check [skill] - Perform skill check\n"
                 "  /travel [location] - Travel to location\n"
                 "  /rest [short/long] - Rest\n"
+                "  /hd [count] - Spend hit dice after a short rest\n"  # TABLETOP MODE:
                 "  /storage - Access storage\n"
                 "  /levelup [character] - Trigger level up if XP requirement met\n"
                 "[SYSTEM] Reference Guides:\n"
