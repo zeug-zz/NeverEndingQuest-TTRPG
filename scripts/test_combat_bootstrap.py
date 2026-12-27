@@ -245,7 +245,7 @@ class CombatBootstrapTests(unittest.TestCase):
         self.assertNotIn(b"[PC_LIST]", asset_bytes)
         self.assertEqual(
             hashlib.sha256(asset_bytes).hexdigest(),
-            "1212aa383fc6d1fe93b6e7019e49bcfe7e06ba391c91c5403bb80790f9d23524",
+            "c7cd95b931f3038facf5819f570138db15a0d7504e7bb09b7ef992d9c8a15d93",
         )
 
         party_shapes = (

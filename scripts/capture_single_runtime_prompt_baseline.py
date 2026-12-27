@@ -34,8 +34,8 @@ STATIC_PROMPT_ASSETS = {
         "byte_length": 74726,
     },
     "prompts/combat/combat_sim_prompt_multipc_compressed.txt": {
-        "sha256": "1212aa383fc6d1fe93b6e7019e49bcfe7e06ba391c91c5403bb80790f9d23524",
-        "byte_length": 36702,
+        "sha256": "c7cd95b931f3038facf5819f570138db15a0d7504e7bb09b7ef992d9c8a15d93",
+        "byte_length": 34238,
     },
 }
 
@@ -164,7 +164,7 @@ def _capture_static_prompt_assets() -> List[Dict[str, Any]]:
         }
         if actual != expected:
             raise RuntimeError(
-                f"Static prompt asset changed from the pre-edit baseline: {asset_path}"
+                f"Static prompt asset changed from the pinned capture baseline: {asset_path}"
             )
         assets.append({"path": asset_path, **actual})
     return assets
