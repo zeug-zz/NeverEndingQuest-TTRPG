@@ -37,6 +37,7 @@ from core.combat.commands import FastCommandResult, is_usage_command_input
 from core.combat.display_tags import (
     display_combatant_names,
     strip_already_applied_for_display,
+    with_told_narration,
 )
 # TABLETOP MODE: Persist combat identity separately from model-visible content.
 from core.combat.turn_commit import (
@@ -586,7 +587,9 @@ def prepare_combat_normal_turn(
         if log_message:
             # TABLETOP MODE: The log replaces the typed words; keep them beside it.
             typed = player_line(f"Player: {user_input_text}")
-            record = {"role": "user", "content": log_message}
+            # TABLETOP MODE: Keep the shown words with the result.
+            record = {"role": "user",
+                      "content": with_told_narration(log_message, spoken_narration)}
             if is_tagged(typed):
                 record["player_lines"] = [attributed(typed)]
             conversation_history.append(record)

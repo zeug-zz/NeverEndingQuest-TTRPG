@@ -13,6 +13,7 @@ from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_f
 from core.combat.display_tags import (
     display_combatant_names,
     strip_already_applied_for_display,
+    with_told_narration,
 )
 
 
@@ -697,6 +698,8 @@ def run_fast_commands_stage(
             io.emit(display_combatant_names(spoken_narration))
             io.flush()
         if log_msg:
+            # TABLETOP MODE: Keep the shown words with the result.
+            log_msg = with_told_narration(log_msg, spoken_narration)
             conversation_history.append({"role": "user", "content": log_msg})
             io.save_json(conversation_history_file, conversation_history)
             io.debug(f"[COMBAT_MANAGER] Injected system log: {log_msg}", category="combat_events")

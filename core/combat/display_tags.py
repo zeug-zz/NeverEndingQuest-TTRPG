@@ -29,3 +29,12 @@ def strip_already_applied_for_display(text: str) -> str:
 def display_combatant_names(text: str) -> str:
     """Return the text with numbered combatant ids shown with a space."""
     return _NUMBERED_NAME.sub(r"\1 \2", text)
+
+
+def with_told_narration(log_message: str, narration: str) -> str:
+    """Return the history record of a result whose words the table has read."""
+    # TABLETOP MODE: Without this the model narrates the result a second time.
+    if not narration:
+        return log_message
+    told = " ".join(narration.removeprefix("Dungeon Master: ").split())
+    return f"{log_message} [Already told to the players: {told}]"

@@ -1121,6 +1121,27 @@ class WholeFightTests(unittest.TestCase):
                 self.assertEqual("", game.tracker()["worldConditions"]
                                  ["activeCombatEncounter"])
 
+    def test_talk_after_a_miss_does_not_get_the_miss_again(self):
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                game = self.campaign(pcs=pcs)
+                game.start_fight(rats=1, rat_hp=30)
+                asked = []
+
+                def model(task, messages, *args, **kwargs):
+                    asked.append([dict(m) for m in messages])
+                    return Campaign.call(game, task, messages)
+
+                game.call = model
+                game.run_until_stuck(["/init 20", "/att Giant Rat_1 2",
+                                      "Can I sing something rude at them?"])
+                prompt = asked[0]
+                record = next(m["content"] for m in prompt
+                              if "and MISSED." in m.get("content", ""))
+                told = record.split("[Already told to the players: ")[1][:-1]
+                self.assertIn(told.replace("Rat_1", "Rat 1"), game.shown())
+                self.assertIn("never retell them", prompt[-1]["content"])
+
     def test_end_combat_ends_a_fight_saved_in_the_enemy_phase(self):
         game = self.campaign()
         game.start_fight(rats=1, rat_hp=30)
