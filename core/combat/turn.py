@@ -1355,12 +1355,15 @@ def run_input_phase_gate(
 
     pending_death_pc = None
     if multi_pc_manager and multi_pc_manager.combat_phase == "PC_PHASE":
+        # TABLETOP MODE: Match this input to any PC still owed a save this phase.
         pending_death_pc = multi_pc_manager.get_next_pending_death_save_pc()
         if pending_death_pc:
-            owner_ok, _, owner_error = multi_pc_manager.validate_death_save_input_actor(
+            owner_ok, owner_pending_pc, owner_error = multi_pc_manager.validate_death_save_input_actor(
                 input_actor_name,
                 fallback_actor_name=multi_pc_manager.current_pc_name or party_tracker_data.get("active_character"),
             )
+            if owner_pending_pc:
+                pending_death_pc = owner_pending_pc
             if trace_enabled():
                 pending_state = multi_pc_manager.pc_states.get(pending_death_pc)
                 saves_before = {

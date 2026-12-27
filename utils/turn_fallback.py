@@ -18,7 +18,7 @@ from utils.enhanced_logger import error
 
 LOST_THREAD_LINE = "I lost the thread for a moment. Please say that again."
 UNREACHABLE_LINE = "The storyteller could not be reached. Type your line to go on."
-ENCOUNTER_FAILED_LINE = "The fight could not be set up. Type your line to go on."
+ENCOUNTER_FAILED_LINE = "The moment passes without a fight. Type your line to go on."
 ROLL_NOTE = (
     "Keep the requestRoll action. Narrate only the attempt, end by asking that "
     "character for the roll, and do not say whether it succeeds."

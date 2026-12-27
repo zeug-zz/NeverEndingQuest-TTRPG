@@ -161,13 +161,14 @@ def load_or_create_monster(monster_type):
     monster_data = load_json(monster_file)
 
     if not monster_data:
-        # TABLETOP MODE: Only authored module monsters may be hydrated at runtime.
+        # TABLETOP MODE: Unprepared foes can borrow a block or use existing generation.
         current_dir = os.path.dirname(os.path.abspath(__file__))
         monster_builder_path = os.path.join(current_dir, "monster_builder.py")
         resolution_result = materialize_authorized_monster_file(
             current_module,
             monster_type,
             monster_builder_path,
+            stand_in=True,
         )
 
         if not resolution_result.get("ok"):

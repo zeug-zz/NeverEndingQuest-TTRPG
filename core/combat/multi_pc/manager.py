@@ -1658,22 +1658,25 @@ class MultiPCCombatManager:
         Returns:
             Tuple of (allowed, pending_pc_name_or_None, guidance_message)
         """
-        pending_pc = self.get_next_pending_death_save_pc()
-        if not pending_pc:
+        pending_pcs = self.get_pending_death_save_pcs_for_phase()
+        if not pending_pcs:
             return True, None, ""
 
         source_actor = input_actor_name or fallback_actor_name
-        if not source_actor:
+        if source_actor:
+            for pending_pc in pending_pcs:
+                if _normalize_combat_identity(source_actor) == _normalize_combat_identity(pending_pc):
+                    return True, pending_pc, ""
+
+        pending_pc = pending_pcs[0]
+        if len(pending_pcs) == 1:
             return False, pending_pc, (
                 f"{pending_pc} must roll this death saving throw. Select {pending_pc}'s tab and enter 1-20 or /death <1-20>."
             )
-
-        if _normalize_combat_identity(source_actor) != _normalize_combat_identity(pending_pc):
-            return False, pending_pc, (
-                f"{pending_pc} must roll this death saving throw. Select {pending_pc}'s tab and enter 1-20 or /death <1-20>."
-            )
-
-        return True, pending_pc, ""
+        pending_names = ", ".join(pending_pcs[:-1]) + " and " + pending_pcs[-1]
+        return False, pending_pc, (
+            f"{pending_names} must each roll a death saving throw. Select your character's tab and enter 1-20 or /death <1-20>."
+        )
 
     @staticmethod
     def parse_death_save_roll_input(user_input: str, gate_active: bool) -> Tuple[bool, Optional[int], Optional[str]]:
