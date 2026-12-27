@@ -8,7 +8,6 @@
 import io
 import json
 import os
-import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -41,7 +40,7 @@ class InventedFoesTest(unittest.TestCase):
         Path("tmp").mkdir()
         self.enterContext(patch.object(tempfile, "tempdir", "tmp"))
         self.runner = self.enterContext(patch.object(
-            subprocess, "run", side_effect=AssertionError("Unexpected subprocess")))
+            combat_builder.subprocess, "run", side_effect=AssertionError("Unexpected subprocess")))
         self.enterContext(redirect_stdout(io.StringIO()))
         self._party(1)
 
@@ -59,7 +58,7 @@ class InventedFoesTest(unittest.TestCase):
     def _generated(self, name, payload):
         def generate(args, **kwargs):
             _write(f"modules/Here/monsters/{combat_builder.format_type_name(name)}.json", payload)
-            return subprocess.CompletedProcess(args, 0, "", "")
+            return combat_builder.subprocess.CompletedProcess(args, 0, "", "")
         self.runner.side_effect = generate
 
     def test_dog_variants_keep_names_and_duplicates_without_generation(self):
@@ -156,7 +155,7 @@ class InventedFoesTest(unittest.TestCase):
             self.assertTrue(args[1].endswith("monster_builder.py"))
             self.assertEqual(args[2:5], ["Glimmerbug", "--module", "Here"])
             _write("modules/Here/monsters/glimmerbug.json", _block("Glimmerbug"))
-            return subprocess.CompletedProcess(args, 0, "", "")
+            return combat_builder.subprocess.CompletedProcess(args, 0, "", "")
 
         self.runner.side_effect = generate
         result = combat_builder.load_or_create_monster("Glimmerbug")
@@ -222,13 +221,13 @@ class InventedFoesTest(unittest.TestCase):
         handler = _action_handler()
         tracker = self._party(4)
         note = handler.ENCOUNTER_BUILDER_FAILED_NOTE
-        for fault in (None, subprocess.CalledProcessError(1, "combat_builder.py"),
+        for fault in (None, combat_builder.subprocess.CalledProcessError(1, "combat_builder.py"),
                       RuntimeError("Builder crashed")):
             with self.subTest(fault=fault), patch.object(
                 handler, "_is_tabletop_ownership_guard_active", return_value=False
             ):
                 self.runner.side_effect = fault
-                self.runner.return_value = subprocess.CompletedProcess([], 1, "", "Builder failed")
+                self.runner.return_value = combat_builder.subprocess.CompletedProcess([], 1, "", "Builder failed")
 
                 def act(history):
                     action = {"action": "createEncounter", "parameters": {
@@ -253,7 +252,7 @@ class InventedFoesTest(unittest.TestCase):
                 handler, "_is_tabletop_ownership_guard_active", return_value=False
             ):
                 self.runner.side_effect = None
-                self.runner.return_value = subprocess.CompletedProcess([], 1, output, "Builder failed")
+                self.runner.return_value = combat_builder.subprocess.CompletedProcess([], 1, output, "Builder failed")
 
                 def act(history):
                     action = {"action": "createEncounter", "parameters": {
