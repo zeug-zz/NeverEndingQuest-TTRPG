@@ -98,22 +98,6 @@ _JOIN_SEMANTICS_PATTERNS = [
 ]
 
 
-_SCENE_PRESENCE_USER_CUE_PATTERNS = [
-    r"\bcall\b",
-    r"\bcall\s+out\b",
-    r"\bhail\b",
-    r"\bspeak\b",
-    r"\btalk\b",
-    r"\bask\b",
-    r"\blook\s+for\b",
-    r"\bfind\b",
-    r"\bseek\b",
-    r"\bwhere\s+is\b",
-    r"\bhermit\b",
-    r"\brefuge\b",
-]
-
-
 class IdentityResolutionResult:
     """
     Result container for NPC identity resolution.
@@ -308,15 +292,6 @@ def resolve_npc_identity_batch(
     return matched_canonical, ambiguous_inputs, unmatched_inputs
 
 
-def _has_arrival_wording(narration: str) -> bool:
-    """Return True when the narrator's own words describe anybody arriving."""
-    verbs = "|".join(sorted(_EXPLICIT_ARRIVAL_VERBS, key=len, reverse=True))
-    return any(
-        re.search(r"\b(?:" + verbs + r")\b", sentence.lower())
-        for sentence in narrator_sentences(narration)
-    )
-
-
 def _has_explicit_arrival_semantics(narration: str, npc_mentions: Set[str]) -> bool:
     """
     Detect if narration says one of these NPCs arrives.
@@ -357,16 +332,6 @@ def _has_join_semantics(narration: str) -> bool:
     return any(re.search(pattern, narration_lower) for pattern in _JOIN_SEMANTICS_PATTERNS)
 
 
-def _has_scene_presence_user_cue(user_utterance: Optional[str]) -> bool:
-    """Return True when user input indicates local NPC interaction intent."""
-    if not isinstance(user_utterance, str):
-        return False
-    utterance_lower = user_utterance.lower().strip()
-    if not utterance_lower:
-        return False
-    return any(re.search(pattern, utterance_lower) for pattern in _SCENE_PRESENCE_USER_CUE_PATTERNS)
-
-
 def _is_npc_explicitly_named_in_user_utterance(canonical_name: str, user_utterance: Optional[str]) -> bool:
     """Return True when the user explicitly names an NPC in their own utterance."""
     if not canonical_name or not isinstance(user_utterance, str):
@@ -399,21 +364,6 @@ def _is_npc_explicitly_named_in_user_utterance(canonical_name: str, user_utteran
     return False
 
 
-def _build_scene_presence_inferred_action(
-    canonical_npc_name: str,
-    current_location_hint: str,
-) -> Dict[str, Any]:
-    """Build inferred move action for safe scene-presence reconciliation."""
-    return {
-        "action": "moveBackgroundNPC",
-        "parameters": {
-            "npcName": canonical_npc_name,
-            "context": "Reconcile-first scene presence inferred from narration",
-            "currentLocation": current_location_hint,
-        },
-    }
-
-
 def evaluate_npc_arrival_state_sync_decision(
     response_json: Dict[str, Any],
     party_tracker_data: Dict[str, Any],
@@ -422,9 +372,8 @@ def evaluate_npc_arrival_state_sync_decision(
     is_travel_intent: bool = False,
     user_utterance: Optional[str] = None,
     destination_location_data: Optional[Dict[str, Any]] = None,
-    source_location_hint: str = "",
 ) -> Dict[str, Any]:
-    """Evaluate deterministic NPC state-sync decision with optional reconciliation."""
+    """Evaluate deterministic NPC state-sync decision."""
     narration = response_json.get("narration", "")
     actions = response_json.get("actions", [])
 
@@ -451,7 +400,6 @@ def evaluate_npc_arrival_state_sync_decision(
         return {
             "valid": True,
             "reason": "",
-            "inferred_actions": [],
             "reconciliation": "none",
             "missing_actions": [],
         }
@@ -548,43 +496,6 @@ def evaluate_npc_arrival_state_sync_decision(
     missing_sorted = sorted(missing_actions)
 
     if missing_sorted:
-        can_reconcile_travel_companions = (
-            bool(missing_sorted)
-            and not ambiguous_mentions
-            and is_travel_intent
-            and has_transition_action
-            and not has_join_semantics
-            and isinstance(user_utterance, str)
-            and bool(user_utterance.strip())
-        )
-
-        if can_reconcile_travel_companions:
-            inferred_actions = []
-            current_location_hint = source_location_hint
-            if not current_location_hint and isinstance(party_tracker_data, dict):
-                world_conditions = party_tracker_data.get("worldConditions", {})
-                if isinstance(world_conditions, dict):
-                    current_location_hint = str(world_conditions.get("currentLocationId", "") or "").strip()
-
-            user_utterance_lower = user_utterance.lower()
-            for canonical_name in missing_sorted:
-                if canonical_name.lower() in user_utterance_lower:
-                    inferred_actions.append(
-                        _build_scene_presence_inferred_action(
-                            canonical_npc_name=canonical_name,
-                            current_location_hint=current_location_hint,
-                        )
-                    )
-
-            if inferred_actions:
-                return {
-                    "valid": True,
-                    "reason": "",
-                    "inferred_actions": inferred_actions,
-                    "reconciliation": "travel_companion_autocommit",
-                    "missing_actions": missing_sorted,
-                }
-
         can_allow_user_named_travel_mentions = (
             bool(missing_sorted)
             and not ambiguous_mentions
@@ -605,47 +516,15 @@ def evaluate_npc_arrival_state_sync_decision(
                 return {
                     "valid": True,
                     "reason": "",
-                    "inferred_actions": [],
                     "reconciliation": "user_named_travel_mention",
                     "missing_actions": missing_sorted,
                 }
-
-        # TABLETOP MODE: G3 narrow reconcile-first gate for scene-compatible
-        # explicit presence (not durable party joins).
-        can_reconcile_scene_presence = (
-            len(missing_sorted) == 1
-            and not ambiguous_mentions
-            and not is_travel_intent
-            and not has_join_semantics
-            and _has_scene_presence_user_cue(user_utterance)
-            and _has_arrival_wording(narration)
-        )
-
-        if can_reconcile_scene_presence:
-            current_location_hint = source_location_hint
-            if not current_location_hint and isinstance(party_tracker_data, dict):
-                world_conditions = party_tracker_data.get("worldConditions", {})
-                if isinstance(world_conditions, dict):
-                    current_location_hint = str(world_conditions.get("currentLocationId", "") or "").strip()
-
-            inferred_action = _build_scene_presence_inferred_action(
-                canonical_npc_name=missing_sorted[0],
-                current_location_hint=current_location_hint,
-            )
-            return {
-                "valid": True,
-                "reason": "",
-                "inferred_actions": [inferred_action],
-                "reconciliation": "scene_presence_autocommit",
-                "missing_actions": missing_sorted,
-            }
 
         # Mention-only NPCs stay valid; only arriving ones fail.
         if not arriving:
             return {
                 "valid": True,
                 "reason": "",
-                "inferred_actions": [],
                 "reconciliation": "mention_only",
                 "missing_actions": missing_sorted,
             }
@@ -655,7 +534,6 @@ def evaluate_npc_arrival_state_sync_decision(
         return {
             "valid": False,
             "reason": reason,
-            "inferred_actions": [],
             "reconciliation": "none",
             "missing_actions": missing_sorted,
         }
@@ -663,7 +541,6 @@ def evaluate_npc_arrival_state_sync_decision(
     return {
         "valid": True,
         "reason": "",
-        "inferred_actions": [],
         "reconciliation": "none",
         "missing_actions": [],
     }
@@ -677,7 +554,6 @@ def validate_npc_arrival_state_sync(
     is_travel_intent: bool = False,
     user_utterance: Optional[str] = None,
     destination_location_data: Optional[Dict[str, Any]] = None,
-    source_location_hint: str = "",
 ) -> Tuple[bool, str]:
     """
     Validate that narration does not introduce off-location known NPCs
@@ -704,7 +580,6 @@ def validate_npc_arrival_state_sync(
         is_travel_intent=is_travel_intent,
         user_utterance=user_utterance,
         destination_location_data=destination_location_data,
-        source_location_hint=source_location_hint,
     )
     return bool(decision.get("valid", True)), str(decision.get("reason", "") or "")
 

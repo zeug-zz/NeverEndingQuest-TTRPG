@@ -5,8 +5,8 @@
 # This software is subject to the terms of the Fair Source License.
 
 """
-Regression tests for scene-location sync when direct NPC interaction proves the
-party has reached the NPC's location.
+Regression tests for the one movement rule: the player asks to go AND the reply
+narrates arriving there.
 """
 
 import os
@@ -16,13 +16,11 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from utils.travel_state_sync_guard import (
-    evaluate_implicit_sublocation_descent_decision,
     evaluate_narrated_location_arrival_decision,
     prioritize_pre_encounter_location_actions,
-    evaluate_scene_plot_location_reconciliation_decision,
-    evaluate_scene_location_sync_decision,
-    evaluate_startup_scene_location_recovery_decision,
+    evaluate_travel_state_sync_decision,
 )
+from utils.travel_intent_cues import classify_travel_intent
 
 
 class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
@@ -55,6 +53,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="RO01",
             current_area_id="RO001",
             known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
@@ -74,6 +73,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
     def _decide(self, narration):
         return evaluate_narrated_location_arrival_decision(
             response_json={"narration": narration, "actions": []},
+            user_input="Let's go back.",
             current_location_id="RO01",
             current_area_id="RO001",
             known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
@@ -113,6 +113,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="RO01",
             current_area_id="RO001",
             known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
@@ -133,6 +134,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="RO01",
             current_area_id="RO001",
             known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
@@ -154,6 +156,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="RO01",
             current_area_id="RO001",
             known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
@@ -175,6 +178,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="RO01",
             current_area_id="RO001",
             known_location_names=["Hermit's Refuge", "Rangers' Command Post"],
@@ -210,6 +214,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="NIG01",
             current_area_id="NIG001",
             known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
@@ -247,6 +252,7 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
 
         decision = evaluate_narrated_location_arrival_decision(
             response_json=response_json,
+            user_input="Let's go back.",
             current_location_id="A01",
             current_area_id="A001",
             known_location_names=["Room 1: Shrine", "Room 2: Shrine"],
@@ -257,415 +263,90 @@ class TestNarratedLocationArrivalSyncDecision(unittest.TestCase):
         self.assertEqual(decision.get("inferred_actions"), [])
 
 
-class TestImplicitSublocationDescentDecision(unittest.TestCase):
-    """Behavior tests for narrow implicit sublocation descent sync."""
+class TestOneMovementRule(unittest.TestCase):
+    """Python moves the party only when the line asks to go and the reply arrives."""
+
+    SPEAKERS = ("", "[Acheron]: ", "[Vitreol]: ")
 
     def setUp(self):
         self.module_locations = [
-            {
-                "id": "NIG01",
-                "name": "Ma's Watering Hole",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-                "connectivity": ["NIG02", "NIG04", "NIG08"],
-            },
-            {
-                "id": "NIG02",
-                "name": "Ruined Cathedral Main Hall",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-                "source_room_title": "Ruined Cathedral Main Hall",
-                "connectivity": ["NIG08", "NIG01", "NIG03"],
-                "transition_hints": [
-                    {
-                        "destinationId": "NIG03",
-                        "match_any": [
-                            "crevice behind the altar",
-                            "altar crevice",
-                            "base of a wide fissure",
-                            "base of a shadowy fissure",
-                            "catacombs below",
-                            "beneath the ruined cathedral",
-                        ],
-                    }
-                ],
-            },
-            {
-                "id": "NIG03",
-                "name": "Cathedral Storage",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-                "source_room_title": "Cathedral Storage",
-                "connectivity": ["NIG02", "NIG04"],
-            },
-            {
-                "id": "NIG08",
-                "name": "Brother Lintar's Place",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-                "connectivity": ["NIG01", "NIG02"],
-            },
+            {"id": "HO01", "name": "The Dry Well", "area_id": "HO001", "connectivity": ["HO02"]},
+            {"id": "HO02", "name": "Trader's Rest", "area_id": "HO001", "connectivity": ["HO01"]},
+            {"id": "HO03", "name": "The Waystation", "area_id": "HO001", "connectivity": ["HO01"]},
+            {"id": "HO04", "name": "The Shrine", "area_id": "HO001", "connectivity": ["HO01"]},
         ]
+        self.names = [location["name"] for location in self.module_locations]
 
-    def test_cathedral_crevice_descent_commits_storage_without_named_destination(self):
-        response_json = {
-            "narration": (
-                "Deep beneath the ruined cathedral, the party stands at the base of a wide fissure, "
-                "the air echoing with distant chanting from the catacombs below."
-            ),
-            "actions": [],
-        }
-
-        decision = evaluate_implicit_sublocation_descent_decision(
-            response_json=response_json,
-            current_location_id="NIG02",
-            user_utterance="We climbed down the crevice behind the altar and ready our weapons.",
+    def _decide(self, user_input, narration):
+        return evaluate_narrated_location_arrival_decision(
+            response_json={"narration": narration, "actions": []},
+            user_input=user_input,
+            current_location_id="HO01",
+            current_area_id="HO001",
+            known_location_names=self.names,
             module_locations=self.module_locations,
         )
 
-        self.assertEqual(decision.get("reconciliation"), "implicit_sublocation_descent_sync")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "updatePartyTracker")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("currentLocationId"), "NIG03")
-
-    def test_ambiguous_lower_depth_prose_fails_open(self):
-        response_json = {
-            "narration": "The cold air from below brushes past the party as shadows gather in the dark.",
-            "actions": [],
-        }
-
-        decision = evaluate_implicit_sublocation_descent_decision(
-            response_json=response_json,
-            current_location_id="NIG02",
-            user_utterance="We listen carefully before going any deeper.",
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("reconciliation"), "none")
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-    def test_explicit_transition_prevents_duplicate_descent_commit(self):
-        response_json = {
-            "narration": "The party drops down behind the altar into the catacombs.",
-            "actions": [
-                {
-                    "action": "transitionLocation",
-                    "parameters": {"newLocation": "NIG03"},
-                }
-            ],
-        }
-
-        decision = evaluate_implicit_sublocation_descent_decision(
-            response_json=response_json,
-            current_location_id="NIG02",
-            user_utterance="Down the crevice we go.",
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-    def test_dm_drift_question_does_not_force_descent_commit(self):
-        response_json = {
-            "narration": (
-                "Requires DM correction: the world state is still upstairs even though the earlier scene "
-                "was described below."
-            ),
-            "actions": [],
-        }
-
-        decision = evaluate_implicit_sublocation_descent_decision(
-            response_json=response_json,
-            current_location_id="NIG02",
-            user_utterance=(
-                "DM, why did the location manager bump us back into the cathedral above?"
-            ),
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("reconciliation"), "none")
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-
-class TestSceneLocationSyncDecision(unittest.TestCase):
-    """Behavior tests for direct NPC scene -> party location sync."""
-
-    def setUp(self):
-        self.module_locations = [
-            {
-                "id": "RO01",
-                "name": "Rangers' Command Post",
-                "area_id": "RO001",
-                "area_name": "Rangers' Outpost",
-            },
-            {
-                "id": "TW04",
-                "name": "Hermit's Refuge",
-                "area_id": "TW001",
-                "area_name": "Thornwood Wilds",
-            },
+    def test_lines_that_do_not_ask_to_go_never_move(self):
+        cases = [
+            ("I check the dry well.", "Far below the well, you reach into Trader's Rest's old cistern."),
+            ("I check the dry well.", "You step down and reach the Shrine carved below."),
+            ("I ask the trader about the caravan.", "The trader says it never reached the Waystation."),
+            ("I ask the trader about the caravan.", "The trader nods: the caravan reached the Waystation."),
+            ("I look toward the shrine.", "Your eyes reach the Shrine on the ridge."),
+            ("I share bread with the trader.", "You reach the Waystation in the trader's tale."),
+            ("I attack the bandit!", "Your charge reaches the Shrine steps."),
         ]
+        for speaker in self.SPEAKERS:
+            for line, narration in cases:
+                with self.subTest(line=speaker + line, narration=narration):
+                    self.assertEqual(self._decide(speaker + line, narration)["inferred_actions"], [])
 
-    def test_direct_address_to_maelo_syncs_party_location(self):
-        response_json = {
-            "narration": "Maelo opens his eyes and gestures the party closer to the fire.",
-            "actions": [
-                {
-                    "action": "moveBackgroundNPC",
-                    "parameters": {
-                        "npcName": "Spirit-Touched Hermit Maelo",
-                        "context": "The hermit receives the party in his clearing.",
-                        "currentLocation": "TW04",
-                    },
-                }
-            ],
-        }
-
-        decision = evaluate_scene_location_sync_decision(
-            response_json=response_json,
-            user_utterance="Hail Maelo, will you allow us entry to sit and speak with you?",
-            current_location_id="RO01",
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("reconciliation"), "scene_location_sync")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "updatePartyTracker")
-        params = inferred_actions[0].get("parameters", {})
-        self.assertEqual(params.get("currentLocationId"), "TW04")
-        self.assertEqual(params.get("currentLocation"), "Hermit's Refuge")
-        self.assertEqual(params.get("currentAreaId"), "TW001")
-
-    def test_no_sync_without_direct_npc_address(self):
-        response_json = {
-            "narration": "Maelo waits in his clearing beyond the stream.",
-            "actions": [
-                {
-                    "action": "moveBackgroundNPC",
-                    "parameters": {
-                        "npcName": "Spirit-Touched Hermit Maelo",
-                        "currentLocation": "TW04",
-                    },
-                }
-            ],
-        }
-
-        decision = evaluate_scene_location_sync_decision(
-            response_json=response_json,
-            user_utterance="How far away is the refuge?",
-            current_location_id="RO01",
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-        self.assertEqual(decision.get("reconciliation"), "none")
-
-    def test_no_sync_when_transition_already_present(self):
-        response_json = {
-            "narration": "The party reaches the refuge and calls out to Maelo.",
-            "actions": [
-                {
-                    "action": "transitionLocation",
-                    "parameters": {"newLocation": "TW04"},
-                },
-                {
-                    "action": "moveBackgroundNPC",
-                    "parameters": {
-                        "npcName": "Spirit-Touched Hermit Maelo",
-                        "currentLocation": "TW04",
-                    },
-                },
-            ],
-        }
-
-        decision = evaluate_scene_location_sync_decision(
-            response_json=response_json,
-            user_utterance="Hail Maelo!",
-            current_location_id="RO01",
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-
-class TestScenePlotLocationReconciliationDecision(unittest.TestCase):
-    def setUp(self):
-        self.module_locations = [
-            {
-                "id": "NIG04",
-                "name": "Room 4: Priest's Lodging",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
-            {
-                "id": "NIG05",
-                "name": "Room 5: Cellar Hallway",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
-            {
-                "id": "NIG06",
-                "name": "Room 6: Dead End Ritual Chamber",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
+    def test_asking_to_go_needs_a_narrated_arrival(self):
+        lines = [
+            "We follow her to the shrine.",
+            "Let's go back.",
+            "Let\u2019s go back.",
+            "Down the stairs.",
+            "Yes, lead on.",
+            "okay, let's head back to Trader's Rest",
+            "Lead the way.\n[Inventory Context: rope]",
         ]
-        self.plot_data = {
-            "plotPoints": [
-                {"id": "PP004", "location": "NIG04"},
-                {"id": "PP005", "location": "NIG05"},
-                {"id": "PP006", "location": "NIG06"},
-            ]
-        }
+        for speaker in self.SPEAKERS:
+            for line in lines:
+                with self.subTest(line=speaker + line):
+                    arrived = self._decide(speaker + line, "You arrive at Trader's Rest.")
+                    self.assertEqual(arrived["reconciliation"], "narrated_location_arrival_sync")
+                    self.assertEqual(
+                        arrived["inferred_actions"][-1]["parameters"]["currentLocationId"], "HO02"
+                    )
+                    waiting = self._decide(speaker + line, "Trader's Rest lies an hour to the east.")
+                    self.assertEqual(waiting["inferred_actions"], [])
 
-    def test_plot_update_repairs_stale_location(self):
-        response_json = {
-            "narration": "The party presses through the cellar threshold.",
-            "actions": [
-                {
-                    "action": "updatePlot",
-                    "parameters": {
-                        "plotPointId": "PP005",
-                        "newStatus": "in progress",
-                    },
-                }
-            ],
-        }
-
-        decision = evaluate_scene_plot_location_reconciliation_decision(
-            response_json=response_json,
-            current_location_id="NIG04",
-            plot_data=self.plot_data,
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("reconciliation"), "scene_plot_location_sync")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "updatePartyTracker")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("currentLocationId"), "NIG05")
-
-    def test_encounter_update_repairs_stale_location(self):
-        response_json = {
-            "narration": "The last cultist falls in the ritual chamber.",
-            "actions": [
-                {
-                    "action": "updateEncounter",
-                    "parameters": {
-                        "encounterId": "NIG06-E1",
-                    },
-                }
-            ],
-        }
-
-        decision = evaluate_scene_plot_location_reconciliation_decision(
-            response_json=response_json,
-            current_location_id="NIG04",
-            plot_data=self.plot_data,
-            module_locations=self.module_locations,
-        )
-
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("currentLocationId"), "NIG06")
-
-    def test_explicit_location_action_blocks_reconciliation(self):
-        response_json = {
-            "narration": "The party pushes deeper into the cellar hallway.",
-            "actions": [
-                {
-                    "action": "transitionLocation",
-                    "parameters": {"newLocation": "NIG05"},
-                },
-                {
-                    "action": "updatePlot",
-                    "parameters": {"plotPointId": "PP005", "newStatus": "in progress"},
-                },
-            ],
-        }
-
-        decision = evaluate_scene_plot_location_reconciliation_decision(
-            response_json=response_json,
-            current_location_id="NIG04",
-            plot_data=self.plot_data,
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-    def test_ambiguous_candidates_fail_open(self):
-        response_json = {
-            "narration": "The scene spans the hallway and chamber.",
-            "actions": [
-                {
-                    "action": "updatePlot",
-                    "parameters": {"plotPointId": "PP005", "newStatus": "in progress"},
-                },
-                {
-                    "action": "updateEncounter",
-                    "parameters": {"encounterId": "NIG06-E1"},
-                },
-            ],
-        }
-
-        decision = evaluate_scene_plot_location_reconciliation_decision(
-            response_json=response_json,
-            current_location_id="NIG04",
-            plot_data=self.plot_data,
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-
-class TestStartupSceneLocationRecoveryDecision(unittest.TestCase):
-    """Behavior tests for restart-oriented location recovery after corrected commit."""
-
-    def test_transition_history_recovers_cathedral_storage_on_startup(self):
-        conversation_history = [
-            {
-                "role": "user",
-                "content": "Location transition: Ruined Cathedral Main Hall (NIG02) to Cathedral Storage (NIG03)",
-            },
-            {
-                "role": "assistant",
-                "content": "The party descends into the catacombs and regroups in Cathedral Storage.",
-            },
-        ]
-        module_locations = [
-            {
-                "id": "NIG02",
-                "name": "Ruined Cathedral Main Hall",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
-            {
-                "id": "NIG03",
-                "name": "Cathedral Storage",
-                "area_id": "NIG001",
-                "area_name": "Night of the Restless Dead",
-            },
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG02",
-            current_area_id="NIG001",
-            known_location_names=["Ruined Cathedral Main Hall", "Cathedral Storage"],
-            module_locations=module_locations,
-        )
-
-        self.assertEqual(decision.get("reconciliation"), "startup_transition_replay")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("currentLocationId"), "NIG03")
+    def test_the_well_turn_gets_nothing_from_any_guard(self):
+        narration = "Far below the dry well you reach the Shrine's old stair."
+        for speaker in self.SPEAKERS:
+            line = speaker + "I check the dry well."
+            travel = evaluate_travel_state_sync_decision(
+                response_json={"narration": narration, "actions": []},
+                is_travel_intent=classify_travel_intent(line, known_location_names=self.names),
+                current_location_name="The Dry Well",
+                current_location_id="HO01",
+                user_utterance=line,
+                known_location_names=self.names,
+                known_locations=self.module_locations,
+                adjacent_location_ids=["HO02"],
+            )
+            with self.subTest(line=line):
+                self.assertTrue(travel["valid"])
+                self.assertEqual(travel["inferred_actions"], [])
+                self.assertEqual(self._decide(line, narration)["inferred_actions"], [])
 
 
 class TestSceneLocationSyncSourceContract(unittest.TestCase):
     """Source-contract checks for validator wiring."""
 
-    def test_main_injects_scene_location_sync_actions(self):
+    def test_main_wires_the_one_movement_rule(self):
         main_py = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
             "main.py",
@@ -674,14 +355,8 @@ class TestSceneLocationSyncSourceContract(unittest.TestCase):
             content = handle.read()
 
         self.assertIn("evaluate_narrated_location_arrival_decision", content)
-        self.assertIn("evaluate_implicit_sublocation_descent_decision", content)
         self.assertIn("prioritize_pre_encounter_location_actions", content)
-        self.assertIn("evaluate_scene_plot_location_reconciliation_decision", content)
-        self.assertIn("evaluate_scene_location_sync_decision", content)
-        self.assertIn("STATE_SYNC: Implicit sublocation descent injected", content)
         self.assertIn("STATE_SYNC: Narrated location arrival injected", content)
-        self.assertIn("STATE_SYNC: Scene/plot location sync injected", content)
-        self.assertIn("STATE_SYNC: Scene location sync injected", content)
 
 
 class TestPreEncounterLocationPrioritization(unittest.TestCase):
@@ -746,33 +421,6 @@ class TestPreEncounterLocationPrioritization(unittest.TestCase):
 
         prioritized = prioritize_pre_encounter_location_actions(actions)
         self.assertEqual(prioritized, actions)
-
-    def test_descent_inference_and_prioritization_anchor_same_turn_encounter(self):
-        response_json = {
-            "narration": (
-                "Deep beneath the ruined cathedral, the party gathers at the altar crevice and prepares for the fight below."
-            ),
-            "actions": [
-                {
-                    "action": "createEncounter",
-                    "parameters": {"encounterSummary": "Three cultists and an undead spider descend on the party."},
-                }
-            ],
-        }
-
-        implicit_decision = evaluate_implicit_sublocation_descent_decision(
-            response_json=response_json,
-            current_location_id="NIG02",
-            user_utterance="We climb down the crevice behind the altar and get ready to fight.",
-            module_locations=self.module_locations,
-        )
-
-        combined_actions = implicit_decision.get("inferred_actions", []) + response_json["actions"]
-        prioritized = prioritize_pre_encounter_location_actions(combined_actions)
-
-        self.assertEqual(prioritized[0].get("action"), "updatePartyTracker")
-        self.assertEqual(prioritized[0].get("parameters", {}).get("currentLocationId"), "NIG03")
-        self.assertEqual(prioritized[1].get("action"), "createEncounter")
 
 
 if __name__ == "__main__":

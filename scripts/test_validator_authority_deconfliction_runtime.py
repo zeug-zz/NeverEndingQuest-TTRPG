@@ -22,20 +22,19 @@ if REPO_ROOT not in sys.path:
 class TestValidatorAuthorityDeconflictionRuntime(unittest.TestCase):
     """Behavior tests for domain-scoped validation deconfliction."""
 
-    def _build_handoff(self, travel_mode="arrival_autocommit", npc_mode="scene_presence_autocommit", mechanics_ok=True):
+    def _build_handoff(self, travel_mode="none", npc_mode="mention_only", mechanics_ok=True):
         from utils.validation_routing import build_authoritative_domain_handoff
 
         travel_sync_decision = {
             "valid": True,
             "reason": "",
             "reconciliation": travel_mode,
-            "inferred_actions": [{"action": "transitionLocation", "parameters": {"newLocation": "NIG03"}}],
+            "inferred_actions": [],
         }
         npc_sync_decision = {
             "valid": True,
             "reason": "",
             "reconciliation": npc_mode,
-            "inferred_actions": [{"action": "moveBackgroundNPC", "parameters": {"npcName": "Spirit-Touched Hermit Maelo"}}],
         }
         return build_authoritative_domain_handoff(
             travel_sync_decision=travel_sync_decision,
@@ -44,22 +43,6 @@ class TestValidatorAuthorityDeconflictionRuntime(unittest.TestCase):
             mechanics_reason="" if mechanics_ok else "mechanics precheck failed",
             payload_version="v1",
         )
-
-    def test_travel_reconciled_validator_complaint_is_suppressed(self):
-        from utils.validation_routing import apply_authoritative_domain_deconfliction
-
-        handoff = self._build_handoff()
-        reason = "Invalid: transitionLocation without updateTime indicates incomplete travel state sync"
-        outcome = apply_authoritative_domain_deconfliction(
-            is_valid=False,
-            reason=reason,
-            deterministic_handoff=handoff,
-        )
-
-        self.assertTrue(outcome["is_valid"])
-        self.assertTrue(outcome["suppression_applied"])
-        self.assertIn("travel_state_sync", outcome["suppressed_domains"])
-        self.assertEqual(outcome["remaining_failure_domains"], [])
 
     def test_explicit_transition_validator_complaint_is_not_suppressed(self):
         from utils.validation_routing import apply_authoritative_domain_deconfliction
@@ -77,7 +60,7 @@ class TestValidatorAuthorityDeconflictionRuntime(unittest.TestCase):
         self.assertEqual(outcome["suppressed_domains"], [])
         self.assertIn("travel_state_sync", outcome["remaining_failure_domains"])
 
-    def test_npc_reconciled_validator_complaint_is_suppressed(self):
+    def test_npc_passed_validator_complaint_is_suppressed(self):
         from utils.validation_routing import apply_authoritative_domain_deconfliction
 
         handoff = self._build_handoff()

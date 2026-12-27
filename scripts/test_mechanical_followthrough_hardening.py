@@ -8,7 +8,7 @@ NeverEndingQuest - Mechanical Follow-Through Hardening Tests
 Copyright (c) 2024 MoonlightByte
 Licensed under Fair Source License 1.0
 
-Focused contracts for scene gift reconciliation, feature usage ops,
+Focused contracts for feature usage ops,
 and pre-combat hostile scene presence wiring.
 """
 
@@ -79,99 +79,6 @@ def _load_update_helpers():
     }
     exec(compile(helper_module, filename=UPDATE_CHARACTER_INFO_PATH, mode="exec"), namespace)
     return namespace
-
-
-class TestSceneItemReconcile(unittest.TestCase):
-    def test_generic_named_actor_gives_item(self):
-        from utils.scene_item_reconcile import infer_scene_item_grant_actions
-
-        parsed_response = {
-            "narration": "Quartermaster Dain gives Scout Kira a healing potion.",
-            "actions": [],
-        }
-        party_tracker = {
-            "partyMembers": ["Chronos", "Blairen", "Vitreol"],
-            "partyNPCs": [{"name": "Scout Kira"}],
-        }
-        location_data = {
-            "npcs": [{"name": "Quartermaster Dain"}],
-        }
-        conversation_history = [{"role": "user", "content": "We accept Dain's help."}]
-
-        inferred = infer_scene_item_grant_actions(parsed_response, party_tracker, location_data, conversation_history)
-        self.assertEqual(len(inferred), 1)
-        self.assertEqual(inferred[0]["parameters"]["characterName"], "Scout Kira")
-        self.assertEqual(inferred[0]["parameters"]["ops"][0]["op"], "inventory_add")
-        self.assertEqual(inferred[0]["parameters"]["ops"][0]["item"], "Healing Potion")
-
-    def test_each_distribution_pattern_generates_per_recipient_grants(self):
-        from utils.scene_item_reconcile import infer_scene_item_grant_actions
-
-        parsed_response = {
-            "narration": (
-                "Quartermaster Dain offers gifts for the road. "
-                "Chronos and Blairen take a ward stone each."
-            ),
-            "actions": [],
-        }
-        party_tracker = {
-            "partyMembers": ["Chronos", "Blairen", "Vitreol"],
-            "partyNPCs": [{"name": "Scout Kira"}],
-        }
-        location_data = {
-            "npcs": [{"name": "Quartermaster Dain"}],
-        }
-
-        inferred = infer_scene_item_grant_actions(parsed_response, party_tracker, location_data, [])
-        self.assertEqual(len(inferred), 2)
-        targets = {item["parameters"]["characterName"] for item in inferred}
-        self.assertEqual(targets, {"Chronos", "Blairen"})
-        for item in inferred:
-            self.assertEqual(item["parameters"]["ops"][0]["item"], "Ward Stone")
-            self.assertEqual(item["parameters"]["ops"][0]["quantity"], 1)
-
-    def test_recipient_receives_from_actor_pattern_supported(self):
-        from utils.scene_item_reconcile import infer_scene_item_grant_actions
-
-        parsed_response = {
-            "narration": "Scout Kira receives the healing potion from Quartermaster Dain.",
-            "actions": [],
-        }
-        party_tracker = {
-            "partyMembers": ["Chronos", "Blairen", "Vitreol"],
-            "partyNPCs": [{"name": "Scout Kira"}],
-        }
-        location_data = {
-            "npcs": [{"name": "Quartermaster Dain"}],
-        }
-
-        inferred = infer_scene_item_grant_actions(parsed_response, party_tracker, location_data, [])
-        self.assertEqual(len(inferred), 1)
-        self.assertEqual(inferred[0]["parameters"]["characterName"], "Scout Kira")
-        self.assertEqual(inferred[0]["parameters"]["ops"][0]["item"], "Healing Potion")
-
-    def test_vague_reward_language_is_noop(self):
-        from utils.scene_item_reconcile import infer_scene_item_grant_actions
-
-        parsed_response = {
-            "narration": "The party receives some supplies before departing.",
-            "actions": [],
-        }
-        party_tracker = {
-            "partyMembers": ["Chronos", "Blairen", "Vitreol"],
-            "partyNPCs": [{"name": "Scout Kira"}],
-        }
-
-        inferred = infer_scene_item_grant_actions(parsed_response, party_tracker, {}, [])
-        self.assertEqual(inferred, [])
-
-    def test_scene_reconcile_has_no_maelo_hardwire(self):
-        reconcile_path = os.path.join(REPO_ROOT, "utils", "scene_item_reconcile.py")
-        with open(reconcile_path, "r", encoding="utf-8") as file_handle:
-            source = file_handle.read().lower()
-
-        self.assertNotIn("_has_maelo_context", source)
-        self.assertNotIn("hermit maelo", source)
 
 
 class TestFeatureUsageOps(unittest.TestCase):

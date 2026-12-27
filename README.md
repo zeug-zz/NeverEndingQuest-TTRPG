@@ -64,7 +64,7 @@ Independently developed, originally derived from upstream. Tabletop Mode activat
 - **Tabbed Multi-PC UI** — Switch between character sheets in the web interface. Each PC gets their own tab with stats, inventory, and portrait.
 - **Deterministic Multi-PC Combat** — Turn queue with initiative tracking, PC phase / enemy phase automation, and `/end` batch resolution. Enemy HP and status changes use structured ops with fail-open prose fallback.
 - **PC Lifecycle Management** — Create, edit, promote (NPC→PC), retire, and return characters with world-memory continuity via `data/memory.db`.
-- **Party & NPC State Sync** — Deterministic arrival validation, travel reconciliation, companion relationship edges, and scene-follower persistence.
+- **Party & NPC State Sync** — Deterministic arrival validation, travel checks, companion relationship edges, and scene-follower persistence.
 - **Module Publication Pipeline** — Ingest, validate, enrich, and publish homebrew modules with readiness/publishability gating and semantic authority auditing.
 
 All fork modifications are marked with `# TABLETOP MODE:` comments and live in extension files where possible. See `AGENTS.md` for durable architecture and conventions; historical development notes are in `docs/history/agents-changelog.md`.

@@ -1684,7 +1684,6 @@ def validate_ai_response(
     npc_sync_decision = {
         "valid": True,
         "reason": "",
-        "inferred_actions": [],
         "reconciliation": "none",
     }
     mechanics_ok = True
@@ -1767,7 +1766,6 @@ def validate_ai_response(
         packet_topology = authoritative_state_packet.get("topology", {})
         packet_party = authoritative_state_packet.get("party", {})
         packet_module = authoritative_state_packet.get("module", {})
-        current_plot_data = load_json_file(path_manager.get_plot_path()) or {}
 
         # Load all module NPC names for comprehensive known NPC detection
         module_npc_names = load_module_npc_names(module_name)
@@ -1783,15 +1781,11 @@ def validate_ai_response(
             user_input or "", known_location_names=intent_location_names
         )
 
-        # TABLETOP MODE: Travel reconcile-first state sync guard
-        # Prefer deterministic reconciliation for legal travel-intent narration
-        # while preserving explicit transitionLocation precedence and topology safety.
+        # TABLETOP MODE: Travel state sync guard. Validation of the travel turn,
+        # then the one movement rule (asked to go AND narrated arrival).
         try:
             from utils.travel_state_sync_guard import (
-                evaluate_implicit_sublocation_descent_decision,
                 evaluate_narrated_location_arrival_decision,
-                evaluate_scene_plot_location_reconciliation_decision,
-                evaluate_scene_location_sync_decision,
                 evaluate_travel_state_sync_decision,
             )
 
@@ -1877,9 +1871,6 @@ def validate_ai_response(
                         ]
                         if connectivity_values:
                             existing_loc["connectivity"] = connectivity_values
-                        transition_hints = loc.get("transition_hints", [])
-                        if isinstance(transition_hints, list) and transition_hints:
-                            existing_loc["transition_hints"] = transition_hints
                         scene_authority = loc.get("sceneAuthority")
                         if isinstance(scene_authority, dict):
                             existing_loc["sceneAuthority"] = scene_authority
@@ -1896,7 +1887,6 @@ def validate_ai_response(
                             for value in loc.get("connectivity", [])
                             if str(value or "").strip()
                         ],
-                        "transition_hints": loc.get("transition_hints", []),
                     }
                     scene_authority = loc.get("sceneAuthority")
                     if isinstance(scene_authority, dict):
@@ -1925,22 +1915,9 @@ def validate_ai_response(
                 print(f"ERROR: Travel state sync guard failed - {travel_sync_reason}")
                 return (False, travel_sync_reason)
 
-            inferred_actions = travel_sync_decision.get("inferred_actions", [])
-            reconciliation_mode = str(
-                travel_sync_decision.get("reconciliation", "none") or "none"
-            )
-            if isinstance(inferred_actions, list) and inferred_actions:
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"].extend(inferred_actions)
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Travel reconcile-first injected {len(inferred_actions)} inferred action(s) mode={reconciliation_mode}",
-                    category="location_transitions",
-                )
-
             narrated_arrival_sync = evaluate_narrated_location_arrival_decision(
                 response_json=response_json,
+                user_input=user_input or "",
                 current_location_id=packet_world.get("current_location_id")
                 or party_tracker_data["worldConditions"].get("currentLocationId", ""),
                 current_area_id=packet_world.get("current_area_id")
@@ -1959,80 +1936,6 @@ def validate_ai_response(
                 response_to_validate = json.dumps(response_json, ensure_ascii=False)
                 info(
                     f"STATE_SYNC: Narrated location arrival injected {len(narrated_arrival_actions)} inferred action(s) mode={narrated_arrival_mode}",
-                    category="location_transitions",
-                )
-
-            implicit_sublocation_sync = evaluate_implicit_sublocation_descent_decision(
-                response_json=response_json,
-                current_location_id=packet_world.get("current_location_id")
-                or party_tracker_data["worldConditions"].get("currentLocationId", ""),
-                user_utterance=user_input or "",
-                module_locations=known_locations,
-            )
-            implicit_sublocation_actions = implicit_sublocation_sync.get(
-                "inferred_actions", []
-            )
-            implicit_sublocation_mode = str(
-                implicit_sublocation_sync.get("reconciliation", "none") or "none"
-            )
-            if (
-                isinstance(implicit_sublocation_actions, list)
-                and implicit_sublocation_actions
-            ):
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"] = (
-                    implicit_sublocation_actions + response_json["actions"]
-                )
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Implicit sublocation descent injected {len(implicit_sublocation_actions)} inferred action(s) mode={implicit_sublocation_mode}",
-                    category="location_transitions",
-                )
-
-            scene_location_sync = evaluate_scene_location_sync_decision(
-                response_json=response_json,
-                user_utterance=user_input or "",
-                current_location_id=packet_world.get("current_location_id")
-                or party_tracker_data["worldConditions"].get("currentLocationId", ""),
-                module_locations=known_locations,
-            )
-            scene_location_actions = scene_location_sync.get("inferred_actions", [])
-            scene_location_mode = str(
-                scene_location_sync.get("reconciliation", "none") or "none"
-            )
-            if isinstance(scene_location_actions, list) and scene_location_actions:
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"].extend(scene_location_actions)
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Scene location sync injected {len(scene_location_actions)} inferred action(s) mode={scene_location_mode}",
-                    category="location_transitions",
-                )
-
-            scene_plot_location_sync = (
-                evaluate_scene_plot_location_reconciliation_decision(
-                    response_json=response_json,
-                    current_location_id=packet_world.get("current_location_id")
-                    or party_tracker_data["worldConditions"].get(
-                        "currentLocationId", ""
-                    ),
-                    plot_data=current_plot_data,
-                    module_locations=known_locations,
-                )
-            )
-            scene_plot_actions = scene_plot_location_sync.get("inferred_actions", [])
-            scene_plot_mode = str(
-                scene_plot_location_sync.get("reconciliation", "none") or "none"
-            )
-            if isinstance(scene_plot_actions, list) and scene_plot_actions:
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"].extend(scene_plot_actions)
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Scene/plot location sync injected {len(scene_plot_actions)} inferred action(s) mode={scene_plot_mode}",
                     category="location_transitions",
                 )
 
@@ -2272,29 +2175,10 @@ def validate_ai_response(
             is_travel_intent=is_travel_intent,
             user_utterance=user_input,
             destination_location_data=effective_location_data,
-            source_location_hint=current_location_id,
         )
 
         is_sync_valid = bool(npc_sync_decision.get("valid", True))
         sync_reason = str(npc_sync_decision.get("reason", "") or "")
-
-        inferred_npc_actions = npc_sync_decision.get("inferred_actions", [])
-        npc_reconciliation_mode = str(
-            npc_sync_decision.get("reconciliation", "none") or "none"
-        )
-        if (
-            is_sync_valid
-            and isinstance(inferred_npc_actions, list)
-            and inferred_npc_actions
-        ):
-            if not isinstance(response_json.get("actions"), list):
-                response_json["actions"] = []
-            response_json["actions"].extend(inferred_npc_actions)
-            response_to_validate = json.dumps(response_json, ensure_ascii=False)
-            info(
-                f"STATE_SYNC: NPC reconcile-first injected {len(inferred_npc_actions)} inferred action(s) mode={npc_reconciliation_mode}",
-                category="character_updates",
-            )
 
         if not is_sync_valid:
             print(f"ERROR: NPC arrival state sync validation failed - {sync_reason}")
@@ -2305,40 +2189,6 @@ def validate_ai_response(
         error_msg = f"NPC arrival state sync validation error: {str(e)}"
         print(f"ERROR: {error_msg}")
         return (False, error_msg)
-
-    # TABLETOP MODE: Deterministic party-item transfer recovery before skip routing.
-    # Ensures narration-only turns cannot bypass explicit transfer/self-stow reconciliation.
-    try:
-        from utils.scene_item_reconcile import (
-            evaluate_party_item_transfer_recovery_decision,
-        )
-
-        inventory_recovery_decision = evaluate_party_item_transfer_recovery_decision(
-            parsed_response=response_json,
-            user_utterance=user_input or "",
-            conversation_history=conversation_history,
-            party_tracker_data=party_tracker_data,
-        )
-        inventory_recovery_actions = inventory_recovery_decision.get(
-            "inferred_actions", []
-        )
-        inventory_recovery_mode = str(
-            inventory_recovery_decision.get("reconciliation", "none") or "none"
-        )
-        if isinstance(inventory_recovery_actions, list) and inventory_recovery_actions:
-            if not isinstance(response_json.get("actions"), list):
-                response_json["actions"] = []
-            response_json["actions"].extend(inventory_recovery_actions)
-            response_to_validate = json.dumps(response_json, ensure_ascii=False)
-            info(
-                f"STATE_SYNC: Inventory transfer recovery injected {len(inventory_recovery_actions)} inferred action(s) mode={inventory_recovery_mode}",
-                category="character_updates",
-            )
-    except Exception as e:
-        warning(
-            f"STATE_SYNC: Inventory transfer recovery degraded: {str(e)}",
-            category="character_updates",
-        )
 
     # TABLETOP MODE: Deterministic mechanics precheck for explicit contradictions
     # Run before LLM validator to fail closed on parseable HP/slot/inventory contradictions.
@@ -6059,148 +5909,6 @@ def main_game_loop():
         if not party_tracker_data:
             print("[ERROR] Party tracker not found after setup. Something went wrong.")
             return
-
-        # TABLETOP MODE: Startup scene-location recovery before stale tracker values
-        # are reused for location load, GUI top bar, and history refresh.
-        try:
-            from utils.travel_state_sync_guard import (
-                evaluate_startup_scene_location_recovery_decision,
-            )
-
-            startup_module_name = str(
-                party_tracker_data.get("module", "") or ""
-            ).replace(" ", "_")
-            startup_path_manager = ModulePathManager(startup_module_name)
-            startup_area_id = str(
-                party_tracker_data.get("worldConditions", {}).get("currentAreaId", "")
-                or ""
-            )
-            startup_area_data = (
-                safe_read_json(startup_path_manager.get_area_path(startup_area_id))
-                if startup_area_id
-                else {}
-            )
-
-            startup_location_data = None
-            startup_location_id = str(
-                party_tracker_data.get("worldConditions", {}).get(
-                    "currentLocationId", ""
-                )
-                or ""
-            )
-            if isinstance(startup_area_data, dict):
-                startup_location_data = next(
-                    (
-                        loc
-                        for loc in startup_area_data.get("locations", [])
-                        if isinstance(loc, dict)
-                        and str(loc.get("locationId", "") or "").strip()
-                        == startup_location_id
-                    ),
-                    None,
-                )
-
-            startup_packet = build_authoritative_state_packet(
-                party_tracker_data,
-                area_data=startup_area_data
-                if isinstance(startup_area_data, dict)
-                else None,
-                location_data=startup_location_data,
-            )
-            startup_topology = (
-                startup_packet.get("topology", {})
-                if isinstance(startup_packet, dict)
-                else {}
-            )
-
-            startup_module_locations = []
-            for location in startup_topology.get("module_locations", []):
-                if not isinstance(location, dict):
-                    continue
-                location_id = str(location.get("id", "") or "").strip()
-                location_name = str(location.get("name", "") or "").strip()
-                if not location_id or not location_name:
-                    continue
-                startup_module_locations.append(
-                    {
-                        "id": location_id,
-                        "name": location_name,
-                        "area_id": str(location.get("area_id", "") or "").strip(),
-                        "area_name": str(location.get("area_name", "") or "").strip(),
-                        "source_room_title": str(
-                            location.get("source_room_title", "") or ""
-                        ).strip(),
-                    }
-                )
-
-            startup_known_location_names = [
-                str(name).strip()
-                for name in startup_topology.get("known_location_names", [])
-                if isinstance(name, str) and name.strip()
-            ]
-            if not startup_known_location_names:
-                startup_known_location_names = [
-                    loc.get("name", "")
-                    for loc in startup_module_locations
-                    if loc.get("name")
-                ]
-
-            startup_location_decision = (
-                evaluate_startup_scene_location_recovery_decision(
-                    conversation_history=conversation_history,
-                    current_location_id=startup_location_id,
-                    current_area_id=startup_area_id,
-                    known_location_names=startup_known_location_names,
-                    module_locations=startup_module_locations,
-                )
-            )
-            startup_inferred_actions = startup_location_decision.get(
-                "inferred_actions", []
-            )
-            startup_recovery_mode = str(
-                startup_location_decision.get("reconciliation", "none") or "none"
-            )
-
-            if isinstance(startup_inferred_actions, list) and startup_inferred_actions:
-                recovery_params = startup_inferred_actions[0].get("parameters", {})
-                if isinstance(recovery_params, dict):
-                    world_conditions = party_tracker_data.setdefault(
-                        "worldConditions", {}
-                    )
-                    recovered_location_id = str(
-                        recovery_params.get("currentLocationId", "") or ""
-                    ).strip()
-                    recovered_location_name = str(
-                        recovery_params.get("currentLocation", "") or ""
-                    ).strip()
-                    recovered_area_id = str(
-                        recovery_params.get("currentAreaId", "") or ""
-                    ).strip()
-                    recovered_area_name = str(
-                        recovery_params.get("currentArea", "") or ""
-                    ).strip()
-
-                    if recovered_location_id and recovered_location_name:
-                        world_conditions["currentLocationId"] = recovered_location_id
-                        world_conditions["currentLocation"] = recovered_location_name
-                        if recovered_area_id:
-                            world_conditions["currentAreaId"] = recovered_area_id
-                        if recovered_area_name:
-                            world_conditions["currentArea"] = recovered_area_name
-
-                        safe_write_json("party_tracker.json", party_tracker_data)
-                        info(
-                            f"STATE_SYNC: Startup scene location recovered to {recovered_location_id} mode={startup_recovery_mode}",
-                            category="location_transitions",
-                        )
-                        party_tracker_data = (
-                            load_json_file("party_tracker.json") or party_tracker_data
-                        )
-        except Exception as e:
-            warning(
-                f"STATE_SYNC: Startup scene location recovery degraded: {str(e)}",
-                category="location_transitions",
-            )
 
         # Path manager already initialized above for both paths
         # Just verify it's using the correct module
