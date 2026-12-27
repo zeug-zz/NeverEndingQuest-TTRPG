@@ -43,6 +43,7 @@ from jsonschema import validate, ValidationError
 from utils.ai_client_factory import handle_provider_error
 from utils.llm_router import llm
 from utils.module_path_manager import ModulePathManager
+from utils.file_operations import safe_write_json
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import public_character_sheet
 
@@ -82,16 +83,6 @@ def load_prompt(file_name):
     except Exception as e:
         print(f"{RED}Error reading {file_name}: {str(e)}{RESET}")
         return None
-
-def save_json(file_name, data):
-    try:
-        with open(file_name, 'w') as file:
-            json.dump(data, file, indent=2)
-        info(f"SUCCESS: NPC save ({file_name}) - PASS", category="npc_creation")
-        return True
-    except Exception as e:
-        print(f"{RED}Error saving to {file_name}: {str(e)}{RESET}")
-        return False
 
 def generate_npc(npc_name, schema, npc_race=None, npc_class=None, npc_level=None, npc_background=None):
     # TABLETOP MODE: Generation must not request canonical source records.
@@ -231,7 +222,8 @@ def main():
         # TABLETOP MODE: Never overwrite an existing sheet with a fresh one.
         if os.path.exists(full_path):
             info(f"SUCCESS: NPC sheet already exists ({clean_npc_name}), kept", category="npc_creation")
-        elif save_json(full_path, generated_npc_data):
+        # TABLETOP MODE: The canonical writer gives the new sheet its character_id.
+        elif safe_write_json(full_path, generated_npc_data):
             info(f"SUCCESS: NPC creation ({clean_npc_name}) - PASS", category="npc_creation")
         else:
             error(f"FAILURE: NPC save ({clean_npc_name}) - FAIL", category="npc_creation")

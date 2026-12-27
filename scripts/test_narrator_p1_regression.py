@@ -87,7 +87,8 @@ class TestNarratorIdentity(unittest.TestCase):
             }))
             companion_before = companion.read_bytes()
             for filename in ("twin", "other_twin"):
-                self.assertTrue(safe_write_json(f"characters/{filename}.json", {"name": "Twin"}))
+                # A legacy sheet: written before sheets got an ID at creation.
+                Path(f"characters/{filename}.json").write_text(json.dumps({"name": "Twin"}))
             with closing(sqlite3.connect("legacy.db")) as conn, conn:
                 conn.executemany(
                     "INSERT INTO entities VALUES (?,?,'character',0,'t','t',NULL)",
@@ -340,7 +341,8 @@ class TestNarratorIdentity(unittest.TestCase):
                     path = f"characters/{name}.json"
                     with patch.object(pc_manager, "_get_character_path", return_value=path):
                         self.assertIsNone(pc_manager.get_or_create_character_id(path))
-                        self.assertTrue(safe_write_json(path, {"name": name}))
+                        Path(path).parent.mkdir(parents=True, exist_ok=True)
+                        Path(path).write_text(json.dumps({"name": name}))  # a legacy sheet
                         with patch.object(pc_manager, "safe_write_json", return_value=False):
                             self.assertIsNone(pc_manager.get_or_create_character_id(path))
                         self.assertNotIn("character_id", safe_read_json(path))
