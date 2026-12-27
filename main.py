@@ -1767,7 +1767,6 @@ def validate_ai_response(
         packet_topology = authoritative_state_packet.get("topology", {})
         packet_party = authoritative_state_packet.get("party", {})
         packet_module = authoritative_state_packet.get("module", {})
-        current_plot_data = load_json_file(path_manager.get_plot_path()) or {}
 
         # Load all module NPC names for comprehensive known NPC detection
         module_npc_names = load_module_npc_names(module_name)
@@ -1783,15 +1782,11 @@ def validate_ai_response(
             user_input or "", known_location_names=intent_location_names
         )
 
-        # TABLETOP MODE: Travel reconcile-first state sync guard
-        # Prefer deterministic reconciliation for legal travel-intent narration
-        # while preserving explicit transitionLocation precedence and topology safety.
+        # TABLETOP MODE: Travel state sync guard. Validation of the travel turn,
+        # then the one movement rule (asked to go AND narrated arrival).
         try:
             from utils.travel_state_sync_guard import (
-                evaluate_implicit_sublocation_descent_decision,
                 evaluate_narrated_location_arrival_decision,
-                evaluate_scene_plot_location_reconciliation_decision,
-                evaluate_scene_location_sync_decision,
                 evaluate_travel_state_sync_decision,
             )
 
@@ -1877,9 +1872,6 @@ def validate_ai_response(
                         ]
                         if connectivity_values:
                             existing_loc["connectivity"] = connectivity_values
-                        transition_hints = loc.get("transition_hints", [])
-                        if isinstance(transition_hints, list) and transition_hints:
-                            existing_loc["transition_hints"] = transition_hints
                         scene_authority = loc.get("sceneAuthority")
                         if isinstance(scene_authority, dict):
                             existing_loc["sceneAuthority"] = scene_authority
@@ -1896,7 +1888,6 @@ def validate_ai_response(
                             for value in loc.get("connectivity", [])
                             if str(value or "").strip()
                         ],
-                        "transition_hints": loc.get("transition_hints", []),
                     }
                     scene_authority = loc.get("sceneAuthority")
                     if isinstance(scene_authority, dict):
@@ -1925,22 +1916,9 @@ def validate_ai_response(
                 print(f"ERROR: Travel state sync guard failed - {travel_sync_reason}")
                 return (False, travel_sync_reason)
 
-            inferred_actions = travel_sync_decision.get("inferred_actions", [])
-            reconciliation_mode = str(
-                travel_sync_decision.get("reconciliation", "none") or "none"
-            )
-            if isinstance(inferred_actions, list) and inferred_actions:
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"].extend(inferred_actions)
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Travel reconcile-first injected {len(inferred_actions)} inferred action(s) mode={reconciliation_mode}",
-                    category="location_transitions",
-                )
-
             narrated_arrival_sync = evaluate_narrated_location_arrival_decision(
                 response_json=response_json,
+                user_input=user_input or "",
                 current_location_id=packet_world.get("current_location_id")
                 or party_tracker_data["worldConditions"].get("currentLocationId", ""),
                 current_area_id=packet_world.get("current_area_id")
@@ -1959,80 +1937,6 @@ def validate_ai_response(
                 response_to_validate = json.dumps(response_json, ensure_ascii=False)
                 info(
                     f"STATE_SYNC: Narrated location arrival injected {len(narrated_arrival_actions)} inferred action(s) mode={narrated_arrival_mode}",
-                    category="location_transitions",
-                )
-
-            implicit_sublocation_sync = evaluate_implicit_sublocation_descent_decision(
-                response_json=response_json,
-                current_location_id=packet_world.get("current_location_id")
-                or party_tracker_data["worldConditions"].get("currentLocationId", ""),
-                user_utterance=user_input or "",
-                module_locations=known_locations,
-            )
-            implicit_sublocation_actions = implicit_sublocation_sync.get(
-                "inferred_actions", []
-            )
-            implicit_sublocation_mode = str(
-                implicit_sublocation_sync.get("reconciliation", "none") or "none"
-            )
-            if (
-                isinstance(implicit_sublocation_actions, list)
-                and implicit_sublocation_actions
-            ):
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"] = (
-                    implicit_sublocation_actions + response_json["actions"]
-                )
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Implicit sublocation descent injected {len(implicit_sublocation_actions)} inferred action(s) mode={implicit_sublocation_mode}",
-                    category="location_transitions",
-                )
-
-            scene_location_sync = evaluate_scene_location_sync_decision(
-                response_json=response_json,
-                user_utterance=user_input or "",
-                current_location_id=packet_world.get("current_location_id")
-                or party_tracker_data["worldConditions"].get("currentLocationId", ""),
-                module_locations=known_locations,
-            )
-            scene_location_actions = scene_location_sync.get("inferred_actions", [])
-            scene_location_mode = str(
-                scene_location_sync.get("reconciliation", "none") or "none"
-            )
-            if isinstance(scene_location_actions, list) and scene_location_actions:
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"].extend(scene_location_actions)
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Scene location sync injected {len(scene_location_actions)} inferred action(s) mode={scene_location_mode}",
-                    category="location_transitions",
-                )
-
-            scene_plot_location_sync = (
-                evaluate_scene_plot_location_reconciliation_decision(
-                    response_json=response_json,
-                    current_location_id=packet_world.get("current_location_id")
-                    or party_tracker_data["worldConditions"].get(
-                        "currentLocationId", ""
-                    ),
-                    plot_data=current_plot_data,
-                    module_locations=known_locations,
-                )
-            )
-            scene_plot_actions = scene_plot_location_sync.get("inferred_actions", [])
-            scene_plot_mode = str(
-                scene_plot_location_sync.get("reconciliation", "none") or "none"
-            )
-            if isinstance(scene_plot_actions, list) and scene_plot_actions:
-                if not isinstance(response_json.get("actions"), list):
-                    response_json["actions"] = []
-                response_json["actions"].extend(scene_plot_actions)
-                response_to_validate = json.dumps(response_json, ensure_ascii=False)
-                info(
-                    f"STATE_SYNC: Scene/plot location sync injected {len(scene_plot_actions)} inferred action(s) mode={scene_plot_mode}",
                     category="location_transitions",
                 )
 

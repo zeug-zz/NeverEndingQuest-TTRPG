@@ -32,7 +32,7 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
             {"id": "NIG06", "name": "Cathedral Underlevel", "area_id": "NIG001"},
         ]
 
-    def test_reconciles_clear_arrival_without_transition(self):
+    def test_clear_arrival_without_transition_is_valid_and_injects_nothing(self):
         response = {
             "narration": "You travel through the tunnel and reach Cathedral Storage.",
             "actions": [],
@@ -48,11 +48,8 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
             reachable_location_ids=["NIG01", "NIG02", "NIG03", "NIG06"],
         )
         self.assertTrue(decision.get("valid"))
-        self.assertEqual(decision.get("reconciliation"), "arrival_autocommit")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "transitionLocation")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("newLocation"), "NIG03")
+        self.assertEqual(decision.get("reconciliation"), "none")
+        self.assertEqual(decision.get("inferred_actions"), [])
 
     def test_allows_travel_with_transition_action(self):
         response = {
@@ -172,7 +169,7 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
         self.assertFalse(is_valid)
         self.assertIn("contradictory", reason)
 
-    def test_progress_turn_persists_in_transit_without_forcing_arrival(self):
+    def test_progress_turn_is_valid_and_injects_nothing(self):
         response = {
             "narration": "You make your way toward Cathedral Underlevel, lanterns raised.",
             "actions": [],
@@ -188,14 +185,8 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
             reachable_location_ids=["NIG01", "NIG02", "NIG03", "NIG06"],
         )
         self.assertTrue(decision.get("valid"))
-        self.assertEqual(decision.get("reconciliation"), "progress_in_transit")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 2)
-        self.assertEqual(inferred_actions[0].get("action"), "updateTime")
-        self.assertEqual(inferred_actions[1].get("action"), "updatePartyTracker")
-        progress = inferred_actions[1].get("parameters", {}).get("worldConditions", {}).get("travelProgress", {})
-        self.assertEqual(progress.get("mode"), "in_transit")
-        self.assertEqual(progress.get("targetLocationId"), "NIG06")
+        self.assertEqual(decision.get("reconciliation"), "none")
+        self.assertEqual(decision.get("inferred_actions"), [])
 
     def test_current_location_alias_is_not_treated_as_destination(self):
         response = {
@@ -229,7 +220,7 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
         self.assertEqual(decision.get("reason"), "")
         self.assertEqual(decision.get("inferred_actions"), [])
 
-    def test_user_utterance_can_resolve_honorific_place_alias_for_arrival(self):
+    def test_honorific_place_alias_destination_is_valid_and_injects_nothing(self):
         response = {
             "narration": "At dawn, you reach Brother Lintar's modest dwelling and see the lantern in the window.",
             "actions": [
@@ -262,13 +253,10 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
             reachable_location_ids=["NIG01", "NIG02", "NIG04", "NIG08"],
         )
         self.assertTrue(decision.get("valid"))
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "transitionLocation")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("newLocation"), "NIG08")
-        self.assertEqual(decision.get("reconciliation"), "arrival_autocommit")
+        self.assertEqual(decision.get("reconciliation"), "none")
+        self.assertEqual(decision.get("inferred_actions"), [])
 
-    def test_narration_only_response_still_autocommits_when_user_utterance_clearly_arrives(self):
+    def test_narration_only_response_injects_nothing(self):
         response = {
             "narration": "The party stands beneath the inn's dim rafters, deciding what to do next.",
             "actions": [],
@@ -287,10 +275,8 @@ class TestTravelStateSyncGuardBehavior(unittest.TestCase):
             adjacent_location_ids=["NIG08", "NIG02", "NIG04"],
             reachable_location_ids=["NIG01", "NIG02", "NIG04", "NIG08"],
         )
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "transitionLocation")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("newLocation"), "NIG08")
+        self.assertEqual(decision.get("reconciliation"), "none")
+        self.assertEqual(decision.get("inferred_actions"), [])
 
     def test_ambiguous_prose_fails_open(self):
         response = {
@@ -365,20 +351,6 @@ class TestTravelStateSyncGuardSourceContracts(unittest.TestCase):
             "evaluate_travel_state_sync_decision",
             content,
             "main.py should invoke travel-state sync guard",
-        )
-
-    def test_main_supports_reconcile_first_inferred_actions(self):
-        main_py_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "main.py",
-        )
-        with open(main_py_path, "r", encoding="utf-8") as handle:
-            content = handle.read()
-
-        self.assertIn(
-            "Travel reconcile-first injected",
-            content,
-            "main.py should inject inferred travel actions when reconciliation is safe",
         )
 
     def test_main_marks_travel_state_sync_as_deterministic(self):

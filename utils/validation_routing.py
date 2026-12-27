@@ -155,7 +155,6 @@ def build_authoritative_domain_handoff(
     travel_payload = _build_domain_payload(
         decision=travel_sync_decision,
         authoritative=travel_mode != "explicit_transition",
-        reconciled_modes={"arrival_autocommit", "progress_in_transit"},
     )
     npc_payload = _build_domain_payload(
         decision=npc_sync_decision,
