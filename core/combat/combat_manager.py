@@ -2099,7 +2099,7 @@ def _combat_aftermath_line(party_tracker_data, *, encounter=None):
     path_manager = ModulePathManager(str(party_tracker_data.get("module", "")).replace(" ", "_"))
     creatures = [row for row in encounter.get("creatures", []) if isinstance(row, dict)]
     base_names = [re.sub(r"_\d+$", "", str(row.get("name", ""))) for row in creatures]
-    buckets = {"Dead": {}, "Defeated, NOT dead": {}, "Unconscious": {}, "Party down": {}}
+    buckets = {"Dead": {}, "Defeated, NOT dead": {}, "Unconscious": {}, "Party down": {}, "Party dead": {}}
     for row, base in zip(creatures, base_names):
         status = str(row.get("status", "")).lower()
         if row.get("type") != "enemy":
@@ -2110,6 +2110,8 @@ def _combat_aftermath_line(party_tracker_data, *, encounter=None):
                 status = str(normalize_life_state_fields(sheet).get("status", status)).lower()
         if status == "dead":
             label, suffix = "Dead", ""
+            if row.get("type") != "enemy":  # TABLETOP MODE: tell dead allies from dead foes
+                buckets["Party dead"][(base, "", base_names.count(base) > 1)] = 1
         elif row.get("type") != "enemy" and status in ("unconscious", "defeated"):
             label, suffix = "Party down", f" ({status})"
         elif status == "defeated":
