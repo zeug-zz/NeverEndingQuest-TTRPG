@@ -95,7 +95,6 @@ from utils.player_lines import (
     player_line,
     split_player_block,
 )
-from utils.authoritative_state_packet import unique_companions  # TABLETOP MODE: diary facts
 
 # Set script name for logging
 set_script_name("cumulative_summary")
@@ -353,6 +352,8 @@ def _diary_fact_lines(
     location_name: str, party_tracker_data: Any, *, recovered: bool = False
 ) -> List[str]:
     """TABLETOP MODE: The game's facts for the diary page; unknown parts are left out."""
+    from utils.authoritative_state_packet import unique_companions  # TABLETOP MODE: imported on use; loading it early splits the path finder module
+
     tracker = party_tracker_data if isinstance(party_tracker_data, dict) else {}
     module = str(tracker.get("module") or "").strip()
     players: List[str] = []
