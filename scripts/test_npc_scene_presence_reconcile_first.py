@@ -45,7 +45,7 @@ class TestNpcScenePresenceReconcileFirstContracts(unittest.TestCase):
             "Scout Mara",
         }
 
-    def test_transcript_maelo_scene_presence_should_reconcile_not_hard_fail(self):
+    def test_transcript_maelo_scene_presence_is_mention_only_not_hard_fail(self):
         """Transcript lock from main_conversation_messages_to_api.json Maelo correction loop."""
         response_json = {
             "narration": (
@@ -68,14 +68,11 @@ class TestNpcScenePresenceReconcileFirstContracts(unittest.TestCase):
         reason = str(decision.get("reason", "") or "")
         self.assertTrue(
             is_valid,
-            "G3 target: clear Maelo scene presence should reconcile-first instead of hard-failing. "
+            "Maelo scene presence without stated arrival should not hard-fail. "
             f"Current reason: {reason}",
         )
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(decision.get("reconciliation"), "scene_presence_autocommit")
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "moveBackgroundNPC")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("npcName"), "Spirit-Touched Hermit Maelo")
+        self.assertEqual(decision.get("reconciliation"), "mention_only")
+        self.assertNotIn("inferred_actions", decision)
 
     def test_foreshadowing_reference_remains_action_free(self):
         response_json = {
@@ -162,17 +159,6 @@ class TestNpcScenePresenceSourceContracts(unittest.TestCase):
 
         self.assertIn("scene-compatible NPC presence", content)
         self.assertIn("Spirit-Touched Hermit Maelo", content)
-
-    def test_main_wires_npc_reconcile_first_inferred_actions(self):
-        main_path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "main.py",
-        )
-        with open(main_path, "r", encoding="utf-8") as handle:
-            content = handle.read()
-
-        self.assertIn("evaluate_npc_arrival_state_sync_decision", content)
-        self.assertIn("NPC reconcile-first injected", content)
 
 
 if __name__ == "__main__":

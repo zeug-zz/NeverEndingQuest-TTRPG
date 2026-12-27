@@ -1684,7 +1684,6 @@ def validate_ai_response(
     npc_sync_decision = {
         "valid": True,
         "reason": "",
-        "inferred_actions": [],
         "reconciliation": "none",
     }
     mechanics_ok = True
@@ -2176,29 +2175,10 @@ def validate_ai_response(
             is_travel_intent=is_travel_intent,
             user_utterance=user_input,
             destination_location_data=effective_location_data,
-            source_location_hint=current_location_id,
         )
 
         is_sync_valid = bool(npc_sync_decision.get("valid", True))
         sync_reason = str(npc_sync_decision.get("reason", "") or "")
-
-        inferred_npc_actions = npc_sync_decision.get("inferred_actions", [])
-        npc_reconciliation_mode = str(
-            npc_sync_decision.get("reconciliation", "none") or "none"
-        )
-        if (
-            is_sync_valid
-            and isinstance(inferred_npc_actions, list)
-            and inferred_npc_actions
-        ):
-            if not isinstance(response_json.get("actions"), list):
-                response_json["actions"] = []
-            response_json["actions"].extend(inferred_npc_actions)
-            response_to_validate = json.dumps(response_json, ensure_ascii=False)
-            info(
-                f"STATE_SYNC: NPC reconcile-first injected {len(inferred_npc_actions)} inferred action(s) mode={npc_reconciliation_mode}",
-                category="character_updates",
-            )
 
         if not is_sync_valid:
             print(f"ERROR: NPC arrival state sync validation failed - {sync_reason}")
