@@ -161,6 +161,7 @@ class CombatAftermathHandoffTests(unittest.TestCase):
                 for source in (stored, result):
                     record = build_historical_combat_summary_message(source)
                     self.assertIn(aftermath, record)
+                    self.assertIn("Show the party doing the players' last stated action", record)
                     for line in typed:
                         self.assertIn("- " + line, record)
                 main_history = [

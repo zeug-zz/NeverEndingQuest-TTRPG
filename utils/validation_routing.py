@@ -120,18 +120,15 @@ def _normalize_domain_decision(decision: Optional[Dict[str, Any]]) -> Dict[str, 
 def _build_domain_payload(
     decision: Optional[Dict[str, Any]],
     authoritative: bool,
-    reconciled_modes: Optional[set] = None,
 ) -> Dict[str, Any]:
     normalized = _normalize_domain_decision(decision)
     passed = bool(normalized.get("valid", True))
     mode = str(normalized.get("reconciliation", "none") or "none")
     reason = str(normalized.get("reason", "") or "")
     required_action = reason if not passed else ""
-    reconciled = False
-    if reconciled_modes and mode in reconciled_modes:
-        reconciled = True
-    if isinstance(normalized.get("inferred_actions"), list) and normalized.get("inferred_actions"):
-        reconciled = True
+    reconciled = isinstance(normalized.get("inferred_actions"), list) and bool(
+        normalized.get("inferred_actions")
+    )
 
     return {
         "passed": passed,
@@ -155,12 +152,10 @@ def build_authoritative_domain_handoff(
     travel_payload = _build_domain_payload(
         decision=travel_sync_decision,
         authoritative=travel_mode != "explicit_transition",
-        reconciled_modes={"arrival_autocommit", "progress_in_transit"},
     )
     npc_payload = _build_domain_payload(
         decision=npc_sync_decision,
         authoritative=True,
-        reconciled_modes={"scene_presence_autocommit"},
     )
     mechanics_payload = {
         "passed": bool(mechanics_ok),

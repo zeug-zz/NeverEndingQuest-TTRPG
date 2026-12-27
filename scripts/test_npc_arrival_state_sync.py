@@ -670,12 +670,11 @@ class TestTravelIntentFailSoft(unittest.TestCase):
             is_travel_intent=True,
             user_utterance="We walk to Lintar's place and knock on the door.",
             destination_location_data={"npcs": [{"name": "Brother Lintar"}]},
-            source_location_hint="NIG01",
         )
 
         self.assertTrue(is_valid, reason)
 
-    def test_travel_companion_can_autocommit_with_transition(self):
+    def test_travel_companion_mention_adds_no_action(self):
         from utils.npc_arrival_validator import evaluate_npc_arrival_state_sync_decision
 
         response_json = {
@@ -693,15 +692,11 @@ class TestTravelIntentFailSoft(unittest.TestCase):
             is_travel_intent=True,
             user_utterance="We walk to Lintar's place with Father Aldric and knock on the door.",
             destination_location_data={"npcs": [{"name": "Brother Lintar"}]},
-            source_location_hint="NIG01",
         )
 
         self.assertTrue(decision.get("valid"))
-        self.assertEqual(decision.get("reconciliation"), "travel_companion_autocommit")
-        inferred_actions = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred_actions), 1)
-        self.assertEqual(inferred_actions[0].get("action"), "moveBackgroundNPC")
-        self.assertEqual(inferred_actions[0].get("parameters", {}).get("npcName"), "Father Aldric")
+        self.assertEqual(decision.get("reconciliation"), "mention_only")
+        self.assertNotIn("inferred_actions", decision)
 
     def test_user_named_travel_mentions_are_allowed_without_transition(self):
         from utils.npc_arrival_validator import validate_npc_arrival_state_sync

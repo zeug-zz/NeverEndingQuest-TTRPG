@@ -8,14 +8,13 @@ NeverEndingQuest - Runtime Inventory/Location Recovery Regressions
 Copyright (c) 2024 MoonlightByte
 Licensed under Fair Source License 1.0
 
-Lock tests for deterministic party-item transfer recovery and startup scene
-location recovery.
+Lock tests for model-owned party-item transfers and location validation.
 """
 
 import os
 import sys
+import tempfile
 import unittest
-from unittest.mock import patch
 
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,220 +22,68 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 
-def _ops_by_character(actions):
-    by_character = {}
-    for action in actions:
-        if not isinstance(action, dict):
-            continue
-        if action.get("action") != "updateCharacterInfo":
-            continue
-        params = action.get("parameters", {})
-        if not isinstance(params, dict):
-            continue
-        character_name = str(params.get("characterName") or "").strip()
-        ops = params.get("ops", [])
-        op_names = [str(op.get("op") or "").strip() for op in ops if isinstance(op, dict)]
-        by_character.setdefault(character_name, []).extend(op_names)
-    return by_character
+class TestPartyItemTransferByModelAction(unittest.TestCase):
+    """Items change only through the model's action or a player's command."""
 
+    def test_reply_actions_move_one_rope_exactly_once(self):
+        from scripts.test_mechanical_followthrough_hardening import _load_update_helpers
+        from utils.file_operations import safe_read_json, safe_write_json
+        from utils.tracked_transfer_runtime import extract_atomic_tracked_transfer_pairs
 
-class TestPartyItemTransferRecovery(unittest.TestCase):
-    def setUp(self):
-        self.party_tracker = {
-            "partyMembers": ["Redax", "Xorn"],
-            "partyNPCs": [],
-        }
-
-    def test_reliquary_handoff_recovers_both_sides(self):
-        from utils.scene_item_reconcile import evaluate_party_item_transfer_recovery_decision
-
-        parsed_response = {
-            "narration": "Redax hands the Reliquary of Saint Rydal to Xorn.",
-            "actions": [],
-        }
-        conversation_history = [{"role": "user", "content": "I tell Redax to pass the reliquary to Xorn."}]
-
-        with patch("utils.scene_item_reconcile.get_character_state") as mock_get_state:
-            mock_get_state.side_effect = lambda name: {
-                "equipment": [{"item_name": "Reliquary of Saint Rydal", "description": "Sacred relic.", "quantity": 1}],
-                "ammunition": [],
-            } if name == "Redax" else {"equipment": [], "ammunition": []}
-
-            decision = evaluate_party_item_transfer_recovery_decision(
-                parsed_response=parsed_response,
-                user_utterance="",
-                conversation_history=conversation_history,
-                party_tracker_data=self.party_tracker,
-            )
-
-        inferred = decision.get("inferred_actions", [])
-        self.assertGreaterEqual(len(inferred), 2)
-        ops = _ops_by_character(inferred)
-        self.assertIn("inventory_add", ops.get("Xorn", []))
-        self.assertIn("inventory_remove", ops.get("Redax", []))
-
-    def test_receiver_self_stow_backfills_missing_ownership(self):
-        from utils.scene_item_reconcile import evaluate_party_item_transfer_recovery_decision
-
-        parsed_response = {
-            "narration": "Xorn places the reliquary into the explorer's pack.",
-            "actions": [],
-        }
-        conversation_history = [
-            {"role": "assistant", "content": "Redax hands the Reliquary of Saint Rydal to Xorn."},
-            {"role": "user", "content": "Xorn secures it."},
-        ]
-
-        with patch("utils.scene_item_reconcile.get_character_state") as mock_get_state:
-            mock_get_state.side_effect = lambda name: {
-                "equipment": [{"item_name": "Reliquary of Saint Rydal", "description": "Sacred relic.", "quantity": 1}],
-                "ammunition": [],
-            } if name == "Redax" else {"equipment": [], "ammunition": []}
-
-            decision = evaluate_party_item_transfer_recovery_decision(
-                parsed_response=parsed_response,
-                user_utterance="",
-                conversation_history=conversation_history,
-                party_tracker_data=self.party_tracker,
-            )
-
-        inferred = decision.get("inferred_actions", [])
-        ops = _ops_by_character(inferred)
-        self.assertIn("inventory_add", ops.get("Xorn", []))
-
-    def test_ambiguous_transfer_language_is_noop(self):
-        from utils.scene_item_reconcile import evaluate_party_item_transfer_recovery_decision
-
-        parsed_response = {
-            "narration": "Redax offers some supplies to the group.",
-            "actions": [],
-        }
-
-        with patch("utils.scene_item_reconcile.get_character_state", return_value={"equipment": [], "ammunition": []}):
-            decision = evaluate_party_item_transfer_recovery_decision(
-                parsed_response=parsed_response,
-                user_utterance="",
-                conversation_history=[],
-                party_tracker_data=self.party_tracker,
-            )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-    def test_existing_explicit_transfer_actions_are_not_duplicated(self):
-        from utils.scene_item_reconcile import evaluate_party_item_transfer_recovery_decision
-
-        parsed_response = {
-            "narration": "Redax hands the Reliquary of Saint Rydal to Xorn.",
+        apply_ops = _load_update_helpers()["_apply_character_ops_deterministic"]
+        # A rope is no weapon; the extracted helpers omit the weapon database.
+        apply_ops.__globals__["_infer_weapon_equipment_fields"] = lambda _name: None
+        rope = {"item_name": "Rope", "item_type": "equipment", "quantity": 1}
+        reply = {
+            "narration": "You give Vitreol your rope.",
             "actions": [
                 {
                     "action": "updateCharacterInfo",
                     "parameters": {
-                        "characterName": "Redax",
-                        "ops": [{"op": "inventory_remove", "item": "Reliquary of Saint Rydal", "quantity": 1}],
+                        "characterName": name,
+                        "changes": "Rope changes hands.",
+                        "ops": [{"op": op, "item": "Rope", "quantity": 1}],
                     },
-                },
-                {
-                    "action": "updateCharacterInfo",
-                    "parameters": {
-                        "characterName": "Xorn",
-                        "ops": [{"op": "inventory_add", "item": "Reliquary of Saint Rydal", "quantity": 1}],
-                    },
-                },
+                }
+                for name, op in (("Redax", "inventory_remove"), ("Vitreol", "inventory_add"))
             ],
         }
 
-        with patch("utils.scene_item_reconcile.get_character_state") as mock_get_state:
-            mock_get_state.side_effect = lambda _name: {"equipment": [], "ammunition": []}
-
-            decision = evaluate_party_item_transfer_recovery_decision(
-                parsed_response=parsed_response,
-                user_utterance="",
-                conversation_history=[],
-                party_tracker_data=self.party_tracker,
-            )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-
-class TestStartupSceneLocationRecovery(unittest.TestCase):
-    def setUp(self):
-        self.module_locations = [
-            {
-                "id": "NIG01",
-                "name": "Room 1: Ma's Watering Hole",
-                "area_id": "NIG001",
-                "area_name": "Night_of_the_Restless_Dead Main Area",
-                "source_room_title": "Ma's Watering Hole",
-            },
-            {
-                "id": "NIG04",
-                "name": "Room 4: Priest's Lodging",
-                "area_id": "NIG001",
-                "area_name": "Night_of_the_Restless_Dead Main Area",
-                "source_room_title": "Priest's Lodging",
-            },
-        ]
-
-    def test_startup_recovers_priests_lodging_from_recent_scene(self):
-        from utils.travel_state_sync_guard import evaluate_startup_scene_location_recovery_decision
-
-        conversation_history = [
-            {"role": "assistant", "content": "You are now in the priest's lodging, and the room goes still."},
-            {"role": "user", "content": "We bar the door and inspect the room."},
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG01",
-            current_area_id="NIG001",
-            known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
-            module_locations=self.module_locations,
+        # Same split main.py uses: a one-word label stays a generic update.
+        pairs, updates = extract_atomic_tracked_transfer_pairs(
+            reply["actions"], ["Redax", "Vitreol"]
         )
+        self.assertEqual(pairs, [])
+        self.assertEqual(updates, reply["actions"])
 
-        inferred = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred), 1)
-        self.assertEqual(inferred[0].get("action"), "updatePartyTracker")
-        self.assertEqual(inferred[0].get("parameters", {}).get("currentLocationId"), "NIG04")
+        with tempfile.TemporaryDirectory() as state_dir:
+            paths = {
+                name: os.path.join(state_dir, name + ".json")
+                for name in ("Redax", "Vitreol")
+            }
+            safe_write_json(paths["Redax"], {"equipment": [rope]})
+            safe_write_json(paths["Vitreol"], {"equipment": []})
 
-    def test_ambiguous_recent_scene_evidence_does_not_rewrite_location(self):
-        from utils.travel_state_sync_guard import evaluate_startup_scene_location_recovery_decision
+            for action in updates:
+                params = action["parameters"]
+                path = paths[params["characterName"]]
+                ok, data, error_message, unsupported = apply_ops(
+                    safe_read_json(path), params["ops"]
+                )
+                self.assertTrue(ok, error_message)
+                self.assertEqual(unsupported, [])
+                safe_write_json(path, data)
 
-        conversation_history = [
-            {"role": "assistant", "content": "You are in the priest's lodging, but then you return to Ma's Watering Hole."},
-            {"role": "assistant", "content": "Both rooms remain in view as you move between them."},
-        ]
+            held = {
+                name: sum(
+                    item.get("quantity", 1)
+                    for item in safe_read_json(path)["equipment"]
+                    if item["item_name"] == "Rope"
+                )
+                for name, path in paths.items()
+            }
 
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG01",
-            current_area_id="NIG001",
-            known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
-            module_locations=self.module_locations,
-        )
-
-        self.assertEqual(decision.get("inferred_actions"), [])
-
-    def test_startup_transition_replay_trusts_latest_transition_destination(self):
-        from utils.travel_state_sync_guard import evaluate_startup_scene_location_recovery_decision
-
-        conversation_history = [
-            {"role": "assistant", "content": "The priest's lodging falls quiet behind you."},
-            {"role": "user", "content": "Location transition: Priest's Lodging (NIG04) to Ma's Watering Hole (NIG01)"},
-            {"role": "assistant", "content": "You gather at Ma's Watering Hole and bar the shutters."},
-        ]
-
-        decision = evaluate_startup_scene_location_recovery_decision(
-            conversation_history=conversation_history,
-            current_location_id="NIG04",
-            current_area_id="NIG001",
-            known_location_names=["Room 1: Ma's Watering Hole", "Room 4: Priest's Lodging"],
-            module_locations=self.module_locations,
-        )
-
-        inferred = decision.get("inferred_actions", [])
-        self.assertEqual(len(inferred), 1)
-        self.assertEqual(decision.get("reconciliation"), "startup_transition_replay")
-        self.assertEqual(inferred[0].get("parameters", {}).get("currentLocationId"), "NIG01")
+        self.assertEqual(held, {"Redax": 0, "Vitreol": 1})
 
 
 class TestRuntimeInventoryLocationRecoverySourceContracts(unittest.TestCase):
@@ -257,15 +104,8 @@ class TestRuntimeInventoryLocationRecoverySourceContracts(unittest.TestCase):
         ) as file_handle:
             cls.validation_prompt = file_handle.read()
 
-    def test_main_runs_inventory_recovery_before_narration_only_skip(self):
-        self.assertIn("evaluate_party_item_transfer_recovery_decision", self.main_source)
-        recovery_index = self.main_source.index("evaluate_party_item_transfer_recovery_decision")
-        skip_index = self.main_source.index("should_skip_llm_validation")
-        self.assertLess(recovery_index, skip_index)
-
-    def test_main_runs_startup_scene_location_recovery_before_history_refresh(self):
-        self.assertIn("evaluate_startup_scene_location_recovery_decision", self.main_source)
-        self.assertIn("STATE_SYNC: Startup scene location recovered", self.main_source)
+    def test_main_has_no_startup_location_guess(self):
+        self.assertNotIn("evaluate_startup_scene_location_recovery_decision", self.main_source)
 
     def test_main_uses_effective_location_context_for_npc_validation(self):
         self.assertIn("effective_location_data = location_data", self.main_source)

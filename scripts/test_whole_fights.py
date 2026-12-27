@@ -1142,6 +1142,15 @@ class WholeFightTests(unittest.TestCase):
                 told = record.split("[Already told to the players: ")[1][:-1]
                 self.assertIn(told.replace("Rat_1", "Rat 1"), game.shown())
                 self.assertIn("never retell them", prompt[-1]["content"])
+                self.assertIn(
+                    "open with someone's answer in fresh words and play along",
+                    prompt[-1]["content"],
+                )
+                system = prompt[0]["content"]
+                self.assertIn("one vivid detail about the blow", system)
+                for demand in ("@NARRATION_STYLE", "per Active PC turn (sound/light",
+                               "End narration with atmosphere", "tactical_prompting"):
+                    self.assertNotIn(demand, system)
 
     def test_end_combat_with_words_ends_the_fight_and_keeps_them(self):
         lines = {1: "Enough, we are leaving this fight. /end_combat",

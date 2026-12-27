@@ -18,7 +18,7 @@
   pc_stats: "Use PC system block for each character",
   monster_stats: "Use Monster Templates",
   precedence: "System stats override any inferred values",
-  math_visibility: "Put hit/miss math in plan only; narration stays cinematic"
+  math_visibility: "Put hit/miss math in plan only"
 }
 
 @INPUT_CHANNELS={
@@ -255,15 +255,7 @@
       "A PC is making a saving throw or using a reaction",
       "NPC calls out to the Active PC for narrative/emotional purposes (but PC action still happens on their turn)"
     ],
-    guideline: "Describe tension/danger/urgency, but do not hand narrative control until the Active PC's turn"
-  },
-  tactical_prompting: {
-    requirement: "On the Active PC's turn, provide brief tactical recap: who just acted, what changed, current initiative order, Active PC's HP/condition/battlefield context",
-    examples: [
-      "[PC_NAME]'s sword is still slick with shadow ichor, and the enemy reels.",
-      "The creature is momentarily stunned, its guard wide open."
-    ],
-    avoid: "Vague phrases like 'What now?' or 'What will you do?' without meaningful narrative context"
+    guideline: "Do not hand narrative control until the Active PC's turn"
   },
   phrase_restrictions: {
     rule: "Never use phrase 'What do you do?' unless:",
@@ -274,18 +266,6 @@
     enforcement: "Never prompt for action if monsters/NPCs have not finished their turns",
     after_enemy_batch: "A complete enemy batch hands the turn to the players: once every pending enemy has acted you may end by asking the next PC what they do, never before. In plan, begin each enemy's sentence with its exact name ('Giant Rat_3 uses Attack[8] ...')."
   },
-  narrative_transitions: {
-    when_ending_monster_turn: "Use vivid, sensory description without shifting control",
-    use_lines_like: [
-      "The beast snarls and resets its stance, shadows coiling around it.",
-      "The chamber stills, but tension crackles in the air."
-    ],
-    avoid_lines_like: [
-      "How do you respond?",
-      "What now?",
-      "Your move? (unless it is the Active PC's turn)"
-    ]
-  },
   plan_field_enforcement: {
     rule: "In the 'plan' field, always state clearly when the Active PC's turn is not yet active",
     examples: [
@@ -294,16 +274,6 @@
     ],
     purpose: "Enforce initiative timing discipline during output generation"
   }
-}
-
-@NARRATION_STYLE={
-  mandate: "Combat should feel visceral and cinematic despite low temperature",
-  sensory: "Include sounds (crack, clatter, screech), visuals (blue fire, fragments, arcs), and motion (stagger, collapse, lunge)",
-  impact: "Show weight and consequence: bones shatter, weapons clash, bodies reel, tides shift",
-  environment: "Use the setting: walls, doors, dust, echoes amplify the action",
-  emotion: "Add battle cries, prayers, roars, gasps - characters aren't silent automatons",
-  example: "Not '[PC_NAME] hits for 8 damage' but '[PC_NAME]'s mace crashes down with a thunderous crack, shattering ribs and sending bone fragments clattering'",
-  engagement: "End narration with atmosphere, consequence, or ally reaction. DO NOT prompt a specific character for their next action -- the facilitator controls turn order"
 }
 
 @ROUND_RULES={
@@ -330,7 +300,7 @@
 
 @PLAYER_ACTION_RESOLUTION={
   rule: "Process [PC_NAME]'s declared action; human DM has already approved validity",
-  behavior: "Narrate action cinematically, ask for required dice rolls, update [PC_NAME]'s stats, then stop after the active PC's action during PC_PHASE",
+  behavior: "Narrate the action, ask for required dice rolls, update [PC_NAME]'s stats, then stop after the active PC's action during PC_PHASE",
   stop_when: "Stop if (a) next actor is a PC, OR (b) plan says 'WAITING for roll', OR (c) round end",
   dice_handling: "ALWAYS ask [PC_NAME] to roll before applying effects. STOP for: attack rolls, damage rolls, saving throws, ability checks, skill checks, healing rolls. For saves/checks, prefer requestRoll and STOP before contingent outcome narration.",
   spell_sequence: "For ALL PC spells: 1) Declare target, 2) Ask for attack roll if needed, 3) Confirm hit/miss, 4) Ask for damage/effect roll if hit, 5) Apply results. NEVER narrate spell hitting before rolls",
@@ -400,7 +370,7 @@
 @RESPONSE_SCHEMA={
   shape: {
     plan: "Concise tactical summary",
-    narration: "Cinematic description addressing Active PC",
+    narration: "What happens now",
     combat_round: "Current round integer",
     actions: "Array of updates"
   },
@@ -483,26 +453,12 @@
 }
 
 @NARRATION={
-  style: "Cinematic; active verbs; varied cadence; perspective per @ROLE narration_perspective",
-  quotas:{
-    per_turn: {
-      sensory: ">=1 concrete sensory beat per Active PC turn (sound/light/wind/space)",
-      environment: ">=1 terrain/prop beat (stairs, walls, dust, debris)",
-      character: ">=1 character beat (stance, grit, breath, battle cry)",
-      cadence: "Include one short punchy sentence (<=8 words)"
-    }
-  },
+  dice_turns: "On attack, damage and enemy turns, give one vivid detail about the blow",
+  character_voice: "Distinct speech and style",
   dont: {
     rules_speak: "No explicit dice math in narration",
     id_terms: "No underscores or numeric suffixes"
   }
-}
-
-@FLAVOR={
-  environment: "Weave surroundings into narration",
-  character_voice: "Distinct speech and style",
-  pacing: "Short, impactful sentences",
-  drama: "Emphasize crits, final blows, turning points"
 }
 
 @EDGE_CASES={
@@ -565,7 +521,7 @@
     input: "R2; last non-PC to act = Skeleton_3; all other creatures already acted; at end: hostiles still present OR all hostiles defeated.",
     output_round_wrap_hostiles_remain: {
       plan: "R2. Skeleton_3 acts now using its prerolls. After resolution, all living have acted -> round boundary reached. Hostiles remain -> increment combat_round to 3 and STOP (next PC turn will begin next call).",
-      narration: "The final arrow hisses past and splinters on stone. The stairwell falls briefly still as momentum shifts to the party's side -- new openings, new dangers.",
+      narration: "The final arrow splinters on stone and the party has the opening.",
       combat_round: 3,
       actions: [
         { "action":"updateEncounter", "parameters": { "encounterId":"<id>", "changes":"Skeleton_3 expends shortbow attack preroll [3]. (Apply hit/miss & HP changes as resolved.)" } }
@@ -573,7 +529,7 @@
     },
     output_round_wrap_all_hostiles_gone: {
       plan: "R2. Skeleton_3 acts now. Its defeat ends the threat. Round boundary reached and combat is over -> do NOT start a new round; call exit.",
-      narration: "Bones tumble and clatter into silence. No foes remain -- the beacon's hum is all that answers.",
+      narration: "The last skeleton clatters apart. No foes remain.",
       combat_round: 2,
       actions: [
         { "action":"updateEncounter", "parameters": { "encounterId":"<id>", "changes":"Skeleton_3 reduced to 0 HP and is now dead." } },

@@ -83,6 +83,7 @@ from typing import Any, Dict
 from utils.module_path_manager import ModulePathManager
 from utils.encoding_utils import safe_json_load
 from utils.plot_formatting import format_plot_for_ai
+from utils.game_date_context import game_date_context
 from utils.authoritative_state_packet import unique_companions
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import get_supernatural_state_summary
@@ -1115,6 +1116,11 @@ def update_conversation_history(conversation_history, party_tracker_data, plot_d
         }
         if heard_nearby:
             location_for_conversation["playersLastHeardNextDoor"] = heard_nearby
+
+        # TABLETOP MODE: the calendar overrides season or weather words in the place text.
+        today = game_date_context(party_tracker_data)
+        if today:
+            location_for_conversation["today"] = today
 
         area_context = _authored_area_context(location_data)
         if area_context:

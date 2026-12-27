@@ -670,14 +670,6 @@ def build_multi_pc_dm_note(
         dm_note_parts.extend(scene_follower_lines)
         dm_note_parts.append("")
     
-    # TABLETOP MODE: Standing facts are already heard; present on every turn, with or without followers.
-    dm_note_parts.append(
-        "STANDING FACTS: Place, person and follower descriptions here are facts the players have already heard; "
-        "do not restate them or repeat the same gesture each reply. Mention one only when it changes or matters "
-        "to what was just said."
-    )
-    dm_note_parts.append("")
-
     # --- PLOT & QUESTS SECTION ---
     if not should_inject_creation_prompt:
         dm_note_parts.append("--- PLOT & QUESTS ---")

@@ -87,6 +87,7 @@ class TestNarratorAreaContext(unittest.TestCase):
         current_area_id="AREA001",
         module_name="Fixture Module",
         location_id="LOC001",
+        world_conditions=None,
     ):
         module_slug = module_name.replace(" ", "_")
         for area_id, area_data in area_files.items():
@@ -103,6 +104,7 @@ class TestNarratorAreaContext(unittest.TestCase):
                 "currentArea": "Fixture",
                 "currentAreaId": current_area_id,
                 "currentLocationId": location_id,
+                **(world_conditions or {}),
             },
         }
         _write_json(Path("party_tracker.json"), tracker)
@@ -178,11 +180,13 @@ class TestNarratorAreaContext(unittest.TestCase):
                 message = self._location_message(
                     {"AREA001": area, "AREA002": other_area},
                     party_size=party_size,
+                    world_conditions={"season": "Spring", "weather": "Rain"},
                 )
                 self.assertTrue(
                     message.startswith('Current Location:\n{"locationId"')
                 )
                 payload = self._location_payload(message)
+                self.assertEqual(payload["today"], "Spring (game date), weather: Rain. This overrides season or weather words in the place text.")
                 self.assertEqual(list(payload)[-1], "area")
                 self.assertEqual(list(payload["area"])[0], "about")
                 self.assertEqual(payload["area"], {

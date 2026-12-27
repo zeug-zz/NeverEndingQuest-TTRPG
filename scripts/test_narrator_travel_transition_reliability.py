@@ -182,40 +182,6 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                     )
                 )
 
-    def test_recovered_transition_hands_off_before_narration_only_skip_for_both_party_sizes(
-        self,
-    ):
-        user_input = "Continue toward the North Gate."
-        narration = "You reach the North Gate and pause beneath its stone arch."
-        for party_size in (1, 4):
-            with self.subTest(party_size=party_size):
-                decision = _evaluate(user_input, narration)
-                self.assertTrue(decision["valid"])
-                self.assertEqual(decision["reconciliation"], "arrival_autocommit")
-                response_json = {"narration": narration, "actions": []}
-                response_json["actions"].extend(decision["inferred_actions"])
-
-                handoff = build_authoritative_domain_handoff(
-                    travel_sync_decision=decision,
-                    npc_sync_decision=None,
-                    mechanics_ok=True,
-                )
-                summary = handoff["summary"]
-                should_skip, reason = should_skip_llm_validation(
-                    response_json=response_json,
-                    deterministic_passed=summary[
-                        "all_authoritative_domains_passed"
-                    ],
-                    reconciled_domains=summary["reconciled_domains"],
-                    user_input=user_input,
-                )
-                self.assertTrue(should_skip)
-                self.assertEqual(reason, "reconciled_soft_state_only")
-                self.assertEqual(
-                    response_json["actions"][0]["parameters"]["newLocation"],
-                    "CA01",
-                )
-
     def test_unresolved_ambiguous_and_impossible_moves_cannot_skip(self):
         cases = (
             (
@@ -274,16 +240,13 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                     self.assertFalse(should_skip)
                     self.assertEqual(reason, "deterministic_failed")
 
-    def test_inferred_transition_uses_canonical_action_application_for_one_and_four_pcs(
+    def test_model_transition_uses_canonical_action_application_for_one_and_four_pcs(
         self,
     ):
-        user_input = "Continue toward the North Gate."
-        decision = _evaluate(
-            user_input, "You reach the North Gate and pause beneath its stone arch."
-        )
-        self.assertTrue(decision["valid"])
-        transition_action = decision["inferred_actions"][0]
-        self.assertEqual(transition_action["action"], "transitionLocation")
+        transition_action = {
+            "action": "transitionLocation",
+            "parameters": {"newLocation": "CA01"},
+        }
 
         self.enterContext(mock.patch.dict(
             sys.modules,
