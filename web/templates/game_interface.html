@@ -5017,6 +5017,13 @@
             user-select: all;
         }
 
+        /* TABLETOP MODE: below 1500px the buttons take their own row, so the
+           place, date and time stay readable beside the title. */
+        @media (max-width: 1499px) {
+            .header { height: auto; flex-shrink: 0; flex-wrap: wrap; row-gap: 6px; padding: 6px 20px; }
+            .header .status { flex-basis: 100%; justify-content: flex-end; }
+            .main-container { height: auto; min-height: 0; }
+        }
     </style>
 </head>
 <body>
