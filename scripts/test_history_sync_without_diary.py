@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from contextlib import closing, nullcontext
 from pathlib import Path
-from types import SimpleNamespace
+from types import CodeType, FunctionType, SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from core.memory import memory_ingest
@@ -46,7 +46,10 @@ def _web_handlers() -> dict:
         "after_move": Mock(), "debug": Mock(), "socketio": Mock(),
         "_stop_player_dev_listener": Mock(), "os": SimpleNamespace(_exit=Mock()),
     }
-    exec(compile(ast.Module(body=handlers, type_ignores=[]), str(path), "exec"), context)
+    code = compile(ast.Module(body=handlers, type_ignores=[]), str(path), "exec")
+    for constant in code.co_consts:
+        if isinstance(constant, CodeType) and constant.co_name in names:
+            context[constant.co_name] = FunctionType(constant, context)
     return context
 
 

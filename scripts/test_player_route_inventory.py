@@ -1277,7 +1277,14 @@ class PlayerRouteInventoryTests(unittest.TestCase):
         self.assertEqual(len(host_socketio_constructors), 1)
         self.assertEqual(
             [keyword.arg for keyword in host_socketio_constructors[0].keywords],
-            ["cors_allowed_origins"],
+            ["cors_allowed_origins", "ping_interval", "ping_timeout"],
+        )
+        self.assertEqual(
+            [
+                ast.literal_eval(keyword.value)
+                for keyword in host_socketio_constructors[0].keywords[1:]
+            ],
+            [25, 120],
         )
         self.assertEqual(
             _expression_name(host_socketio_constructors[0].args[0]), "app"

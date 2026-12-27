@@ -70,7 +70,7 @@ class HitDiceTests(unittest.TestCase):
         self.party(1)
         self.write_sheet(hitDiceRemaining=4)
         self.assertIn("Chronos has 4 of 5 hit dice (4 of 25 HP). Type /hd 1 to spend one.", self.rest())
-        with patch("core.ai.hit_dice.randint", return_value=10) as roll:
+        with patch("core.ai.hit_dice._dice.randint", return_value=10) as roll:
             self.assertIn("regains 11 HP", handle_hit_dice("/hd"))
             roll.assert_called_once_with(1, 10)
         self.assertEqual(self.sheet()["hitDiceRemaining"], 3)

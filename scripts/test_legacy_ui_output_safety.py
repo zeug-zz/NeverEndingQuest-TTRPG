@@ -78,6 +78,19 @@ class TestLegacyHelperPresence(unittest.TestCase):
         self.assertRegex(self.source, r"function legacyJsonAttribute\(")
 
 
+def run_node(script: str) -> str:
+    """Run a test-owned script in node, fed on stdin, and return its output."""
+    return subprocess.run(
+        ["node"],
+        cwd=REPO_ROOT,
+        input=script,
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout
+
+
 @unittest.skipUnless(shutil.which("node"), "node is unavailable")
 class TestLegacyHelperBehavior(unittest.TestCase):
     """Exercise helper behavior without loading the complete browser script."""

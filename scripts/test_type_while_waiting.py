@@ -9,8 +9,9 @@ from pathlib import Path
 import json
 import re
 import shutil
-import subprocess
 import unittest
+
+from scripts.test_legacy_ui_output_safety import run_node
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,15 +92,7 @@ class TestTypeWhileWaiting(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is not available")
     def test_behaviour_with_stub_dom(self):
         sources = "\n".join(_function_source(self.html, name) for name in FUNCTIONS)
-        result = subprocess.run(
-            [shutil.which("node")],
-            input=STUB + sources + SCENARIO,
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=True,
-        )
-        out = json.loads(result.stdout)
+        out = json.loads(run_node(STUB + sources + SCENARIO))
 
         waiting = out["waiting"]
         self.assertFalse(waiting["inputDisabled"])

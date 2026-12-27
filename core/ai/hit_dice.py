@@ -3,13 +3,15 @@
 # Licensed under the Fair Source License, Version 1.0. See LICENSE.
 
 import re
-from random import randint
+from secrets import SystemRandom
 
 from updates.update_character_info import update_character_info
 from utils.character_ops_routing import HitDiceBalance
 from utils.character_state_hygiene import is_mechanically_dead
 from utils.pc_manager import get_character_state, get_party_tracker, update_party_tracker
 from utils.player_lines import party_name
+
+_dice = SystemRandom()
 
 HIT_DIE = {
     "barbarian": 12, "fighter": 10, "paladin": 10, "ranger": 10,
@@ -85,7 +87,7 @@ def handle_hit_dice(text: str) -> str | None:
     if count > remaining:
         return f"{sheet['name']} has only {remaining} hit dice left."
     con = (sheet["abilities"]["constitution"] - 10) // 2
-    rolls = rolls or [randint(1, die) for _ in range(count)]
+    rolls = rolls or [_dice.randint(1, die) for _ in range(count)]
     healed = min(sheet["maxHitPoints"] - sheet["hitPoints"], sum(max(1, r + con) for r in rolls))
     ops = [{"op": "hp_delta", "delta": healed}, HitDiceBalance(op="hit_dice_balance", value=remaining - count)]
     if not update_character_info(actor, "", character_role="player", ops=ops):
