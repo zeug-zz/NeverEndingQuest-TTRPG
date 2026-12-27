@@ -87,7 +87,6 @@ from utils.game_date_context import game_date_context
 from utils.authoritative_state_packet import unique_companions
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.character_state_hygiene import get_supernatural_state_summary
-from utils.pronouns import pronoun_line
 from core.ai.atlas_builder import build_atlas_for_module, format_atlas_for_conversation
 # TABLETOP MODE: Keep rebuild call points; share prompt ordering and injection.
 from core.ai.prompt_assembly import inject_campaign_summaries, take_primary_system_prompt
@@ -1273,7 +1272,7 @@ def update_character_data(conversation_history, party_tracker_data):
                     
                     # Format character data
                     formatted_data = f"""
-CHAR: {member_data['name']} | {pronoun_line(member_data)}
+CHAR: {member_data['name']}
 TYPE: {member_data['character_type'].capitalize()} | LVL: {member_data['level']} | RACE: {member_data['race']} | CLASS: {member_data['class']} | ALIGN: {member_data['alignment'][:2].upper()} | BG: {member_data['background']}
 AC: {member_data['armorClass']} | SPD: {member_data['speed']}
 STATUS: {member_data['status']} | CONDITION: {member_data['condition']} | AFFECTED: {', '.join(member_data['condition_affected'])}
@@ -1309,7 +1308,7 @@ BACKSTORY: {member_data.get('backstory', 'N/A')[:120] if member_data.get('backst
                     supernatural_summary = get_supernatural_state_summary(member_data, include_effects=True)
                     if supernatural_summary:
                         formatted_data += f"SUPERNATURAL: {supernatural_summary}\n"
-                    # TABLETOP MODE: Head the sheet with its name and stated pronouns.
+                    # TABLETOP MODE: Head the sheet with its name, not the file slug.
                     character_message = f"Here's the updated character data for {member_data['name']}:\n{formatted_data}\n"
                     character_data.append({"role": "system", "content": character_message})
             except FileNotFoundError:
@@ -1383,9 +1382,9 @@ BACKSTORY: {member_data.get('backstory', 'N/A')[:120] if member_data.get('backst
                     else:
                         npc_skills_display = 'none'
 
-                    # TABLETOP MODE: Keep each companion's stated pronouns with its facts.
+                    # Format NPC data (using same schema as players)
                     formatted_data = f"""
-NPC: {npc_data['name']} | {pronoun_line(npc_data, npc=True)}
+NPC: {npc_data['name']}
 ROLE: {npc['role']} | TYPE: {npc_data['character_type'].capitalize()} | LVL: {npc_data['level']} | RACE: {npc_data['race']} | CLASS: {npc_data['class']} | ALIGN: {npc_data['alignment'][:2].upper()} | BG: {npc_data['background']}
 AC: {npc_data['armorClass']} | SPD: {npc_data['speed']}
 STATUS: {npc_data['status']} | CONDITION: {npc_data['condition']} | AFFECTED: {', '.join(npc_data['condition_affected'])}

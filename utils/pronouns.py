@@ -9,18 +9,36 @@ from utils.pc_manager import get_character_state, get_party_tracker, update_char
 from utils.player_lines import party_name
 
 
-def pronoun_line(sheet: dict, *, npc: bool = False) -> str:
-    value = sheet.get("pronouns")
-    if isinstance(value, str) and value.strip():
-        return f"PRONOUNS: {value.strip()}"
-    is_npc = npc or any(str(sheet.get(key) or "").strip().lower() == "npc" for key in ("character_type", "character_role"))
-    return 'PRONOUNS: not given; as the story has called them so far, otherwise the name or "they"' if is_npc else 'PRONOUNS: not given; use the name or "they", never guess'
+# TABLETOP MODE: Share only stated player pronouns with outbound prompts.
+def pronoun_sentence(tracker: Optional[dict] = None) -> str:
+    if tracker is None:
+        tracker = get_party_tracker()
+    members = tracker.get("partyMembers", []) if isinstance(tracker, dict) else []
+    if not isinstance(members, list):
+        return ""
 
-def party_pronouns() -> str:
-    tracker = get_party_tracker() or {}
-    npc_names = {entry.get("name") if isinstance(entry, dict) else entry for entry in tracker.get("partyNPCs", [])}
-    names = tracker.get("partyMembers", []) + [entry.get("name") if isinstance(entry, dict) else entry for entry in tracker.get("partyNPCs", [])]
-    return "\n".join(f"{name}: {pronoun_line(get_character_state(name) or {}, npc=name in npc_names)}" for name in names if name)
+    parts = []
+    for member in members:
+        if not isinstance(member, str) or not member.strip():
+            continue
+        sheet = get_character_state(member)
+        if not isinstance(sheet, dict):
+            continue
+        value = sheet.get("pronouns")
+        if not isinstance(value, str) or not value.strip():
+            continue
+        value = value.strip()
+        name = sheet.get("name")
+        name = name.strip() if isinstance(name, str) and name.strip() else member.strip()
+        first_word = re.split(r"[/, ]", value, maxsplit=1)[0].lower()
+        if first_word == "they":
+            caution = ", never he or she"
+        elif first_word in ("he", "she"):
+            caution = ""
+        else:
+            caution = ", never he, she or they"
+        parts.append(f"{name} is {value}{caution}")
+    return f"{'; '.join(parts)}, whatever older text says." if parts else ""
 
 def handle_pronouns(raw_input: str) -> Optional[str]:  # TABLETOP MODE: Store stated pronouns only.
     text = raw_input.strip()

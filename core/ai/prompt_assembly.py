@@ -20,6 +20,7 @@ from utils.location_context_hygiene import (
     derived_context_matches_scene,
     is_derived_location_context_message,
 )
+from utils.pronouns import pronoun_sentence
 
 Message = dict[str, Any]
 Messages = list[Message]
@@ -107,6 +108,9 @@ def compose_narrator_prompt(
         ("world_threads", partial(
             _insert_world_threads, party_tracker_data=party_tracker_data,
         )),
+        ("pronouns", partial(
+            _append_pronoun_sentence, party_tracker_data=party_tracker_data,
+        )),
         ("retry_correction", partial(
             _append_retry_correction, transient_correction=transient_correction,
         )),
@@ -116,6 +120,28 @@ def compose_narrator_prompt(
         if boundary is not None:
             boundaries[name] = boundary
     return messages, boundaries
+
+
+def _append_pronoun_sentence(
+    messages: Messages, *, party_tracker_data: dict[str, Any],
+) -> tuple[Messages, Boundary | None]:
+    # TABLETOP MODE: Add this only to the outbound copy of the latest player turn.
+    sentence = pronoun_sentence(party_tracker_data)
+    if not sentence:
+        return messages, None
+    index = next(
+        (i for i in reversed(range(len(messages))) if messages[i].get("role") == "user"),
+        -1,
+    )
+    if index < 0 or not isinstance(messages[index].get("content"), str):
+        return messages, None
+    suffix = "\n" + sentence
+    messages = list(messages)
+    messages[index] = {
+        **messages[index],
+        "content": messages[index]["content"] + suffix,
+    }
+    return messages, (index, len(suffix))
 
 
 def _apply_hygiene(

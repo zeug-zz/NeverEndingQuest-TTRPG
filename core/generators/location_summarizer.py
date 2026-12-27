@@ -22,7 +22,6 @@ from dataclasses import dataclass
 # Import local modules
 from utils.token_estimator import TokenEstimator
 from utils.llm_router import llm
-from utils.pronouns import party_pronouns
 import config
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 
@@ -477,7 +476,7 @@ Produce a narrative in the style of a campaign journal or game codex entry. Do n
         # Format the actual conversation text to compress
         conversation_text = self._format_messages_for_compression(original_messages or [])
         
-        # TABLETOP MODE: Keep it concise and carry party pronouns as facts.
+        # TABLETOP MODE: the word limit line keeps the chronicle near its old size.
         user_prompt = f"""Given the following sequential location transitions and logs, generate a single, highly detailed chronicle summary that:
 Write at most about 700 words; keep every name, place, date, promise, death and thing given, and name no one the logs leave unnamed.
 
@@ -504,7 +503,6 @@ You MUST narrate the party's movement through EACH of these {len(intermediate_lo
 
 Here is the input:
 
-PARTY PRONOUN FACTS: {party_pronouns()}
 {conversation_text}
 
 **The Golden Rule: Names Are Memory, Details Are Soul**
