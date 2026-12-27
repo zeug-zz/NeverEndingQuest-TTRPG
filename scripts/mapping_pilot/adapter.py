@@ -12,6 +12,7 @@ import builtins
 import copy
 import contextvars
 import hashlib
+import inspect
 import json
 import logging
 import re
@@ -364,7 +365,8 @@ def _make_input_boundary(
         raise ValueError("sandbox main input root is unsafe")
     root = requested_root.resolve(strict=True)
     source_value = getattr(main_module, "__file__", None)
-    main_loop = getattr(main_module, "main_game_loop", None)
+    # TABLETOP MODE: verify the loop itself, not its after_move ownership wrapper.
+    main_loop = inspect.unwrap(getattr(main_module, "main_game_loop", None))
     code = getattr(main_loop, "__code__", None)
     if (
         not isinstance(source_value, (str, Path))
@@ -397,7 +399,11 @@ def _make_input_boundary(
     if len(function_nodes) != 1:
         raise ValueError("sandbox main input loop source is ambiguous")
     function_node = function_nodes[0]
-    if code.co_firstlineno != function_node.lineno:
+    # TABLETOP MODE: a decorated function's code starts at its first decorator.
+    first_line = min(
+        node.lineno for node in [function_node, *function_node.decorator_list]
+    )
+    if code.co_firstlineno != first_line:
         raise ValueError("sandbox main input code does not match its AST definition")
     parents = {
         child: parent

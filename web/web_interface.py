@@ -7522,9 +7522,14 @@ if __name__ == '__main__':
         finally:
             # TABLETOP MODE: inside the watchdog window; a job still running is
             # stopped from writing and recovers from the history next start.
-            after_move.join(3.0)
-            if host_signal_shutdown is not None:
-                host_signal_shutdown.complete()
+            try:
+                after_move.join(3.0)
+            except TimeoutError as exc:
+                shutdown_cleanup_ok = False
+                warning(f"After-move application still active at shutdown: {exc}", category="web_interface")
+            finally:
+                if host_signal_shutdown is not None:
+                    host_signal_shutdown.complete()
 
     if signal_shutdown_requested:
         exit_code = (

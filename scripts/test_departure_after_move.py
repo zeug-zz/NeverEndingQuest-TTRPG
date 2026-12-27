@@ -20,7 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts.test_prompt_assembly_goldens import _temporary_fixture_directory, main
+from scripts.test_prompt_assembly_goldens import _make_config_stub, _temporary_fixture_directory, main
 import core.managers
 
 location_manager = main.location_manager
@@ -84,6 +84,7 @@ def _sandbox(party_size: int = 1):
                 {"role": "assistant", "content": "It dies."},
             ])
             with mock.patch.object(socket.socket, "connect", side_effect=AssertionError("network")), \
+                    mock.patch.dict(sys.modules, {"config": _make_config_stub()}), \
                     mock.patch.object(location_manager, "get_storage_at_location", return_value=[]), \
                     mock.patch.object(location_manager, "game_event"), \
                     mock.patch("builtins.print"):
@@ -120,7 +121,8 @@ def _adventure_summary(command: list) -> None:
         try:
             runpy.run_path(command[1], run_name="__main__")
         except SystemExit as e:
-            raise location_manager.subprocess.CalledProcessError(1, command) from e
+            if e.code:
+                raise location_manager.subprocess.CalledProcessError(1, command) from e
 
 
 @contextmanager
@@ -231,14 +233,18 @@ class DepartureTests(unittest.TestCase):
             saver.start()
             saver.join(0.2)
             self.assertTrue(saver.is_alive(), "did not wait for the held cleanup")
-            after_move.start(lambda: release.wait(WAIT))
+            def work():
+                if not release.wait(WAIT):
+                    raise TimeoutError("fixture did not release job")
+
+            after_move.start(work)
             saver.join(0.2)
             self.assertTrue(saver.is_alive(), "did not wait for the job")
             release.set()
             saver.join(WAIT)
             self.assertEqual(seen, [[]])
 
-    def test_a_failed_cleanup_is_logged_and_the_summaries_still_run(self):
+    def test_a_failed_cleanup_keeps_its_snapshot_and_publishes_nothing(self):
         with _sandbox(), _model(_Model(fail=True)):
             before = _read(AREA)
             _move("A01", "A02", defer=True)
@@ -246,10 +252,10 @@ class DepartureTests(unittest.TestCase):
             with mock.patch.object(location_manager, "error") as logged:
                 after_move.start(lambda: ran.append(True))
                 after_move.join(WAIT)
-            self.assertEqual(ran, [True])
-            self.assertIn("adv_summary", str(logged.call_args_list))
+            self.assertEqual(ran, [])
+            self.assertIn("Reconciliation failed", str(logged.call_args_list))
             self.assertEqual(_read(AREA), before)
-            self.assertEqual(_snapshots(), [])
+            self.assertEqual(len(_snapshots()), 1)
 
     def test_an_abandoned_job_kills_its_child(self):
         started = threading.Event()
@@ -264,7 +270,7 @@ class DepartureTests(unittest.TestCase):
         with mock.patch.object(after_move.subprocess, "Popen", new=spawn):
             after_move.start(lambda: after_move.run_process(
                 [sys.executable, "-c", "import time; time.sleep(30)"]))
-            job = after_move._job
+            job = after_move._jobs[-1]
             self.assertTrue(started.wait(WAIT))
             after_move.join(0.1)
             self.assertIsNotNone(children[0].poll())
@@ -281,6 +287,17 @@ def _abandoned_move() -> None:
 
 
 class LeftoverTests(unittest.TestCase):
+    def test_replay_drops_ordinary_failure_but_keeps_a_timeout(self):
+        for failure, remaining in ((RuntimeError("fixture failure"), 0), (TimeoutError("fixture timeout"), 1)):
+            with self.subTest(failure=type(failure)), _sandbox(), _model(_Model()):
+                _abandoned_move()
+                self.assertEqual(len(_snapshots()), 1)
+                before = _read(AREA)
+                with mock.patch.object(location_manager, "_finish_departure", side_effect=failure):
+                    location_manager.finish_leftover_departures()
+                self.assertEqual(_read(AREA), before)
+                self.assertEqual(len(_snapshots()), remaining)
+
     def test_an_abandoned_cleanup_is_finished_at_the_next_start(self):
         sync = _Model()
         with _sandbox(), _model(sync):
@@ -345,7 +362,11 @@ class ReplyOrderTests(unittest.TestCase):
                     name = action["action"]
                     events.append(name)
                     if name == "transitionLocation":
-                        after_move.defer(lambda: events.append("cleanup"))
+                        after_move.defer(
+                            lambda: events.append("cleanup"),
+                            prepare=lambda: (lambda: (lambda: events.append("cleanup"), lambda: None)),
+                            room=(MODULE, "CTR001", "A01"),
+                        )
                     return {"status": "continue"}
 
                 def show(*args, **_kwargs):

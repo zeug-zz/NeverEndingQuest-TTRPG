@@ -36,7 +36,8 @@ def create_area_backup(area_file_path):
         error(f"Failed to create area backup for {area_file_path}", exception=e, category="file_operations")
         return None
 
-def run(area_id, location_id, conversation_history_segment, module=None):
+def run(area_id, location_id, conversation_history_segment, module=None, *,
+        area_file: str | None = None) -> None:
     """
     Analyzes conversation history for a location and updates the monster list
     in the corresponding area JSON file.
@@ -46,13 +47,17 @@ def run(area_id, location_id, conversation_history_segment, module=None):
 
     # Get the correct module path
     # TABLETOP MODE: a deferred caller names the module of the place left.
-    if module is None:
-        module = safe_read_json("party_tracker.json").get("module", "")
-    current_module = module.replace(" ", "_")
-    path_manager = ModulePathManager(current_module)
-    area_file_path = path_manager.get_area_path(area_id)
+    # TABLETOP MODE: an explicit copy is the only target of staged reconciliation.
+    if area_file is None:
+        if module is None:
+            module = safe_read_json("party_tracker.json").get("module", "")
+        area_file_path = ModulePathManager(module.replace(" ", "_")).get_area_path(area_id)
+    else:
+        area_file_path = area_file
 
     if not os.path.exists(area_file_path):
+        if area_file is not None:
+            raise FileNotFoundError(area_file_path)
         error(f"RECONCILER: Area file not found at {area_file_path}. Aborting.", category="reconciliation")
         debug(f"[RECONCILER] FAILED - Could not find area file for {location_id}", category="reconciliation")
         return
@@ -60,6 +65,8 @@ def run(area_id, location_id, conversation_history_segment, module=None):
     # Load the entire area data
     all_area_data = safe_read_json(area_file_path)
     if not all_area_data:
+        if area_file is not None:
+            raise ValueError(f"Invalid copied area: {area_file_path}")
         error(f"RECONCILER: Could not load or parse area data from {area_file_path}. Aborting.", category="reconciliation")
         return
 
@@ -73,6 +80,8 @@ def run(area_id, location_id, conversation_history_segment, module=None):
             break
 
     if not target_location_data:
+        if area_file is not None:
+            raise ValueError(f"Location {location_id} missing from copied area")
         error(f"RECONCILER: Location ID '{location_id}' not found in {area_file_path}. Aborting.", category="reconciliation")
         return
 
@@ -132,6 +141,7 @@ Based on the conversation, what is the final list of active, hostile monsters re
     # AI call with retry loop, modeled after update_character_info.py
     max_retries = 3
     for attempt in range(max_retries):
+        raw_response = ""
         try:
             response = llm.call(
                 task="updates",
@@ -161,7 +171,7 @@ Based on the conversation, what is the final list of active, hostile monsters re
                 debug(f"[RECONCILER] All monsters in {location_id} have been defeated - clearing list", category="reconciliation")
 
             # Create a backup before writing
-            backup_path = create_area_backup(area_file_path)
+            backup_path = create_area_backup(area_file_path) if area_file is None else None
             if backup_path:
                 info(f"RECONCILER: Created backup at {backup_path}", category="reconciliation")
 
@@ -169,10 +179,12 @@ Based on the conversation, what is the final list of active, hostile monsters re
             all_area_data["locations"][location_index]["monsters"] = updated_monsters
 
             # Save the entire area file back
-            write_result = safe_write_json(area_file_path, all_area_data)
+            write_result = safe_write_json(area_file_path, all_area_data, create_backup=area_file is None)
             if write_result:
                 info(f"RECONCILER: Successfully wrote updated area file for location '{location_id}'.", category="reconciliation")
             else:
+                if area_file is not None:
+                    raise OSError(f"Could not write copied area {area_file_path}")
                 error(f"RECONCILER: Failed to write area file for location '{location_id}'.", category="reconciliation")
             
             info(f"RECONCILER: Reconciliation complete for location '{location_id}'.", category="reconciliation")
@@ -184,8 +196,12 @@ Based on the conversation, what is the final list of active, hostile monsters re
             debug(f"RECONCILER: Faulty AI response: {raw_response}", category="reconciliation")
             if attempt == max_retries - 1:
                 error("RECONCILER: Max retries reached. Aborting reconciliation to prevent data corruption.", category="reconciliation")
+                if area_file is not None:
+                    raise
                 return # Failure
         except Exception as e:
             error(f"RECONCILER: An unexpected error occurred on attempt {attempt + 1}", exception=e, category="reconciliation")
             if attempt == max_retries - 1:
+                if area_file is not None:
+                    raise
                 return # Failure

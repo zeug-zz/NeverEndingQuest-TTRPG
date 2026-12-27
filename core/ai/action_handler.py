@@ -61,6 +61,7 @@ from datetime import datetime
 from typing import Dict, Any
 from openai import OpenAI
 import config
+from core.managers import after_move  # TABLETOP MODE: travel publication barrier
 from core.managers.location_manager import get_location_data
 from utils.module_path_manager import ModulePathManager
 from updates.plot_update import normalize_plot_status, update_plot
@@ -1309,6 +1310,24 @@ def _get_active_combat_owner(party_tracker_data: Dict[str, Any]) -> str:
         return ""
 
 
+def _settle_departures_before_move(
+    history: list[dict], *, room: after_move.RoomKey | None = None,
+) -> str | None:
+    """TABLETOP MODE: preserve this turn while publishing departures before a move."""
+    from main import json_file, save_conversation_history
+
+    context = "changing modules" if room is None else "returning to the room"
+    if after_move.has_work() and not save_conversation_history(history, compress=False):
+        return f"Could not save history before {context}"
+    after_move.join(room=room)
+    if after_move.take_reload():
+        merged = safe_read_json(json_file)
+        if not isinstance(merged, list):
+            return f"Could not reload history before {context}"
+        history[:] = merged
+    return None
+
+
 def process_action(action, party_tracker_data, location_data, conversation_history):
     """Process an action based on its type
 
@@ -1777,9 +1796,20 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                         category="combat_processing",
                     )
 
+                # TABLETOP MODE: Combat has its own transcript. Preserve the
+                # main turn before its prompts (including /save) can publish a move.
+                from main import json_file, save_conversation_history
+
+                if after_move.has_work() and not save_conversation_history(conversation_history, compress=False):
+                    raise OSError("Could not save history before interactive combat")
                 dialogue_summary, updated_player_info = run_combat_simulation(
                     encounter_id, party_tracker_data, reloaded_location_data
                 )
+                if after_move.take_reload():
+                    merged = safe_read_json(json_file)
+                    if not isinstance(merged, list):
+                        raise OSError("Could not reload after-move history after combat")
+                    conversation_history[:] = merged
 
                 if dialogue_summary is None and updated_player_info is None:
                     error(
@@ -1888,8 +1918,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                                 )
                             )
                         )
-
-                    from main import save_conversation_history
 
                     save_conversation_history(conversation_history)
                     print(
@@ -2166,6 +2194,16 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             f"VALIDATION: New location string (hex): {new_location_name_or_id.encode('utf-8').hex()}",
             category="location_transitions",
         )
+
+        # TABLETOP MODE: entering a worked-on room would otherwise make its
+        # departure update fail the occupied-room check.
+        destination_key = (destination.module, destination.area_id, destination.location_id)
+        if after_move.pending_room(destination_key):
+            barrier_error = _settle_departures_before_move(conversation_history, room=destination_key)
+            if barrier_error:
+                return create_return(
+                    status="error", needs_update=False, response_data={"error_message": barrier_error},
+                )
 
         transition_prompt = location_manager.handle_location_transition(
             # TABLETOP MODE: the place left is cleaned up behind the arrival.
@@ -2965,6 +3003,12 @@ Please use a valid location that exists in the current area ({current_area_id}) 
             # Check if module is being changed
             new_module = parameters.get("module")
             if new_module and new_module != current_module:
+                # TABLETOP MODE: Commit outgoing work before the module archive replaces history.
+                barrier_error = _settle_departures_before_move(conversation_history)
+                if barrier_error:
+                    return create_return(
+                        status="error", needs_update=False, response_data={"error_message": barrier_error},
+                    )
                 print(
                     f"DEBUG: [Module Transition] Module change detected: {current_module} -> {new_module}"
                 )
@@ -2990,7 +3034,6 @@ Please use a valid location that exists in the current area ({current_area_id}) 
 
                 # Import campaign manager for auto-archiving
                 from core.managers.campaign_manager import CampaignManager
-                from main import save_conversation_history
 
                 campaign_manager = CampaignManager()
 
@@ -3025,6 +3068,8 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                         category="module_management",
                     )
                     if campaign_context:
+                        from main import save_conversation_history
+
                         conversation_history.append(
                             {
                                 "role": "system",

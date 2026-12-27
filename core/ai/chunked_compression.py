@@ -20,6 +20,7 @@ import shutil
 from ..generators.location_summarizer import LocationSummarizer
 from datetime import datetime
 from .chunked_compression_config import COMPRESSION_TRIGGER, CHUNK_SIZE
+from utils.file_operations import safe_write_json
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 
 # Set script name for logging
@@ -99,7 +100,8 @@ def find_compression_range(conversation_data, summaries_after_chronicle, last_ch
     
     return first_summary_idx, last_summary_idx, summaries_to_compress
 
-def chunked_compression(conversation_file="modules/conversation_history/conversation_history.json"):
+def chunked_compression(conversation_file="modules/conversation_history/conversation_history.json",
+                        *, staged: bool = False) -> bool:
     """Perform chunked compression - 8 transitions at a time
     
     Args:
@@ -203,6 +205,12 @@ def chunked_compression(conversation_file="modules/conversation_history/conversa
             # No transition to preserve
             compressed_conversation[insert_position:last_msg_idx + 1] = [ai_chronicle_message]
         
+        # TABLETOP MODE: staged compression replaces only its private input.
+        if staged:
+            if not safe_write_json(conversation_file, compressed_conversation, create_backup=False):
+                raise OSError("Could not write staged chronicle")
+            return True
+
         # Save files
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         compressed_file = f"conversation_history_chunked_{timestamp}.json"
@@ -269,6 +277,8 @@ The compression created a new chronicle chapter covering {CHUNK_SIZE} transition
         return True
         
     except Exception as e:
+        if staged:
+            raise
         error(f"COMPRESSION_ERROR: Error during compression: {e}", category="compression")
         import traceback
         traceback.print_exc()

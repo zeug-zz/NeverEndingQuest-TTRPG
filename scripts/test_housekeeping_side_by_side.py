@@ -51,6 +51,7 @@ class _Stub:
         self.delay = delay
         self.fail = fail
         self.tasks: list = []
+        self.systems: list = []
         self.active = 0
         self.peak = 0
         self.lock = threading.Lock()
@@ -61,6 +62,7 @@ class _Stub:
         messages = kwargs["messages"]
         with self.lock:
             self.tasks.append(task)
+            self.systems.append(str(messages[0]["content"]))
             self.active += 1
             self.peak = max(self.peak, self.active)
         try:
@@ -99,9 +101,11 @@ def _job_inputs():
 def _start_job() -> None:
     history, tracker = _job_inputs()
     ready: dict = {}
+    index, key = main._unprocessed_location_transition(history)
     after_move.start(
-        partial(main._summarize_transitions, history, tracker, None, ready),
-        early=partial(main._prefetch_summaries, history, tracker, ready),
+        partial(main._summarize_transitions, history, tracker, index, ready),
+        early=partial(main._prefetch_summaries, history, tracker, ready, index),
+        key=key,
     )
 
 
@@ -117,7 +121,8 @@ class SideBySideTests(unittest.TestCase):
             _move("A01", "A02", defer=False)
             _arrive()
             history, tracker = _job_inputs()
-            main._summarize_transitions(history, tracker, None)
+            index, _ = main._unprocessed_location_transition(history)
+            main._summarize_transitions(history, tracker, index, {})()
             expected = _files()
         with _game(later, party_size):
             _move("A01", "A02", defer=True)
@@ -134,12 +139,19 @@ class SideBySideTests(unittest.TestCase):
             with self.subTest(party_size=party_size):
                 self._compare(party_size)
 
-    def test_one_failed_call_leaves_what_the_serial_order_leaves(self):
-        for system in ("You are a chronicler documenting a 5th edition", "Expand this summary"):
-            with self.subTest(system=system):
-                self._compare(1, fail=system)
+    def test_one_failed_call_applies_nothing(self):
+        with _game(_Stub(fail="You are a chronicler documenting a 5th edition"), 1):
+            _move("A01", "A02", defer=True)
+            _arrive()
+            before = _files()
+            _start_job()
+            after_move.join(WAIT)
+            self.assertEqual(_files(), before)
 
-    def test_a_next_line_save_or_load_waits_for_the_whole_job(self):
+    def test_journal_expansion_failure_can_use_the_valid_base_summary(self):
+        self._compare(1, fail="Expand this summary")
+
+    def test_a_save_or_load_barrier_waits_for_the_whole_job(self):
         stub = _Stub()
         stub.gate = threading.Event()
         with _game(stub, 4):
@@ -163,7 +175,7 @@ class SideBySideTests(unittest.TestCase):
             _arrive()
             before = _read(HISTORY)
             _start_job()
-            job = after_move._job
+            job = after_move._jobs[-1]
             after_move.join(0.2)
             stub.gate.set()
             self.assertTrue(job.done.wait(WAIT))
@@ -187,7 +199,12 @@ class SideBySideTests(unittest.TestCase):
             with _game(stub, 4), mock.patch.object(after_move, "_slots", slots):
                 results.append(main.check_and_compact_missing_summaries(
                     copy.deepcopy(history), _read(TRACKER)))
-            self.assertEqual(len(stub.tasks), 6)
+            # History: one chronicle per visit. Journal: a chronicle and an expansion.
+            chronicles = [s for s in stub.systems if s.startswith("You are a chronicler")]
+            expansions = [s for s in stub.systems if s.startswith("Expand this summary")]
+            self.assertEqual(len(chronicles), 6 + 6)
+            self.assertEqual(len(expansions), 6)
+            self.assertEqual(len(stub.tasks), 18)
             self.assertEqual(stub.peak, side_by_side)
         self.assertEqual(results[0], results[1])
 
@@ -207,7 +224,9 @@ class CompressorTests(unittest.TestCase):
             line.cache_only = True
             self.assertEqual(line.process_conversation_history(str(HISTORY)), history)
             self.assertEqual(call.call_count, 0)
-            after_move.start(lambda: main._warm_narrative_cache(history))
+            copy_file = Path("conversation_copy.json")
+            _write(copy_file, history)
+            after_move.start(lambda: main._warm_narrative_cache(history, str(copy_file)))
             after_move.join(WAIT)
             self.assertEqual(call.call_count, 1)
             line = ParallelConversationCompressor()

@@ -56,6 +56,7 @@ import subprocess
 import os
 import sys
 import tempfile
+import time
 import unicodedata
 import traceback
 from datetime import datetime
@@ -230,21 +231,27 @@ def _leaving_history_segment() -> list:
 
 def _finish_departure(area_id: str, room: dict, module: str, history_segment: list | None,
                       history_file: str, tracker_file: str | None,
-                      from_name: str, new_location: str) -> None:
+                      from_name: str, new_location: str, *, area_file: str | None = None) -> None:
     """Update the area state of the room left: reconcile, then adventure summary."""
+    if after_move.in_job() and area_file is None:  # TABLETOP MODE: never target campaign state.
+        raise ValueError("After-move departure requires a private area copy")
     leaving_location_name = room.get('name', from_name)
     try:
         if history_segment is not None:
             # Call the new reconciler for the location we are LEAVING
+            # TABLETOP MODE: a worker can only reconcile its private copy.
             reconcile_location_state.run(
                 area_id=area_id,
                 location_id=room['locationId'],
                 conversation_history_segment=history_segment,
                 module=module,
+                **({"area_file": area_file} if area_file is not None else {}),
             )
             info(f"STATE_RECONCILIATION: Ran reconciler for {room['name']} ({room['locationId']}).")
     except Exception as e:
         error(f"FAILURE: Location State Reconciliation failed for {leaving_location_name}", exception=e)
+        if area_file is not None:
+            raise
 
     # Run adventure summary update
     try:
@@ -256,15 +263,23 @@ def _finish_departure(area_id: str, room: dict, module: str, history_segment: li
                    leaving_location_name, area_id]
         if tracker_file:
             command.append(tracker_file)
+        if area_file is not None:
+            command.extend((area_file, room["locationId"]))  # TABLETOP MODE: exact staged target
         if after_move.in_job():
             after_move.run_process(command)  # TABLETOP MODE: killable
         else:
-            subprocess.run(command, check=True, capture_output=True, text=True)
+            subprocess.run(command, check=True, capture_output=True, text=True,
+                           timeout=after_move.LIMIT_SECONDS)
         info("SUCCESS: Adventure summary updated successfully", category="summary_building")
     except subprocess.CalledProcessError as e:
         error(f"FAILURE: Failed to run adv_summary.py", exception=e, category="summary_building")
         debug(f"SUBPROCESS: stdout: {e.stdout}", category="subprocess_output")
         debug(f"SUBPROCESS: stderr: {e.stderr}", category="subprocess_output")
+        if area_file is not None:
+            raise
+
+    if area_file is not None:
+        return  # TABLETOP MODE: no shared diagnostics from staged cleanup.
 
     # Log the transition for debugging
     debug_log_file = "transition_debug.log"
@@ -276,6 +291,70 @@ def _finish_departure(area_id: str, room: dict, module: str, history_segment: li
             debug_file.write(f"Adventure summary has been generated\n")
     except Exception as e:
         error(f"FILE_OP: Failed to write to debug log", exception=e, category="file_operations")
+
+
+# TABLETOP MODE: Never replace an occupied or independently changed room, even
+# when another room in the same area can take the computed update.
+def _apply_departure_area(path: str, module: str, area_id: str,
+                          baseline: dict, updated: dict) -> None:
+    old_rooms = {room["locationId"]: room for room in baseline["locations"]}
+    changed = {
+        room["locationId"]: room for room in updated["locations"]
+        if room["locationId"] in old_rooms and old_rooms[room["locationId"]] != room
+    }
+    if not changed:
+        return
+    tracker = safe_read_json("party_tracker.json")
+    current = safe_read_json(path)
+    if not isinstance(tracker, dict) or not isinstance(current, dict):
+        raise OSError("Could not read current party or area for departure")
+    occupied = RoomRef.from_tracker(tracker)
+    if not (occupied.module and occupied.area_id and occupied.location_id):
+        raise ValueError("Cannot apply departure with no authoritative current room")
+    applied = False
+    for index, room in enumerate(current["locations"]):
+        room_id = room["locationId"]
+        if room_id not in changed or room != old_rooms[room_id]:
+            continue
+        if occupied == RoomRef(module.replace(" ", "_"), area_id, room_id):
+            continue
+        current["locations"][index] = changed[room_id]
+        applied = True
+    if applied and not safe_write_json(path, current):
+        raise OSError(f"Could not apply departure to {path}")
+
+
+def _prepare_departure(snapshot: str, finish, area_id: str, module: str) -> after_move.DepartureCompute:
+    """Capture the baseline before starting; keep it if we must replay."""
+    live_area = ModulePathManager(module).get_area_path(area_id)
+    baseline_file = os.path.join(snapshot, "area_baseline.json")
+    if not os.path.exists(baseline_file):
+        baseline = safe_read_json(live_area)
+        if not isinstance(baseline, dict):
+            raise OSError(f"Could not read departure area {live_area}")
+        if not safe_write_json(baseline_file, baseline, create_backup=False):
+            raise OSError("Could not write departure area baseline")
+    else:
+        baseline = safe_read_json(baseline_file)
+    if not isinstance(baseline, dict) or not isinstance(baseline.get("locations"), list):
+        raise ValueError("Invalid departure area baseline")
+
+    def compute() -> tuple[after_move.Apply, after_move.Apply]:
+        with tempfile.TemporaryDirectory(prefix="area_", dir=snapshot) as work:
+            area_copy = os.path.join(work, "area.json")
+            if not safe_write_json(area_copy, baseline, create_backup=False):
+                raise OSError("Could not write working area copy")
+            with after_move.model_slot():
+                finish(area_file=area_copy)
+            updated = safe_read_json(area_copy)
+            if not isinstance(updated, dict) or not isinstance(updated.get("locations"), list):
+                raise ValueError("Invalid computed departure area")
+        return (
+            functools.partial(_apply_departure_area, live_area, module, area_id, baseline, updated),
+            functools.partial(shutil.rmtree, snapshot),
+        )
+
+    return compute
 
 
 def _clean_up_departure(area_id: str, room: dict, module: str, from_name: str,
@@ -313,12 +392,16 @@ def _clean_up_departure(area_id: str, room: dict, module: str, from_name: str,
             if snapshot:
                 shutil.rmtree(snapshot, ignore_errors=True)
         else:
-            def finish_from_snapshot() -> None:
-                finish(history_copy, tracker_copy)
-                # Kept when abandoned or failed, for the next start.
-                shutil.rmtree(snapshot, ignore_errors=True)
+            finish = functools.partial(finish, history_copy, tracker_copy)
 
-            after_move.defer(finish_from_snapshot)
+            def finish_from_snapshot() -> None:
+                finish()
+                # Kept when abandoned or failed, for the next start.
+                shutil.rmtree(snapshot)
+
+            after_move.defer(finish_from_snapshot, prepare=functools.partial(
+                _prepare_departure, snapshot, finish, area_id, module,
+            ), room=(module, area_id, room["locationId"]))
             return
     finish(history_file, None)
 
@@ -345,22 +428,60 @@ def last_heard_narration(history: list) -> str:
     return ""
 
 
-def _replay_departure(snapshot: str) -> None:
-    """Finish one leftover cleanup, then drop it, whether or not it worked."""
+def _replay_departure(snapshot: str) -> after_move.Compute | None:
+    """Prepare one leftover for the same guarded application as a new move."""
     try:
         args_file = os.path.join(snapshot, _DEPARTURE_ARGS)
-        if os.path.exists(args_file):
-            with open(args_file, encoding="utf-8") as handle:
-                args = json.load(handle)
-            _finish_departure(
-                **args,
-                history_file=os.path.join(snapshot, "conversation_history.json"),
-                tracker_file=os.path.join(snapshot, "party_tracker.json"),
-            )
-    except Exception as e:
-        error(f"FAILURE: Leftover departure cleanup failed: {snapshot}", exception=e,
+        with open(args_file, encoding="utf-8") as handle:
+            args = json.load(handle)
+        fields = {"area_id", "room", "module", "history_segment", "from_name", "new_location"}
+        if not isinstance(args, dict) or args.keys() != fields:
+            raise ValueError("Unexpected departure arguments")
+        if not all(
+            isinstance(args[key], str) and args[key] not in ("", ".", "..")
+            and all(mark not in args[key] for mark in ("/", "\\", ":"))
+            for key in ("area_id", "module")
+        ):
+            raise ValueError("Invalid departure module or area")
+        if not isinstance(args["room"], dict) or not isinstance(args["room"].get("locationId"), str):
+            raise ValueError("Invalid departure room")
+        finish = functools.partial(
+            _finish_departure, **args,
+            history_file=os.path.join(snapshot, "conversation_history.json"),
+            tracker_file=os.path.join(snapshot, "party_tracker.json"),
+        )
+        area_id, module = args["area_id"], args["module"]
+    except (FileNotFoundError, ValueError, KeyError) as exc:
+        error(f"FAILURE: Invalid leftover departure: {snapshot}", exception=exc,
               category="file_operations")
-    shutil.rmtree(snapshot, ignore_errors=True)
+        shutil.rmtree(snapshot)
+        return None
+    try:
+        compute = _prepare_departure(snapshot, finish, area_id, module)
+    except (OSError, ValueError) as exc:
+        error(f"FAILURE: Could not prepare leftover departure: {snapshot}", exception=exc,
+              category="file_operations")
+        return None
+
+    def work() -> after_move.Apply:
+        try:
+            apply_area, remove = compute()
+        except (TimeoutError, subprocess.TimeoutExpired):
+            raise
+        except Exception as exc:
+            error(f"FAILURE: Leftover departure replay failed: {snapshot}", exception=exc,
+                  category="file_operations")
+            # Drop an ordinary failed replay at the apply barrier. A timed-out
+            # or abandoned job never runs this callback, so its snapshot stays.
+            return functools.partial(shutil.rmtree, snapshot)
+
+        def apply() -> None:
+            apply_area()
+            remove()
+
+        return apply
+
+    return work
 
 
 def _departure_age(snapshot: str) -> float:
@@ -373,12 +494,15 @@ def _departure_age(snapshot: str) -> float:
 def finish_leftover_departures() -> None:
     """TABLETOP MODE: at game start, finish cleanups that never completed."""
     after_move.join()  # no live snapshot may be taken for a leftover
-    leftovers = sorted(after_move.departure_snapshots(), key=_departure_age)
-    if not leftovers:
-        return
-    # As an after-move job: time limit, and save/load/reset wait for it.
-    after_move.start(lambda: [_replay_departure(snapshot) for snapshot in leftovers])
-    after_move.join()
+    deadline = time.monotonic() + after_move.LIMIT_SECONDS
+    for snapshot in sorted(after_move.departure_snapshots(), key=_departure_age):
+        if time.monotonic() >= deadline:
+            warning("DEPARTURE: Remaining snapshots will be retried at the next start", category="file_operations")
+            break
+        work = _replay_departure(snapshot)
+        if work is not None:
+            after_move.start(work)
+            after_move.join(max(0.0, deadline - time.monotonic()))
 
 
 def handle_location_transition(
