@@ -358,6 +358,9 @@ def prepare_canonical_character_write(
         return ensure_stable_character_id(current.copy())
     updated = submitted.copy()
     updated.pop(LIFE_TRANSITIONS_FIELD, None)
+    # TABLETOP MODE: A new character keeps the ID it is created with.
+    if not exists:
+        ensure_stable_character_id(updated)
     if not isinstance(current, dict):
         if delivered_transitions is not None:
             raise SafeWriteRejected("Life transition evidence requires an existing character sheet")

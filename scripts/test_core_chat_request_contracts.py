@@ -1187,6 +1187,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "typed_message": typed,
                             "user_input_text": "fixture input",
                             "validation_prompt_text": "fixture validation",
+                            "gift_turn": None,
                             "retry_correction_note": None,
                             "retry_count": 0,
                             "terminal_llm_failure": False,

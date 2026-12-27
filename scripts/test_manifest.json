@@ -117,6 +117,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_character_keeps_id.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_compression_one_chain.py",
       "kind": "unittest",
       "tier": "core",
@@ -130,6 +139,15 @@
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_gift_moves_item.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": ["core_chat_test_safety"],
       "provider_network_markers": [],
       "browser_markers": [],
       "needs_config": false

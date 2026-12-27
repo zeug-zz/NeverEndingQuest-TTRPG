@@ -76,8 +76,11 @@ from typing import Dict, List, Optional, Tuple, Any
 from utils.file_operations import safe_write_json, safe_read_json
 from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver
-from utils.campaign_identity import CAMPAIGN_FILE, get_or_create_campaign_instance_id, restore_campaign_state
+from utils.campaign_identity import (
+    CAMPAIGN_FILE, get_campaign_instance_id, get_or_create_campaign_instance_id, restore_campaign_state,
+)
 from utils.pc_manager import (
+    get_or_create_character_id,
     is_canonical_party_tracker_path,
     replace_party_tracker_data,
 )
@@ -135,6 +138,57 @@ def _has_registered_modules(path: str) -> bool:
     """True when the registry on disk is readable and lists a module."""
     registry = safe_read_json(path)
     return isinstance(registry, dict) and bool(registry.get("modules"))
+
+
+# TABLETOP MODE: A character keeps its ID across Save and Load.
+def _live_sheets() -> Dict[str, Dict[str, Any]]:
+    """Readable live sheets in characters/, keyed by repository-relative path."""
+    sheets = {}
+    for path in sorted(Path("characters").glob("*.json")):
+        if ".backup" in path.name or ".bak" in path.name or path.is_symlink() or not path.is_file():
+            continue
+        data = safe_read_json(str(path))
+        if isinstance(data, dict) and data:
+            sheets[path.as_posix()] = data
+    return sheets
+
+
+def _running_character_ids() -> Tuple[Optional[str], Dict[str, Tuple[str, str]]]:
+    """Return the running campaign ID and each sheet's (name, character_id)."""
+    ids = {
+        path: (data.get("name"), data["character_id"])
+        for path, data in _live_sheets().items()
+        if data.get("character_id") not in (None, "")
+    }
+    try:
+        return get_campaign_instance_id(), ids
+    except ValueError as e:
+        warning(f"FILE_OP: Running campaign state is unreadable; no IDs carried over: {e}", category="save_game")
+        return None, {}
+
+
+def _keep_running_character_ids(
+    save_path: str, restored_files: List[str], campaign_id: Optional[str], ids: Dict[str, Tuple[str, str]],
+) -> List[str]:
+    """Give restored sheets without an ID the running one; return failed paths."""
+    saved_campaign = safe_read_json(f"{save_path}/{CAMPAIGN_FILE}")
+    saved_id = saved_campaign.get("campaign_instance_id") if isinstance(saved_campaign, dict) else None
+    if saved_id and saved_id != campaign_id:
+        return []
+    sheets = _live_sheets()
+    used = {data.get("character_id") for data in sheets.values()}
+    failed = []
+    for path, data in sheets.items():
+        if path not in restored_files or data.get("character_id") not in (None, "") or path not in ids:
+            continue
+        name, character_id = ids[path]
+        if data.get("name") != name or character_id in used:
+            continue
+        if not safe_write_json(path, {**data, "character_id": character_id}):
+            failed.append(path)
+            continue
+        used.add(character_id)
+    return failed
 
 
 class SaveGameManager:
@@ -1052,8 +1106,12 @@ class SaveGameManager:
         after_move.join()  # TABLETOP MODE
         try:
             # TABLETOP MODE: Capture an existing legacy campaign's minted scope in the save.
-            if os.path.exists(CAMPAIGN_FILE) and get_or_create_campaign_instance_id() is None:
+            if get_or_create_campaign_instance_id() is None:
                 return False, "Failed to persist campaign instance identity"
+            # TABLETOP MODE: The saved copy of every sheet carries its character_id.
+            for sheet_path in _live_sheets():
+                if get_or_create_character_id(sheet_path) is None:
+                    warning(f"FILE_OP: No character_id could be kept for {sheet_path}", category="save_game")
             # Create save directory
             save_path = self._create_save_directory()
             self.last_save_path = save_path
@@ -1748,6 +1806,9 @@ class SaveGameManager:
             if memory_result.get("status") == "error":
                 return False, f"Memory package restore failed: {memory_result.get('message')}"
 
+            # TABLETOP MODE: read before cleanup removes the running sheets.
+            running_campaign_id, running_ids = _running_character_ids()
+
             # Copy current essential files to backup
             essential_files = self.get_essential_files()
             backed_up_files = []
@@ -1908,6 +1969,12 @@ class SaveGameManager:
             if CAMPAIGN_FILE in failed_files:
                 self._put_memory_back(memory_backup)
                 return False, "Campaign state restore failed"
+
+            # TABLETOP MODE: an older save's sheet keeps the running character_id.
+            unkept = _keep_running_character_ids(save_path, restored_files, running_campaign_id, running_ids)
+            if unkept:
+                error(f"FAILURE: Could not keep character_id for: {unkept}", category="save_game")
+                failed_files.extend(unkept)
 
             # TABLETOP MODE: Set up restore context for fork-on-first-save behavior
             self._setup_restore_context(metadata)
