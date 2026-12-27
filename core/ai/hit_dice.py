@@ -48,7 +48,9 @@ def set_rest_window(short: bool) -> None:
             sheet = get_character_state(member)
             if sheet and not _refusal(sheet):
                 print(f"Dungeon Master: {sheet['name']} has {sheet.get('hitDiceRemaining', sheet['level'])}"
-                      f" of {sheet['level']} hit dice ({sheet['hitPoints']} of {sheet['maxHitPoints']} HP)."
+                      # TABLETOP MODE: The noun agrees with the printed total.
+                      f" of {sheet['level']} hit {'die' if sheet['level'] == 1 else 'dice'}"
+                      f" ({sheet['hitPoints']} of {sheet['maxHitPoints']} HP)."
                       " Type /hd 1 to spend one.", flush=True)
 
 
@@ -85,7 +87,8 @@ def handle_hit_dice(text: str) -> str | None:
         return usage
     remaining = sheet.get("hitDiceRemaining", sheet["level"])
     if count > remaining:
-        return f"{sheet['name']} has only {remaining} hit dice left."
+        # TABLETOP MODE: One remaining die is singular.
+        return f"{sheet['name']} has only {remaining} hit {'die' if remaining == 1 else 'dice'} left."
     con = (sheet["abilities"]["constitution"] - 10) // 2
     rolls = rolls or [_dice.randint(1, die) for _ in range(count)]
     healed = min(sheet["maxHitPoints"] - sheet["hitPoints"], sum(max(1, r + con) for r in rolls))
@@ -93,4 +96,6 @@ def handle_hit_dice(text: str) -> str | None:
     if not update_character_info(actor, "", character_role="player", ops=ops):
         return "Could not save the hit dice spend."
     return (f"{sheet['name']} spends {count} hit {'die' if count == 1 else 'dice'} and regains {healed} HP"
-            f" ({sheet['hitPoints'] + healed} of {sheet['maxHitPoints']} HP). {remaining - count} hit dice left.")
+            # TABLETOP MODE: One remaining die is singular.
+            f" ({sheet['hitPoints'] + healed} of {sheet['maxHitPoints']} HP). "
+            f"{remaining - count} hit {'die' if remaining - count == 1 else 'dice'} left.")
