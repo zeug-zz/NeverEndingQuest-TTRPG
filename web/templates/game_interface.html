@@ -7612,6 +7612,18 @@
             }
         }
 
+        // TABLETOP MODE: display-only weapon damage text ("1d6-1", "1d8", "1d4+1"); folds a bonus written into the dice string.
+        function formatWeaponDamage(damageDice, damageBonus) {
+            const text = String(damageDice ?? '').trim();
+            const match = /^(\d+d\d+)(?:\s*([+-])\s*(\d+))?$/.exec(text);
+            const base = match ? match[1] : text;
+            const sign = match && match[2] === '-' ? -1 : 1;
+            const inline = match && match[3] ? sign * Number(match[3]) : 0;
+            const total = inline + (Number(damageBonus) || 0);
+            if (total === 0) return base;
+            return `${base}${total > 0 ? '+' : '-'}${Math.abs(total)}`;
+        }
+
         function displayCharacterStats(data, error) {
             // TABLETOP MODE: Null-guard first with deterministic waiting/error states
             const container = document.getElementById('stats-content');
@@ -7814,7 +7826,7 @@
                 html += '<div class="stat-group"><h4>Weapons & Attacks</h4><div class="stat-group-content">';
                 data.attacksAndSpellcasting.forEach(weapon => { 
                     const description = escapeLegacyHtml(weapon.description || 'No description available.');
-                    const damageString = weapon.damage || `${weapon.damageDice}+${weapon.damageBonus}`;
+                    const damageString = formatWeaponDamage(weapon.damageDice, weapon.damageBonus);
                     html += `<div class="feature-item" data-tooltip-title="${escapeLegacyHtml(weapon.name)}" data-tooltip-content="${description}">
                                 <span class="feature-name" style="color: #4CAF50;">${escapeLegacyHtml(weapon.name)} (${damageString})</span>
                              </div>`; 
@@ -8203,9 +8215,10 @@
             const areaDisplay = data.currentArea || 'Unknown Area';
             locationName.textContent = locationDisplay;
             locationName.title = `${locationDisplay} (${areaDisplay})`;
-            const timeStr = data.time ? `${data.day} ${data.month} ${data.year} - ${data.time}` : 'Time Unknown';
-            const idStr = data.currentLocationId ? `[${data.currentAreaId}:${data.currentLocationId}]` : '';
-            locationDetails.textContent = `${timeStr} ${idStr}`;
+            // TABLETOP MODE: header shows hours and minutes only; no area/location codes.
+            const clock = data.time ? String(data.time).split(':').slice(0, 2).join(':') : '';
+            const timeStr = data.time ? `${data.day} ${data.month} ${data.year} - ${clock}` : 'Time Unknown';
+            locationDetails.textContent = timeStr;
             
             // Update time-of-day image based on game time
             updateTimeOfDayImage(data.time);
