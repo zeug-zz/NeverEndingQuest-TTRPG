@@ -95,6 +95,7 @@ from utils.player_lines import (
     player_line,
     split_player_block,
 )
+from utils.pronouns import pronoun_sentence
 
 # Set script name for logging
 set_script_name("cumulative_summary")
@@ -408,12 +409,14 @@ def _write_diary_page(
     facts = "\n".join(
         _diary_fact_lines(location_name, party_tracker_data, messages=messages, recovered=recovered)
     )
+    page_content = f"FACTS\n{facts}\n\nRECORD\n{_scene_transcript(location_name, messages)}"
+    # TABLETOP MODE: Pronouns are outbound context, not part of the saved record.
+    sentence = pronoun_sentence(party_tracker_data)
+    if sentence:
+        page_content += "\n" + sentence
     page_messages = [
         {"role": "system", "content": _diary_page_system(location_name)},
-        {
-            "role": "user",
-            "content": f"FACTS\n{facts}\n\nRECORD\n{_scene_transcript(location_name, messages)}",
-        },
+        {"role": "user", "content": page_content},
     ]
     try:
         observer = make_legacy_receipt_observer(
@@ -698,6 +701,11 @@ def generate_location_summary(
     facts = "\n".join(
         _diary_fact_lines(location_name, party_tracker_data, messages=messages, recovered=recovered)
     )
+    memory_content = f"FACTS\n{facts}\n\nRECORD\n{dialogue}"
+    # TABLETOP MODE: Pronouns are outbound context, not part of the saved record.
+    sentence = pronoun_sentence(party_tracker_data)
+    if sentence:
+        memory_content += "\n" + sentence
     # Create summary prompt
     messages = [
         {
@@ -724,7 +732,7 @@ Rules:
 - Say each thing once, in as few words as it takes. A quiet visit gets a few lines; never more than 380 words.
 The FACTS come from the game and outrank anything in the record.""",
         },
-        {"role": "user", "content": f"FACTS\n{facts}\n\nRECORD\n{dialogue}"},
+        {"role": "user", "content": memory_content},
     ]
 
     try:

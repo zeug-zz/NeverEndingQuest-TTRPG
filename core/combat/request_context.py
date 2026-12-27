@@ -11,6 +11,7 @@ from utils.character_identity import normalize_character_name
 from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import warning
 from utils.module_path_manager import ModulePathManager
+from utils.pronouns import pronoun_sentence
 
 PEOPLE_INSTRUCTIONS = """=== PEOPLE IN THIS FIGHT ===
 People fight for their own aims. When it suits the person and the fight they may talk, bargain, flee or yield; mindless creatures do not.
@@ -99,9 +100,10 @@ def with_combat_context(
     multi_pc_manager: Any,
 ) -> List[Dict[str, Any]]:
     """Return a copy with combat context after the leading system messages."""
+    sentence = pronoun_sentence(party_tracker_data)
     if not multi_pc_manager:
-        # The manager exists for every party size; without it nothing is added.
-        return messages
+        # TABLETOP MODE: Keep the stated pronouns even without a combat manager.
+        return _append_pronoun_sentence(messages, sentence)
     # Imported here: narrator memory pulls the AI SDK, which startup must not load.
     from core.memory.narrator_continuity import build_people_heard_block
 
@@ -114,4 +116,24 @@ def with_combat_context(
     ]
     index = next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
     added = [{"role": "system", "content": block} for block in blocks if block]
-    return messages[:index] + added + messages[index:]
+    return _append_pronoun_sentence(messages[:index] + added + messages[index:], sentence)
+
+
+def _append_pronoun_sentence(
+    messages: List[Dict[str, Any]], sentence: str,
+) -> List[Dict[str, Any]]:
+    # TABLETOP MODE: Keep this sentence in the request, not the saved turn.
+    if not sentence:
+        return messages
+    index = next(
+        (i for i in reversed(range(len(messages))) if messages[i].get("role") == "user"),
+        -1,
+    )
+    if index < 0 or not isinstance(messages[index].get("content"), str):
+        return messages
+    updated = list(messages)
+    updated[index] = {
+        **messages[index],
+        "content": messages[index]["content"] + "\n" + sentence,
+    }
+    return updated

@@ -3834,6 +3834,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_pronouns.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_provider_attempt_budget.py",
       "kind": "unittest",
       "tier": "core",
