@@ -1296,6 +1296,14 @@ NO_PLAYER_FIGHT_NOTE = (
     "shove or blow between player characters with a check and at most a scratch "
     "through updateCharacterInfo. Do not send createEncounter for it."
 )
+# TABLETOP MODE: Recover once after an encounter builder failure.
+ENCOUNTER_BUILDER_FAILED_NOTE = (
+    "[SYSTEM] No fight could be set up. Your narration was already shown; do not repeat it. "
+    "Tell what happens next without a fight, and do not send createEncounter for this."
+)
+# TABLETOP MODE: An overpowered invention stays real; redirect, never weaken it.
+INVENTED_FOE_TOO_MIGHTY_SUFFIX = "The creature is real and far too strong for an open fight: show its might, " \
+    "never shrink it, and leave the party something to do: talk, bargain, hide, run, or come back stronger."
 
 
 def _enemy_person_name(label: Any) -> Any:
@@ -1314,6 +1322,18 @@ def _note_given_this_turn(history: list, note: str) -> bool:
         if message.get("content") == note:
             return True
     return False
+
+
+def _encounter_builder_failure(history: list, detail: str, built: bool = False, builder_stdout: str = "") -> dict:
+    error(f"[SYSTEM] {detail}", category="combat_processing")
+    note_suffix = " " + INVENTED_FOE_TOO_MIGHTY_SUFFIX if "invented_foe_too_mighty" in str(builder_stdout or "") else ""
+    note = ENCOUNTER_BUILDER_FAILED_NOTE + note_suffix
+    notes = (ENCOUNTER_BUILDER_FAILED_NOTE,
+             ENCOUNTER_BUILDER_FAILED_NOTE + " " + INVENTED_FOE_TOO_MIGHTY_SUFFIX)
+    if built or any(_note_given_this_turn(history, candidate) for candidate in notes):
+        return {"status": "error", "error_message": detail}
+    return {"status": "needs_response", "needs_update": True,
+            "response_data": {"note_after_reply": note}}
 
 
 def _get_active_combat_owner(party_tracker_data: Dict[str, Any]) -> str:
@@ -1624,6 +1644,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                 category="combat_processing",
             )
 
+        builder_succeeded = False  # TABLETOP MODE: Do not narrate away a fight already built.
         try:
             print("[DEBUG ACTION_HANDLER] Calling combat_builder.py...")
             debug(
@@ -1659,7 +1680,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             )
 
             print(f"[DEBUG ACTION_HANDLER] Checking for success in output...")
-            if "Encounter successfully built and saved to" in result.stdout:
+            if builder_succeeded := "Encounter successfully built and saved to" in result.stdout:
                 info(
                     "SUCCESS: Combat encounter created successfully",
                     category="combat_processing",
@@ -2062,7 +2083,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                         error_detail = f"Combat encounter creation failed: Monster '{monster_name}' is referenced in module content but missing stat file '{expected_file}'. Add the monster stat file or correct the reference."
                     elif "Failed to generate encounter" in result.stdout:
                         error_detail = "Combat encounter creation failed. Check game logs for details."
-                return {"status": "error", "error_message": error_detail}
+                return _encounter_builder_failure(conversation_history, error_detail, builder_stdout=result.stdout)
 
         except subprocess.CalledProcessError as e:
             print(f"Error occurred while running combat_builder.py: {e}")
@@ -2075,10 +2096,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                 status_ready()
             except Exception:
                 pass
-            return {
-                "status": "error",
-                "error_message": f"Combat builder subprocess failed: {e}",
-            }
+            return _encounter_builder_failure(
+                conversation_history, f"Combat builder subprocess failed: {e}", builder_succeeded, e.stdout or "",
+            )
         except Exception as e:
             print(f"Unexpected error occurred: {e}")
             import traceback
@@ -2091,10 +2111,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                 status_ready()
             except Exception:
                 pass
-            return {
-                "status": "error",
-                "error_message": f"Unexpected error during encounter creation: {e}",
-            }
+            return _encounter_builder_failure(conversation_history, f"Unexpected error during encounter creation: {e}", builder_succeeded)
 
     elif action_type == ACTION_UPDATE_TIME:
         status_advancing_time()

@@ -180,6 +180,15 @@
       "needs_config": true
     },
     {
+      "path": "scripts/test_invented_foes.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_last_heard_message_build.py",
       "kind": "unittest",
       "tier": "core",

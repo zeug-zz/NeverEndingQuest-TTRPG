@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from utils.module_path_manager import ModulePathManager
 from utils.enhanced_logger import info, warning
@@ -339,8 +339,7 @@ def _canonical_name_from_slug(slug: str, sources: List[Dict[str, Any]]) -> str:
 LEADER_BLOCK_MIN_AVERAGE_LEVEL = 3
 
 
-def _leader_block_allowed() -> bool:
-    """True when the readable party levels average at least the leader threshold."""
+def _average_party_level() -> float:
     tracker = _load_json_file("party_tracker.json") or {}
     levels: List[int] = []
     for member in tracker.get("partyMembers") or []:
@@ -348,7 +347,12 @@ def _leader_block_allowed() -> bool:
         level = (_load_json_file(os.path.join("characters", sheet_name)) or {}).get("level")
         if isinstance(level, int) and not isinstance(level, bool) and level >= 1:
             levels.append(level)
-    return bool(levels) and sum(levels) / len(levels) >= LEADER_BLOCK_MIN_AVERAGE_LEVEL
+    return sum(levels) / len(levels) if levels else 0
+
+
+def _leader_block_allowed() -> bool:
+    """True when the readable party levels average at least the leader threshold."""
+    return _average_party_level() >= LEADER_BLOCK_MIN_AVERAGE_LEVEL
 
 
 def _nearest_in_family(requested_slug: str, candidates: List[str], leader_block: bool) -> str:
@@ -363,8 +367,10 @@ def _nearest_in_family(requested_slug: str, candidates: List[str], leader_block:
     return min(candidates, key=distance)
 
 
-def role_block_for_person(module_name: str, person_name: str) -> Optional[str]:
-    """Return the stat block for a named person's role, placed in the module, or None."""
+def role_block_for_person(
+    module_name: str, person_name: str, *, has_block: Optional[Callable[[str], bool]] = None
+) -> Optional[str]:
+    """Choose a named person's role block; hydrate it only without a combat block filter."""
     # TABLETOP MODE: A ranger or bandit does not fight as a 4 HP commoner.
     module_slug = str(module_name or "").replace(" ", "_")
     path_manager = ModulePathManager(module_slug)
@@ -376,11 +382,12 @@ def role_block_for_person(module_name: str, person_name: str) -> Optional[str]:
         if words and full[-len(words):] == words:
             words = full  # "Rusk" -> "Captured Bandit Leader Rusk"
             break
-    authority = build_module_monster_authority(module_slug)
-    lookup = load_monster_compendium_lookup()
+    authority = {} if has_block else build_module_monster_authority(module_slug)
+    lookup = {} if has_block else load_monster_compendium_lookup()
     for block in [b for word in words for b in PERSON_ROLE_BLOCKS.get(word, ())]:
-        found: Dict[str, Optional[Dict[str, Any]]] = {}
-        for slug in (block, f"{block}_captain", f"{block}_chief"):
+        slugs = (block, f"{block}_captain", f"{block}_chief")
+        found: Dict[str, Optional[Dict[str, Any]]] = {slug: None for slug in slugs if has_block and has_block(slug)}
+        for slug in () if has_block else slugs:
             path = find_reusable_monster_path(module_slug, slug)
             payloads = [_load_json_file(path) if path else None, lookup.get(slug)]
             payload = next(filter(_is_hydration_schema_sufficient, payloads), None)
@@ -395,8 +402,64 @@ def role_block_for_person(module_name: str, person_name: str) -> Optional[str]:
     return None
 
 
+# TABLETOP MODE: Combat can borrow mechanics without renaming the narrated foe.
+STAND_IN_KIN = {
+    **dict.fromkeys(("dog", "hound", "mutt", "cur"), ("jackal", "mastiff", "wolf")),
+    "rat": ("giant_rat",),
+    **dict.fromkeys(("spider", "arachnid"), ("giant_spider",)),
+    **dict.fromkeys(("thief", "brigand", "raider", "thug", "robber", "cutthroat"), ("bandit",)),
+    **dict.fromkeys(("soldier", "watchman", "sentry", "militia"), ("guard",)),
+}
+
+
+def _combat_stand_in(
+    module: str, name: str, slug: str, tokens: List[str], candidates: List[str], leader: bool
+) -> Dict[str, Any]:
+    cap = max(1, _average_party_level())
+    wants_leader = leader and bool(LEADER_TOKENS.intersection(tokens))
+    paths: Dict[str, Optional[str]] = {}
+
+    def block_path(block: str) -> Optional[str]:
+        def eligible(path: str) -> bool:
+            payload = _load_json_file(path) or {}
+            cr = payload.get("challengeRating")
+            words = _tokenize_monster_slug(block + "_" + normalize_monster_identity(payload.get("name")))
+            return (_is_hydration_schema_sufficient(payload)
+                    and type(payload.get("hitPoints")) is int
+                    and type(cr) in (int, float) and 0 <= cr <= cap
+                    and (wants_leader or not LEADER_TOKENS.intersection(words)))
+
+        if block not in paths:
+            local = os.path.join(ModulePathManager(module).module_dir, "monsters", f"{block}.json")
+            paths[block] = local if eligible(local) else find_reusable_monster_path(
+                module, block, eligible=eligible)
+        return paths[block]
+
+    if slug in _load_known_npc_names(module):
+        chosen = role_block_for_person(module, name, has_block=lambda block: bool(block_path(block)))
+        chosen = chosen or ORDINARY_PERSON_SLUG
+    else:
+        core = [word for word in tokens if word not in GENERIC_MONSTER_MODIFIER_TOKENS
+                | LEADER_TOKENS | {"wild"}]
+        if core and core[-1].endswith("s") and not core[-1].endswith("ss"):
+            core[-1] = core[-1][:-1]
+        head = core[-1] if core else ""
+        viable = list(filter(block_path, candidates))
+        ranked = filter(None, ("_".join(core), head, *STAND_IN_KIN.get(head, ())))
+        chosen = _nearest_in_family(slug, viable, leader) if viable else next(filter(block_path, ranked), "")
+
+    mode = "stand_in" if chosen else "invented"
+    return {
+        "module_name": module, "requested_name": name, "requested_slug": slug,
+        "canonical_name": chosen.replace("_", " ").title() if chosen else name,
+        "canonical_slug": chosen or slug, "authorized": bool(slug),
+        "resolution_mode": mode, "reason": mode, "sources": [], "candidates": candidates,
+        "stand_in_path": paths.get(chosen),
+    }
+
+
 def resolve_authorized_monster_reference(
-    module_name: str, monster_name: str
+    module_name: str, monster_name: str, *, stand_in: bool = False
 ) -> Dict[str, Any]:
     """Resolve monster reference to canonical authored identity when deterministic."""
     module_slug = str(module_name or "").replace(" ", "_")
@@ -477,6 +540,8 @@ def resolve_authorized_monster_reference(
         }
 
     if len(subset_candidates) > 1:
+        if stand_in:
+            return _combat_stand_in(module_slug, requested_name, requested_slug, requested_tokens, subset_candidates, leader_block)
         return {
             "module_name": module_slug,
             "requested_name": requested_name,
@@ -515,6 +580,8 @@ def resolve_authorized_monster_reference(
             "candidates": near,
         }
 
+    if stand_in:
+        return _combat_stand_in(module_slug, requested_name, requested_slug, requested_tokens, [], leader_block)
     return {
         "module_name": module_slug,
         "requested_name": requested_name,
@@ -529,7 +596,8 @@ def resolve_authorized_monster_reference(
     }
 
 
-def find_reusable_monster_path(module_name: str, monster_name: str) -> Optional[str]:
+def find_reusable_monster_path(module_name: str, monster_name: str, *,
+                              eligible: Optional[Callable[[str], bool]] = None) -> Optional[str]:
     """Find a reusable existing monster JSON with the same normalized slug."""
     slug = normalize_monster_identity(monster_name)
     current_module = str(module_name or "").replace(" ", "_")
@@ -543,7 +611,7 @@ def find_reusable_monster_path(module_name: str, monster_name: str) -> Optional[
         candidate_path = os.path.join(
             modules_root, module_dir_name, "monsters", f"{slug}.json"
         )
-        if os.path.exists(candidate_path):
+        if os.path.exists(candidate_path) and (eligible is None or eligible(candidate_path)):
             return candidate_path
     return None
 
@@ -771,11 +839,13 @@ def materialize_authorized_monster_file(
     compendium_lookup: Optional[Dict[str, Dict[str, Any]]] = None,
     allow_generation: bool = True,
     dry_run: bool = False,
+    *,
+    stand_in: bool = False,
 ) -> Dict[str, Any]:
     """Ensure an authorized monster file exists in the active module."""
     module_slug = str(module_name or "").replace(" ", "_")
     path_manager = ModulePathManager(module_slug)
-    resolved_reference = resolve_authorized_monster_reference(module_slug, monster_name)
+    resolved_reference = resolve_authorized_monster_reference(module_slug, monster_name, stand_in=stand_in)
     canonical_slug = resolved_reference.get("canonical_slug") or resolved_reference.get(
         "requested_slug"
     )
@@ -813,8 +883,10 @@ def materialize_authorized_monster_file(
             "bestiary_missing": True,
         }
 
+    stand_in_path = resolved_reference.get("stand_in_path")
+    invented = resolved_reference["resolution_mode"] == "invented"
     existing_missing_fields: List[str] = []
-    if os.path.exists(target_path):
+    if not invented and (not stand_in_path or stand_in_path == target_path) and os.path.exists(target_path):
         existing_payload = _load_json_file(target_path)
         if _is_hydration_schema_sufficient(existing_payload):
             return {
@@ -839,7 +911,7 @@ def materialize_authorized_monster_file(
             category="combat_builder",
         )
 
-    reusable_path = find_reusable_monster_path(module_slug, canonical_name)
+    reusable_path = stand_in_path or (None if invented else find_reusable_monster_path(module_slug, canonical_name))
     if reusable_path:
         reusable_payload = _load_json_file(reusable_path)
         if _is_hydration_schema_sufficient(reusable_payload):
@@ -875,7 +947,7 @@ def materialize_authorized_monster_file(
             category="combat_builder",
         )
 
-    bestiary_entry = lookup.get(str(canonical_slug or "").strip())
+    bestiary_entry = None if invented else lookup.get(str(canonical_slug or "").strip())
     if isinstance(bestiary_entry, dict) and _is_hydration_schema_sufficient(bestiary_entry):
         write_ok = True if dry_run else _write_json_atomic(target_path, bestiary_entry)
         if write_ok and (dry_run or os.path.exists(target_path)):
@@ -1053,6 +1125,12 @@ def materialize_authorized_monster_file(
         }
 
     if result.returncode == 0 and os.path.exists(target_path):
+        if invented:
+            challenge_rating = (_load_json_file(target_path) or {}).get("challengeRating")
+            if type(challenge_rating) not in (int, float) or not 0 <= challenge_rating <= _average_party_level() + 2:
+                os.remove(target_path)
+                return {"ok": False, "error_class": "invented_foe_too_mighty",
+                        "error_message": "Generated invented foe has unreadable or excessive CR.", "target_path": target_path}
         info(
             f"TABLETOP MODE: Hydrated authorized monster '{monster_name}' as canonical '{canonical_name}' into {target_path}",
             category="combat_builder",

@@ -3665,7 +3665,12 @@ def _commit_normal_combat_turn(
                 pass
 
         post_commit_observer = observe_normal_commit_hp
-    return commit_combat_turn(
+    # TABLETOP MODE: A model-resolved PC hit may bypass the command event ledger.
+    # Compare committed HP, never candidate prose or unapplied operations.
+    manager = get_combat_manager()
+    before_pc_turn = (safe_json_load(str(encounter_path))
+                      if manager is not None and manager.combat_phase == "PC_PHASE" else None)
+    result = commit_combat_turn(
         encounter_id,
         turn_id,
         str(encounter_path),
@@ -3679,6 +3684,10 @@ def _commit_normal_combat_turn(
         manifest_writer=manifest_writer,
         post_commit_observer=post_commit_observer,
     )
+    if isinstance(before_pc_turn, dict) and not result.replayed:
+        from core.combat.enemy_turn import record_pc_enemy_hp_loss
+        record_pc_enemy_hp_loss(before_pc_turn, result.encounter_data, manager, result.applied_id)
+    return result
 
 
 def run_combat_simulation(encounter_id, party_tracker_data, location_info):

@@ -116,6 +116,7 @@ class FailedSetupLineTest(unittest.TestCase):
                                      action, create=True), \
                         redirect_stdout(output):
                     main.process_ai_response(reply, {"partyMembers": party}, {}, [])
+                self.assertEqual(ENCOUNTER_FAILED_LINE, "The moment passes without a fight. Type your line to go on.")
                 self.assertEqual(output.getvalue().count(ENCOUNTER_FAILED_LINE), 1)
                 self.assertEqual(action.call_count, 1)
 

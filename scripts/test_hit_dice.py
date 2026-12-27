@@ -129,6 +129,18 @@ class HitDiceTests(unittest.TestCase):
             self.assertIn(message, handle_hit_dice("/hd"))
             self.assertEqual(self.sheet(), before)
 
+    def test_singular_remaining_die_and_level_one_offer(self):
+        # TABLETOP MODE: Printed balances agree at one, in 1-PC and 4-PC parties.
+        for size in (1, 4):
+            self.party(size)
+            update_party_tracker(lambda tracker: tracker.update(active_character="Chronos"))
+            self.write_sheet(hitDiceRemaining=2)
+            self.rest()
+            self.assertIn("1 hit die left", handle_hit_dice("/hd 1 1"))
+            self.assertIn("only 1 hit die left", handle_hit_dice("/hd 2"))
+            self.write_sheet(level=1, hitDiceRemaining=1)
+            self.assertIn("has 1 of 1 hit die", self.rest())
+
     def test_window_closes_on_move_combat_and_long_rest(self):
         self.party(1)
         self.rest()
