@@ -56,6 +56,12 @@ class InventedFoesTest(unittest.TestCase):
         _write("party_tracker.json", tracker)
         return tracker
 
+    def _generated(self, name, payload):
+        def generate(args, **kwargs):
+            _write(f"modules/Here/monsters/{combat_builder.format_type_name(name)}.json", payload)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        self.runner.side_effect = generate
+
     def test_dog_variants_keep_names_and_duplicates_without_generation(self):
         _write("modules/Elsewhere/monsters/wolf.json", _block("Wolf"))
         self.assertFalse(authority.resolve_authorized_monster_reference("Here", "Dog")["authorized"])
@@ -157,12 +163,65 @@ class InventedFoesTest(unittest.TestCase):
         self.assertEqual(result["display_name"], "Glimmerbug")
         self.runner.assert_called_once()
 
+    def test_over_cap_invented_foe_is_deleted_and_fight_refused_for_one_and_four_pcs(self):
+        for count in (1, 4):
+            with self.subTest(count=count):
+                tracker = self._party(count)
+                self._generated("Glimmerbug", _block("Glimmerbug", cr=4))
+                with patch.object(combat_builder, "get_current_location", return_value="RO01"), \
+                        patch.object(combat_builder, "get_next_encounter_number", return_value=1), \
+                        patch.object(combat_builder, "backup_player_file"):
+                    encounter = combat_builder.generate_encounter(
+                        {"player": tracker["active_character"], "npcs": [], "monsters": ["Glimmerbug"]})
+                self.assertIsNone(encounter)
+                self.assertFalse(Path("modules/Here/monsters/glimmerbug.json").exists())
+
+    def test_invented_foe_at_party_cap_builds_for_one_and_four_pcs(self):
+        for count in (1, 4):
+            with self.subTest(count=count):
+                self._party(count)
+                self._generated("Glimmerbug", _block("Glimmerbug", cr=3))
+                result = combat_builder.load_or_create_monster("Glimmerbug")
+                self.assertEqual(result["monster_data"]["challengeRating"], 3)
+
+    def test_unreadable_invented_foe_rating_is_deleted_for_one_and_four_pcs(self):
+        for count in (1, 4):
+            for rating in (None, "unknown"):
+                with self.subTest(count=count, rating=rating):
+                    self._party(count)
+                    payload = _block("Glimmerbug")
+                    if rating is None:
+                        payload.pop("challengeRating")
+                    else:
+                        payload["challengeRating"] = rating
+                    self._generated("Glimmerbug", payload)
+                    self.assertIsNone(combat_builder.load_or_create_monster("Glimmerbug"))
+                    self.assertFalse(Path("modules/Here/monsters/glimmerbug.json").exists())
+
+    def test_borrowed_and_authored_foes_above_cap_are_unchanged(self):
+        for count in (1, 4):
+            with self.subTest(count=count):
+                self._party(count)
+                Path("modules/Here/monsters/bandit.json").unlink(missing_ok=True)
+                Path("modules/Here/monsters/dragon.json").unlink(missing_ok=True)
+                strong = _block("Bandit", cr=10)
+                _write("modules/Elsewhere/monsters/bandit.json", strong)
+                _write("data/bestiary/monster_compendium.json", {"monsters": [strong]})
+                borrowed = authority.materialize_authorized_monster_file(
+                    "Here", "Bandit Leader", "", stand_in=True)
+                self.assertTrue(borrowed["ok"], borrowed)
+                self.assertEqual(borrowed["resolution_mode"], "same_family")
+                _write("modules/Here/monsters/dragon.json", _block("Dragon", cr=10))
+                authored = authority.materialize_authorized_monster_file(
+                    "Here", "Dragon", "", stand_in=True)
+                self.assertTrue(authored["ok"], authored)
+                self.assertEqual(authored["resolution_mode"], "exact")
+                self.assertEqual(self.runner.call_count, 0)
+
     def test_failed_builder_requests_one_note_then_returns_error(self):
         handler = _action_handler()
         tracker = self._party(4)
-        note = ("[SYSTEM] No fight could be set up. Your narration was already shown; "
-                "do not repeat it. Tell what happens next without a fight, and do not send "
-                "createEncounter for this.")
+        note = handler.ENCOUNTER_BUILDER_FAILED_NOTE
         for fault in (None, subprocess.CalledProcessError(1, "combat_builder.py"),
                       RuntimeError("Builder crashed")):
             with self.subTest(fault=fault), patch.object(
@@ -180,6 +239,33 @@ class InventedFoesTest(unittest.TestCase):
                 first = act(history)
                 self.assertEqual(first["status"], "needs_response")
                 self.assertEqual(first["response_data"]["note_after_reply"], note)
+                second = act(history + [{"role": "system", "content": note}])
+                self.assertEqual(second["status"], "error")
+                self.assertNotIn("response_data", second)
+
+    def test_mighty_foe_note_is_shown_once_for_one_and_four_pcs(self):
+        handler = _action_handler()
+        sentence = handler.INVENTED_FOE_TOO_MIGHTY_SUFFIX
+        output = "[COMBAT_BUILDER] invented_foe_too_mighty: rejected"
+        for count in (1, 4):
+            tracker = self._party(count)
+            with self.subTest(count=count), patch.object(
+                handler, "_is_tabletop_ownership_guard_active", return_value=False
+            ):
+                self.runner.side_effect = None
+                self.runner.return_value = subprocess.CompletedProcess([], 1, output, "Builder failed")
+
+                def act(history):
+                    action = {"action": "createEncounter", "parameters": {
+                        "player": tracker["active_character"], "npcs": [], "monsters": ["Dog"]}}
+                    return handler.process_action(action, tracker, {}, history)
+
+                history = [{"role": "user", "content": "What was that?"}]
+                first = act(history)
+                note = first["response_data"]["note_after_reply"]
+                self.assertEqual(first["status"], "needs_response")
+                self.assertEqual(note, handler.ENCOUNTER_BUILDER_FAILED_NOTE + " " + sentence)
+                self.assertEqual(note.count(sentence), 1)
                 second = act(history + [{"role": "system", "content": note}])
                 self.assertEqual(second["status"], "error")
                 self.assertNotIn("response_data", second)
