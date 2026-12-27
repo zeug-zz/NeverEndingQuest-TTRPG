@@ -220,7 +220,9 @@ def build_enemy_prompt(
             "strikes at what threatens a player character. The finishing blow and "
             "the leader belong to the players; hold back from likely finishing blows "
             "and leave the leader to them, unless a player explicitly asks for it "
-            "in the conversation. Follow that request, not an invented order.",
+            "in the conversation. Follow that request, not an invented order. Before a "
+            "companion attacks, compare its damage with that enemy's current HP; if "
+            "it would reach 0, the companion guards, distracts, binds, or warns instead.",
             "Python fact: enemy HP now: " + "; ".join("%s %s/%s" % (
                 c["name"], c.get("currentHitPoints"), c.get("maxHitPoints")) for c in foes),
             "Python fact: leader (unique highest maxHitPoints): " + (

@@ -622,6 +622,7 @@ class CompanionAttackTests(unittest.TestCase):
                     prompt = build_enemy_prompt(turn.encounter, turn.definitions, turn, [])
                 self.assertIn("The finishing blow and the leader belong to the players", prompt)
                 self.assertIn("unless a player explicitly asks", prompt)
+                self.assertIn("compare its damage with that enemy's current HP", prompt)
                 self.assertIn("leader (unique highest maxHitPoints): Giant Rat_1", prompt)
                 self.assertIn("Giant Rat_1 7/12; Giant Rat_2 7/7", prompt)
                 self.assertIn("<guards|distracts|binds|heals|warns|attacks>", prompt)

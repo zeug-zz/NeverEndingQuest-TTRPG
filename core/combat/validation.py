@@ -678,6 +678,13 @@ def validate_combat_response(
             "Still check attacks, dice-pool consumption, damage bonuses, HP deltas "
             "and narration against those facts: legacy enemy dice math is model-applied."
         ) % expected_round})
+    # TABLETOP MODE: Companion conduct is narrator guidance, not a rule to enforce.
+    if any(c.get("type") == "npc" for c in encounter_data.get("creatures", [])):
+        current_validation_entries.append({"role": "system", "content": (
+            "Python fact: companion conduct guidance (holding back, finishing blows, "
+            "the leader) is for the narrator and is never a reason to reject. Still "
+            "check damage math, HP and status."
+        )})
     if multi_pc_manager and authoritative_phase_context is not None:
         try:
             phase_context_json = json.dumps(
