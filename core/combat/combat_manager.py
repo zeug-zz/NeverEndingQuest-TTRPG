@@ -160,6 +160,7 @@ from config import (
 )
 from updates.update_character_info import update_character_info, normalize_character_name
 from utils.pc_manager import commit_active_character
+from utils.pronouns import pronoun_line
 from utils.character_state_hygiene import normalize_life_state_fields, get_supernatural_state_summary, public_character_sheet
 import updates.update_encounter as update_encounter
 import updates.update_party_tracker as update_party_tracker
@@ -2636,8 +2637,8 @@ def format_character_for_combat(char_data, char_type="player", role=None):
     else:
         skills_display = 'none'
 
-    # Build the formatted string (exactly matching conversation_utils format)
-    formatted_data = f"""{header}
+    # TABLETOP MODE: Include the sheet's stated pronouns in combat facts.
+    formatted_data = f"""{header} | {pronoun_line(char_data)}
 {type_line} | LVL: {char_data.get('level', 1)} | RACE: {char_data.get('race', 'Unknown')} | CLASS: {char_data.get('class', 'Unknown')} | ALIGN: {char_data.get('alignment', 'neutral')[:2].upper()} | BG: {char_data.get('background', 'None')}
 AC: {char_data.get('armorClass', 10)} | SPD: {char_data.get('speed', 30)}
 STATUS: {char_data.get('status', 'alive')} | CONDITION: {char_data.get('condition', 'none')} | AFFECTED: {', '.join(char_data.get('condition_affected', []))}
@@ -2788,8 +2789,8 @@ def format_npc_for_combat(npc_data, npc_role=None):
             f"{attack.get('damageDice', '1d4')} {attack.get('damageType', 'bludgeoning')})"
         )
 
-    # Build the formatted string (exactly matching conversation_utils format)
-    formatted_data = f"""NPC: {npc_data.get('name', 'Unknown')}
+    # TABLETOP MODE: Keep companion pronouns in the same facts as conversation_utils.
+    formatted_data = f"""NPC: {npc_data.get('name', 'Unknown')} | {pronoun_line(npc_data)}
 ROLE: {npc_role if npc_role else 'Adventurer'} | TYPE: {npc_data.get('character_type', 'npc').capitalize()} | LVL: {npc_data.get('level', 1)} | RACE: {npc_data.get('race', 'Unknown')} | CLASS: {npc_data.get('class', 'Unknown')} | ALIGN: {npc_data.get('alignment', 'neutral')[:2].upper()} | BG: {npc_data.get('background', 'None')}
 AC: {npc_data.get('armorClass', 10)} | SPD: {npc_data.get('speed', 30)}
 STATUS: {npc_data.get('status', 'alive')} | CONDITION: {npc_data.get('condition', 'none')} | AFFECTED: {', '.join(npc_data.get('condition_affected', []))}

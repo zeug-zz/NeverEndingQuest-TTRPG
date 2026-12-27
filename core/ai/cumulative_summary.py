@@ -82,6 +82,7 @@ from core.managers.status_manager import (
 )
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.location_context_hygiene import inject_location_provenance
+from utils.pronouns import pronoun_line
 from utils.llm_router import llm
 from utils.llm_runtime import make_legacy_receipt_observer
 # TABLETOP MODE: The journal follows what the players typed.
@@ -310,7 +311,7 @@ Tell it warmly, as a good storyteller retells an evening to the people who were 
 
 Tell only what the record says:
 - A "Player:" line is what a player typed for their character. What a character tried or asked happened only as far as the Dungeon Master's reply shows. A joke, boast, insult or claim stays that character's words; never state it as fact. Keep the players' best lines, quoted exactly.
-- Use "he" or "she" only where the record uses it for that person; otherwise use the name.
+- Use "he" or "she" only where the record uses it or the FACTS give it; otherwise use the name or "they".
 - Add no place, home, past, family or relationship, motive, feeling or object that the record does not give. A described feature, warning or possibility is not something that happened.
 - Where the record disagrees with itself, take the latest statement.
 - End where the record ends. If the party sets off for somewhere else, say they set off, not that they arrived.
@@ -352,7 +353,7 @@ def _diary_fact_lines(
     location_name: str, party_tracker_data: Any, *,
     messages: Optional[List[Dict[str, Any]]] = None, recovered: bool = False,
 ) -> List[str]:
-    """TABLETOP MODE: The game's facts for the diary page; unknown parts are left out."""
+    """TABLETOP MODE: Diary facts include stated pronouns; unknowns are left out."""
     from utils.authoritative_state_packet import unique_companions  # TABLETOP MODE: imported on use; loading it early splits the path finder module
 
     tracker = party_tracker_data if isinstance(party_tracker_data, dict) else {}
@@ -360,6 +361,8 @@ def _diary_fact_lines(
     players: List[str] = []
     companions: List[str] = []
     dead: List[str] = []
+    lines = [f"Place of this visit: {location_name}"]
+    lines.append("Pronouns: " + "; ".join(f"{name}: {pronoun_line(_character_sheet(module, name) or {})[10:]}" for name, _ in _party_entries(tracker.get("partyMembers")) + _party_entries(unique_companions(tracker.get("partyNPCs")))))
     for name, _role in _party_entries(tracker.get("partyMembers")):
         sheet = _character_sheet(module, name)
         # The sheet's own name gives the capitalisation; the tracker string is the fallback.
@@ -372,7 +375,6 @@ def _diary_fact_lines(
         if _is_dead(_character_sheet(module, name)):
             dead.append(name)
 
-    lines = [f"Place of this visit: {location_name}"]
     if players:
         lines.append("Player characters: " + ", ".join(players))
     # TABLETOP MODE: Recover these from this visit only, never today's encounter.
@@ -715,7 +717,7 @@ Players' words: lines and made-up names others will remember, quoted exactly, wi
 
 Rules:
 - Only what the record says. A "Player:" line is what a player typed; what was tried or asked happened only as far as the Dungeon Master's reply shows. A joke, boast or claim stays that character's words.
-- Use "he" or "she" only where the record does; otherwise use the name.
+- Use "he" or "she" only where the record does or the FACTS give it; otherwise use the name or "they".
 - A described feature, warning or possibility is not something that happened.
 - Where the record disagrees with itself, take the latest statement. End where the record ends.
 - Keep every name, price and number, and who did what to whom, including small acts: a gift, a threat, a boast, a gesture, a remark about someone.

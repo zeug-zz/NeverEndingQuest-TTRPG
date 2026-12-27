@@ -6072,7 +6072,10 @@ def main_game_loop():
 
         cmd = clean_input.lower()
 
-        # TABLETOP MODE: A Hit Dice command is never submitted as player speech.
+        from utils.pronouns import handle_pronouns
+        if (pronoun_reply := handle_pronouns(raw_input)) is not None:  # TABLETOP MODE: Keep pronoun inputs local.
+            print(f"Dungeon Master: {pronoun_reply}", flush=True)
+            return True
         if cmd.split(maxsplit=1)[:1] == ["/hd"]:
             from core.ai.hit_dice import handle_hit_dice
             print(f"Dungeon Master: {handle_hit_dice(raw_input)}", flush=True)

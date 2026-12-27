@@ -14,6 +14,8 @@ import re
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from utils.character_state_hygiene import is_massive_damage, is_mechanically_dead
+from utils.pc_manager import get_character_state
+from utils.pronouns import pronoun_line
 
 _DEAD = ("dead", "defeated")
 _CLAIMS_HP_LOSS = re.compile(
@@ -460,13 +462,15 @@ def build_enemy_prompt(
                 name, creature.get("currentHitPoints"), creature.get("maxHitPoints"),
                 armor.get(name, creature.get("armorClass")), _state(creature),
                 _attacks(definitions.get(creature.get("monsterType"), {})), dice))
+    # TABLETOP MODE: Enemy target facts use stated pronouns, never inferred ones.
     for name, creature in creatures.items():
         state = manager.pc_states.get(name)
         if creature.get("type") == "player" and state:
-            targets.append("- %s: HP %s/%s, AC %s%s%s" % (
+            targets.append("- %s: HP %s/%s, AC %s%s%s, %s" % (
                 name, state.current_hp, state.max_hp,
                 armor.get(name, creature.get("armorClass")), _state(creature),
-                ", down" if state.current_hp <= 0 else ""))
+                ", down" if state.current_hp <= 0 else "",
+                pronoun_line(get_character_state(name) or {})[10:]))
     targets += ["- %s (ally NPC), AC %s" % (line, armor.get(line.split(":")[0], "?"))
                 for line in ally_lines]
     saves = [line for line in rolls.splitlines() if "STR:" in line and any(

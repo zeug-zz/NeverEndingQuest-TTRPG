@@ -81,6 +81,7 @@ from utils.campaign_identity import (
 )
 from utils.encoding_utils import safe_json_load, safe_json_dump
 from utils.module_path_manager import ModulePathManager
+from utils.pronouns import party_pronouns
 from utils.enhanced_logger import debug, info, warning, error, game_event, set_script_name
 
 # Set script name for logging
@@ -517,6 +518,7 @@ If the conversation doesn't explicitly state these details but the character's a
         
         conversation_data = f"Complete Conversation History: {json.dumps(filtered_conversation, indent=2)}"
         
+        # TABLETOP MODE: Keep stated party pronouns available as campaign facts.
         user_prompt = f"""Please generate a complete narrative summary of this adventure arc using the location summaries and plot file provided below:
 
 STRUCTURED PLOT DATA:
@@ -524,6 +526,7 @@ STRUCTURED PLOT DATA:
 
 PARTY STATUS:
 Party NPCs: {json.dumps(party_npcs, indent=2)}
+Pronoun facts: {party_pronouns()}
 Quest Status: {json.dumps(active_quests, indent=2)}
 
 CONVERSATION CONTEXT:

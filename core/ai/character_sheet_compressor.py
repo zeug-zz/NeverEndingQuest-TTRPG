@@ -21,6 +21,8 @@ Optional flags:
 import json, re, argparse
 from typing import Any, Dict, List, Tuple, Optional
 
+from utils.pronouns import pronoun_line
+
 def slug(s: str) -> str:
     return re.sub(r'[^a-z0-9]+', '_', str(s).lower()).strip('_')
 
@@ -314,6 +316,8 @@ def format_flatlist(character: Dict[str, Any], keep_paren_info: bool=False) -> s
 
     out = []
     out.append(f"CHAR={name}; LVL={lvl}; RACE={race}; CLASS={cls}; ALIGN={align}; BG={bg}; AC={ac}; SPD={spd}; STATUS={status}; CONDITION={condition}; AFFECTED={affected};")
+    # TABLETOP MODE: Keep stated pronouns in compressed character facts.
+    out.append(pronoun_line(character))
     out.append(f"CREATURE_TYPES={creature_types_out}; SUPERNATURAL={supernatural_out};")
     out.append(f"STATS={{STR:{STR},DEX:{DEX},CON:{CON},INT:{INT},WIS:{WIS},CHA:{CHA}}}; SAVES={saves_out}; SKILLS={{{skills_out}}}; PROF+{prof_bonus};")
     out.append(f"SENSES={{darkvision:{darkv},PP:{pp}}}; LANG={langs_out};")
