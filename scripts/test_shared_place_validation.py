@@ -352,7 +352,19 @@ class SharedPlaceValidationTests(unittest.TestCase):
             self.assertNotIn(text, full)
         for name in ("system_prompt.txt", "system_prompt_compressed.txt"):
             narrator = Path(REPO_ROOT, "prompts", name).read_text(encoding="utf-8")
-            self.assertIn("as what their character says or believes; this creates no route and no canon", narrator)
+            self.assertIn(
+                "When a player names a new person or place from their character's own life "
+                "and nothing already played contradicts it, say yes: let the world answer as if it is so. "
+                "A friend may be here, or people may know them and where they went. "
+                "It adds no map route, item, money, reward or solution to the story.",
+                narrator,
+            )
+            if name == "system_prompt_compressed.txt":
+                self.assertIn(
+                    "Welcome their rumours and memories too: let people argue with them and use them; "
+                    "they overrule no recorded fact or secret.",
+                    narrator,
+                )
             self.assertNotIn("trick you into believing", narrator)
 
     def test_narration_does_not_create_a_route_or_authorize_travel(self):
