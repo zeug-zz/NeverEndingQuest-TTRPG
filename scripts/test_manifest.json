@@ -1864,6 +1864,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_level_up_notice.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_level_up_xp_invariants.py",
       "kind": "unittest",
       "tier": "core",

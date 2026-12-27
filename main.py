@@ -6812,6 +6812,7 @@ def main_game_loop():
             "SUCCESS: Main game loop reached after combat resumption",
             category="session_management",
         )
+    level_up_announced = set()
     while True:
         conversation_history = truncate_dm_notes(conversation_history)
         conversation_history = remove_duplicate_messages(conversation_history)
@@ -6922,7 +6923,8 @@ def main_game_loop():
         player_data_current = load_json_file(player_data_file)
 
         # TABLETOP MODE: Check if we're in character creation mode
-        if is_creation_mode_active():
+        creation_mode_active = is_creation_mode_active()
+        if creation_mode_active:
             creation_context = safe_json_load(CHARACTER_CREATION_MARKER) or {}
             creating_char = creation_context.get("character_name", "Unknown")
             target_level = creation_context.get("target_level", 1)
@@ -6931,6 +6933,34 @@ def main_game_loop():
             print(colored(f"Creating: {creating_char} (Level {target_level})", "cyan"))
             print(colored("Narrative thread paused - Interview in progress", "cyan"))
             print(colored("=" * 60 + "\n", "cyan"))
+
+        # TABLETOP MODE: Announce available PC level-ups before player input.
+        if not creation_mode_active:
+            try:
+                from utils.level_up_notice import due_level_up_lines
+
+                notice_party_tracker = load_json_file("party_tracker.json") or {}
+                notice_lines = due_level_up_lines(
+                    notice_party_tracker,
+                    lambda name: load_json_file(
+                        path_manager.get_character_path(
+                            normalize_character_name(name)
+                        )
+                    ),
+                    level_up_announced,
+                )
+                with _tts_block_scope():
+                    for notice_line in notice_lines:
+                        print(
+                            colored(
+                                f"Dungeon Master: [SYSTEM] {notice_line}", "yellow"
+                            )
+                        )
+            except Exception as e:
+                debug(
+                    f"LEVEL_UP_NOTICE: Failed to check level-up notices: {e}",
+                    category="game_loop",
+                )
 
         # Display the prompt with the (now correct) stats.
         if player_data_current:
