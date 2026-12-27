@@ -33,7 +33,7 @@ from utils.pc_manager import (
     commit_active_character,
     sync_active_pc_fields,
 )
-from core.combat.commands import FastCommandResult, is_usage_command_input
+from core.combat.commands import FastCommandResult, is_usage_command_input, split_end_combat
 from core.combat.display_tags import (
     display_combatant_names,
     strip_already_applied_for_display,
@@ -1322,6 +1322,21 @@ def run_input_phase_gate(
     if is_usage_command_input(clean_input):
         return InputPhaseGateResult(
             "proceed", raw_input, clean_input, input_actor_name
+        )
+
+    # TABLETOP MODE: Anyone may end the fight, past every phase gate; the other
+    # words on the line are kept for the story of leaving.
+    words = split_end_combat(clean_input)
+    if words is not None:
+        if words:
+            said = f"[{input_actor_name}]: {words}" if input_actor_name else words
+            conversation_history.append({
+                "role": "user", "content": said,
+                "player_lines": [attributed(said)],
+            })
+            io.save_json(conversation_history_file, conversation_history)
+        return InputPhaseGateResult(
+            "proceed", raw_input, "/end_combat", input_actor_name
         )
 
     pending_death_pc = None

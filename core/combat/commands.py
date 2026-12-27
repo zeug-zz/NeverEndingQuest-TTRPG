@@ -6,6 +6,7 @@
 """Deterministic fast-command stage for the combat turn pipeline."""
 
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
@@ -76,6 +77,36 @@ def _format_usage_completeness(value: Any) -> str:
     if value is False:
         return "incomplete"
     return "unknown"
+
+
+# TABLETOP MODE: /end_combat counts at the start or the end of a said line.
+_END_COMBAT_FIRST = re.compile(r"[/\\]end_combat(?![\w'\"])[\s,;:.!-]*", re.IGNORECASE)
+_END_COMBAT_LAST = re.compile(r"(?<!\S)[/\\]end_combat[.!]*$", re.IGNORECASE)
+_ASKING = re.compile(
+    r"(what|how|does|do|is)\b", re.IGNORECASE)
+_ASKING_BEFORE = re.compile(
+    r"(what|how|does|is|(do|should|can|could|would|may) (i|we|you))\b",
+    re.IGNORECASE)
+
+
+def split_end_combat(line: str) -> Optional[str]:
+    """Return the words around an /end_combat command, or None when there is none.
+
+    A command inside quotation marks, or one being asked about, does not count.
+    """
+    text = line.strip()
+    first = _END_COMBAT_FIRST.match(text)
+    if first:
+        rest = text[first.end():]
+        asked = rest.startswith("?") or (rest.endswith("?") and _ASKING.match(rest))
+        return None if asked else rest
+    last = _END_COMBAT_LAST.search(text)
+    if not last:
+        return None
+    before = text[:last.start()].rstrip()
+    quoted = before.count('"') % 2 or before.count("\u201c") > before.count("\u201d")
+    sentence = re.split(r"[.!?;]+", before)[-1].strip()
+    return None if quoted or _ASKING_BEFORE.match(sentence) else before
 
 
 def format_usage_report(router_stats: Any, session_stats: Any) -> str:

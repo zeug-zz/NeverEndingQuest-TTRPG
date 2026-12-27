@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.combat import combat_manager
+from core.combat.commands import split_end_combat
 from core.combat.enemy_turn import build_enemy_prompt, check_enemy_reply, down_facts
 from core.combat.multi_pc.manager import cleanup_combat_manager, get_combat_manager
 from core.combat.persistence import PARTY_DOWN_LINE
@@ -1141,6 +1142,42 @@ class WholeFightTests(unittest.TestCase):
                 told = record.split("[Already told to the players: ")[1][:-1]
                 self.assertIn(told.replace("Rat_1", "Rat 1"), game.shown())
                 self.assertIn("never retell them", prompt[-1]["content"])
+
+    def test_end_combat_with_words_ends_the_fight_and_keeps_them(self):
+        lines = {1: "Enough, we are leaving this fight. /end_combat",
+                 4: "[Kira]: /end_combat We slip away up the stairs."}
+        for pcs, line in lines.items():
+            with self.subTest(pcs=pcs):
+                game = self.campaign(pcs=pcs)
+                game.start_fight(rats=1, rat_hp=30)
+                summarised = []
+
+                def model(task, messages, *args, **kwargs):
+                    if task == "combat_summary":
+                        summarised.append(json.dumps(messages))
+                    return Campaign.call(game, task, messages)
+
+                game.call = model
+                result = game.run(["/init 20", line])
+                self.assertIsNotNone(result[0])
+                self.assertNotIn("combat_main", game.calls)
+                self.assertEqual("", game.tracker()["worldConditions"]
+                                 ["activeCombatEncounter"])
+                said = "leaving this fight" if pcs == 1 else "slip away up the stairs"
+                self.assertIn(said, summarised[0])
+
+    def test_end_combat_quoted_or_asked_about_does_not_count(self):
+        for line in ("what does /end_combat do?", "should I type /end_combat?",
+                     "Should I type /end_combat", "/end_combat does what?",
+                     'I whisper "/end_combat"', 'She said "just /end_combat',
+                     "I shout 'run /end_combat'", "Say /end_combat and we go"):
+            with self.subTest(line=line):
+                self.assertIsNone(split_end_combat(line))
+        for line, words in (("/end_combat", ""), ("\\END_COMBAT!", ""),
+                            ("We run. /end_combat.", "We run."),
+                            ("/end_combat, can you hear me?", "can you hear me?")):
+            with self.subTest(line=line):
+                self.assertEqual(words, split_end_combat(line))
 
     def test_end_combat_ends_a_fight_saved_in_the_enemy_phase(self):
         game = self.campaign()
