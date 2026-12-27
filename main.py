@@ -4376,6 +4376,10 @@ def process_ai_response(
                     # CRITICAL FIX: Save the current response to conversation history before getting new response
                     current_response = {"role": "assistant", "content": response}
                     conversation_history.append(current_response)
+                    # TABLETOP MODE: A note about this reply follows it.
+                    note = result.get("response_data", {}).get("note_after_reply")
+                    if note:
+                        conversation_history.append({"role": "system", "content": note})
                     save_conversation_history(conversation_history)
 
                     # Now reload and get the new AI response

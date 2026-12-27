@@ -1289,6 +1289,33 @@ def _filter_party_members_from_npc_roster(
     return filtered_npcs, removed_party_members
 
 
+# TABLETOP MODE: Said after a fight made only of player characters is dropped.
+NO_PLAYER_FIGHT_NOTE = (
+    "[SYSTEM] No fight was set up: a player character is never listed as an "
+    "enemy. Your narration was already shown; do not repeat it. Resolve the "
+    "shove or blow between player characters with a check and at most a scratch "
+    "through updateCharacterInfo. Do not send createEncounter for it."
+)
+
+
+def _enemy_person_name(label: Any) -> Any:
+    """'Vitreol|Commoner' names the person Vitreol; a plain label names itself."""
+    if not isinstance(label, str) or "|" not in label:
+        return label
+    own_name, _, stat_block = label.rpartition("|")
+    return own_name.strip() or stat_block
+
+
+def _note_given_this_turn(history: list, note: str) -> bool:
+    """True when the note already follows the latest player line."""
+    for message in reversed(history or []):
+        if message.get("role") == "user":
+            return False
+        if message.get("content") == note:
+            return True
+    return False
+
+
 def _get_active_combat_owner(party_tracker_data: Dict[str, Any]) -> str:
     """Resolve active combat encounter owner from in-memory or persisted tracker."""
     try:
@@ -1416,6 +1443,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         print(f"[DEBUG ACTION_HANDLER] Action received: {action}")
         debug("INITIALIZATION: Creating combat encounter", category="combat_processing")
 
+        only_party_enemies = False
         # TABLETOP MODE: Filter canonical party-PC identities from the NPC roster.
         # Party members remain players for every supported party size.
         try:
@@ -1443,10 +1471,42 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     print(
                         f"[DEBUG ACTION_HANDLER] TABLETOP MODE: Filtered party members from NPCs: {removed_party_members}"
                     )
+
+            # TABLETOP MODE: Nor is a party PC ever built a second time as an enemy.
+            monsters_list = parameters.get("monsters", [])
+            if party_members and monsters_list:
+                party_identities = {
+                    _normalize_party_character_identity(member)
+                    for member in party_members
+                } - {""}
+                enemies = [
+                    label
+                    for label in monsters_list
+                    if _normalize_party_character_identity(_enemy_person_name(label))
+                    not in party_identities
+                ]
+                if len(enemies) != len(monsters_list):
+                    parameters["monsters"] = enemies
+                    action["parameters"] = parameters
+                    only_party_enemies = not enemies
+                    info(
+                        f"TABLETOP MODE: Removed party members from encounter enemies; {len(enemies)} left",
+                        category="combat_processing",
+                    )
         except Exception as e:
             debug(
                 f"TABLETOP MODE: Error filtering party members from NPCs: {e}",
                 category="combat_processing",
+            )
+
+        if only_party_enemies:
+            # TABLETOP MODE: One follow-up per player line, so a repeat cannot loop.
+            if _note_given_this_turn(conversation_history, NO_PLAYER_FIGHT_NOTE):
+                return create_return(needs_update=True)
+            return create_return(
+                status="needs_response",
+                needs_update=True,
+                response_data={"note_after_reply": NO_PLAYER_FIGHT_NOTE},
             )
 
         # TABLETOP MODE: Scene-entity contract preflight.

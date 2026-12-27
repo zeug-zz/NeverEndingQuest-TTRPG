@@ -48,6 +48,13 @@ def _build(name):
     return output.getvalue()
 
 
+def _action_handler():
+    """Import the real action owner without reading local configuration."""
+    with patch.dict(sys.modules, {"config": _make_config_stub(),
+                                  "web.web_interface": Mock(socketio=Mock())}):
+        return importlib.import_module("core.ai.action_handler")
+
+
 class NpcSheetTest(unittest.TestCase):
     def setUp(self):
         previous = os.getcwd()
@@ -143,6 +150,79 @@ class EncounterSidesTest(unittest.TestCase):
         self.assertEqual(sides["player"], party)
         return sides, encounter
 
+    def _handle(self, party, monsters, history):
+        """Run createEncounter up to the builder call; return result and input."""
+        action_handler = _action_handler()
+        tracker = {"module": "Test", "partyMembers": party, "worldConditions": {}}
+        with open("party_tracker.json", "w", encoding="utf-8") as handle:
+            json.dump(tracker, handle)
+        action = {"action": "createEncounter",
+                  "parameters": {"player": party[0], "npcs": [], "monsters": monsters}}
+        with patch.object(action_handler.subprocess, "run",
+                          side_effect=RuntimeError("stop at builder")) as builder, \
+                patch.object(action_handler, "_is_tabletop_ownership_guard_active",
+                             return_value=False), \
+                redirect_stdout(io.StringIO()):
+            result = action_handler.process_action(action, tracker, {}, history)
+        sent = [json.loads(call.kwargs["input"])["parameters"]["monsters"]
+                for call in builder.call_args_list]
+        return result, sent, tracker
+
+    def test_party_member_alone_as_enemy_builds_nothing(self):
+        action_handler = _action_handler()
+        note = action_handler.NO_PLAYER_FIGHT_NOTE
+        for party in self.PARTIES:
+            for label in (party[-1], party[-1].lower(), f"{party[-1]}|Commoner"):
+                with self.subTest(size=len(party), label=label):
+                    history = [{"role": "user", "content": "I headbutt them."}]
+                    result, sent, tracker = self._handle(party, [label], history)
+                    self.assertEqual(result["status"], "needs_response")
+                    self.assertEqual(result["response_data"]["note_after_reply"], note)
+                    self.assertEqual((sent, tracker["worldConditions"]), ([], {}))
+                    self.assertFalse(os.path.exists("modules/encounters"))
+                    self.assertEqual(len(history), 1)
+                    history.append({"role": "system", "content": note})
+                    repeat, sent, _ = self._handle(party, [label], history)
+                    self.assertEqual((repeat["status"], sent), ("continue", []))
+
+    def test_real_enemies_stay_and_each_player_is_in_once(self):
+        for party in self.PARTIES:
+            _, sent, _ = self._handle(
+                party, [party[-1], f"{party[0]}|Commoner", "Commoner",
+                        f"{party[0]} Cultist|Commoner"], [])
+            kept = ["Commoner", f"{party[0]} Cultist|Commoner"]
+            with self.subTest(size=len(party)):
+                self.assertEqual(sent, [kept])
+                sides, _ = self._fight(party, [], [], sent[0])
+                self.assertEqual(sides["enemy"], ["Commoner", f"{party[0]} Cultist"])
+
+    def test_note_follows_the_reply_and_no_error_line_is_shown(self):
+        note = "[SYSTEM] resolve it with a check"
+        for party in self.PARTIES:
+            with self.subTest(size=len(party)):
+                output = io.StringIO()
+                saved = []
+                action = Mock(return_value={"status": "needs_response",
+                                            "response_data": {"note_after_reply": note}})
+                reply = json.dumps(
+                    {"narration": "Heads crack.", "actions": [{"action": "createEncounter"}]})
+                with patch.object(main, "is_creation_mode_active", return_value=False), \
+                        patch.object(main, "load_json_file",
+                                     side_effect=lambda *_: saved[-1] if saved else
+                                     {"partyMembers": party}), \
+                        patch.object(main, "save_conversation_history",
+                                     side_effect=lambda h, **_: saved.append(list(h))), \
+                        patch.object(main, "get_ai_response", return_value=None), \
+                        patch.object(main.story_moments, "capture_story_moment_turn"), \
+                        patch.object(main.action_handler, "process_action",
+                                     action, create=True), \
+                        redirect_stdout(output):
+                    main.process_ai_response(reply, {"partyMembers": party}, {}, [])
+                self.assertEqual([m["role"] for m in saved[-1]], ["assistant", "system"])
+                self.assertEqual(saved[-1][-1]["content"], note)
+                self.assertIn("Heads crack.", output.getvalue())
+                self.assertNotIn(ENCOUNTER_FAILED_LINE, output.getvalue())
+
     def test_travelling_companions_join_and_dead_or_departed_do_not(self):
         _sheet("Scout Kira")
         _sheet("Ranger Thane")
@@ -164,10 +244,7 @@ class EncounterSidesTest(unittest.TestCase):
                 self.assertEqual(sides["npc"], ["Ranger Thane"])
 
     def test_errand_remove_and_return_preserve_sheet_for_one_and_four_pcs(self):
-        # Import the real action owner without reading local configuration.
-        with patch.dict(sys.modules, {"config": _make_config_stub(),
-                                     "web.web_interface": Mock(socketio=Mock())}):
-            action_handler = importlib.import_module("core.ai.action_handler")
+        action_handler = _action_handler()
         _sheet("Scout Kira")
         sheet_path = "characters/scout_kira.json"
         with open(sheet_path, encoding="utf-8") as handle:
