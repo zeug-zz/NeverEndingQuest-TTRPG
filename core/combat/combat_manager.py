@@ -2228,10 +2228,8 @@ def summarize_dialogue(conversation_history_param, location_data, party_tracker_
             temperature=TEMPERATURE,
             observer=observer,
         ).strip()
-    except GameLLMTerminalError:
-        raise  # TABLETOP MODE: terminal outcomes mutate nothing
     except Exception as exc:
-        # TABLETOP MODE: A summary failure must not leave the fight active.
+        # TABLETOP MODE: Even terminal summary failures must not leave the fight active.
         error("COMBAT_SUMMARY_FAILED: ending without a summary", exception=exc, category="ai_operations")
         dialogue_summary = "The fight is over."
         summary_failed = True
