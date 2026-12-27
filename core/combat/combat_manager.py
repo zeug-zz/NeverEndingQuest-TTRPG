@@ -274,7 +274,7 @@ from core.combat.enemy_batch_orchestrator import (
     submit_tactical_prefetch_for_enemy_batch,
     try_execute_deterministic_enemy_batch,
 )
-from core.combat.enemy_turn import with_deaths
+from core.combat.enemy_turn import record_pc_enemy_hp_loss, with_deaths
 from core.combat.narration import publish_combat_narration, publish_combat_output
 from core.combat.commands import (
     CharacterStatCommandIO,
@@ -3664,10 +3664,16 @@ def _commit_normal_combat_turn(
 
         post_commit_observer = observe_normal_commit_hp
     # TABLETOP MODE: A model-resolved PC hit may bypass the command event ledger.
-    # Compare committed HP, never candidate prose or unapplied operations.
+    # Include the attack in the same atomic write as the HP and receipt.
     manager = get_combat_manager()
     before_pc_turn = (safe_json_load(str(encounter_path))
                       if manager is not None and manager.combat_phase == "PC_PHASE" else None)
+
+    def finalize_encounter(projection, staged_characters):
+        if isinstance(before_pc_turn, dict):
+            record_pc_enemy_hp_loss(before_pc_turn, projection, manager, source_key=None)
+        return _sync_encounter_from_staged_characters(projection, staged_characters)
+
     result = commit_combat_turn(
         encounter_id,
         turn_id,
@@ -3677,13 +3683,12 @@ def _commit_normal_combat_turn(
         read_json=safe_json_load,
         write_json=safe_write_json,
         validate_character=validate_character,
-        finalize_encounter=_sync_encounter_from_staged_characters,
+        finalize_encounter=finalize_encounter,
         manifest_details=manifest_details,
         manifest_writer=manifest_writer,
         post_commit_observer=post_commit_observer,
     )
     if isinstance(before_pc_turn, dict) and not result.replayed:
-        from core.combat.enemy_turn import record_pc_enemy_hp_loss
         record_pc_enemy_hp_loss(before_pc_turn, result.encounter_data, manager, result.applied_id)
     return result
 

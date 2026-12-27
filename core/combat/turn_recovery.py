@@ -49,8 +49,11 @@ def capture_turn_state(
             files[path] = safe_json_load(path)
     manager_state = None
     if multi_pc_manager is not None:
+        # TABLETOP MODE: Do not let a reverted attack survive via the ledger fallback.
         manager_state = copy.deepcopy(
-            (multi_pc_manager._state, multi_pc_manager._turns)
+            (multi_pc_manager._state, multi_pc_manager._turns,
+             multi_pc_manager.pc_phase_event_ledger, multi_pc_manager.pc_phase_event_keys,
+             multi_pc_manager.pc_phase_event_sequence)
         )
     return TurnState(files, copy.deepcopy(history), manager_state)
 
@@ -66,5 +69,7 @@ def restore_turn_state(
     if not safe_write_json(history_file, state.history):
         raise OSError("could not restore combat history")
     if state.manager_state is not None:
-        multi_pc_manager._state, multi_pc_manager._turns = state.manager_state
+        (multi_pc_manager._state, multi_pc_manager._turns,
+         multi_pc_manager.pc_phase_event_ledger, multi_pc_manager.pc_phase_event_keys,
+         multi_pc_manager.pc_phase_event_sequence) = state.manager_state
     return state.history
