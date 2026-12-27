@@ -52,7 +52,7 @@ class _Model:
     """Stands in for llm.call and keeps every chronicler prompt it was given."""
 
     def __init__(self, meet: threading.Barrier = None) -> None:
-        self.meet = meet  # journal expansions wait here for each other
+        self.meet = meet  # diary pages wait here for each other
         self.met: list = []
         self.chronicles: list = []  # (room, dialogue) for each chronicler prompt
 
@@ -62,11 +62,11 @@ class _Model:
             room = user.split("Events in ", 1)[1].split(":", 1)[0]
             self.chronicles.append((room, user))
             return "Chronicle of " + room
-        if system.startswith("Expand this summary"):
+        if system.startswith("You write one page of the players' diary"):
             if self.meet is not None:
                 self.meet.wait()
                 self.met.append(True)
-            return "Expanded " + user.split("Original summary: ", 1)[1].split("\n\n", 1)[0]
+            return "Diary page of " + user.split("Place of this visit: ", 1)[1].split("\n", 1)[0]
         raise AssertionError("unexpected model prompt: " + system[:40])
 
 
@@ -179,7 +179,7 @@ class RecoveryJournalTests(unittest.TestCase):
         self.assertEqual(result[5:], history[7:])
 
     def test_journal_calls_of_two_visits_overlap(self):
-        # Only a journal call expands, so a serial run breaks the barrier.
+        # Only a diary-page call waits, so a serial run breaks the barrier.
         model = _Model(meet=threading.Barrier(2, timeout=5))
         _run(_two_walks_history(), model)
 

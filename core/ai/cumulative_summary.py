@@ -57,7 +57,7 @@ import re
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 # Import OpenAI usage tracking (safe - won't break if fails)
 try:
@@ -95,6 +95,7 @@ from utils.player_lines import (
     player_line,
     split_player_block,
 )
+from utils.authoritative_state_packet import unique_companions  # TABLETOP MODE: diary facts
 
 # Set script name for logging
 set_script_name("cumulative_summary")
@@ -302,63 +303,132 @@ def _collect_long_rest_candidate_messages(
     return candidates
 
 
-def _enhance_summary_for_journal(summary: str) -> str:
-    """Expand a location summary into a richer journal checkpoint entry."""
-    messages = [
-        {
-            "role": "system",
-            "content": """Expand this summary into a detailed journal entry that captures ALL important details:
-- Exact sequence of events
-- All NPCs encountered and their responses
-- Combat details (who fought and how it ended: who died, yielded, fled or was spared; no dice rolls, HP or damage figures appear)
-- Items found and their properties
-- Information learned
-- Decisions made and their immediate consequences
-- State of the party when leaving
+def _diary_page_system(location_name: str) -> str:
+    """System message for the one diary-page call (TABLETOP MODE)."""
+    return f"""You write one page of the players' diary: what happened during this one visit to {location_name}, from arriving to leaving. The players read it and may publish it.
 
-Keep the narrative engaging but factual.""",
-        },
+Write warm, plain past tense, third person, in two to five short paragraphs, with no headings or lists. A quiet visit gets a short page.
+
+Tell only what the record says:
+- A "Player:" line is what a player typed for their character. What a character tried or asked happened only as far as the Dungeon Master's reply shows. A joke, boast, insult or claim stays that character's words; never state it as fact. Keep the players' best lines, quoted exactly.
+- Use "he" or "she" only where the record uses it for that person; otherwise use the name.
+- Add no place, home, past, family or relationship, motive, feeling or object that the record does not give. A described feature, warning or possibility is not something that happened.
+- Where the record disagrees with itself, take the latest statement.
+- End where the record ends. If the party sets off for somewhere else, say they set off, not that they arrived.
+- Keep what matters later: what was learned, promised, bought, paid, given or found, and who joined or left. No dice, hit points or rules words.
+
+The FACTS come from the game and outrank anything in the record."""
+
+
+def _party_entries(entries: Any) -> List[Tuple[str, str]]:
+    """(name, role) pairs from tracker entries; strings or dicts, blanks dropped."""
+    if not isinstance(entries, list):
+        return []
+    pairs: List[Tuple[str, str]] = []
+    for entry in entries:
+        if isinstance(entry, dict):
+            name = str(entry.get("name") or "").strip()
+            role = str(entry.get("role") or "").strip()
+        else:
+            name, role = str(entry or "").strip(), ""
+        if name:
+            pairs.append((name, role))
+    return pairs
+
+
+def _character_sheet(module: str, name: str) -> Optional[Dict[str, Any]]:
+    """The character's sheet, or None when the module is unknown or the sheet is unreadable."""
+    if not module:
+        return None
+    sheet = safe_read_json(ModulePathManager(module).get_character_path(name))
+    return sheet if isinstance(sheet, dict) else None
+
+
+def _is_dead(sheet: Optional[Dict[str, Any]]) -> bool:
+    """True when the sheet's status is 'dead' (case-insensitive)."""
+    return str((sheet or {}).get("status") or "").strip().lower() == "dead"
+
+
+def _diary_fact_lines(location_name: str, party_tracker_data: Any) -> List[str]:
+    """TABLETOP MODE: The game's facts for the diary page; unknown parts are left out."""
+    tracker = party_tracker_data if isinstance(party_tracker_data, dict) else {}
+    module = str(tracker.get("module") or "").strip()
+    players: List[str] = []
+    companions: List[str] = []
+    dead: List[str] = []
+    for name, _role in _party_entries(tracker.get("partyMembers")):
+        sheet = _character_sheet(module, name)
+        # The sheet's own name gives the capitalisation; the tracker string is the fallback.
+        display = str((sheet or {}).get("name") or "").strip() or name
+        players.append(display)
+        if _is_dead(sheet):
+            dead.append(display)
+    for name, role in _party_entries(unique_companions(tracker.get("partyNPCs"))):
+        companions.append(f"{name} ({role})" if role else name)
+        if _is_dead(_character_sheet(module, name)):
+            dead.append(name)
+
+    lines = [f"Place of this visit: {location_name}"]
+    if players:
+        lines.append("Player characters: " + ", ".join(players))
+    if companions:
+        lines.append("Companions (not players): " + ", ".join(companions))
+    if dead:
+        lines.append("Dead: " + ", ".join(dead))
+    return lines
+
+
+def _write_diary_page(
+    location_name: str,
+    messages: List[Dict[str, Any]],
+    party_tracker_data: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    """TABLETOP MODE: One diary page, written from the record and the game's facts in one call."""
+    status_generating_summary()
+    debug_print(f"Writing diary page for {location_name}")
+    facts = "\n".join(_diary_fact_lines(location_name, party_tracker_data))
+    page_messages = [
+        {"role": "system", "content": _diary_page_system(location_name)},
         {
             "role": "user",
-            "content": f"Original summary: {summary}\n\nPlease expand this into a comprehensive journal entry.",
+            "content": f"FACTS\n{facts}\n\nRECORD\n{_scene_transcript(location_name, messages)}",
         },
     ]
-
     try:
         observer = make_legacy_receipt_observer(
-            legacy_context={"function": "_enhance_summary_for_journal", "purpose": "journal_summary"},
+            legacy_context={"function": "_write_diary_page", "purpose": "journal_summary"},
             g10_source_id="core/ai/cumulative_summary.py:cumulative_summary",
             track_usage=USAGE_TRACKING_AVAILABLE,
         )
-        enhanced_summary = llm.call(
+        page = llm.call(
             task="adventure_summary",
-            messages=messages,
+            messages=page_messages,
             json_output=False,
             observer=observer,
-        ).strip()
-        enhanced_summary = sanitize_text(enhanced_summary)
-        debug_print("Enhanced adventure summary generated successfully")
-        return enhanced_summary
+        )
+        page = sanitize_text(page.strip())
+        debug_print(f"Diary page written for {location_name}")
+        return page
     except Exception as e:
-        debug_print(f"ERROR: Failed to enhance adventure summary: {str(e)}")
-        return summary
+        debug_print(f"ERROR: Failed to write diary page for {location_name}: {str(e)}")
+        return None
 
 
 def generate_enhanced_summary_from_messages(
-    location_name: str, location_messages: List[Dict[str, Any]]
+    location_name: str,
+    location_messages: List[Dict[str, Any]],
+    party_tracker_data: Optional[Dict[str, Any]] = None,
 ) -> Optional[str]:
-    """Generate enhanced summary from pre-collected location messages."""
+    """Journal entry for one visit: the diary page, then the players' own lines."""
     if not location_messages:
         return None
 
-    summary = generate_location_summary(location_name, location_messages)
-    if not summary:
+    page = _write_diary_page(location_name, location_messages, party_tracker_data)
+    if not page:
         return None
 
-    # TABLETOP MODE: The players' own words follow the prose, so no model drops them.
-    return append_player_block(
-        _enhance_summary_for_journal(summary), _typed_lines(location_messages)
-    )
+    # TABLETOP MODE: The players' own words follow the page verbatim, so no model drops them.
+    return append_player_block(page, _typed_lines(location_messages))
 
 
 def _typed_lines(messages: List[Dict[str, Any]]) -> List[str]:
@@ -559,12 +629,8 @@ def build_location_summaries_from_conversation(conversation_history):
     return summaries
 
 
-def generate_location_summary(location_name, messages):
-    """Generate a summary for what happened in a specific location"""
-    status_generating_summary()
-    debug_print(f"Generating summary for {location_name}")
-
-    # Extract conversation content
+def _scene_transcript(location_name: str, messages: List[Dict[str, Any]]) -> str:
+    """The visit's record as the chronicler and the diary page read it."""
     dialogue = f"Events in {location_name}:\n\n"
     for message in messages:
         role = message.get("role")
@@ -590,6 +656,16 @@ def generate_location_summary(location_name, messages):
             # Extract player content from DM notes
             elif player_line(content):
                 dialogue += f"Player: {player_line(content)}\n\n"
+    return dialogue
+
+
+def generate_location_summary(location_name, messages):
+    """Generate a summary for what happened in a specific location"""
+    status_generating_summary()
+    debug_print(f"Generating summary for {location_name}")
+
+    # Extract conversation content
+    dialogue = _scene_transcript(location_name, messages)
 
     # Create summary prompt
     messages = [
@@ -954,7 +1030,7 @@ def generate_enhanced_adventure_summary(
         return None
 
     return generate_enhanced_summary_from_messages(
-        leaving_location_name, location_messages
+        leaving_location_name, location_messages, party_tracker_data
     )
 
 
@@ -1133,6 +1209,7 @@ def maybe_create_long_rest_journal_checkpoint(
     enhanced_summary = generate_enhanced_summary_from_messages(
         location_name,
         candidate_messages,
+        party_tracker_data,
     )
     if not enhanced_summary:
         debug_print("Long-rest journal degraded: summary generation unavailable")

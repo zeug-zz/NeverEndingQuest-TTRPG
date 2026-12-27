@@ -237,15 +237,19 @@ class TravelPublicationTests(unittest.TestCase):
     def test_journal_and_history_use_separate_message_inputs(self):
         owner = main.prefetch_transition_summaries.__globals__
         visit = mock.Mock(wraps=owner["generate_location_summary"])
+        page = mock.Mock(wraps=owner["_write_diary_page"])
         note = {"role": "user", "content": "Error Note: Player: The wall had a concealed latch."}
-        with _game(_Stub(), 1), mock.patch.dict(owner, {"generate_location_summary": visit}):
+        with _game(_Stub(), 1), mock.patch.dict(
+            owner, {"generate_location_summary": visit, "_write_diary_page": page}
+        ):
             history = _read(HISTORY)
             history[2:2] = [{"role": "system", "content": "Scene context."}, note]
             _write(HISTORY, history)
             _arrive()
             main._queue_after_move(_read(HISTORY), _read(TRACKER))
             after_move.join(WAIT)
-            inputs = [call.args[1] for call in visit.call_args_list]
+            # History is chronicled; the journal reads its own diary-page input.
+            inputs = [call.args[1] for call in visit.call_args_list + page.call_args_list]
             self.assertEqual(len(inputs), 2)
             self.assertEqual(sum(note in messages for messages in inputs), 1)
             self.assertIn("The wall had a concealed latch.", _read(JOURNAL)["entries"][0]["summary"])
@@ -418,9 +422,10 @@ class TravelPublicationTests(unittest.TestCase):
 
         owner = main.prefetch_transition_summaries.__globals__
         visit = mock.Mock(wraps=owner["generate_location_summary"])
+        page = mock.Mock(wraps=owner["_write_diary_page"])
         journal = mock.Mock(wraps=owner["generate_enhanced_adventure_summary"])
         with _game(_Stub(), 4), _hold_departure() as (entered, release), \
-                mock.patch.dict(owner, {"generate_location_summary": visit, "generate_enhanced_adventure_summary": journal}), \
+                mock.patch.dict(owner, {"generate_location_summary": visit, "_write_diary_page": page, "generate_enhanced_adventure_summary": journal}), \
                 mock.patch.object(model_config, "COMPRESSION_ENABLED", False), \
                 mock.patch.object(integration, "CREATE_BACKUPS", True), \
                 mock.patch.object(integration, "_compression_blocked", False):
@@ -441,8 +446,9 @@ class TravelPublicationTests(unittest.TestCase):
             release.set()
             after_move.join(WAIT)
             # One base call for each independent summary, not another pair
-            # after the chunk triggers.
-            self.assertEqual(visit.call_count, 2)
+            # after the chunk triggers: a history chronicle and a journal page.
+            self.assertEqual(visit.call_count, 1)
+            self.assertEqual(page.call_count, 1)
             journal.assert_called_once()
             self.assertEqual(_read(backup), before_apply)
             history = _read(HISTORY)

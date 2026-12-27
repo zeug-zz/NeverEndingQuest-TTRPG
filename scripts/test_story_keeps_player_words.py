@@ -24,6 +24,7 @@ import core.memory.session_diary as session_diary
 import core.memory.story_so_far_compiler as compiler
 from utils.combat_summary_history import build_historical_combat_summary_message
 from utils.llm_router import llm
+from utils.module_path_manager import ModulePathManager
 from utils.multi_pc_dm_note import build_multi_pc_dm_note
 
 DB = "data/memory.db"
@@ -205,12 +206,54 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         self.assertIn(SUMMARY, diary)
         self._assert_nothing_unplayed()
 
-    def test_journal_prompt_asks_for_outcomes_not_damage(self) -> None:
-        cumulative_summary._enhance_summary_for_journal("One bandit died. Pip yielded and fled.")
+    def test_diary_prompt_keeps_dice_and_hit_points_out(self) -> None:
+        cumulative_summary._write_diary_page("Town Square", self._turns(PARTY[:1], BEFORE_MOVE), None)
         prompt = self.requests[-1][1][0]["content"]
-        self.assertNotIn("damage dealt", prompt)
-        self.assertIn("who died, yielded, fled or was spared", prompt)
-        self.assertIn("no dice rolls, HP or damage figures", prompt)
+        self.assertNotIn("damage", prompt)
+        self.assertIn("No dice, hit points or rules words.", prompt)
+
+    def _sheet(self, name: str, payload: dict) -> None:
+        write_json(ModulePathManager("Keep").get_character_path(name), payload)
+
+    def test_diary_page_call_carries_the_facts_and_typed_lines(self) -> None:
+        party = PARTY[:2]
+        # The tracker spells one member in lower case; the sheet's name gives the capital.
+        tracker = {"module": "Keep", "partyMembers": ["aldra", party[1]],
+                   "partyNPCs": [{"name": "Kira", "role": "Rogue"}]}
+        self._sheet("aldra", {"name": "Aldra", "status": "alive"})
+        self._sheet(party[1], {"name": "Brom", "status": "Dead"})
+        self._sheet("Kira", {"name": "Kira", "status": "alive"})
+        history = self._turns(party, BEFORE_MOVE)
+
+        result = cumulative_summary.generate_enhanced_summary_from_messages(
+            "Town Square", history, tracker
+        )
+
+        self.assertEqual(len(self.requests), 1, "one diary-page call, no second call")
+        system, user = (m["content"] for m in self.requests[-1][1])
+        self.assertIn("Town Square", system)
+        self.assertIn("Place of this visit: Town Square", user)
+        self.assertIn("Player characters: Aldra, Brom", user)
+        self.assertIn("Companions (not players): Kira (Rogue)", user)
+        self.assertIn("Dead: Brom", user)
+        for slot, words in BEFORE_MOVE:
+            self.assertIn(f"Player: [{party[slot % len(party)]}]: {words}", user)
+        self.assertIn("The party passed the day.", result)
+        self._assert_in_order(result, self._expected(party, BEFORE_MOVE))
+
+    def test_diary_page_without_tracker_data_does_not_raise(self) -> None:
+        history = self._turns(PARTY[:1], BEFORE_MOVE)
+        result = cumulative_summary.generate_enhanced_summary_from_messages(
+            "Town Square", history, None
+        )
+        self.assertIsNotNone(result)
+        system, user = (m["content"] for m in self.requests[-1][1])
+        self.assertIn("Town Square", system)
+        self.assertIn("Place of this visit: Town Square", user)
+        self.assertNotIn("Dead:", user)
+
+        cumulative_summary._write_diary_page("Town Square", history, {"partyMembers": ["Aldra"]})
+        self.assertIn("Player characters: Aldra", self.requests[-1][1][-1]["content"])
 
     def test_one_pc_move_and_fight(self) -> None:
         self._session_with_move_and_fight(1)

@@ -897,7 +897,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
     def test_cumulative_summary_router_requests_and_fallbacks(self) -> None:
         operations = (
             (cumulative_summary.generate_location_summary, ("Harbor", [{"role": "assistant", "content": "A ship arrived."}]), "location_summary"),
-            (cumulative_summary._enhance_summary_for_journal, ("A ship arrived.",), "journal_summary"),
+            (cumulative_summary._write_diary_page, ("Harbor", [{"role": "assistant", "content": "A ship arrived."}], None), "journal_summary"),
         )
         for operation, args, _ in operations:
             with self.subTest(operation=operation.__name__):
@@ -934,8 +934,8 @@ class RemainingCallsiteContracts(unittest.TestCase):
                 self.assertFalse({"model", "temperature", "top_p", "client", "timeout"}.intersection(request))
                 failing = _FakeFacade(failure=RuntimeError("provider down"))
                 with mock.patch.object(cumulative_summary, "make_legacy_receipt_observer", return_value=mock.Mock()), mock.patch.object(llm_router.llm, "call", side_effect=failing), mock.patch.object(cumulative_summary, "debug_print"):
-                    expected = None if operation is cumulative_summary.generate_location_summary else args[0]
-                    self.assertEqual(operation(*args), expected)
+                    # Both calls return None when the model fails; no fallback text remains.
+                    self.assertEqual(operation(*args), None)
                 self.assertEqual(len(failing.calls), 1)
 
     def test_adv_summary_generate_adventure_summary_request_return_and_failure(self) -> None:

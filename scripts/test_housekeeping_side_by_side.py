@@ -25,6 +25,7 @@ import utils.llm_router
 from utils.compression.conversation_compressor_parallel import ParallelConversationCompressor
 
 JOURNAL = Path("journal.json")
+DIARY_PAGE = "You write one page of the players' diary"  # TABLETOP MODE: the journal's one call
 
 
 @contextmanager
@@ -148,8 +149,15 @@ class SideBySideTests(unittest.TestCase):
             after_move.join(WAIT)
             self.assertEqual(_files(), before)
 
-    def test_journal_expansion_failure_can_use_the_valid_base_summary(self):
-        self._compare(1, fail="Expand this summary")
+    def test_one_failed_diary_page_applies_nothing(self):
+        # A missing journal summary fails the job, as a failed chronicle did before.
+        with _game(_Stub(fail=DIARY_PAGE), 1):
+            _move("A01", "A02", defer=True)
+            _arrive()
+            before = _files()
+            _start_job()
+            after_move.join(WAIT)
+            self.assertEqual(_files(), before)
 
     def test_a_save_or_load_barrier_waits_for_the_whole_job(self):
         stub = _Stub()
@@ -199,12 +207,12 @@ class SideBySideTests(unittest.TestCase):
             with _game(stub, 4), mock.patch.object(after_move, "_slots", slots):
                 results.append(main.check_and_compact_missing_summaries(
                     copy.deepcopy(history), _read(TRACKER)))
-            # History: one chronicle per visit. Journal: a chronicle and an expansion.
+            # History: one chronicle per visit. Journal: one diary page per visit.
             chronicles = [s for s in stub.systems if s.startswith("You are a chronicler")]
-            expansions = [s for s in stub.systems if s.startswith("Expand this summary")]
-            self.assertEqual(len(chronicles), 6 + 6)
-            self.assertEqual(len(expansions), 6)
-            self.assertEqual(len(stub.tasks), 18)
+            pages = [s for s in stub.systems if s.startswith(DIARY_PAGE)]
+            self.assertEqual(len(chronicles), 6)
+            self.assertEqual(len(pages), 6)
+            self.assertEqual(len(stub.tasks), 12)
             self.assertEqual(stub.peak, side_by_side)
         self.assertEqual(results[0], results[1])
 
