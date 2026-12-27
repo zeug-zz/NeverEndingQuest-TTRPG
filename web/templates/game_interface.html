@@ -6840,6 +6840,7 @@
             startupPending = false;
             gameStarted = true;
             syncStartButtonState();
+            syncInputAndPortraitUiState(); // TABLETOP MODE: in-play placeholder at once
             document.getElementById('user-input').disabled = false;
             document.getElementById('send-button').disabled = false;
             document.getElementById('save-button').disabled = false;
