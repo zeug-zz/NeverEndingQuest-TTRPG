@@ -307,7 +307,7 @@ def _diary_page_system(location_name: str) -> str:
     """System message for the one diary-page call (TABLETOP MODE)."""
     return f"""You write one page of the players' diary: what happened during this one visit to {location_name}, from arriving to leaving. The players read it and may publish it.
 
-Write warm, plain past tense, third person, in two to five short paragraphs, with no headings or lists. A quiet visit gets a short page.
+Tell it warmly, as a good storyteller retells an evening to the people who were there: past tense, third person, three to six short paragraphs, no headings or lists. Bring the visit to life with the sights, sounds and moments the record describes. Give each character who did something their moment, keep the jokes and banter, and set the players' own words into the story, quoted exactly. A quiet visit gets a shorter page.
 
 Tell only what the record says:
 - A "Player:" line is what a player typed for their character. What a character tried or asked happened only as far as the Dungeon Master's reply shows. A joke, boast, insult or claim stays that character's words; never state it as fact. Keep the players' best lines, quoted exactly.
