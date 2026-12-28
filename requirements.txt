@@ -6,20 +6,20 @@ openai>=1.0.0,<3
 
 # Web interface framework
 Flask>=2.3.0
-Flask-SocketIO>=5.7.0
-python-socketio>=5.18.1
+Flask-SocketIO>=5.7.3
+python-socketio>=5.20.0
 websocket-client==1.9.2
-uvicorn>=0.54.0
+uvicorn>=0.58.0
 websockets>=17.4
 
 # JSON schema validation for game data
 jsonschema>=4.17.0
 
 # Terminal output coloring
-termcolor>=2.3.0
+termcolor>=3.4.0
 
 # Progress bars for long operations
-tqdm>=4.65.0
+tqdm>=4.70.2
 
 # HTTP requests for web interactions
 requests>=2.31.0
@@ -31,7 +31,7 @@ tiktoken>=0.5.0
 Pillow>=13.0.0
 
 # PDF form filling
-pypdf>=7.2.0
+pypdf>=7.4.2
 
 # Python standard library extensions (usually included)
 # pathlib - included in Python 3.4+
