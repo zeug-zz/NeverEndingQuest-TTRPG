@@ -839,15 +839,19 @@ class MultiPCCombatManager:
             # Weapon is everything after the roll (already collected in weapon_parts)
             weapon_name = " ".join(weapon_parts) if weapon_parts else None
 
-            # TABLETOP MODE: "/att rat 2" forgot the roll; 2 names the rat.
+            # TABLETOP MODE: A lone living match needs no creature number.
             if self._turns.is_target_number(target_name, roll):
-                return (
-                    "Dungeon Master: [SYSTEM] Usage: /att [target] [roll] [weapon]. "
-                    f"Example: /att {target_name} {roll} 14",
-                    None,
-                    None,
-                    True,
-                )
+                living_matches = self._turns.living_enemy_names(target_name)
+                if len(living_matches) != 1:
+                    feedback = (
+                        "Which target do you mean? Living matches: "
+                        f"{', '.join(living_matches)}. "
+                        f"Type /att {target_name} <creature number> <roll> [weapon]."
+                        if living_matches else
+                        "Usage: /att [target] [roll] [weapon]. "
+                        f"Example: /att {target_name} {roll} 14"
+                    )
+                    return f"Dungeon Master: [SYSTEM] {feedback}", None, None, True
 
             target = self.find_target(target_name, encounter_data)
             if not target:

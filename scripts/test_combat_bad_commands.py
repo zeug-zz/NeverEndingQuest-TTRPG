@@ -100,17 +100,44 @@ class BadCommandTest(unittest.TestCase):
                     self.assertEqual((encounter, history), (before, []))
                     io.persist_encounter.assert_not_called()
 
-    def test_a_forgotten_roll_is_not_a_miss(self):
+    def test_ambiguous_roll_asks_which_living_target_without_attacking(self):
         for party in PARTIES:
-            for text in ("/att rat 2", "/att giant rat 1 longsword"):
+            for text, name in (("/att rat 2", "rat"), ("/att giant rat 1 longsword", "giant rat")):
                 with self.subTest(size=len(party), text=text):
-                    manager, encounter = _fight(party)
+                    manager, encounter = _fight(party, (*ENEMIES, "Wolf"))
+                    next(c for c in manager._turns.turn_queue if c.name == "Giant Rat_3").status = "dead"
+                    before = copy.deepcopy(encounter)
                     result, deps, io, history, shown = _turn(manager, encounter, text)
                     self.assertEqual(result.control_action, "continue")
-                    self.assertIn("Usage: /att", shown)
-                    self.assertIn(" 14", shown)
+                    self.assertEqual(
+                        shown,
+                        "Dungeon Master: [SYSTEM] Which target do you mean? "
+                        "Living matches: Giant Rat, Giant Rat 2. "
+                        f"Type /att {name} <creature number> <roll> [weapon].",
+                    )
                     deps.assemble_context.assert_not_called()
+                    io.persist_encounter.assert_not_called()
+                    self.assertIsNone(manager.last_target)
+                    self.assertEqual(encounter, before)
                     self.assertEqual((history, manager.pc_phase_event_ledger), ([], []))
+
+    def test_one_living_numbered_target_takes_the_number_as_the_roll(self):
+        for party in PARTIES:
+            for text, outcome in (
+                ("/att wolf 4 battleaxe", "Miss. (Rolled 4 vs AC 12)"),
+                ("/att wolf 4 14", "Hit!"),
+                ("/att wolf 14", "Hit!"),
+            ):
+                with self.subTest(size=len(party), text=text):
+                    manager, encounter = _fight(party, ("Wolf", "Wolf_2", "Wolf_3", "Wolf_4"))
+                    for combatant in manager._turns.turn_queue:
+                        if combatant.name in ("Wolf", "Wolf_2", "Wolf_3"):
+                            combatant.status = "dead"
+                    self.assertIn(outcome, _turn(manager, encounter, text)[4])
+                    self.assertEqual(manager.last_target.name, "Wolf_4")
+
+    def test_unambiguous_rolls_and_explicit_targets(self):
+        for party in PARTIES:
             for text, target in (
                 ("/att rat 17", "Giant Rat"), ("/att rat 2 14", "Giant Rat_2"),
             ):

@@ -194,9 +194,18 @@ class TurnQueueManager:
         the lowest living number; a number picks exactly that one. A name that
         fits creatures of different names picks nothing. Enemies come first.
         """
+        living = self._living_target_matches(partial_name)
+        enemies = [e for e in living if e[2].type == CombatantType.ENEMY]
+        pool = enemies or living
+        if len({base for base, _, _ in pool}) != 1:
+            return None
+        return min(pool, key=lambda entry: entry[1])[2]
+
+    # TABLETOP MODE: Target resolution and ambiguity feedback share the same match tiers.
+    def _living_target_matches(self, partial_name: str) -> List[Tuple[str, int, Combatant]]:
         query, number = _split_target_name(partial_name)
         if not query:
-            return None
+            return []
 
         parsed = [(_split_target_name(c.name), c) for c in self.turn_queue]
         for matches in (
@@ -212,18 +221,13 @@ class TurnQueueManager:
             if tier:
                 break
         else:
-            return None
+            return []
 
-        living = [
+        return [
             entry for entry in tier
             if (number is None or entry[1] == number)
             and not self._is_inactive_combatant(entry[2])
         ]
-        enemies = [e for e in living if e[2].type == CombatantType.ENEMY]
-        pool = enemies or living
-        if len({base for base, _, _ in pool}) != 1:
-            return None
-        return min(pool, key=lambda entry: entry[1])[2]
 
     def is_target_number(self, partial_name: str, number: int) -> bool:
         """True when the number picks a numbered combatant of this name."""
@@ -236,12 +240,16 @@ class TurnQueueManager:
             base in groups and (index or 1) == number for base, index in named
         )
 
-    def living_enemy_names(self) -> List[str]:
-        """Return living enemy names as players read them."""
+    def living_enemy_names(self, partial_name: Optional[str] = None) -> List[str]:
+        """Return living enemy display names, optionally limited to target matches."""
+        candidates = (
+            self.turn_queue if partial_name is None
+            else [entry[2] for entry in self._living_target_matches(partial_name)]
+        )
         return [
             display_combatant_names(combatant.name)
             for combatant in sorted(
-                self.turn_queue, key=lambda c: _split_target_name(c.name)[1] or 1
+                candidates, key=lambda c: _split_target_name(c.name)[1] or 1
             )
             if combatant.type == CombatantType.ENEMY
             and not self._is_inactive_combatant(combatant)
