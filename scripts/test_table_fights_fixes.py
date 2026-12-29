@@ -123,8 +123,27 @@ class LongRestCompanionTests(unittest.TestCase):
                         "deathSaves")))
                 self.assertIn("Scout Kira: +20 HP", summary)
 
-    def test_failed_model_keeps_the_restored_hp_and_claims_no_slots(self):
+    def test_long_rest_restores_spent_slots_without_a_model(self):
         spent = {"spellcasting": {"spellSlots": {"level1": {"current": 0, "max": 2}}}}
+        _, summary = self._rest(1, "long", [], scout=spent)
+        self.model.assert_not_called()
+        sheet = json.loads(Path("characters/scout_kira.json").read_text())
+        self.assertEqual(
+            {"current": 2, "max": 2},
+            sheet["spellcasting"]["spellSlots"]["level1"])
+        self.assertIn("Scout Kira: +16 HP, +2 spell slots", summary)
+        self.assertIn("2 spell slots restored", summary)
+
+    def test_failed_model_keeps_the_restored_hp_and_claims_no_slots(self):
+        spent = {
+            "spellcasting": {"spellSlots": {"level1": {"current": 0, "max": 2}}},
+            "classFeatures": [
+                {"name": "Second Wind", "description": "Recover once per rest.",
+                 "usage": {"refreshOn": "longRest", "current": 1, "max": 1}},
+                {"name": "Second Wind", "description": "Recover once per rest.",
+                 "usage": {"refreshOn": "longRest", "current": 0, "max": 1}},
+            ],
+        }
         model = Mock(side_effect=RuntimeError("model down"))
         _, summary = self._rest(1, "long", [], model=model, scout=spent)
         model.assert_called()
