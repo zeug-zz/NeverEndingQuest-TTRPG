@@ -230,6 +230,7 @@ class TestAutoRouterCostTier(unittest.TestCase):
         import model_config
 
         table = model_config.AUTO_ROUTER_TASK_ALLOWED_MODELS
+        self.assertIn("world_weaver", table)
         for task, models in table.items():
             self.assertGreaterEqual(len({m.split("/")[0] for m in models}), 2, task)
 

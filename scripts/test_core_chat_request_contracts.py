@@ -839,6 +839,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
     def test_actual_module_summary_uses_router_and_preserves_summary_and_receipt_contract(self):
         from utils.llm_router import GameLLMTerminalError
         from utils.llm_runtime import make_legacy_receipt_observer as actual_observer_factory
+        from utils.player_lines import is_dm_note, player_line
 
         function = _owner_functions("main.py")["generate_module_summary"]
         module = ast.Module(body=[copy.deepcopy(function)], type_ignores=[])
@@ -874,6 +875,8 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
 
         namespace = {
             "GameLLMTerminalError": GameLLMTerminalError,
+            "is_dm_note": is_dm_note,
+            "player_line": player_line,
             "llm": SimpleNamespace(call=router_call),
             "make_legacy_receipt_observer": observer_factory,
             "USAGE_TRACKING_AVAILABLE": True,
@@ -888,15 +891,17 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             {"role": "assistant", "content": "A prior response."},
             {"role": "user", "content": "Module summary: obsolete summary"},
             {"role": "system", "content": "new system context"},
-            {"role": "user", "content": "We entered the moonlit wood."},
+            {"role": "user", "content": "--- WORLD STATE ---\nHidden facts. Player: We entered the moonlit wood."},
+            {"role": "user", "content": "Dungeon Master Note: Hidden facts. Player: We follow the creek."},
             {"role": "assistant", "content": "The owls watched from above."},
             {"role": "user", "content": "Location transition: ignored technical event"},
             {"role": "assistant", "content": "Dungeon Master Note: ignored technical event"},
             {"role": "assistant", "content": "We found a silver trail."},
         ]
-        result = namespace["generate_module_summary"](history, {}, "Test Module", 10)
+        result = namespace["generate_module_summary"](history, {}, "Test Module", len(history))
         expected_conversation = (
             "Player: We entered the moonlit wood.\n\n"
+            "Player: We follow the creek.\n\n"
             "DM: The owls watched from above.\n\n"
             "DM: We found a silver trail.\n\n"
         )
@@ -942,7 +947,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
         no_usage_namespace["USAGE_TRACKING_AVAILABLE"] = False
         exec(compile(ast.fix_missing_locations(copy.deepcopy(module)), "<module-summary-no-usage>", "exec"), no_usage_namespace)
         self.assertEqual(
-            no_usage_namespace["generate_module_summary"](history, {}, "Test Module", 10),
+            no_usage_namespace["generate_module_summary"](history, {}, "Test Module", len(history)),
             result,
         )
         self.assertEqual([event[0] for event in events], ["api"])
@@ -959,7 +964,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
             exec(compile(ast.fix_missing_locations(copy.deepcopy(module)), "<module-summary-terminal>", "exec"), terminal_namespace)
             with self.subTest(terminal=terminal_kind):
                 with self.assertRaises(GameLLMTerminalError):
-                    terminal_namespace["generate_module_summary"](history, {}, "Test Module", 10)
+                    terminal_namespace["generate_module_summary"](history, {}, "Test Module", len(history))
                 self.assertEqual(len(terminal_calls), 1)
                 self.assertEqual(terminal_calls[0]["task"], "summaries")
 
@@ -973,7 +978,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
         ordinary_namespace["llm"] = SimpleNamespace(call=ordinary_failure)
         exec(compile(ast.fix_missing_locations(copy.deepcopy(module)), "<module-summary-failure>", "exec"), ordinary_namespace)
         self.assertEqual(
-            ordinary_namespace["generate_module_summary"](history, {}, "Test Module", 10),
+            ordinary_namespace["generate_module_summary"](history, {}, "Test Module", len(history)),
             "Short adventure in Test Module with several interactions.",
         )
         self.assertEqual(len(ordinary_calls), 1)

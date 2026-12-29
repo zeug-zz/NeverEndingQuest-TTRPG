@@ -3335,7 +3335,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
     def test_reconcile_location_state_router_retry_and_failure(self) -> None:
         history = [{"role": "user", "content": "The party defeats the wolf."}]
 
-        def invoke(responses):
+        def invoke(responses, segment=history):
             area_data = {"locations": [{"locationId": "R1", "monsters": [{"name": "Wolf"}]}]}
             values = list(responses)
             calls = []
@@ -3363,7 +3363,7 @@ class RemainingCallsiteContracts(unittest.TestCase):
                 "create_chat_client",
                 side_effect=AssertionError("location reconciler constructed a provider client"),
             ) as create_client:
-                reconcile_location_state.run("A1", "R1", history)
+                reconcile_location_state.run("A1", "R1", segment)
             create_client.assert_not_called()
             return calls, area_data, writer
 
@@ -3373,6 +3373,16 @@ class RemainingCallsiteContracts(unittest.TestCase):
             self._assert_utility_request(request, "updates", "reconcile_location_state")
         self.assertEqual(area_data["locations"][0]["monsters"], [{"name": "Survivor"}])
         writer.assert_called_once()
+
+        for heading in ("Dungeon Master Note:", "--- WORLD STATE ---"):
+            with self.subTest(note=heading):
+                calls, _, _ = invoke(["[]"], [
+                    {"role": "user", "content": f"{heading} Hidden roster. Player: I spare the wolf."},
+                    {"role": "user", "content": f"{heading} More hidden roster."},
+                ])
+                prompt = calls[0]["messages"][1]["content"]
+                self.assertIn("Player: I spare the wolf.", prompt)
+                self.assertNotIn("roster", prompt)
 
         failing_calls, failed_area_data, failed_writer = invoke(
             [RuntimeError("provider down")] * 3

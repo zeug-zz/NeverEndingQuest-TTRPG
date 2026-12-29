@@ -92,6 +92,7 @@ from utils.combat_summary_history import (
 from utils.player_lines import (
     append_player_block,
     attributed,
+    is_dm_note,
     player_line,
     split_player_block,
 )
@@ -284,7 +285,7 @@ def _collect_long_rest_candidate_messages(
         if role == "user":
             # TABLETOP MODE: A DM note carrying typed words is the player's turn.
             typed = player_line(content)
-            if content.startswith("Dungeon Master Note:") and not typed:
+            if is_dm_note(content) and not typed:
                 continue
             if content.startswith(
                 (

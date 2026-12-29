@@ -2142,11 +2142,11 @@ def _combat_aftermath_line(party_tracker_data, *, encounter=None):
 
 def _summary_player_text(content):
     """Return what a player said from a combat user record, without mechanics."""
-    if "--- PLAYER ACTION ---" in content:
-        content = content.rsplit("--- PLAYER ACTION ---", 1)[1]
-        content = content.split("--- REQUIRED RESPONSE", 1)[0].split("\n=====", 1)[0]
-    elif content.startswith("Dungeon Master Note:") and "forcefully ended" not in content:
-        return ""
+    # TABLETOP MODE: Both note layouts and the combat turn prompt carry typed input.
+    from utils.player_lines import is_dm_note, player_line
+
+    if is_dm_note(content) or "--- PLAYER ACTION ---" in content:
+        return player_line(content)
     content = content.strip()
     mechanical = ("[ALREADY_APPLIED]", "[System", "System:", "Enemies turn.")
     if content.startswith(mechanical) or re.match(r"Round \d+ ends and Round", content):

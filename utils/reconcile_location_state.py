@@ -17,6 +17,7 @@ from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
 from utils.llm_router import llm
+from utils.player_lines import is_dm_note, player_line
 
 # Set script name for logging
 set_script_name("reconcile_location_state")
@@ -100,9 +101,11 @@ def run(area_id, location_id, conversation_history_segment, module=None, *,
             continue
         role = "Player" if msg.get("role") == "user" else "DM"
         content = msg.get("content", "")
-        # Clean up DM notes for the prompt
-        if "Dungeon Master Note:" in content:
-            content = re.sub(r"Dungeon Master Note:.*Player:", "Player:", content, flags=re.DOTALL).strip()
+        # TABLETOP MODE: Do not treat a note's room roster as evidence of play.
+        if role == "Player" and is_dm_note(content):
+            content = player_line(content)
+            if not content:
+                continue
         history_text += f"{role}: {content}\n\n"
     
     # Debug: Log if we found combat information

@@ -236,6 +236,7 @@ AUTO_ROUTER_TASK_ALLOWED_MODELS = {
     "combat_validation": _VALIDATION_MODELS,
     "combat_summary": _STEERED_MODELS,
     "encounter_update": _STEERED_MODELS,
+    "world_weaver": _STEERED_MODELS,
 }
 
 # --- OpenRouter Settings ---
