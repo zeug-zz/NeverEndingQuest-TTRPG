@@ -88,6 +88,8 @@ def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[st
     name = person_name(person)
     others = [m for role in ("partyMembers", "partyNPCs") for m in tracker.get(role) or []]
     others += [m for other in area_rooms.values() for m in other.get("monsters") or []]
+    others += [m for other in area_rooms.values() if other is not room
+               for m in other.get("npcs") or []]
     # An unreadable follower store raises here: it must not read as "no followers".
     if os.path.exists(FOLLOWER_STORE_PATH):
         others += [r.get("display_name") or r.get("name") or r.get("entity_id")

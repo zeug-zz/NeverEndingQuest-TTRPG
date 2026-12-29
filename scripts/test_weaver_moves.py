@@ -546,6 +546,24 @@ class MoveTests(_TempCampaign):
                 self.assertNotIn("goes_to", system)
                 self.assertNotIn("People who may walk", request)
 
+    def test_person_listed_in_another_room_is_not_offered_or_moved(self) -> None:
+        for members in (SOLO, FOUR):
+            for duplicate in ("Vera", {"name": "Vera"}):
+                with self.subTest(size=len(members), duplicate=duplicate):
+                    self._fresh()
+                    self._edit("RO04", lambda room: room["npcs"].append(duplicate))
+                    _, _, eligible = weaver_moves.offer(
+                        MODULE, "RO001", "RO02", _at("RO02", members))
+                    self.assertNotIn("Merchant Vera", eligible)
+                    self._leave("RO02", "Vera", members=members)
+                    self._stays("RO02", "Merchant Vera", members=members)
+                    self.assertIn("Vera", self._names("RO04"))
+
+                    self._fresh()
+                    _, _, eligible = weaver_moves.offer(
+                        MODULE, "RO001", "RO02", _at("RO02", members))
+                    self.assertIn("Merchant Vera", eligible)
+
     def test_a_proposal_from_the_loaded_over_timeline_never_lands(self) -> None:
         self._turn("RO02", "10:00:00")
         self._save()
