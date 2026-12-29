@@ -276,10 +276,13 @@ class TestStoryKeepsPlayerWords(unittest.TestCase):
         self._session_without_move(4)
 
     def test_long_rest_keeps_the_one_pc_lines(self) -> None:
+        from core.managers import after_move
+
         tracker = self._tracker(PARTY[:1])
         history = self._turns(PARTY[:1], BEFORE_MOVE)
         result = cumulative_summary.maybe_create_long_rest_journal_checkpoint(history, tracker)
-        self.assertEqual(result["status"], "written", result)
+        after_move.join(5)
+        self.assertEqual(result, "queued")
         with open("journal.json", "r", encoding="utf-8") as handle:
             journal = json.load(handle)["entries"][0]["summary"]
         self._assert_in_order(journal, self._expected(PARTY[:1], BEFORE_MOVE))

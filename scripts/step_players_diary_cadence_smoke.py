@@ -92,10 +92,13 @@ def main() -> int:
             "core.ai.cumulative_summary.generate_enhanced_summary_from_messages",
             return_value="Long-rest checkpoint summary",
         ):
+            from core.managers import after_move
+
             long_rest_result = maybe_create_long_rest_journal_checkpoint(
                 conversation_history,
                 party_tracker,
             )
+            after_move.join(5)
 
         # Scenario 3: Rest success when journal generation degrades
         import core.ai.action_handler as action_handler
@@ -135,7 +138,7 @@ def main() -> int:
         checks = [
             (transition_ok is True, "transition checkpoint"),
             (
-                long_rest_result.get("status") == "written",
+                long_rest_result == "queued",
                 "same-location long-rest checkpoint",
             ),
             (

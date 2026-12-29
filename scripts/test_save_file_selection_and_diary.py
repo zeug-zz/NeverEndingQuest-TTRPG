@@ -155,6 +155,71 @@ class SaveSelectionTests(SaveFixtureCase):
 class DiaryRestoreTests(SaveFixtureCase):
     PARTIES = (("aria",), ("aria", "bram", "cass", "dov"))
 
+    def test_pending_rest_checkpoint_obeys_save_and_load_barriers(self):
+        from threading import Event
+
+        from core.ai import cumulative_summary
+        from core.managers import after_move
+
+        for pcs in self.PARTIES:
+            for loading in (False, True):
+                with self.subTest(pcs=len(pcs), loading=loading):
+                    self.build(pcs)
+                    self.journal("saved page")
+                    if loading:
+                        folder, _ = self.save()
+                    history = [{"role": "user", "content": "[fixture turn]"},
+                               {"role": "assistant", "content": "[fixture reply]"}]
+                    tracker = {"partyMembers": list(pcs), "worldConditions": {"currentLocation": "Hall"}}
+                    release = Event()
+                    real_wait = after_move._wait_for_compute
+
+                    def summarize(*args):
+                        if not release.wait(5):
+                            raise TimeoutError("fixture did not reach the barrier")
+                        return "rest page"
+
+                    def reach_barrier(jobs, deadline):
+                        self.assertEqual(len(jobs), 1)
+                        self.assertEqual(["saved page"], [p["summary"] for p in read_journal_pages()])
+                        release.set()
+                        real_wait(jobs, deadline)
+
+                    with (
+                        patch.object(cumulative_summary, "generate_enhanced_summary_from_messages",
+                                     side_effect=summarize) as generate,
+                        patch.object(cumulative_summary, "update_journal_with_summary",
+                                     wraps=cumulative_summary.update_journal_with_summary) as apply,
+                        patch.object(cumulative_summary, "status_updating_journal") as status,
+                    ):
+                        try:
+                            self.assertEqual(
+                                cumulative_summary.maybe_create_long_rest_journal_checkpoint(history, tracker),
+                                "queued",
+                            )
+                            history[0]["content"] = "[late fixture turn]"
+                            tracker["partyMembers"].clear()
+                            with patch.object(after_move, "_wait_for_compute", side_effect=reach_barrier) as wait:
+                                if loading:
+                                    self.restore(folder)
+                                else:
+                                    folder, _ = self.save()
+                            wait.assert_called_once()
+                            after_move.apply_ready()
+                            apply.assert_called_once()
+                            location, messages, party = generate.call_args.args
+                            self.assertEqual((location, messages[0]["content"], party["partyMembers"]),
+                                             ("Hall", "[fixture turn]", list(pcs)))
+                            expected = ["saved page"] if loading else ["saved page", "rest page"]
+                            self.assertEqual(expected, [p["summary"] for p in read_journal_pages()])
+                            saved = json.loads(_read(f"{BASE}/saved_games/{folder}/journal.json"))
+                            self.assertEqual(expected, [entry["summary"] for entry in saved["entries"]])
+                            status.assert_not_called()
+                        finally:
+                            release.set()
+                            after_move.join(5)
+                    shutil.rmtree("modules")
+
     def journal(self, *summaries):
         _write("journal.json", json.dumps({"entries": [{"summary": text} for text in summaries]}))
 

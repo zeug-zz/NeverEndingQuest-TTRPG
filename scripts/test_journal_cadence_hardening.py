@@ -141,6 +141,8 @@ class TestJournalCadenceHardening(unittest.TestCase):
             {"role": "user", "content": "We take a long rest."},
         ]
 
+        from core.managers import after_move
+
         with mock.patch(
             "core.ai.cumulative_summary.generate_enhanced_summary_from_messages",
             return_value="Long-rest checkpoint summary",
@@ -149,8 +151,9 @@ class TestJournalCadenceHardening(unittest.TestCase):
                 conversation_history,
                 self.party_tracker,
             )
+            after_move.join(5)
 
-        self.assertEqual(result.get("status"), "written")
+        self.assertEqual(result, "queued")
 
         journal_data = self._read_json("journal.json")
         entries = journal_data.get("entries", [])
@@ -159,6 +162,8 @@ class TestJournalCadenceHardening(unittest.TestCase):
         self.assertEqual(entries[0].get("checkpoint", {}).get("kind"), "long_rest")
 
     def test_duplicate_long_rest_checkpoint_is_suppressed(self) -> None:
+        from core.managers import after_move
+
         conversation_history = [
             {
                 "role": "user",
@@ -174,7 +179,7 @@ class TestJournalCadenceHardening(unittest.TestCase):
         with mock.patch(
             "core.ai.cumulative_summary.generate_enhanced_summary_from_messages",
             return_value="Long-rest checkpoint summary",
-        ):
+        ) as generate:
             first = maybe_create_long_rest_journal_checkpoint(
                 conversation_history,
                 self.party_tracker,
@@ -183,9 +188,18 @@ class TestJournalCadenceHardening(unittest.TestCase):
                 conversation_history,
                 self.party_tracker,
             )
+            self.assertFalse(after_move.has_work())
+            self.assertEqual(self._read_json("journal.json")["entries"], [])
+            after_move.join(5)
+            written_duplicate = maybe_create_long_rest_journal_checkpoint(
+                conversation_history,
+                self.party_tracker,
+            )
 
-        self.assertEqual(first.get("status"), "written")
-        self.assertEqual(duplicate.get("status"), "duplicate")
+        self.assertEqual(first, "queued")
+        self.assertEqual(duplicate, "duplicate")
+        self.assertEqual(written_duplicate, "duplicate")
+        generate.assert_called_once()
 
         journal_data = self._read_json("journal.json")
         self.assertEqual(len(journal_data.get("entries", [])), 1)
@@ -208,7 +222,7 @@ class TestJournalCadenceHardening(unittest.TestCase):
                 self.party_tracker,
             )
 
-        self.assertEqual(result.get("status"), "no_delta")
+        self.assertEqual(result, "no_delta")
         summary_mock.assert_not_called()
         journal_data = self._read_json("journal.json")
         self.assertEqual(len(journal_data.get("entries", [])), 0)

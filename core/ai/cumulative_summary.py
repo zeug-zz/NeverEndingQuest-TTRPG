@@ -404,7 +404,8 @@ def _write_diary_page(
     recovered: bool = False,
 ) -> Optional[str]:
     """TABLETOP MODE: One diary page, written from the record and the game's facts in one call."""
-    status_generating_summary()
+    if not after_move.in_job():
+        status_generating_summary()
     debug_print(f"Writing diary page for {location_name}")
     facts = "\n".join(
         _diary_fact_lines(location_name, party_tracker_data, messages=messages, recovered=recovered)
@@ -1205,10 +1206,12 @@ def update_journal_with_summary(
 
 
 def maybe_create_long_rest_journal_checkpoint(
-    conversation_history_data,
-    party_tracker_data,
-):
-    """Attempt long-rest journal checkpoint creation (caller remains fail-open)."""
+    conversation_history_data: list[dict],
+    party_tracker_data: dict,
+) -> str:
+    """TABLETOP MODE: snapshot the rest now, compute the page off-turn."""
+    from copy import deepcopy
+
     world_conditions = (
         party_tracker_data.get("worldConditions", {})
         if isinstance(party_tracker_data, dict)
@@ -1231,23 +1234,14 @@ def maybe_create_long_rest_journal_checkpoint(
         debug_print(
             f"Long-rest checkpoint '{checkpoint_key}' already journaled; skipping duplicate"
         )
-        return {
-            "status": "duplicate",
-            "checkpoint_key": checkpoint_key,
-            "location": location_name,
-        }
+        return "duplicate"
 
     candidate_messages = _collect_long_rest_candidate_messages(
         conversation_history_data
     )
     if not candidate_messages:
         debug_print("Long-rest journal no-op: no meaningful unjournaled delta")
-        return {
-            "status": "no_delta",
-            "checkpoint_key": checkpoint_key,
-            "location": location_name,
-            "message_count": 0,
-        }
+        return "no_delta"
 
     meaningful_user_turns = sum(
         1 for msg in candidate_messages if msg.get("role") == "user"
@@ -1259,58 +1253,23 @@ def maybe_create_long_rest_journal_checkpoint(
         debug_print(
             "Long-rest journal no-op: insufficient turn delta after duplicate/noise filtering"
         )
-        return {
-            "status": "no_delta",
-            "checkpoint_key": checkpoint_key,
-            "location": location_name,
-            "message_count": len(candidate_messages),
-        }
+        return "no_delta"
 
-    enhanced_summary = generate_enhanced_summary_from_messages(
-        location_name,
-        candidate_messages,
-        party_tracker_data,
-    )
-    if not enhanced_summary:
-        debug_print("Long-rest journal degraded: summary generation unavailable")
-        return {
-            "status": "degraded",
-            "checkpoint_key": checkpoint_key,
-            "location": location_name,
-            "message_count": len(candidate_messages),
-        }
+    messages, tracker = deepcopy(candidate_messages), deepcopy(party_tracker_data)
 
-    write_success = update_journal_with_summary(
-        enhanced_summary,
-        party_tracker_data,
-        location_name,
-        checkpoint_metadata=checkpoint_metadata,
-    )
-    if write_success:
-        return {
-            "status": "written",
-            "checkpoint_key": checkpoint_key,
-            "location": location_name,
-            "message_count": len(candidate_messages),
-        }
+    def compute() -> Optional[after_move.Apply]:
+        with after_move.model_slot():
+            summary = generate_enhanced_summary_from_messages(location_name, messages, tracker)
+        if not summary:
+            debug_print("Long-rest journal degraded: summary generation unavailable")
+            return None
 
-    latest_journal = safe_read_json("journal.json")
-    if isinstance(latest_journal, dict) and journal_checkpoint_exists(
-        latest_journal, checkpoint_key
-    ):
-        return {
-            "status": "duplicate",
-            "checkpoint_key": checkpoint_key,
-            "location": location_name,
-            "message_count": len(candidate_messages),
-        }
+        return functools.partial(
+            update_journal_with_summary, summary, tracker, location_name,
+            checkpoint_metadata=checkpoint_metadata, staged=True,
+        )
 
-    return {
-        "status": "degraded",
-        "checkpoint_key": checkpoint_key,
-        "location": location_name,
-        "message_count": len(candidate_messages),
-    }
+    return "queued" if after_move.start(compute, journal_key=checkpoint_key) else "duplicate"
 
 
 def _visit_history(conversation_history: list, info: dict) -> list:
