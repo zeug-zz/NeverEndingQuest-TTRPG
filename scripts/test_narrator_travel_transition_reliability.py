@@ -460,7 +460,8 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
             self.assertEqual(persisted["module"], "Synthetic_Travel_Fixture")
             self.assertEqual(persisted["worldConditions"]["currentAreaId"], "L001" if linked_area else "CTR001")
             self.assertEqual(persisted["worldConditions"]["currentLocation"], "Linked balcony" if linked_area else "North Gate")
-            self.assertEqual(persisted["worldConditions"]["weather"], "windy" if linked_area else "clear")
+            # TABLETOP MODE: a move keeps the weather, not the area's own.
+            self.assertEqual(persisted["worldConditions"]["weather"], "clear")
             self.assertEqual(len(persisted["partyMembers"]), party_size)
 
     def test_main_calls_the_pure_classifier(self):

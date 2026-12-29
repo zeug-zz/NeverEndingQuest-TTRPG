@@ -63,6 +63,7 @@ from datetime import datetime
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
 from utils.location_path_finder import RoomRef
+from utils.weather import KEPT_KEYS  # TABLETOP MODE
 import core.ai.cumulative_summary as cumulative_summary
 from core.managers import after_move  # TABLETOP MODE
 import utils.reconcile_location_state as reconcile_location_state
@@ -199,7 +200,9 @@ def update_world_conditions(current_conditions: dict, location_info: dict, curre
             "month": current_conditions["month"],
             "day": current_conditions["day"],
             "time": new_time,
-            "weather": location_info.get("weatherConditions", ""), 
+            # TABLETOP MODE: a move keeps the weather, not the area's blank one.
+            **{key: current_conditions[key] for key in KEPT_KEYS if key in current_conditions},
+            "weather": current_conditions.get("weather", ""),
             "season": current_conditions["season"],
             "dayNightCycle": "Day" if 6 <= int(new_time[:2]) < 18 else "Night",
             "moonPhase": current_conditions["moonPhase"],
