@@ -33,6 +33,7 @@
       "",
       "=== MECHANICAL STATE [CURRENT TURN] ===",
       "NARRATIVE MEMORY MAY BE STALE - USE THESE VALUES AS TRUTH:",
+      "For your judgement only: do not say hit point numbers or restate where a follower stands unless it changes or a player asks. Wounds show in how people move, not in numbers.",
       "  Acheron: CONSCIOUS | No conditions | HP 10/12",
       "  Merisiel: CONSCIOUS | No conditions | HP 10/12",
       "  Kira: CONSCIOUS | No conditions | HP 10/12",
