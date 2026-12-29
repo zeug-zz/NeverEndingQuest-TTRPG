@@ -8,12 +8,12 @@ Narrator-only possibilities that never alter canon or mechanics.
 ### Requirement: Places the party leaves can change
 The system SHALL, when the party's location changes, derive in the background at
 most three conditional threads from the departed visit and any earlier threads,
-and SHALL offer their full away-thread block to the Narrator only while the party is at that location.
+and SHALL offer their bounded away-thread block to the Narrator only while the party is at that location.
 
 #### Scenario: Return to a left place
 - **WHEN** a party of one or four leaves a location and later returns
-- **THEN** on arrival the Narrator request carries that location's threads, each with who, what they want, a sign, and a way to discover the reason
-- **AND** after the first turn ends with the party still there, requests keep who, what they want, and how to discover the reason, but omit the sign
+- **THEN** the Narrator request can carry that location's threads, each with who, what they want, a sign, and a way to discover the reason
+- **AND** after a turn that carried the signs ends with the party still there, requests can keep who, what they want, and how to discover the reason, but omit the sign
 - **AND** leaving and returning makes the signs available again
 - **AND** no other location's full away-thread block is included
 
@@ -80,7 +80,11 @@ evidence SHALL yield no word.
 - **AND** movement counters are neither stored nor used
 
 ### Requirement: One piece of news a turn
-The Narrator SHALL receive at most one of: weaver signs (a room's away threads not yet noticed, or a held change not yet told), a word from elsewhere, or a weather change, in that priority order. A piece that waits SHALL stay pending for a later turn and SHALL NOT be marked delivered. A held weather change SHALL remain in the saved party tracker.
+The Narrator SHALL receive at most one of: a held change not yet told, local away signs not yet shown, a word from elsewhere, or weather, in that order. Deferred news SHALL stay pending, not appear as known, and not be marked told, shown, offered or delivered. Held weather SHALL remain in the saved party tracker.
+
+#### Scenario: The weaver block is full
+- **WHEN** news and background together would exceed 2400 characters
+- **THEN** the block keeps the news and omits whole background lines or sections to fit, without recording omitted material as shown or offered
 
 #### Scenario: Signs hold back the word and the weather
 - **WHEN** a room has fresh signs and a pending word for that room, and the weather has just changed, on the same turn

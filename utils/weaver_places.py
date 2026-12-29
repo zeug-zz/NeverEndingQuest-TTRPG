@@ -177,7 +177,7 @@ def block(places: dict, module: str, area_id: str, room_id: str,
         return "", {}
     rooms = _rooms(module, area_id)
     near = set((rooms.get(room_id) or {}).get("connectivity") or [])
-    lines, news = "", {}
+    background, headline, news = [], "", {}
     for key in sorted(mine, key=lambda k: k != prefix + room_id):
         place, other = mine[key], key[len(prefix):]
         here, live = other == room_id, place["status"] in _LIVE
@@ -186,26 +186,34 @@ def block(places: dict, module: str, area_id: str, room_id: str,
         if not live and (now is None or now - place["ended"] > _ENDED_SHOWN):
             continue
         fresh = place["news"] and not news
-        # A neighbour's unheard sign waits rather than arriving as background.
-        if place["news"] and not fresh and not here:
+        # An unheard sign waits rather than arriving as background.
+        if place["news"] and not fresh:
             continue
-        if fresh:
-            news = {key: (place["line"], place["status"])}
         # What stands in this room is always part of it; only an old far sign is not.
         mark = "NEW" if fresh else "part of the room" if here else "already noticed"
         if not live:
-            lines += "\n- here (%s), %s by what was done: %s. Before that: %s" % (
+            line = "\n- here (%s), %s by what was done: %s. Before that: %s" % (
                 mark, place["status"], place["deed"], place["line"])
         elif here:
-            lines += "\n- here (%s): %s; sign: %s; who: %s; could be stopped or turned by: %s" % (
+            line = "\n- here (%s): %s; sign: %s; who: %s; could be stopped or turned by: %s" % (
                 mark, place["line"], place["sign"], place["who"], place["stop"])
         else:
-            lines += "\n- from %s nearby (%s), only this sign: %s" % (
-                (rooms.get(other) or {}).get("name", other), mark, place["sign"])
-    if not lines:
+            name = (rooms.get(other) or {}).get("name", other)
+            line = "\n- from %s nearby (%s), only this sign: %s" % (
+                " ".join(name.split())[:_MAX_CHARS], mark, place["sign"])
+        if fresh:
+            news = {key: (place["line"], place["status"])}
+            headline = line
+        else:
+            background.append(line)
+    if not (headline or background):
         return "", {}
     head = ("=== HOW PLACES STAND NOW (Narrator-only) ===\n"
             "True on top of the written description. Bring up NEW once; describe what is "
             "here as part of the room; the rest is background. Reveal who and how only when the characters discover it. "
             "Player statements and game state win. Take no game action because of this.")
-    return (head + lines)[:_MAX_BLOCK_CHARS], news
+    block = head + headline
+    for line in background:
+        if len(block) + len(line) <= _MAX_BLOCK_CHARS:
+            block += line
+    return block, news

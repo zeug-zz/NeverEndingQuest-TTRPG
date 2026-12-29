@@ -228,6 +228,97 @@ class PlaceTests(_TempCampaign):
         self._turn("RO03")
         self.assertNotIn("(NEW)", self._block("RO03"))
 
+    def test_place_news_defers_away_signs_until_actually_offered(self) -> None:
+        sign = "A torn ribbon flutters from the rail."
+        thread = {"who": "A passing courier", "wants": "shelter", "sign": sign,
+                  "discover": "look under the stair"}
+        for members in (SOLO, FOUR):
+            with self.subTest(pcs=len(members)):
+                self._fresh_world()
+                self._leave("RO06", {"place": THREAT, "threads": [thread]}, members=members)
+                self._turn("RO06", members=members)
+                party = _at("RO06", members=members)
+                key = moves.MODULE + ":RO001:RO06"
+
+                first = world_weaver.outbound_block(party)
+                self.assertIn("(NEW): " + TOWER, first)
+                self.assertNotIn("AWAY THREADS", first)
+                world_weaver.on_turn_rejected()
+                self._turn("RO06", members=members)
+                self.assertTrue(self._place("RO06")["news"])
+                self.assertIn("(NEW): " + TOWER, world_weaver.outbound_block(party))
+                self._turn("RO06", members=members)
+                self.assertFalse(self._place("RO06")["news"])
+                self.assertFalse(self._state()["records"][key].get("signsShown"))
+
+                self.assertTrue(world_weaver.has_news(party))
+                self._turn("RO06", members=members)
+                self.assertFalse(self._state()["records"][key].get("signsShown"))
+                second = world_weaver.outbound_block(party)
+                self.assertIn(sign, second)
+                self.assertNotIn("(NEW)", second)
+                world_weaver.on_turn_rejected()
+                self._turn("RO06", members=members)
+                self.assertFalse(self._state()["records"][key].get("signsShown"))
+                self.assertIn(sign, world_weaver.outbound_block(party))
+                self._turn("RO06", members=members)
+                self.assertTrue(self._state()["records"][key]["signsShown"])
+                self.assertFalse(world_weaver.has_news(party))
+
+    def test_outbound_budget_with_max_length_fields(self) -> None:
+        text = "x" * 200
+        thread = dict.fromkeys(("who", "wants", "sign", "discover", "carrier"), text)
+        place = dict.fromkeys(("line", "sign", "who", "stop"), text)
+        area = moves.MODULE + ":RO001:"
+        key = area + "RO03"
+        for members in (SOLO, FOUR):
+            with self.subTest(pcs=len(members)):
+                self._fresh_world()
+                party = _at("RO03", members=members)
+                self._turn("RO03", members=members)
+                state = self._state()
+                state["records"] = {
+                    area + room: {"place": text, "moved": dict(thread, name=text, to="RO03")}
+                    for room in ("RO02", "RO05", "RO06")
+                }
+                record = {"departedAt": "t" * 60, "threads": [thread] * 3}
+                state["records"][key] = record
+                local = dict(place, status="holding", news=False)
+                neighbour = dict(local)
+                state["places"] = {key: local, area + "RO06": neighbour}
+                blocks = []
+                with mock.patch.object(world_weaver.weaver_moves, "is_at", return_value=True):
+                    for shown, local_news, near_news in (
+                        (True, False, False), (False, False, False),
+                        (False, True, False), (True, False, True),
+                    ):
+                        record["signsShown"] = shown
+                        local["news"] = local_news
+                        neighbour["news"] = near_news
+                        self.assertTrue(world_weaver._save_state(state))
+                        pending = dict(thread, place=text, campaignId="campaign-a",
+                                       room=key, offers=0)
+                        with mock.patch.object(world_weaver, "_pending_word", pending):
+                            self.assertTrue(world_weaver.has_news(party))
+                            self.assertNotIn("offered", pending)
+                            block = world_weaver.outbound_block(party)
+                            blocks.append(block)
+                            self.assertEqual(bool(pending.get("offered")),
+                                             shown and not (local_news or near_news))
+                largest = max(map(len, blocks))
+                print(f"Max outbound budget ({len(members)} PCs): {largest} chars", flush=True)
+                self.assertLessEqual(largest, 2400)
+                for block in blocks:
+                    for line in block.splitlines():
+                        if line.startswith("- "):
+                            self.assertTrue(line.endswith(text), line)
+                self.assertIn("WORD FROM ELSEWHERE", blocks[0])
+                self.assertNotIn("WHO CAME HERE", blocks[0])
+                self.assertIn("; sign: " + text, blocks[1])
+                self.assertNotIn("AWAY THREADS", blocks[2])
+                self.assertIn("here (NEW)", blocks[2])
+                self.assertIn("nearby (NEW), only this sign: " + text, blocks[3])
+
     def test_nobody_in_the_party_and_no_named_death(self) -> None:
         for members in (SOLO, FOUR):
             bad = [dict(THREAT, who=members[-1].split("_")[0] + " at night"),
