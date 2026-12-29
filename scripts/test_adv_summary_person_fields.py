@@ -23,6 +23,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RoomPersonRewriteTests(unittest.TestCase):
+    def test_rewrite_does_not_add_people_listed_in_other_rooms(self) -> None:
+        schema = json.loads((ROOT / "schemas/loca_schema.json").read_text(encoding="utf-8"))
+        location = json.loads(
+            (ROOT / "modules/Capture_Arena/areas/CTR001_BU.json").read_text(encoding="utf-8")
+        )["locations"][0]
+        resident, stranger, *intruders = [
+            {"name": name, "description": "A local.", "attitude": "Friendly"}
+            for name in ("Ranger Marcus", "New Stranger", "Tom", "Brann", "Finn", "Jeb")
+        ]
+        location["npcs"] = [resident]
+        rewritten = dict(location, npcs=[resident, *intruders, stranger])
+        other_rooms = (
+            {"locationId": "RO02", "npcs": [
+                {"name": "Quartermaster Brann"}, "Dock Worker Finn", "Apprentice Jeb", resident,
+            ]},
+            {"locationId": "RO03", "npcs": [{"name": "Messenger Tom"}]},
+        )
+        for size in (1, 4):
+            with self.subTest(size=size):
+                tracker = {"module": "Capture_Arena", "partyMembers": [f"PC {i}" for i in range(size)]}
+                self._assert_rewrite(
+                    tracker, schema, location, rewritten, [resident, stranger], other_rooms=other_rooms,
+                )
+
     def test_rewrite_does_not_add_party_companions(self) -> None:
         schema = json.loads((ROOT / "schemas/loca_schema.json").read_text(encoding="utf-8"))
         location = json.loads(
@@ -146,8 +170,10 @@ class RoomPersonRewriteTests(unittest.TestCase):
         rewritten: dict[str, object],
         expected: list[dict[str, str]],
         key: str = "npcs",
+        *,
+        other_rooms: tuple[dict[str, object], ...] = (),
     ) -> None:
-        area = {"locations": [deepcopy(location)]}
+        area = {"locations": deepcopy([location, *other_rooms])}
         path_manager = Mock(module_name="Capture_Arena", module_dir="modules/Capture_Arena")
         path_manager.get_area_path.return_value = str(
             ROOT / "modules/Capture_Arena/areas/CTR001_BU.json"
@@ -161,6 +187,7 @@ class RoomPersonRewriteTests(unittest.TestCase):
             self._invoke_rewrite(
                 tracker, schema, area, location, rewritten, expected, path_manager, key
             )
+        self.assertEqual(area["locations"][1:], list(other_rooms))
 
     def _invoke_rewrite(
         self,
