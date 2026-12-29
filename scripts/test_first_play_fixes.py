@@ -18,6 +18,7 @@ from unittest import mock
 
 from core.toolkit import image_model
 from utils import startup_wizard
+import web.web_interface as web_interface
 
 # Importing main through the prompt-assembly owner arms provider-free tripwires.
 from scripts.test_prompt_assembly_goldens import main
@@ -201,13 +202,6 @@ class TestRestoreClearsScreenHistory(unittest.TestCase):
 
 class TestSaveLoadChapterNotice(unittest.TestCase):
     def test_notice_is_emitted_before_waiting_only_with_pending_work(self):
-        path = REPO_ROOT / "web" / "web_interface.py"
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        names = {"handle_action", "_announce_pending_chapter"}
-        functions = [node for node in tree.body
-                     if isinstance(node, ast.FunctionDef) and node.name in names]
-        for node in functions:
-            node.decorator_list = []
         for action, method, verb in (
             ("saveGame", "create_save_game", "saving"),
             ("restoreGame", "restore_save_game", "loading"),
@@ -217,18 +211,30 @@ class TestSaveLoadChapterNotice(unittest.TestCase):
             for has_work, running in ((False, False), (True, False), (False, True)):
                 with self.subTest(method=method, has_work=has_work, running=running):
                     events = mock.Mock()
-                    namespace = dict(
-                        debug=mock.Mock(), emit=events.emit, socketio=events.socketio,
-                        after_move=mock.Mock(has_work=lambda: has_work, running=lambda: running),
-                    )
-                    exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"),
-                         namespace)
                     manager = mock.Mock()
                     setattr(manager, method, events.operation)
                     events.operation.return_value = (False, "Stopped for test")
                     parameters = {"sourceModule": "test"} if method.endswith("_global") else {}
-                    with mock.patch("updates.save_game_manager.SaveGameManager", return_value=manager):
-                        namespace["handle_action"]({"action": action, "parameters": parameters})
+                    with (
+                        mock.patch.object(web_interface, "debug"),
+                        mock.patch.object(web_interface, "emit", events.emit),
+                        mock.patch.object(web_interface, "socketio", events.socketio),
+                        mock.patch.object(
+                            web_interface,
+                            "after_move",
+                            mock.Mock(
+                                has_work=lambda: has_work,
+                                running=lambda: running,
+                            ),
+                        ),
+                        mock.patch(
+                            "updates.save_game_manager.SaveGameManager",
+                            return_value=manager,
+                        ),
+                    ):
+                        web_interface.handle_action(
+                            {"action": action, "parameters": parameters}
+                        )
                     expected = []
                     if running or has_work:
                         expected += [
