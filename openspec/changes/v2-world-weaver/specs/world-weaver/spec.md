@@ -22,7 +22,7 @@ and SHALL offer their full away-thread block to the Narrator only while the part
 - **THEN** no weaver call is made
 
 ### Requirement: Derived and Narrator-only
-Apart from the move in "A person may walk to another room", threads MUST NOT change canonical state, mechanics, history or spatial facts
+Apart from the move in "A person may walk to another room" and the held changes in "Places change with game time", threads MUST NOT change canonical state, mechanics, history or spatial facts
 (layout, exits, routes, open facts), MUST be marked
 as possibilities that yield to player statements and game state, and MUST NOT
 be written to player-visible records or cross campaigns or restored timelines.
@@ -80,7 +80,7 @@ evidence SHALL yield no word.
 - **AND** movement counters are neither stored nor used
 
 ### Requirement: One piece of news a turn
-The Narrator SHALL receive at most one of: weaver signs (a room's away threads not yet noticed), a word from elsewhere, or a weather change, in that priority order. A piece that waits SHALL stay pending for a later turn and SHALL NOT be marked delivered. A held weather change SHALL remain in the saved party tracker.
+The Narrator SHALL receive at most one of: weaver signs (a room's away threads not yet noticed, or a held change not yet told), a word from elsewhere, or a weather change, in that priority order. A piece that waits SHALL stay pending for a later turn and SHALL NOT be marked delivered. A held weather change SHALL remain in the saved party tracker.
 
 #### Scenario: Signs hold back the word and the weather
 - **WHEN** a room has fresh signs and a pending word for that room, and the weather has just changed, on the same turn
@@ -118,3 +118,39 @@ most once, and MUST NOT change authored `*_BU` files. Any doubt means no move.
 #### Scenario: Load and reset undo
 - **WHEN** an earlier save of the module is loaded or the campaign is reset
 - **THEN** people are where that timeline had them, and no proposal from the abandoned timeline lands
+
+### Requirement: Places change with game time
+The same weaver call MAY hold one change on the room just left: a kind
+(`threat` or `good`), a short line of state on top of the authored text, who
+caused it, a sign, how it could be stopped or turned, and the next two step
+lines with their signs. It SHALL live only in the weaver state file, never in an
+area file. It MUST NOT concern doors, exits, quests, monster numbers, items,
+prices, a player character or a companion (ADR-0035).
+
+#### Scenario: Two steps, then it holds
+- **WHEN** a party of one or four is out of the room and a game day has passed
+- **THEN** the change takes its next step at turn end with no model call, chance or job
+- **AND** at most one step is taken per turn, the next no sooner than a game day later, and after the second it holds
+
+#### Scenario: The party is there
+- **WHEN** the party is in the room
+- **THEN** no step happens, the day starts again, and the Narrator is told the line, sign, cause and way to stop it on top of the authored text
+
+#### Scenario: Neighbour sign and one piece of news
+- **WHEN** the party is in a connected room of the same area
+- **THEN** the Narrator gets only the sign
+- **AND** a new or stepped change is news for one turn and background after, at most one held change is news a turn, and another neighbour's unheard sign waits
+
+#### Scenario: Stopped or eased by a deed
+- **WHEN** the weaver, reading a visit to any room of the area, answers `stopped` or `eased` for a listed change and names the deed
+- **THEN** it takes no further step, shows the outcome in its own room for three game days and then no longer
+- **AND** `holds`, a missing or empty deed, or a bad answer leaves it unchanged
+
+#### Scenario: Limits
+- **WHEN** an area already holds two changes, or a second threat, an unlisted kind, a party or companion name, a named resident's death or a malformed step is proposed
+- **THEN** that proposal is refused and nothing else changes
+- **AND** no change is proposed onto a room the party is back in
+
+#### Scenario: Load, reset and abandoned timelines
+- **WHEN** an earlier save is loaded or the campaign is reset
+- **THEN** held changes are as that timeline had them and no answer from the abandoned one lands

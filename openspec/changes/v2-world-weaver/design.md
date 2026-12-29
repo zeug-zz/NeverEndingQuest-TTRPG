@@ -153,6 +153,29 @@ Left out: other areas or modules, leaving the map, re-description, prisoners,
 plot text rests on the prompt alone; Load restores only the saved module's
 areas, as for all area state.
 
+### Places change with game time
+
+`utils/weaver_places.py`; `state["places"]`, keyed module:area:room, separate
+from `records` so the 20-record cap and a re-weave never drop a held change.
+One per room, two live per area, one of them a threat; 40 stored, ended ones
+dropped first. No area file is written; area files are read for room names,
+connectivity and residents.
+
+Both later steps are written with the change, so time costs no call. `_pass_time`
+runs in `on_turn_end` on the game thread, whether or not a job can run. One step
+a turn and the next a day after it: a long rest does not jump to the end. While
+the party is in the room the day restarts, so nothing changes as they step out,
+and a deed done there reaches the weaver before the next step. A room without a
+name is offered no change, as for moves.
+
+The deed rule is the model's judgement; Python only requires `eased` or
+`stopped` to carry a non-empty deed. An ended change stays stored (the model is
+told never to restart it) until its room takes a new one; it is shown for three
+game days. Both verdicts end the steps; only the wording differs.
+
+Held signs share the weaver-signs news tier. News is marked told at the turn end
+after it was rendered. The block is bounded to 1200 characters.
+
 ## Risks
 
 - The 1200-char block limit holds three short threads; with long fields later
@@ -163,6 +186,12 @@ areas, as for all area state.
   and existing action validators are the guard; the live session checks it.
 - The narrator validator may reject a sign that the module does not mention.
   Check in the first live session.
+- A deed is judged only by a job: if the worker is busy, capped or the call
+  fails on that departure, the change goes on. The model may also call talk a deed.
+- A proposal can repeat an ended change after its room is reused.
+- Python does not check held lines for doors, quests, items or prices; the
+  instruction and the existing action validators are the guard. The death check
+  covers only a resident's name beside a death word.
 - Player text can steer the weaver (prompt injection). Effect is bounded to
   narrative possibilities with no write access.
 

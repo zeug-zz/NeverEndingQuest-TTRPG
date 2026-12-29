@@ -22,7 +22,7 @@ from utils.scene_follower_state import FOLLOWER_STORE_PATH
 _MAX_ROOMS = 12
 # Words of a name that are a trade, rank or epithet, not the person. An unlisted
 # one only makes its bearer stay.
-_TITLES = frozenset(
+TITLES = frozenset(
     "the of a an and old young sir lady lord master ranger scout messenger quartermaster "
     "dock worker merchant apprentice trader caravan guard captain sergeant spirit "
     "touched thorn hermit dryad bandit wounded corrupted withered elder".split()
@@ -30,13 +30,13 @@ _TITLES = frozenset(
 _UNFIT = re.compile(r"\b(dead|deceased|slain|corpse|dying|captive|captured|prisoner|imprisoned|hidden|hiding)\b", re.I)
 
 
-def _words(text: Any) -> list[str]:
+def words(text: Any) -> list[str]:
     return re.findall(r"[a-z0-9]+", str(text or "").lower())
 
 
 def _same(one: Any, other: Any) -> bool:
     """True when either name's words are all in the other's."""
-    first, second = set(_words(one)), set(_words(other))
+    first, second = set(words(one)), set(words(other))
     return bool(first and second) and (first <= second or second <= first)
 
 
@@ -44,6 +44,10 @@ def _area(module: str, area_id: str) -> tuple[str, dict[str, Any], dict[str, dic
     path = ModulePathManager(module).get_area_path(area_id)
     area = safe_read_json(path)
     return path, area, {room["locationId"]: room for room in area["locations"]}
+
+
+def area_rooms(module: str, area_id: str) -> dict[str, dict]:
+    return _area(module, area_id)[2]
 
 
 def _people(room: dict[str, Any]) -> list[str]:
@@ -83,7 +87,7 @@ def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[st
         for quest in [point] + list(point.get("sideQuests") or []):
             if quest.get("status") != "completed":
                 text += [quest.get(k) for k in ("title", "description", "impact", "plotImpact")]
-    return not (set(_words(name)) - _TITLES) & set(_words(" ".join(map(str, text))))
+    return not (set(words(name)) - TITLES) & set(words(" ".join(map(str, text))))
 
 
 def move(module: str, area_id: str, source: str, target: str, who: str,
@@ -92,9 +96,9 @@ def move(module: str, area_id: str, source: str, target: str, who: str,
     path, area, rooms = _area(module, area_id)
     if any(_people(rooms[i]) != before[i] for i in (source, target)):
         return None
-    wanted = [w for w in _words(who) if w != "the"]
+    wanted = [w for w in words(who) if w != "the"]
     matches = [npc for npc in rooms[source].get("npcs", [])
-               if wanted and set(wanted) <= set(_words(npc["name"])) and _words(npc["name"])[-1] in wanted]
+               if wanted and set(wanted) <= set(words(npc["name"])) and words(npc["name"])[-1] in wanted]
     if len(matches) != 1 or not _may_leave(matches[0], rooms[source], rooms, module, tracker):
         return None
     person = matches[0]

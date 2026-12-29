@@ -23,6 +23,8 @@ imagination: the world answers what players did and invented.
 - A thread may name a room its person walks to; Python moves the record after
   one game hour under a blunt stay rule. Ruling
   `neq-a-people-move-reading-20261229`.
+- A room may hold a change (threat or good) that grows over two game days and
+  can be stopped by a deed. Stored in the weaver file only (ADR-0035).
 - On by default; one off switch; a per-campaign cap of 500 calls; any failure or
   timeout does nothing.
 - One router option so a background failure makes no fallback call and raises

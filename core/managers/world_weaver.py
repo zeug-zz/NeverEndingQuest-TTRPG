@@ -12,6 +12,8 @@ Architecture:
 - outbound_block() renders the current location's threads for the Narrator.
 - One thread may ask for its person to walk to another room of the area;
   on_turn_end() makes that move on the game thread (utils/weaver_moves.py).
+- The same call may hold a change on the room left, or end one for a deed;
+  on_turn_end() steps them by game time (utils/weaver_places.py).
 - has_news() reports whether that block carries news this turn (signs or the word).
 - Otherwise derived only: the one move aside, nothing here writes canon,
   history or mechanics, and every
@@ -29,7 +31,7 @@ from typing import Any, Optional
 import model_config
 from core.managers import after_move
 from core.memory.narrator_continuity import build_people_heard_block, word_exclusions
-from utils import weaver_moves
+from utils import weaver_moves, weaver_places
 from utils.campaign_identity import get_campaign_instance_id
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
@@ -88,6 +90,8 @@ _job: Optional[threading.Thread] = None
 _pending_word: Optional[dict[str, Any]] = None
 # TABLETOP MODE: rooms left again while their job ran; its move is out of date.
 _left_again: set[str] = set()
+# TABLETOP MODE: the held change offered as news this turn.
+_offered_places: dict[str, tuple] = {}
 
 
 def _enabled() -> bool:
@@ -186,6 +190,7 @@ def invalidate() -> None:
     with _lock:
         _generation += 1
         _pending_word = None
+        _offered_places.clear()
 
 
 def discard() -> None:
@@ -261,8 +266,7 @@ def _party_names(party_tracker_data: dict[str, Any]) -> set[str]:
     return names
 
 
-def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = None) -> Optional[list[dict[str, str]]]:
-    """Return the threads to store; None keeps the earlier record."""
+def _decode(content: Any) -> Optional[dict]:
     if not isinstance(content, str):
         return None
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
@@ -270,7 +274,13 @@ def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = No
         reply = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(reply, dict):
+    return reply if isinstance(reply, dict) else None
+
+
+def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = None) -> Optional[list[dict[str, str]]]:
+    """Return the threads to store; None keeps the earlier record."""
+    reply = _decode(content)
+    if reply is None:
         return None
     threads = _valid_threads(reply.get("threads"))
     if not threads:
@@ -291,12 +301,28 @@ def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = No
 
 
 def _publish(generation: int, key: str, departed_at: str,
-             threads: list[dict[str, str]], departed: dict[str, Any], people: dict) -> None:
+             threads: Optional[list[dict[str, str]]], departed: dict[str, Any], people: dict,
+             reply: dict, party_names: set[str], residents: Optional[set]) -> None:
     with _lock:
         if generation != _generation:
             return
         state = _load_state()
         if state is None:
+            return
+        # TABLETOP MODE: no new change on a room the party has been back in.
+        seen = state.get("lastSeen") or {}
+        here = _key(seen.get("module"), seen.get("areaId"), seen.get("locationId"))
+        try:
+            now = _clock(departed_at)
+        except (ValueError, TypeError, AttributeError):
+            now = None
+        placed = now is not None and weaver_places.apply(
+            state.setdefault("places", {}), departed["module"], departed["area"],
+            departed["location"], reply, party_names,
+            None if key == here or key in _left_again else residents, now)
+        if threads is None:
+            if placed:
+                _save_state(state)
             return
         records = state["records"]
         previous = records.pop(key, {})
@@ -321,7 +347,8 @@ def _publish(generation: int, key: str, departed_at: str,
 
 def _weave(generation: int, key: str, departed_at: str, request: str,
            party_names: set[str], departed: dict[str, Any],
-           roster: dict[str, Any], rooms: dict[str, str], people: dict) -> None:
+           roster: dict[str, Any], rooms: dict[str, str], people: dict,
+           held: tuple[str, str, Optional[set]]) -> None:
     """Worker body: one provider attempt; any failure changes nothing."""
     try:
         from utils.llm_router import llm
@@ -335,6 +362,8 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         if rooms:
             instructions += _MOVE_INSTRUCTION
             request += "\n\nRooms a person could go to: %s" % json.dumps(rooms)
+        instructions += held[0]
+        request += held[1]
         content = llm.call(
             "world_weaver",
             [
@@ -344,8 +373,10 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
             allow_fallback=False,
         )
         threads = _parse_reply(content, party_names, rooms)
-        if threads is not None:
-            _publish(generation, key, departed_at, threads, departed, people)
+        reply = _decode(content)
+        if reply is not None:
+            _publish(generation, key, departed_at, threads, departed, people,
+                     reply, party_names, held[2])
     except Exception as exc:
         # Background boundary: players must see nothing, whatever failed.
         debug("WORLD_WEAVER: job skipped (%s)" % type(exc).__name__,
@@ -528,15 +559,35 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         roster = {role: list(party_tracker_data.get(role) or [])
                   for role in ("partyMembers", "partyNPCs")}
         rooms, people = weaver_moves.offer(departed["module"], departed["area"], departed_id)
+        held = weaver_places.brief(state.get("places", {}), departed["module"],
+                                   departed["area"], departed_id)
         _left_again.discard(key)
         _job = threading.Thread(
             target=_weave,
             args=(_generation, key, departed_at, request,
-                  _party_names(party_tracker_data), departed, roster, rooms, people),
+                  _party_names(party_tracker_data), departed, roster, rooms, people, held),
             name="world-weaver",
             daemon=True,
         )
         _job.start()
+
+
+# TABLETOP MODE: game thread, every turn; game time needs no job and no model call.
+def _pass_time(tracker: dict[str, Any]) -> None:
+    here = _location(tracker)
+    if here is None or not os.path.exists(STATE_FILE):
+        return
+    with _lock:
+        offered = dict(_offered_places)
+        _offered_places.clear()
+        state = _load_state()
+        places = (state or {}).get("places")
+        if not places:
+            return
+        changed = weaver_places.told(places, offered)
+        key = _key(here.module, here.area_id, here.location_id)
+        if weaver_places.advance(places, key, _clock(_world_time(tracker))) or changed:
+            _save_state(state)
 
 
 def on_turn_end(party_tracker_data: dict[str, Any],
@@ -553,6 +604,11 @@ def on_turn_end(party_tracker_data: dict[str, Any],
         _start_if_departed(party_tracker_data, history)
     except Exception as exc:
         debug("WORLD_WEAVER: turn hook skipped (%s)" % type(exc).__name__,
+              category="world_weaver")
+    try:
+        _pass_time(party_tracker_data)
+    except Exception as exc:
+        debug("WORLD_WEAVER: time skipped (%s)" % type(exc).__name__,
               category="world_weaver")
 
 
@@ -616,7 +672,19 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
     signs = _render(record, _world_time(party_tracker_data)) if isinstance(record, dict) else None
     fresh = bool(signs) and not record.get("signsShown")
     arrivals = _arrivals(state["records"], here) if state else ""
-    block = "\n\n".join(part for part in (signs, arrivals) if part)
+    standing, news = "", {}
+    if state and state.get("places"):
+        try:
+            now = _clock(_world_time(party_tracker_data))
+        except (ValueError, TypeError, AttributeError):
+            now = None
+        standing, news = weaver_places.block(
+            state["places"], here.module, here.area_id, here.location_id, now)
+    if news:
+        fresh = True
+        if offer:
+            _offered_places.update(news)
+    block = "\n\n".join(part for part in (signs, standing, arrivals) if part)
     word_due = bool(state and pending and pending["campaignId"] == state["campaignId"]
                     and pending["room"] == key and pending["offers"] < _MAX_WORD_OFFERS
                     and _word_allowed(pending, party_tracker_data))
