@@ -1256,8 +1256,12 @@ class WholeFightTests(unittest.TestCase):
         game = self.campaign(pcs=4)
         game.start_fight()
         game.summary_fails = True
+        game.words.append(("The party races for the stairs.", []))
         result = game.run(["/init 20", "We all run for the stairs!", "/end_combat"])
-        self.assertIn("/end_combat does", game.shown())
+        self.assertNotIn("/end_combat does", game.shown())
+        self.assertIn("We all run for the stairs!", game.seen)
+        self.assertEqual([], game.words)
+        self.assertIn("The party races for the stairs.", game.shown())
         game.summary_fails = False
         self.assert_over_and_next_fight_starts(game, result)
 
