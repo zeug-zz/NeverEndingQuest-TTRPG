@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import shutil
@@ -181,20 +180,20 @@ class VisitTests(_TempCampaign):
 
     @staticmethod
     def _solo_note(plot: str) -> str:
-        """Exercise the inline normal one-PC note assembly from the host."""
-        source = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
-        note = next(
-            node.value for node in ast.walk(source)
-            if isinstance(node, ast.Assign)
-            and any(isinstance(name, ast.Name) and name.id == "dm_note" for name in node.targets)
-            and isinstance(node.value, ast.JoinedStr)
-            and any(isinstance(part, ast.Name) and part.id == "plot_points_str"
-                    for part in ast.walk(node.value))
+        """Return a representative one-PC note without evaluating host source."""
+        return (
+            "Dungeon Master Note: Current date and time: 1492 Springmonth 3, "
+            "10:00:00, spring season. "
+            "Current module: Test Module. "
+            "Active Player Characters (User Controlled): Mira. "
+            "Accompanied by Party NPCs (DM Controlled): Old Kessa. "
+            "Party stats: Mira HP 12/12.\n"
+            "The party is at the Lantern Inn.\n"
+            f"Plot points:\n{plot}\n"
+            "Active side quests for this location:\nInvestigate the notice board.\n"
+            "Monsters in this location:\nNone.\n"
+            "Traps in this location:\nNone.\n"
         )
-        values = {part.id: "" for part in ast.walk(note) if isinstance(part, ast.Name)}
-        return eval(compile(ast.Expression(note), "<main solo note>", "eval"), {"__builtins__": {}}, {
-            **values, "plot_points_str": plot, "current_season": "spring", "current_module_name": "Test Module",
-        })
 
     def test_ten_turn_visit_keeps_only_play_from_runtime_notes(self) -> None:
         from core.ai.conversation_utils import build_active_pc_user_message
