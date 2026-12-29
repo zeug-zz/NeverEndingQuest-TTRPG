@@ -183,6 +183,11 @@ class TestCombatNarrationParity(unittest.TestCase):
                     if outcome == "bloodied":
                         self.assertTrue(all("bloodied" in line for line in lines))
 
+        self.assertEqual(
+            narration.render_attack_line(None, "Wolf", "Alder", "bite"),
+            "Wolf's attack finds the mark on Alder.",
+        )
+
     def test_encounter_id_varies_the_first_line_and_reproduces_it_in_fresh_state(self):
         def starting_lines():
             with mock.patch.object(narration, "_FIGHT_COUNTS", OrderedDict()):

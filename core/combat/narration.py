@@ -285,7 +285,7 @@ _WEAPON_KINDS = {
     "thrown": r"\b(?:dart|javelin|throwing (?:knife|axe|hammer))$",
     "blade": r"(?:sword|axe|dagger|knife|rapier|scimitar|sickle|glaive|halberd|pike|spear|trident|lance)$",
     "blunt": r"(?:club|mace|staff|maul|hammer|flail|morningstar)$",
-    "unarmed": r"\b(?:unarmed(?: strike)?|punch|kick|fist|bite|claws?|talons?|headbutt)$",
+    "unarmed": r"\b(?:unarmed(?: strike)?|punch|kick|fist|headbutt)$",
 }
 
 
