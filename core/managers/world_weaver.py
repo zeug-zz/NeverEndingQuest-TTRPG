@@ -10,8 +10,11 @@ Architecture:
   that asks the model for up to three conditional threads about the departed
   visit. It never waits, queues, retries or runs on a timer.
 - outbound_block() renders the current location's threads for the Narrator.
+- One thread may ask for its person to walk to another room of the area;
+  on_turn_end() makes that move on the game thread (utils/weaver_moves.py).
 - has_news() reports whether that block carries news this turn (signs or the word).
-- Derived only: nothing here writes canon, history or mechanics, and every
+- Otherwise derived only: the one move aside, nothing here writes canon,
+  history or mechanics, and every
   failure leaves the game exactly as it was.
 - discard()/invalidate() bump a generation so a job started on an abandoned
   timeline can never publish.
@@ -24,7 +27,9 @@ import threading
 from typing import Any, Optional
 
 import model_config
+from core.managers import after_move
 from core.memory.narrator_continuity import build_people_heard_block, word_exclusions
+from utils import weaver_moves
 from utils.campaign_identity import get_campaign_instance_id
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
@@ -60,11 +65,22 @@ _INSTRUCTIONS = (
 # TABLETOP MODE: added only when the departed room's people heard something.
 _HEARD_INSTRUCTION = "\nA person acts only on what they saw, heard or were told."
 
+# TABLETOP MODE: added only when Python has rooms to offer.
+_MOVE_INSTRUCTION = (
+    '\nAt most one thread may also have "goes_to": a room id from the rooms listed, '
+    "when that person would plausibly walk there while the party is away. Then who is "
+    "their name, and sign (noticed where they were) and discover point to where they "
+    "went. Never choose someone the party promised to meet, asked to wait, or left with "
+    "a task. If unsure, omit goes_to."
+)
+
 _lock = threading.RLock()
 _generation = 0
 _job: Optional[threading.Thread] = None
 # TABLETOP MODE: transient hearsay is never restored from a saved timeline.
 _pending_word: Optional[dict[str, Any]] = None
+# TABLETOP MODE: rooms left again while their job ran; its move is out of date.
+_left_again: set[str] = set()
 
 
 def _enabled() -> bool:
@@ -238,7 +254,7 @@ def _party_names(party_tracker_data: dict[str, Any]) -> set[str]:
     return names
 
 
-def _parse_reply(content: Any, party_names: set[str]) -> Optional[list[dict[str, str]]]:
+def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = None) -> Optional[list[dict[str, str]]]:
     """Return the threads to store; None keeps the earlier record."""
     if not isinstance(content, str):
         return None
@@ -252,6 +268,11 @@ def _parse_reply(content: Any, party_names: set[str]) -> Optional[list[dict[str,
     threads = _valid_threads(reply.get("threads"))
     if not threads:
         return threads  # [] drops the earlier threads; None keeps them.
+    # TABLETOP MODE: one goes_to, and only a room Python offered.
+    for thread, item in zip(threads, reply["threads"]):
+        if isinstance(item.get("goes_to"), str) and item["goes_to"] in (rooms or {}):
+            thread["goes_to"] = item["goes_to"]
+            break
     kept = [
         thread for thread in threads
         if not any(name in _words(thread["who"]) for name in party_names)
@@ -263,7 +284,7 @@ def _parse_reply(content: Any, party_names: set[str]) -> Optional[list[dict[str,
 
 
 def _publish(generation: int, key: str, departed_at: str,
-             threads: list[dict[str, str]], departed: dict[str, Any]) -> None:
+             threads: list[dict[str, str]], departed: dict[str, Any], people: dict) -> None:
     with _lock:
         if generation != _generation:
             return
@@ -272,10 +293,19 @@ def _publish(generation: int, key: str, departed_at: str,
             return
         records = state["records"]
         previous = records.pop(key, {})
-        if threads:
+        # TABLETOP MODE: a goes_to thread waits apart, unseen, until the person moves.
+        move = None
+        for thread in [t for t in threads if "goes_to" in t]:
+            threads.remove(thread)
+            to = thread.pop("goes_to")
+            if key not in _left_again:
+                move = {"to": to, "thread": thread, "left": departed_at,
+                        "people": {i: people[i] for i in (departed["location"], to)}}
+        kept = {name: value for name, value in (("move", move), ("moved", previous.get("moved"))) if value}
+        if threads or kept:
             records[key] = {
                 "departedAt": previous.get("departedAt", departed_at), "threads": threads,
-                "place": previous.get("place", departed["place"]),
+                "place": previous.get("place", departed["place"]), **kept,
             }
         while len(records) > _MAX_RECORDS:
             del records[next(iter(records))]
@@ -284,7 +314,7 @@ def _publish(generation: int, key: str, departed_at: str,
 
 def _weave(generation: int, key: str, departed_at: str, request: str,
            party_names: set[str], departed: dict[str, Any],
-           roster: dict[str, Any]) -> None:
+           roster: dict[str, Any], rooms: dict[str, str], people: dict) -> None:
     """Worker body: one provider attempt; any failure changes nothing."""
     try:
         from utils.llm_router import llm
@@ -295,6 +325,9 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         if heard:
             instructions += _HEARD_INSTRUCTION
             request += "\n\n" + heard
+        if rooms:
+            instructions += _MOVE_INSTRUCTION
+            request += "\n\nRooms a person could go to: %s" % json.dumps(rooms)
         content = llm.call(
             "world_weaver",
             [
@@ -303,9 +336,9 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
             ],
             allow_fallback=False,
         )
-        threads = _parse_reply(content, party_names)
+        threads = _parse_reply(content, party_names, rooms)
         if threads is not None:
-            _publish(generation, key, departed_at, threads, departed)
+            _publish(generation, key, departed_at, threads, departed, people)
     except Exception as exc:
         # Background boundary: players must see nothing, whatever failed.
         debug("WORLD_WEAVER: job skipped (%s)" % type(exc).__name__,
@@ -341,6 +374,42 @@ def _pick_word(state: dict[str, Any], here: str, now: str,
                     "place": str(record.get("place") or key)[:_MAX_FIELD_CHARS],
                     **thread}
     return None
+
+
+# TABLETOP MODE: game thread, between turns. One game hour, party in neither room;
+# a party back where the person was has seen them since, so the proposal is dropped.
+def _apply_move(tracker: dict[str, Any]) -> None:
+    here = _location(tracker)
+    if here is None:
+        return
+    with _lock:
+        state = _load_state()
+        for key, record in (state or {}).get("records", {}).items():
+            move = record.get("move")
+            if not move:
+                continue
+            module, area_id, source = key.split(":")
+            ends = (source, move["to"])
+            back = (module, area_id, source) == (here.module, here.area_id, here.location_id)
+            if not back and (
+                    module != here.module
+                    or (area_id, move["to"]) == (here.area_id, here.location_id)
+                    or _clock(_world_time(tracker)) - _clock(move["left"]) < 3600
+                    or any(after_move.pending_room((module, area_id, room)) for room in ends)):
+                continue
+            # Consumed on disk first: tried once, or not at all.
+            del record["move"]
+            if not _save_state(state) or back:
+                return
+            thread = move["thread"]
+            name = weaver_moves.move(module, area_id, source, move["to"], thread["who"],
+                                     move["people"], tracker)
+            if name:
+                record["threads"] = [thread] + record["threads"][:_MAX_THREADS - 1]
+                record["delivered"] = [i + 1 for i in record.get("delivered", [])]
+                record["moved"] = {"to": move["to"], "name": name, **thread}
+                _save_state(state)
+            return
 
 
 def _start_if_departed(party_tracker_data: dict[str, Any],
@@ -393,8 +462,10 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         departed_at = _world_time(party_tracker_data)
         earlier: list[dict[str, str]] = []
         record = state["records"].get(key)
+        _left_again.add(key)
         if isinstance(record, dict):
             record.pop("signsShown", None)
+            record.pop("move", None)  # TABLETOP MODE: the old visit's proposal.
             record["departedAt"] = departed_at
             record["place"] = last_place or departed_id
             earlier = _valid_threads(record.get("threads")) or []
@@ -423,10 +494,12 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
                     "place": last_place or departed_id}
         roster = {role: list(party_tracker_data.get(role) or [])
                   for role in ("partyMembers", "partyNPCs")}
+        rooms, people = weaver_moves.offer(departed["module"], departed["area"], departed_id)
+        _left_again.discard(key)
         _job = threading.Thread(
             target=_weave,
             args=(_generation, key, departed_at, request,
-                  _party_names(party_tracker_data), departed, roster),
+                  _party_names(party_tracker_data), departed, roster, rooms, people),
             name="world-weaver",
             daemon=True,
         )
@@ -438,6 +511,11 @@ def on_turn_end(party_tracker_data: dict[str, Any],
     """Between turns: weave the place just left. Never waits on a provider."""
     if not _enabled():
         return
+    try:
+        _apply_move(party_tracker_data)
+    except Exception as exc:
+        debug("WORLD_WEAVER: move skipped (%s)" % type(exc).__name__,
+              category="world_weaver")
     try:
         _start_if_departed(party_tracker_data, history)
     except Exception as exc:
@@ -472,6 +550,22 @@ def _render(record: dict[str, Any], now: str) -> Optional[str]:
     return block[:_MAX_BLOCK_CHARS]
 
 
+# TABLETOP MODE: why someone who walked in is here. Background, never the turn's news.
+def _arrivals(records: dict[str, Any], here: RoomRef) -> str:
+    area = "%s:%s:" % (here.module, here.area_id)
+    lines = "".join(
+        "\n- {name}; came from: {place}; wants: {wants}; discover: {discover}".format(
+            place=record.get("place"), **record["moved"])
+        for key, record in records.items()
+        if key.startswith(area) and record.get("moved", {}).get("to") == here.location_id
+        and weaver_moves.is_at(here.module, here.area_id, here.location_id, record["moved"]["name"]))
+    if not lines:
+        return ""
+    return ("=== WHO CAME HERE (Narrator-only) ===\n"
+            "Not news. Reveal reasons only when the characters discover them; "
+            "player statements and game state win." + lines)[:_MAX_BLOCK_CHARS]
+
+
 def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional[str], bool]:
     """The room's Narrator block, and whether it carries news this turn.
 
@@ -488,7 +582,8 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
     record = state["records"].get(key) if state else None
     signs = _render(record, _world_time(party_tracker_data)) if isinstance(record, dict) else None
     fresh = bool(signs) and not record.get("signsShown")
-    block = signs or ""
+    arrivals = _arrivals(state["records"], here) if state else ""
+    block = "\n\n".join(part for part in (signs, arrivals) if part)
     word_due = bool(state and pending and pending["campaignId"] == state["campaignId"]
                     and pending["room"] == key and _word_allowed(pending, party_tracker_data))
     if word_due and not fresh:
