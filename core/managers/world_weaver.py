@@ -8,7 +8,7 @@
 Architecture:
 - on_turn_end() sees a location change and starts at most one daemon thread
   that asks the model for up to three conditional threads about the departed
-  visit. It never waits, queues, retries or runs on a timer.
+  visit. It never waits or runs on a timer; only the latest departure can wait.
 - outbound_block() renders the current location's threads for the Narrator.
 - has_news() reports whether that block carries news this turn (signs or the word).
 - Derived only: nothing here writes canon, history or mechanics, and every
@@ -26,17 +26,19 @@ from typing import Any, Optional
 import model_config
 from core.memory.narrator_continuity import build_people_heard_block, word_exclusions
 from utils.campaign_identity import get_campaign_instance_id
+from utils.combat_summary_history import HISTORICAL_COMBAT_PREFIX, historical_combat_summary
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
 from utils.location_path_finder import RoomRef
+from utils.player_lines import player_line, split_player_block
 
 STATE_FILE = "modules/world_weaver.json"
 _MAX_RECORDS = 20
 _MAX_THREADS = 3
 _MAX_FIELD_CHARS = 200
-_MAX_VISIT_MESSAGES = 20
-_MAX_VISIT_CHARS = 6000
+_MAX_VISIT_MESSAGES = 30
+_MAX_VISIT_CHARS = 36000
 _MAX_BLOCK_CHARS = 1200
 _MAX_WORD_OFFERS = 3
 _COMMON_WORDS = frozenset(
@@ -70,6 +72,7 @@ _HEARD_INSTRUCTION = "\nA person acts only on what they saw, heard or were told.
 _lock = threading.RLock()
 _generation = 0
 _job: Optional[threading.Thread] = None
+_waiting: Optional[tuple[str, threading.Thread]] = None
 # TABLETOP MODE: transient hearsay is never restored from a saved timeline.
 _pending_word: Optional[dict[str, Any]] = None
 
@@ -166,10 +169,11 @@ def _save_state(state: dict[str, Any]) -> bool:
 
 def invalidate() -> None:
     """Stop any job already running from publishing."""
-    global _generation, _pending_word
+    global _generation, _pending_word, _waiting
     with _lock:
         _generation += 1
         _pending_word = None
+        _waiting = None
 
 
 def discard() -> None:
@@ -184,16 +188,18 @@ def _message_text(message: dict[str, Any]) -> str:
     """Reduce one history message to the player's words or the narration."""
     content = str(message.get("content") or "")
     if message.get("role") == "user":
-        if content.startswith("Dungeon Master Note:"):
-            content = content.partition("Player:")[2]
-        return content.strip()
+        return player_line(content, typed_record=bool(message.get("active_pc")))
+    if is_derived_location_context_message(message):
+        return ""
     try:
         parsed = json.loads(content)
     except ValueError:
-        return content.strip()
-    if not isinstance(parsed, dict):
-        return content.strip()
-    return str(parsed.get("narration") or "").strip()
+        plain = content.strip()
+        if plain.startswith(("[SYSTEM", "Error Note:", "=== ", "{", "[{", "```", "Previous context not available.")):
+            return ""
+        return plain
+    narration = parsed.get("narration") if isinstance(parsed, dict) else None
+    return narration.strip() if isinstance(narration, str) else ""
 
 
 def _visit_text(history: list[dict[str, Any]], departed_id: str) -> str:
@@ -212,16 +218,16 @@ def _visit_text(history: list[dict[str, Any]], departed_id: str) -> str:
         history = history[start:departure]
     lines = []
     for message in history:
-        if message.get("role") not in ("user", "assistant"):
+        role, content = message.get("role"), str(message.get("content") or "")
+        if role not in ("user", "assistant") or content.startswith(_MARKERS):
             continue
-        if is_derived_location_context_message(message):
-            continue
-        if str(message.get("content") or "").startswith(_MARKERS):
-            continue
-        text = _message_text(message)
-        if text:
-            speaker = "Players" if message["role"] == "user" else "Narrator"
-            lines.append("%s: %s" % (speaker, text))
+        if role == "user" and content.startswith(HISTORICAL_COMBAT_PREFIX):
+            prose, typed = split_player_block(historical_combat_summary(content))
+            fight = ([f"Narrator: {prose}"] if prose else []) + [f"Players: {line}" for line in typed]
+            if fight:
+                lines.append("\n".join(fight))
+        elif text := _message_text(message):
+            lines.append(f"{'Players' if role == 'user' else 'Narrator'}: {text}")
     return "\n".join(lines[-_MAX_VISIT_MESSAGES:])[-_MAX_VISIT_CHARS:]
 
 
@@ -292,8 +298,9 @@ def _publish(generation: int, key: str, departed_at: str,
 def _weave(generation: int, key: str, departed_at: str, request: str,
            party_names: set[str], departed: dict[str, Any],
            roster: dict[str, Any]) -> None:
-    """Worker body: one provider attempt; any failure changes nothing."""
+    """Worker body: retry only a timeout, at most once."""
     try:
+        from openai import APITimeoutError
         from utils.llm_router import llm
 
         instructions = _INSTRUCTIONS
@@ -302,14 +309,14 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         if heard:
             instructions += _HEARD_INSTRUCTION
             request += "\n\n" + heard
-        content = llm.call(
-            "world_weaver",
-            [
-                {"role": "system", "content": instructions},
-                {"role": "user", "content": request},
-            ],
-            allow_fallback=False,
-        )
+        messages = [{"role": "system", "content": instructions}, {"role": "user", "content": request}]
+        try:
+            content = llm.call("world_weaver", messages, allow_fallback=False)
+        except (TimeoutError, APITimeoutError):
+            with _lock:
+                if generation != _generation:
+                    return
+            content = llm.call("world_weaver", messages, allow_fallback=False)
         threads = _parse_reply(content, party_names)
         if threads is not None:
             _publish(generation, key, departed_at, threads, departed)
@@ -376,15 +383,31 @@ def on_turn_rejected() -> None:
             _count_word_offer(_pending_word)
 
 
+def _start_waiting(state: dict[str, Any]) -> None:
+    global _job, _waiting
+    if not _waiting or (_job is not None and _job.is_alive()):
+        return
+    campaign, job = _waiting
+    _waiting = None
+    cap = int(getattr(model_config, "WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN", 0))
+    if campaign != state["campaignId"] or state["jobsUsed"] >= cap:
+        return
+    state["jobsUsed"] += 1
+    if _save_state(state):
+        _job = job
+        job.start()
+
+
 def _start_if_departed(party_tracker_data: dict[str, Any],
-                       history: list[dict[str, Any]]) -> None:
-    global _job, _pending_word
+                        history: list[dict[str, Any]]) -> None:
+    global _pending_word, _waiting
     here = _location(party_tracker_data)
     if here is None:
         return
     with _lock:
         state = _load_state()
         if state is None:
+            _waiting = None
             return
         last = state.get("lastSeen")
         seen = {"module": here.module, "areaId": here.area_id,
@@ -409,12 +432,16 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
                 if source.get("threads") == pending["threads"] and pending["campaignId"] == state["campaignId"]:
                     source["delivered"] = list(source.get("delivered", [])) + [pending["index"]]
                     delivered = True
-            if (changed or delivered) and _save_state(state) and delivered:
+            if (changed or delivered) and not _save_state(state):
+                return
+            if delivered:
                 _pending_word = None
             if _pending_word:
                 _pending_word["history"] = replies
+            _start_waiting(state)
             return
         _pending_word = None
+        _waiting = None
         state["lastSeen"] = seen
         last_place = state.get("lastPlace")
         state["lastPlace"] = place
@@ -436,16 +463,10 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         if pending:
             pending["history"] = [m for m in history if m.get("role") in ("user", "assistant")]
         visit = _visit_text(history, departed_id)
-        cap = int(getattr(model_config, "WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN", 0))
-        busy = _job is not None and _job.is_alive()
-        start = bool(visit) and not busy and state["jobsUsed"] < cap
-        if start:
-            state["jobsUsed"] += 1
-        # The job is counted on disk before its call, or not made at all.
         if not _save_state(state):
             return
         _pending_word = pending
-        if not start:
+        if not visit:
             return
         request = "Time of departure: %s\nEarlier threads: %s\nThe visit:\n%s" % (
             departed_at, json.dumps(earlier), visit,
@@ -456,14 +477,14 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
                     "place": last_place or departed_id}
         roster = {role: list(party_tracker_data.get(role) or [])
                   for role in ("partyMembers", "partyNPCs")}
-        _job = threading.Thread(
+        _waiting = state["campaignId"], threading.Thread(
             target=_weave,
             args=(_generation, key, departed_at, request,
                   _party_names(party_tracker_data), departed, roster),
             name="world-weaver",
             daemon=True,
         )
-        _job.start()
+        _start_waiting(state)
 
 
 def on_turn_end(party_tracker_data: dict[str, Any],
@@ -531,7 +552,9 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
         word = (
             "=== WORD FROM ELSEWHERE (Narrator-only; unconfirmed) ===\n"
             "Place: {place}; carrier: {carrier}; who: {who}; sign: {sign}\n"
-            "Mention only if someone present could plausibly carry it, as their hearsay; "
+            "Let someone present who would talk pass this on as unconfirmed hearsay: "
+            "they heard it from the carrier, who need not be here. "
+            "If nobody present would tell it, leave it unsaid; "
             "it is not fact. Player statements and game state win. "
             "Take no game action because of it."
         ).format(**pending)

@@ -97,7 +97,7 @@ from utils.session_cleanup import cleanup_history_files, remove_stale_resume_rec
 from utils.combat_summary_history import build_historical_combat_summary_message
 from utils.combat_phase_integrity_precheck import drop_settled_hp_changes  # TABLETOP MODE
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
-from utils.player_lines import party_name, speaker_name  # TABLETOP MODE
+from utils.player_lines import is_dm_note, party_name, player_line, speaker_name  # TABLETOP MODE
 from utils.combat_latency_trace import trace_combat_exit_complete
 
 # Import token tracking
@@ -3347,12 +3347,14 @@ def generate_module_summary(
             role = msg.get("role", "")
 
             # Skip technical messages but keep actual gameplay
-            if role in ["user", "assistant"] and not content.startswith(
+            if role == "user" and is_dm_note(content):
+                if typed := player_line(content):
+                    meaningful_messages.append({**msg, "content": typed})
+            elif role in ["user", "assistant"] and not is_dm_note(content) and not content.startswith(
                 (
                     "Location transition:",
                     "Module transition:",
                     "Module summary:",
-                    "Dungeon Master Note:",
                     "Error Note:",
                 )
             ):

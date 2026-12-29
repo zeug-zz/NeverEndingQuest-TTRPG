@@ -267,11 +267,12 @@ class TravelPublicationTests(unittest.TestCase):
         visit = mock.Mock(wraps=owner["generate_location_summary"])
         page = mock.Mock(wraps=owner["_write_diary_page"])
         note = {"role": "user", "content": "Error Note: Player: The wall had a concealed latch."}
+        typed = {"role": "user", "content": "Dungeon Master Note: Hidden facts. Player: I look for hinges."}
         with _game(_Stub(), 1), mock.patch.dict(
             owner, {"generate_location_summary": visit, "_write_diary_page": page}
         ):
             history = _read(HISTORY)
-            history[2:2] = [{"role": "system", "content": "Scene context."}, note]
+            history[2:2] = [{"role": "system", "content": "Scene context."}, note, typed]
             _write(HISTORY, history)
             _arrive()
             main._queue_after_move(_read(HISTORY), _read(TRACKER))
@@ -280,7 +281,9 @@ class TravelPublicationTests(unittest.TestCase):
             inputs = [call.args[1] for call in visit.call_args_list + page.call_args_list]
             self.assertEqual(len(inputs), 2)
             self.assertEqual(sum(note in messages for messages in inputs), 1)
-            self.assertIn("The wall had a concealed latch.", _read(JOURNAL)["entries"][0]["summary"])
+            summary = _read(JOURNAL)["entries"][0]["summary"]
+            self.assertNotIn("The wall had a concealed latch.", summary)
+            self.assertIn("I look for hinges.", summary)
             after_move.take_reload()
 
     def test_typed_during_compute_is_byte_equivalent_to_typed_after_apply(self):

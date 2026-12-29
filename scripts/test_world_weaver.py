@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import shutil
@@ -141,6 +142,118 @@ class _TempCampaign(unittest.TestCase):
         if world_weaver._job is not None:
             world_weaver._job.join(5)
             self.assertFalse(world_weaver._job.is_alive())
+
+
+class VisitTests(_TempCampaign):
+    def test_historical_fight_and_plain_narration_are_play(self) -> None:
+        from utils import combat_summary_history as combat_history
+
+        prose = (
+            "The sentinel was killed defending the stairs.\n"
+            "Aftermath (final; overrides older room text): Party down: Kestrel."
+        )
+        combat = [
+            {"role": "user", "content": "A combat turn",
+             "player_lines": ["Kestrel: I bar the door.", "Finch: I sound the horn."]},
+            {"role": "assistant", "content": f"Combat Summary: {prose}"},
+        ]
+        with mock.patch.object(combat_history, "safe_json_load", return_value=combat):
+            record = combat_history.build_historical_combat_summary_message(prose)
+        self.assertIn("None of those named stands", record)
+        self.assertIn("What the players typed:", record)
+        history = [
+            _history()[1],
+            {"role": "assistant", "content": "Mist drifts in from the road."},
+            {"role": "assistant", "content": "[SYSTEM: Combat recovery initiated]"},
+            {"role": "user", "content": record},
+            {"role": "assistant", "content": "A loose flagstone settles underfoot."},
+            {"role": "assistant", "content": "=== LOCATION SUMMARY ===\nRetrospective, not a reply."},
+            _history()[4],
+            {"role": "assistant", "content": "The yard smells of rain."},
+        ]
+        self.assertEqual(world_weaver._visit_text(history, "A01"), "\n".join((
+            "Narrator: Mist drifts in from the road.",
+            f"Narrator: {prose}",
+            "Players: Kestrel: I bar the door.",
+            "Players: Finch: I sound the horn.",
+            "Narrator: A loose flagstone settles underfoot.",
+        )))
+
+    @staticmethod
+    def _solo_note(plot: str) -> str:
+        """Exercise the inline normal one-PC note assembly from the host."""
+        source = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+        note = next(
+            node.value for node in ast.walk(source)
+            if isinstance(node, ast.Assign)
+            and any(isinstance(name, ast.Name) and name.id == "dm_note" for name in node.targets)
+            and isinstance(node.value, ast.JoinedStr)
+            and any(isinstance(part, ast.Name) and part.id == "plot_points_str"
+                    for part in ast.walk(node.value))
+        )
+        values = {part.id: "" for part in ast.walk(note) if isinstance(part, ast.Name)}
+        return eval(compile(ast.Expression(note), "<main solo note>", "eval"), {"__builtins__": {}}, {
+            **values, "plot_points_str": plot, "current_season": "spring", "current_module_name": "Test Module",
+        })
+
+    def test_ten_turn_visit_keeps_only_play_from_runtime_notes(self) -> None:
+        from core.ai.conversation_utils import build_active_pc_user_message
+        from core.ai.inventory_context_integration import build_enhanced_dm_note
+        from core.combat.prompts import CombatPromptInputs, assemble_combat_prompt
+        from utils.combat_summary_history import build_historical_combat_summary_message
+        from utils.multi_pc_dm_note import build_multi_pc_dm_note
+
+        for members in (SOLO, FOUR):
+            with self.subTest(pcs=len(members)):
+                party = _party("A01", members)
+                party["active_character"] = members[0]
+                hidden = "SECRET: An unseen barge waits upstream. " * 160
+                if len(members) == 1:
+                    note = self._solo_note(hidden)
+                else:
+                    note = build_multi_pc_dm_note(
+                        party, {}, party["worldConditions"], "1492 Springmonth 3",
+                        "spring", "Test Module", "A01", hidden, "", "", "", "",
+                    )
+                self.assertGreater(len(note), 6000)
+                before, departure = _history()[1], _history()[4]
+                history = [
+                    before,
+                    {"role": "user", "content": "Error Note: Player: FAKE INPUT."},
+                    {"role": "user", "content": note},
+                    {"role": "user", "content": "--- PLAYER ACTION ---\nEnemies turn.\n\nReturn JSON only."},
+                    {"role": "assistant", "content": '{"actions":["not narration"]}'},
+                ]
+                expected = []
+                for turn in range(10):
+                    typed = f"I inspect carving {turn}, looking for a mark made by a left-handed mason."
+                    narration = f"Carving {turn} is dusted with chalk. " + (
+                        "Under the rim, a thin layer of silver catches the light. "
+                        "Along the lip there are four strokes in the shape of a reed. "
+                        "The lowest mark is green where the stone meets the water. "
+                        "The sound of running water makes it hard to hear anyone on the bank. "
+                    ) * 12
+                    enriched = f"{typed}\n[Inventory Context: concealed item]"
+                    if turn == 8:
+                        content = assemble_combat_prompt(CombatPromptInputs(
+                            "--- ROUND INFO ---", hidden, "", "", "", enriched, "Return JSON only.",
+                        )).user_prompt
+                    elif turn == 9:
+                        content = typed
+                    else:
+                        content = build_enhanced_dm_note(note, enriched)
+                    history.extend((
+                        build_active_pc_user_message(content, party),
+                        {"role": "assistant", "content": json.dumps({
+                            "narration": narration, "actions": ["hidden action"],
+                        })},
+                    ))
+                    expected.extend((f"Players: {typed}", f"Narrator: {narration.strip()}"))
+                aftermath = "The sentinel fell at the foot of the stairs."
+                history.append({"role": "user", "content": build_historical_combat_summary_message(aftermath)})
+                expected.append(f"Narrator: {aftermath}")
+                history.extend((departure, {"role": "assistant", "content": '{"narration":"Yard."}'}))
+                self.assertEqual(world_weaver._visit_text(history, "A01"), "\n".join(expected))
 
 
 class NarratorBlockTests(_TempCampaign):
@@ -301,7 +414,7 @@ class WeaveTests(_TempCampaign):
         fake.assert_not_called()
         self.assertEqual(self._state()["lastSeen"]["areaId"], "R01")
 
-    def test_turn_end_does_not_wait_and_busy_job_skips(self) -> None:
+    def test_turn_end_does_not_wait_and_only_latest_departure_starts_later(self) -> None:
         started, release = threading.Event(), threading.Event()
 
         def blocked(*_args: Any, **_kwargs: Any) -> str:
@@ -317,14 +430,20 @@ class WeaveTests(_TempCampaign):
                 self.assertTrue(started.wait(5))
                 self.assertTrue(job.daemon)
                 world_weaver.on_turn_end(_party("A03"), _history())
+                world_weaver.on_turn_end(_party("A04"), _history())
                 self.assertIs(world_weaver._job, job)
                 self.assertTrue(job.is_alive())
                 self.assertEqual(self._state()["jobsUsed"], 1)
             finally:
                 release.set()
                 job.join(5)
-        fake.assert_called_once()
-        self.assertIn("Test_Module:R01:A01", self._state()["records"])
+            fake.assert_called_once()
+            world_weaver.on_turn_end(_party("A04"), [])
+            world_weaver._job.join(5)
+            self.assertEqual(fake.call_count, 2)
+            self.assertEqual(set(self._state()["records"]), {
+                "Test_Module:R01:A01", "Test_Module:R01:A03",
+            })
 
     def test_failures_keep_the_earlier_record(self) -> None:
         too_long = dict(GOOD, sign="x" * 201)
@@ -339,12 +458,26 @@ class WeaveTests(_TempCampaign):
             fake = self._fake_call(outcome)
             world_weaver.on_turn_end(_party("A02"), _history())
             world_weaver._job.join(5)
-            fake.assert_called_once()
+            self.assertEqual(fake.call_count, 2 if isinstance(outcome, TimeoutError) else 1)
             record = self._state()["records"]["Test_Module:R01:A01"]
             self.assertEqual(record["threads"], [GOOD], repr(outcome))
             self.assertEqual(record["departedAt"], "1492 Springmonth 3 10:00:00")
             mock.patch.stopall()
             mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True).start()
+
+    def test_sdk_timeout_retries_and_can_publish(self) -> None:
+        from openai import APITimeoutError
+
+        self._seed()
+        with mock.patch.object(llm_router.llm, "call", side_effect=[
+            APITimeoutError(request=mock.Mock()), json.dumps({"threads": []}),
+        ]) as fake:
+            world_weaver.on_turn_end(_party("A02"), _history())
+            world_weaver._job.join(5)
+        self.assertEqual(fake.call_count, 2)
+        self.assertEqual(fake.call_args_list[0], fake.call_args_list[1])
+        self.assertEqual(self._state()["records"], {})
+        self.assertEqual(self._state()["jobsUsed"], 1)
 
     def test_earlier_threads_are_sent_and_empty_reply_drops_them(self) -> None:
         self._seed()
@@ -431,7 +564,7 @@ class WeaveTests(_TempCampaign):
         self.assertIn("Test_Module:R01:A01", records)
         self.assertNotIn("Test_Module:R01:B0", records)
 
-    def test_stale_job_cannot_publish(self) -> None:
+    def test_invalidation_fences_running_and_waiting_departures(self) -> None:
         for abandon in (world_weaver.discard, world_weaver.invalidate):
             release = threading.Event()
 
@@ -439,12 +572,19 @@ class WeaveTests(_TempCampaign):
                 release.wait(5)
                 return json.dumps({"threads": [GOOD]})
 
-            with mock.patch.object(llm_router.llm, "call", side_effect=blocked):
+            with mock.patch.object(llm_router.llm, "call", side_effect=blocked) as fake:
                 world_weaver.on_turn_end(_party("A01"), _history())
                 world_weaver.on_turn_end(_party("A02"), _history())
-                abandon()
-                release.set()
-                world_weaver._job.join(5)
+                try:
+                    world_weaver.on_turn_end(_party("A03"), _history())
+                    self.assertIsNotNone(world_weaver._waiting)
+                    abandon()
+                    self.assertIsNone(world_weaver._waiting)
+                finally:
+                    release.set()
+                    world_weaver._job.join(5)
+                world_weaver.on_turn_end(_party("A03"), [])
+                fake.assert_called_once()
             self.assertIsNone(world_weaver.outbound_block(_party("A01")))
             if os.path.exists("modules/world_weaver.json"):
                 os.remove("modules/world_weaver.json")
@@ -473,7 +613,7 @@ class WordTravelsTests(_TempCampaign):
             self.assertNotIn(self.HEADER, self._move("A03", members, time="10:59:59"))
             block = self._move("A04", members, time="12:00:00")
             for text in (self.HEADER, "Place A01", "A passing peddler", GOOD["who"],
-                         GOOD["sign"], "unconfirmed", "their hearsay", "not fact",
+                         GOOD["sign"], "unconfirmed", "heard it from the carrier", "not fact",
                          "Player statements and game state win", "Take no game action"):
                 self.assertIn(text, block)
             for hidden in (GOOD["wants"], GOOD["discover"]):
@@ -484,7 +624,7 @@ class WordTravelsTests(_TempCampaign):
             self.assertEqual(self._move("A04", members, time="13:00:00"), block)
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
             accepted = [{"role": "user", "content": "I listen."},
-                        {"role": "assistant", "content": '{"narration": "The innkeeper put up a notice, says the peddler.", "actions": []}'},
+                         {"role": "assistant", "content": '{"narration": "Your host says a peddler passed at noon and told her the innkeeper put up a notice.", "actions": []}'},
                         {"role": "system", "content": "An action failed; do not repeat the turn."}]
             world_weaver.on_turn_end(_party("A04", members), accepted)
             self.assertIsNone(world_weaver.outbound_block(_party("A04", members)))
@@ -560,7 +700,7 @@ class WordTravelsTests(_TempCampaign):
             world_weaver.on_turn_end(party, old)
             # Even an accepted reply cannot consume something never rendered.
             accepted = old + [{"role": "user", "content": "Look"},
-                              {"role": "assistant", "content": "The innkeeper put up a notice."}]
+                              {"role": "assistant", "content": '{"narration":"The innkeeper put up a notice."}'}]
             world_weaver.on_turn_end(party, accepted)
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
             self.assertIn(self.HEADER, world_weaver.outbound_block(party))
@@ -738,7 +878,7 @@ class WordTravelsTests(_TempCampaign):
             party = _party("A03", members, time="12:00:00")
             self.assertIn(self.HEADER, self._move("A03", members, time="12:00:00"))
             accepted = [{"role": "user", "content": "Listen"},
-                        {"role": "assistant", "content": "The innkeeper put up a notice."}]
+                        {"role": "assistant", "content": '{"narration":"The innkeeper put up a notice."}'}]
             with mock.patch.object(world_weaver, "safe_write_json", return_value=False):
                 world_weaver.on_turn_end(party, accepted)
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
@@ -765,7 +905,7 @@ class WordTravelsTests(_TempCampaign):
         self.assertLessEqual(len(block), 2402)
         world_weaver.on_turn_end(_party("A04"), [
             {"role": "user", "content": "Listen"},
-            {"role": "assistant", "content": "The innkeeper put up a notice."}])
+            {"role": "assistant", "content": '{"narration":"The innkeeper put up a notice."}'}])
         self.assertIn("second sign", self._move("A05", time="13:00:00"))
 
     def test_pending_word_obeys_enable_and_campaign_checks(self) -> None:
@@ -779,8 +919,8 @@ class WordTravelsTests(_TempCampaign):
 
     @staticmethod
     def _visit(room: str, leaving_for: str) -> list[dict[str, str]]:
-        return [{"role": "user", "content": "I look around the room."},
-                {"role": "assistant", "content": "Narration in %s." % room},
+        return [{"role": "user", "content": "Player: I look around the room."},
+                {"role": "assistant", "content": json.dumps({"narration": "Narration in %s." % room})},
                 {"role": "user", "content": "Location transition: Room (%s) to Next (%s)" % (room, leaving_for)}]
 
     def _turn(self, party: dict[str, Any], history: list[dict[str, Any]]) -> None:

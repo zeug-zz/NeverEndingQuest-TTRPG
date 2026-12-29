@@ -61,6 +61,13 @@ def response(content, *, refusal=None, finish_reason=None):
 
 
 class CombatSummaryRouterTests(unittest.TestCase):
+    def test_summary_keeps_typed_words_but_not_either_dm_note_layout(self):
+        extract = self.owner_ns["_summary_player_text"]
+        for heading in ("Dungeon Master Note:", "--- WORLD STATE ---"):
+            with self.subTest(note=heading):
+                self.assertEqual(extract(f"{heading} Hidden facts. Player: We stand down."), "We stand down.")
+                self.assertEqual(extract(f"{heading} Hidden facts."), "")
+
     def setUp(self):
         self.automatic_tracker = install_in_memory_usage_tracker(self)
         self.events = []

@@ -19,7 +19,13 @@ and SHALL offer their full away-thread block to the Narrator only while the part
 
 #### Scenario: Staying put
 - **WHEN** the location has not changed, or is observed for the first time
-- **THEN** no weaver call is made
+- **THEN** no new departure is recorded; an existing waiting departure may start at turn end
+
+#### Scenario: Departed visit
+- **WHEN** a visit contains one-PC or roster notes, combat prompts or transition markers
+- **THEN** the bounded visit contains only typed player lines and Narrator narration, not note text or derived context
+- **AND** completed fights contribute their historical summary prose and preserved player lines, without their prompt guards
+- **AND** plain-text replies told during the visit count as narration; technical and retrospective records do not
 
 ### Requirement: Derived and Narrator-only
 Threads MUST NOT change canonical state, mechanics, history or spatial facts
@@ -38,6 +44,12 @@ have an off switch, and MUST fail without player-visible effect.
 #### Scenario: Provider fails
 - **WHEN** the call times out, hits quota or returns invalid output
 - **THEN** play continues, earlier threads stay, and no fallback call or provider notice occurs
+- **AND** only a timeout gets one retry, unless the timeline was invalidated
+
+#### Scenario: Busy worker
+- **WHEN** the party departs while a weave is running
+- **THEN** only the latest departure can wait; it starts at a turn end once the worker is free and the cap allows
+- **AND** Load, reset and invalidation discard the waiting departure
 
 #### Scenario: Switched off
 - **WHEN** the switch is off
@@ -55,7 +67,8 @@ evidence SHALL yield no word.
 - **WHEN** a one-PC or four-PC party arrives elsewhere at least one game hour after leaving a woven place and an eligible carrier exists
 - **THEN** at most one eligible thread reaches the Narrator as unconfirmed word from elsewhere, even with a busy worker, exhausted cap or empty visit
 - **AND** its local away-thread block keeps the signs-once-per-visit behavior
-- **AND** only place, carrier, who and sign are included, never wants/discover; the instruction requires a plausible present carrier's hearsay, player/state precedence and no action
+- **AND** only place, carrier, who and sign are included, never wants/discover; someone present who would speak may relay the carrier's hearsay even when the carrier is absent
+- **AND** if nobody would speak, the word is left unsaid; player/state precedence and no action still apply
 
 #### Scenario: Word cannot arrive yet
 - **WHEN** less than one game hour has elapsed, time is unknown/unparsable, no valid carrier exists, the source is in another module or the party returns to the source
