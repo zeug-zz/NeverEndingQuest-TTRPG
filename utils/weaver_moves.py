@@ -47,15 +47,30 @@ def _people(room: dict[str, Any]) -> list[str]:
     return sorted(name for npc in room.get("npcs", []) if (name := person_name(npc)))
 
 
+def _blocking_hooks(path: str, room: dict[str, Any]) -> list[str]:
+    live = room.get("plotHooks") or []
+    backup = os.path.splitext(path)[0] + "_BU.json"
+    try:
+        os.stat(backup)
+    except FileNotFoundError:
+        return list(live)
+    authored = safe_read_json(backup)
+    if not isinstance(authored, dict) or not isinstance(authored.get("locations"), list):
+        raise ValueError("Unreadable authored area")
+    original = next((r for r in authored["locations"] if r["locationId"] == room["locationId"]), None)
+    return list(live) if original is None else [h for h in live if h in (original.get("plotHooks") or [])]
+
+
 def offer(
     module: str, area_id: str, source: str, tracker: dict[str, Any],
 ) -> tuple[dict[str, str], dict[str, list[str]], list[str]]:
     """Return destinations, roster snapshots and eligible source names."""
     try:
-        rooms = _area(module, area_id)[2]
+        path, _, rooms = _area(module, area_id)
+        hooks = _blocking_hooks(path, rooms[source])
         eligible = sorted(name for npc in rooms[source].get("npcs", [])
                           if isinstance(npc, dict) and (name := person_name(npc))
-                          and _may_leave(npc, rooms[source], rooms, module, tracker))
+                          and _may_leave(npc, rooms[source], rooms, module, tracker, hooks))
         if not eligible:
             return {}, {}, []
         near = rooms[source].get("connectivity") or []
@@ -69,7 +84,7 @@ def offer(
 
 
 def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[str, dict],
-               module: str, tracker: dict[str, Any]) -> bool:
+               module: str, tracker: dict[str, Any], hooks: list[str]) -> bool:
     name = person_name(person)
     others = [m for role in ("partyMembers", "partyNPCs") for m in tracker.get(role) or []]
     others += [m for other in area_rooms.values() for m in other.get("monsters") or []]
@@ -82,8 +97,8 @@ def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[st
             or _UNFIT.search(json.dumps(person)) or person.get("_tabletop_hidden_identity")
             or str(person.get("disposition") or "").lower() == "hostile"):
         return False
-    # Named in the room's hooks or in any unfinished plot point or side quest.
-    text = list(room.get("plotHooks") or [])
+    # Authored hooks and unfinished plot points or side quests still hold people.
+    text = list(hooks)
     for point in safe_read_json(ModulePathManager(module).get_plot_path())["plotPoints"]:
         for quest in [point] + list(point.get("sideQuests") or []):
             if quest.get("status") != "completed":
@@ -101,7 +116,8 @@ def move(module: str, area_id: str, source: str, target: str, who: str,
     matches = [npc for npc in rooms[source].get("npcs", [])
                if wanted and isinstance(npc, dict) and (name := person_name(npc))
                and set(wanted) <= set(words(name)) and words(name)[-1] in wanted]
-    if len(matches) != 1 or not _may_leave(matches[0], rooms[source], rooms, module, tracker):
+    if len(matches) != 1 or not _may_leave(matches[0], rooms[source], rooms, module, tracker,
+                                          _blocking_hooks(path, rooms[source])):
         return None
     person = matches[0]
     if any(same_person(person_name(person), other) for other in before[target]):

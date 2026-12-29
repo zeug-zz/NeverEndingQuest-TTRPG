@@ -332,9 +332,8 @@ def _arrival_npcs(room: Dict, excluded: list[str]) -> List[str]:
                 or any(same_person(identity, other) for other in excluded)):
             continue
         names.append(name)
-        if len(names) == 4:
-            break
-    return names
+    # TABLETOP MODE: a weaver walk appends its arrival to the room roster.
+    return [names[-1], *names[:3]] if len(names) > 4 else names
 
 
 def query_authored_exits(

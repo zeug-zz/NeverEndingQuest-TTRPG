@@ -193,3 +193,7 @@ class RoomPersonRewriteTests(unittest.TestCase):
         write.assert_called_once_with(area, path_manager.get_area_path.return_value)
         self.assertEqual(area["locations"][0][key], expected)
         self.assertIn("unless play changed them", model.call_args.kwargs["messages"][0]["content"])
+
+
+if __name__ == "__main__":
+    unittest.main()

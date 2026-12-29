@@ -83,9 +83,11 @@ _MOVE_INSTRUCTION = (
     '\nAt most one thread may also have "goes_to": a room id from the rooms listed, '
     "when that person would plausibly walk there while the party is away. Then who is "
     "an exact name from People who may walk. Write sign as something visible in the room they left, "
-    "never a view from the destination. Discover may lead there. Never choose someone the party "
+    "never a view from the destination. Discover may lead there. If during this visit the party "
+    "asked or advised someone to go to a listed room and they agreed or set off, "
+    "that person is the one who goes there. A person who refused stays. Never choose someone the party "
     "promised to meet, asked to wait, or left with "
-    "a task. If unsure, omit goes_to."
+    "a task to do here. If unsure, omit goes_to."
 )
 
 _lock = threading.RLock()

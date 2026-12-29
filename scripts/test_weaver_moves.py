@@ -36,6 +36,7 @@ AREA = Path("modules", MODULE, "areas", "RO001.json")
 BU = Path("modules", MODULE, "areas", "RO001_BU.json")
 SIGN = "an empty stool beside the tally slate"
 WHY = "ask Brann where the slate's keeper went"
+NO_DESTINATION = object()
 
 
 def _at(room: str, members: list[str] = SOLO, time: str = "10:00:00") -> dict[str, Any]:
@@ -75,16 +76,19 @@ class MoveTests(_TempCampaign):
         AREA.write_text(json.dumps(area), encoding="utf-8")
 
     def _leave(self, source: str, who: str, goes_to: Any = "RO03",
-               members: list[str] = SOLO, sign: str = SIGN) -> mock.Mock:
+               members: list[str] = SOLO, sign: str = SIGN,
+               history: list[dict[str, str]] | None = None) -> mock.Mock:
         """Leave ``source`` at 10:00 and let the worker answer."""
         elsewhere = next(room for room in ("RO04", "RO01", "RO05")
                          if room not in (source, goes_to))
         thread = {"who": who, "wants": "a seat on a cart", "sign": sign,
-                  "discover": WHY, "goes_to": goes_to}
+                  "discover": WHY}
+        if goes_to is not NO_DESTINATION:
+            thread["goes_to"] = goes_to
         with mock.patch("utils.llm_router.llm.call",
                         return_value=json.dumps({"threads": [thread]})) as call:
-            world_weaver.on_turn_end(_at(source, members), _history())
-            world_weaver.on_turn_end(_at(elsewhere, members), _history())
+            world_weaver.on_turn_end(_at(source, members), history or _history())
+            world_weaver.on_turn_end(_at(elsewhere, members), history or _history())
             world_weaver._job.join(5)
         return call
 
@@ -141,6 +145,88 @@ class MoveTests(_TempCampaign):
                 self.assertNotIn("Messenger Tom", self._names("RO01"))
                 self.assertIn("Messenger Tom", self._names("RO02"))
 
+    def test_player_request_survives_departure_rewrite_but_refusal_stays(self) -> None:
+        from core.ai import adv_summary
+        from utils.location_path_finder import query_authored_exits
+
+        Path("schemas").mkdir()
+        shutil.copy2(ROOT / "schemas/loca_schema.json", "schemas/loca_schema.json")
+        Path("modules/logs").mkdir()
+        name = "Messenger Tom"
+        request = "Tom, could you meet the quartermaster at Trader's Rest?"
+        hook = "Tom discussed a meeting with the quartermaster."
+        for members in (SOLO, FOUR):
+            for agreed in (True, False):
+                with self.subTest(size=len(members), agreed=agreed):
+                    self._fresh()
+                    answer = "Tom nods and saddles his horse." if agreed else "Tom refuses."
+                    history = [{"role": "user", "content": request, "active_pc": members[0]},
+                               {"role": "assistant", "content": answer}]
+                    room = self._room("RO01")
+                    proposal = dict(room, plotHooks=room["plotHooks"] + [hook],
+                                    adventureSummary="The party spoke to Tom.")
+                    tracker = _at("RO04", members)
+                    Path("party_tracker.json").write_text(json.dumps(tracker), encoding="utf-8")
+                    with mock.patch.object(adv_summary, "llm") as router:
+                        router.call.return_value = json.dumps(proposal)
+                        adv_summary.update_location_json(answer, room, "RO001")
+                    self.assertIn(hook, self._room("RO01")["plotHooks"])
+                    self.assertNotIn(hook, BU.read_text(encoding="utf-8"))
+
+                    call = self._leave("RO01", name, "RO03" if agreed else NO_DESTINATION,
+                                       members, history=history)
+                    system, body = [m["content"] for m in call.call_args.args[1]]
+                    self.assertIn("that person is the one who goes there", system)
+                    self.assertIn("A person who refused stays.", system)
+                    self.assertIn('"RO03": "Trader\'s Rest"', body)
+                    self.assertIn('People who may walk: ["Messenger Tom"]', body)
+                    self.assertIn(request, body)
+                    self.assertIn(answer, body)
+                    if not agreed:
+                        self._stays("RO01", name, members=members)
+                        self.assertNotIn(name, self._names("RO03"))
+                        continue
+
+                    self._turn(members=members)
+                    self.assertNotIn(name, self._names("RO01"))
+                    self.assertIn(name, self._names("RO03"))
+                    self.assertGreater(len(self._names("RO03")), 4)
+                    exits = query_authored_exits(MODULE, "RO001", self._room("RO05"),
+                                                 {"RO001": self._area()}, tracker=tracker)
+                    arrival = next(e for e in exits if e["travel_id"] == "RO03")["arrival_npcs"]
+                    self.assertEqual(len(arrival), 4)
+                    self.assertEqual(arrival[0], name)
+                    self._leave_for_traders_rest(members)
+                    block = world_weaver.outbound_block(_at("RO03", members, "11:00:00"))
+                    self.assertIn("WHO CAME HERE", block)
+                    self.assertIn(name, block)
+
+    def _leave_for_traders_rest(self, members: list[str]) -> None:
+        with mock.patch("utils.llm_router.llm.call", return_value='{"threads": []}'):
+            self._turn("RO03", members=members)
+            world_weaver._job.join(5)
+
+    def test_authored_hook_and_missing_backup_evidence_hold_tom(self) -> None:
+        name = "Messenger Tom"
+        hook = "Tom guards a sealed letter until morning."
+        for members in (SOLO, FOUR):
+            for backup in ("authored", "no file", "no room"):
+                with self.subTest(size=len(members), backup=backup):
+                    self._fresh()
+                    self._leave("RO01", name, members=members)
+                    self._edit("RO01", lambda r: r["plotHooks"].append(hook))
+                    if backup == "authored":
+                        BU.write_bytes(AREA.read_bytes())
+                    elif backup == "no file":
+                        BU.unlink()
+                    else:
+                        area = self._area()
+                        area["locations"] = [r for r in area["locations"] if r["locationId"] != "RO01"]
+                        BU.write_text(json.dumps(area), encoding="utf-8")
+                    _, _, eligible = weaver_moves.offer(MODULE, "RO001", "RO01", _at("RO01", members))
+                    self.assertNotIn(name, eligible)
+                    self._stays("RO01", name, members=members)
+
     def test_the_explanation_outlives_a_reweave_and_ends_when_they_leave(self) -> None:
         self._leave("RO02", "Vera")
         self._turn()
@@ -188,9 +274,6 @@ class MoveTests(_TempCampaign):
             self._edit("RO02", lambda r: r.update(
                 investigation_hooks=[{"reveals": "Merchant Vera is behind the crates"}]))
 
-        def hook() -> None:
-            self._edit("RO02", lambda r: r["plotHooks"].append("Vera knows the road home"))
-
         cases = {
             "follower": follower(json.dumps({"followers": [{"display_name": "Vera"}]})),
             "unreadable follower store": follower("{broken"),
@@ -201,7 +284,6 @@ class MoveTests(_TempCampaign):
             "prisoner": record(attitude="A prisoner under guard."),
             "hostile": record(disposition="hostile"),
             "monster": monster,
-            "room hook": hook,
         }
         for label, arrange in cases.items():
             with self.subTest(label):
