@@ -15,6 +15,7 @@ import json
 from typing import Any, Optional
 
 from utils import weaver_moves
+from utils.person_names import person_name
 
 _DAY = 86400
 _ENDED_SHOWN = 3 * _DAY
@@ -83,7 +84,7 @@ def brief(places: dict, module: str, area_id: str, room_id: str) -> tuple[str, s
         instructions += _NEW
         if any(p["kind"] == "threat" for p in live.values()):
             instructions += " This area already has its threat: only a good one."
-        people = {str(n["name"]) for r in rooms.values() for n in r.get("npcs", [])}
+        people = {name for r in rooms.values() for n in r.get("npcs", []) if (name := person_name(n))}
     return instructions, request, people
 
 

@@ -67,7 +67,7 @@ class MoveTests(_TempCampaign):
         return next(r for r in self._area()["locations"] if r["locationId"] == room_id)
 
     def _names(self, room_id: str) -> list[str]:
-        return [npc["name"] for npc in self._room(room_id)["npcs"]]
+        return weaver_moves._people(self._room(room_id))
 
     def _edit(self, room_id: str, change: Any) -> None:
         area = self._area()
@@ -317,6 +317,69 @@ class MoveTests(_TempCampaign):
         self._load()
         self.assertIn("Merchant Vera", self._names("RO02"))
         self.assertNotIn("Merchant Vera", self._names("RO03"))
+
+    def test_plain_and_nameless_room_people_are_tolerated_and_preserved(self) -> None:
+        from core.managers.location_manager import _apply_departure_area
+
+        plain_name = "Plain-name keeper"
+        nameless = {"role": "Unnamed keeper"}
+        thread = {"who": "Merchant Vera", "wants": "a seat", "sign": "a notice",
+                  "discover": "ask at the bar"}
+        for members in (SOLO, FOUR):
+            with self.subTest(size=len(members)):
+                self._fresh()
+                for room_id in ("RO02", "RO04"):
+                    self._edit(room_id, lambda room: room["npcs"].extend([plain_name, nameless]))
+                _, before, eligible = weaver_moves.offer(
+                    MODULE, "RO001", "RO02", _at("RO01", members))
+                self.assertIn(plain_name, before["RO02"])
+                self.assertNotIn("", before["RO02"])
+                self.assertNotIn(plain_name, eligible)
+                vera = next(n for n in self._room("RO02")["npcs"] if n.get("name") == thread["who"])
+                self.assertEqual(weaver_moves.move(
+                    MODULE, "RO001", "RO02", "RO04", "Vera", before, _at("RO01", members)),
+                    thread["who"])
+                for room_id in ("RO02", "RO04"):
+                    self.assertIn(plain_name, self._room(room_id)["npcs"])
+                    self.assertIn(nameless, self._room(room_id)["npcs"])
+
+                key = "%s:RO001:RO02" % MODULE
+                state = {"campaignId": "campaign-a", "jobsUsed": 0, "lastSeen": None,
+                         "records": {key: {
+                             "departedAt": "10:00:00", "threads": [thread],
+                             "moved": {"to": "RO04", "name": thread["who"], **thread}}}}
+                self.assertTrue(world_weaver._save_state(state))
+                self.assertIn(thread["who"] + " has left for",
+                              world_weaver.outbound_block(_at("RO02", members)) or "")
+
+                baseline = self._area()
+                rewritten = json.loads(json.dumps(baseline))
+                next(r for r in rewritten["locations"] if r["locationId"] == "RO02")[
+                    "npcs"].append(vera)
+                Path("party_tracker.json").write_text(
+                    json.dumps(_at("RO01", members)), encoding="utf-8")
+                _apply_departure_area(str(AREA), MODULE, "RO001", baseline, rewritten)
+                self.assertNotIn(thread["who"], self._names("RO02"))
+                self.assertIn(thread["who"], self._names("RO04"))
+                for room_id in ("RO02", "RO04"):
+                    self.assertIn(plain_name, self._room(room_id)["npcs"])
+                    self.assertIn(nameless, self._room(room_id)["npcs"])
+
+    def test_brief_reads_plain_and_nameless_room_people_without_error(self) -> None:
+        from utils import weaver_places
+
+        plain_name = "Plain-name keeper"
+        nameless = {"role": "Unnamed keeper"}
+        for members in (SOLO, FOUR):
+            with self.subTest(size=len(members)):
+                self._fresh()
+                self._edit("RO02", lambda room: room["npcs"].extend([plain_name, nameless]))
+                Path("party_tracker.json").write_text(
+                    json.dumps(_at("RO01", members)), encoding="utf-8")
+                instructions, _, people = weaver_places.brief({}, MODULE, "RO001", "RO02")
+                self.assertIn("place", instructions)
+                self.assertIn(plain_name, people)
+                self.assertNotIn("", people)
 
     def test_vera_departure_survives_narrative_rewrite_and_load_undoes_it(self) -> None:
         from core.ai import action_handler, adv_summary

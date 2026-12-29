@@ -38,6 +38,7 @@ from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
 from utils.location_path_finder import RoomRef
+from utils.person_names import person_name  # TABLETOP MODE
 from utils.player_lines import player_line, split_player_block
 
 STATE_FILE = "modules/world_weaver.json"
@@ -688,10 +689,10 @@ def protect_walked_npcs(module: str, area_id: str, area: dict, room_id: str, rew
               and isinstance(moved.get("name"), str)}
     if not walked:
         return
-    blocked = {npc["name"] for room in area["locations"]
+    blocked = {person_name(npc) for room in area["locations"]
                if room["locationId"] != room_id for npc in room.get("npcs", [])
-               if npc["name"] in walked}
-    rewritten["npcs"] = [npc for npc in rewritten["npcs"] if npc["name"] not in blocked]
+               if person_name(npc) in walked}
+    rewritten["npcs"] = [npc for npc in rewritten["npcs"] if person_name(npc) not in blocked]
 
 
 # TABLETOP MODE: canonical absence is standing context, not the turn's news.
@@ -700,7 +701,7 @@ def _departure(record: dict[str, Any], here: RoomRef) -> str:
     if not moved:
         return ""
     target = weaver_moves.area_rooms(here.module, here.area_id).get(moved["to"], {})
-    if not any(npc["name"] == moved["name"] for npc in target.get("npcs", [])):
+    if not any(person_name(npc) == moved["name"] for npc in target.get("npcs", [])):
         return ""
     return f"{moved['name']} has left for {target['name'][:_MAX_FIELD_CHARS]} and is not here."
 

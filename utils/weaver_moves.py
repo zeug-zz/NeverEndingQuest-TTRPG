@@ -19,6 +19,7 @@ from core.memory.narrator_continuity import word_exclusions
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
+from utils.person_names import person_name, same_person, words
 from utils.scene_follower_state import FOLLOWER_STORE_PATH
 
 _MAX_ROOMS = 12
@@ -32,16 +33,6 @@ TITLES = frozenset(
 _UNFIT = re.compile(r"\b(dead|deceased|slain|corpse|dying|captive|captured|prisoner|imprisoned|hidden|hiding)\b", re.I)
 
 
-def words(text: Any) -> list[str]:
-    return re.findall(r"[a-z0-9]+", str(text or "").lower())
-
-
-def _same(one: Any, other: Any) -> bool:
-    """True when either name's words are all in the other's."""
-    first, second = set(words(one)), set(words(other))
-    return bool(first and second) and (first <= second or second <= first)
-
-
 def _area(module: str, area_id: str) -> tuple[str, dict[str, Any], dict[str, dict]]:
     path = ModulePathManager(module).get_area_path(area_id)
     area = safe_read_json(path)
@@ -53,7 +44,7 @@ def area_rooms(module: str, area_id: str) -> dict[str, dict]:
 
 
 def _people(room: dict[str, Any]) -> list[str]:
-    return sorted(str(npc["name"]) for npc in room.get("npcs", []))
+    return sorted(name for npc in room.get("npcs", []) if (name := person_name(npc)))
 
 
 def offer(
@@ -62,8 +53,9 @@ def offer(
     """Return destinations, roster snapshots and eligible source names."""
     try:
         rooms = _area(module, area_id)[2]
-        eligible = sorted(npc["name"] for npc in rooms[source].get("npcs", [])
-                          if _may_leave(npc, rooms[source], rooms, module, tracker))
+        eligible = sorted(name for npc in rooms[source].get("npcs", [])
+                          if isinstance(npc, dict) and (name := person_name(npc))
+                          and _may_leave(npc, rooms[source], rooms, module, tracker))
         if not eligible:
             return {}, {}, []
         near = rooms[source].get("connectivity") or []
@@ -78,7 +70,7 @@ def offer(
 
 def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[str, dict],
                module: str, tracker: dict[str, Any]) -> bool:
-    name = person["name"]
+    name = person_name(person)
     others = [m for role in ("partyMembers", "partyNPCs") for m in tracker.get(role) or []]
     others += [m for other in area_rooms.values() for m in other.get("monsters") or []]
     # An unreadable follower store raises here: it must not read as "no followers".
@@ -86,7 +78,7 @@ def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[st
         others += [r.get("display_name") or r.get("name") or r.get("entity_id")
                    for r in safe_read_json(FOLLOWER_STORE_PATH)["followers"]]
     others += word_exclusions(tracker)[1] + list(extract_hidden_npcs_from_location(room))
-    if (any(_same(name, m.get("name") if isinstance(m, dict) else m) for m in others)
+    if (any(same_person(name, m.get("name") if isinstance(m, dict) else m) for m in others)
             or _UNFIT.search(json.dumps(person)) or person.get("_tabletop_hidden_identity")
             or str(person.get("disposition") or "").lower() == "hostile"):
         return False
@@ -107,15 +99,16 @@ def move(module: str, area_id: str, source: str, target: str, who: str,
         return None
     wanted = [w for w in words(who) if w != "the"]
     matches = [npc for npc in rooms[source].get("npcs", [])
-               if wanted and set(wanted) <= set(words(npc["name"])) and words(npc["name"])[-1] in wanted]
+               if wanted and isinstance(npc, dict) and (name := person_name(npc))
+               and set(wanted) <= set(words(name)) and words(name)[-1] in wanted]
     if len(matches) != 1 or not _may_leave(matches[0], rooms[source], rooms, module, tracker):
         return None
     person = matches[0]
-    if any(_same(person["name"], other) for other in before[target]):
+    if any(same_person(person_name(person), other) for other in before[target]):
         return None
     rooms[source]["npcs"].remove(person)
     rooms[target].setdefault("npcs", []).append(person)
-    return person["name"] if safe_write_json(path, area) else None
+    return person_name(person) if safe_write_json(path, area) else None
 
 
 def is_at(module: str, area_id: str, room_id: str, name: str) -> bool:
