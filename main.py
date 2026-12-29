@@ -201,6 +201,7 @@ from utils.authoritative_state_packet import build_authoritative_state_packet, u
 from utils.validator_place_context import trim_validator_place_context
 from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared place view
 from utils.turn_time_sync import apply_turn_time_sync
+from utils import weather  # TABLETOP MODE
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
 from utils.turn_fallback import show_failed_action, show_gift_not_moved  # TABLETOP MODE:
@@ -5699,6 +5700,8 @@ def main_game_loop():
             category="character_creation",
         )
 
+    weather.fill_calm_at_start()  # TABLETOP MODE
+
     # --- START: COMBAT RESUMPTION LOGIC ---
     party_tracker_data = load_json_file("party_tracker.json")
     combat_was_resumed = False  # Track if we resumed from combat
@@ -7284,6 +7287,9 @@ def main_game_loop():
 
             # TABLETOP MODE: Keep transfer and hub hints separate from local exits.
             travel_hints = available_modules_str + established_hubs_str
+            # TABLETOP MODE: Python's weather, in a few words.
+            weather_line = weather.weather_note(world_conditions)
+            weather_part = f"{weather_line} " if weather_line else ""
             # TABLETOP MODE: Retain the roster-oriented note layout for groups.
             # This is formatting-only; it does not select another runtime or prompt.
             party_members_list = party_tracker_data.get("partyMembers", [])
@@ -7337,7 +7343,7 @@ def main_game_loop():
                 if should_inject_creation_prompt:
                     # Simplified DM note for module creation - no confusing plot/quest info
                     dm_note = (
-                        f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. "
+                        f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. {weather_part}"
                         f"Current module: {current_module_name}. "
                         f"Active Player Characters (User Controlled): {party_members_str}. "
                         f"Accompanied by Party NPCs (DM Controlled): {party_npcs_str}. "
@@ -7347,7 +7353,7 @@ def main_game_loop():
                 else:
                     # Normal DM note with all plot/quest/monster info
                     dm_note = (
-                        f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. "
+                        f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. {weather_part}"
                         f"Current module: {current_module_name}. "
                         f"Active Player Characters (User Controlled): {party_members_str}. "
                         f"Accompanied by Party NPCs (DM Controlled): {party_npcs_str}. "
@@ -7404,6 +7410,8 @@ def main_game_loop():
         )
         conversation_history.append(typed_message)
         save_conversation_history(conversation_history)
+        # TABLETOP MODE: offered once; this turn's own actions may set it anew.
+        weather_news_taken = weather.take_news(party_tracker_data)
 
         retry_count = 0
         valid_response_received = False
@@ -7922,6 +7930,10 @@ def main_game_loop():
                     category="ai_validation",
                 )
                 retry_count += 1
+
+        # TABLETOP MODE: a turn that was taken back has not offered the change.
+        if terminal_llm_failure and weather_news_taken:
+            weather.offer_news_again()
 
         if terminal_llm_failure:
             continue

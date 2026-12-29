@@ -6,8 +6,9 @@
 from datetime import datetime, timedelta
 import json
 from utils.encoding_utils import safe_json_load, safe_json_dump
+from utils.weather import apply_time_step
 
-def update_world_time(time_estimate_str):
+def update_world_time(time_estimate_str, move_weather=True):
     # Read the party tracker data from the JSON file with safe encoding
     party_tracker_data = safe_json_load("party_tracker.json")
     if party_tracker_data is None:
@@ -66,6 +67,8 @@ def update_world_time(time_estimate_str):
     party_tracker_data["worldConditions"]["day"] = new_day
     party_tracker_data["worldConditions"]["month"] = new_month
     party_tracker_data["worldConditions"]["year"] = new_year
+    # TABLETOP MODE: calendar at every step; weather only with game time.
+    apply_time_step(party_tracker_data["worldConditions"], time_estimate_minutes, move_weather)
 
     # Save the updated party tracker data to the JSON file with safe encoding
     safe_json_dump(party_tracker_data, "party_tracker.json", indent=4)

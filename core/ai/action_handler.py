@@ -159,6 +159,7 @@ ACTION_LOOKUP_MEMORY = "lookupMemory"
 
 
 # Import merge helper from utils for testability
+from utils.weather import KEPT_KEYS  # TABLETOP MODE
 from utils.party_tracker_merge import (
     PartyTrackerMergeError,
     _merge_party_tracker_updates,
@@ -3083,6 +3084,18 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                         print(
                             f"WARNING: Could not auto-set starting location for {new_module}: {e}"
                         )
+
+            # TABLETOP MODE: Python keeps the weather; drop the model's, in any shape.
+            parameters = {
+                key: value for key, value in parameters.items()
+                if str(key).removeprefix("worldConditions.") not in KEPT_KEYS
+                and (key != "worldConditions" or isinstance(value, dict))
+            }
+            if "worldConditions" in parameters:
+                parameters["worldConditions"] = {
+                    key: value for key, value in parameters["worldConditions"].items()
+                    if key not in KEPT_KEYS
+                }
 
             # Update party tracker with all provided parameters using merge helper
             try:

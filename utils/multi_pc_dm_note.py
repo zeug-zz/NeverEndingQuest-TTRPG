@@ -27,6 +27,7 @@ from utils.pc_manager import should_use_abstraction_layer
 from utils.authoritative_state_packet import build_authoritative_state_packet
 from utils.character_state_hygiene import get_supernatural_state_summary
 from utils.dm_note_place import format_dm_note_place
+from utils.weather import weather_note
 from utils.scene_follower_state import (
     get_follower_records,
     load_followers,
@@ -602,6 +603,9 @@ def build_multi_pc_dm_note(
     dm_note_parts.append("--- WORLD STATE ---")
     dm_note_parts.append(f"Current date and time: {date_time_str}, {current_season} season")
     dm_note_parts.append(f"Current module: {effective_module_name}")
+    weather_line = weather_note(party_tracker_data.get("worldConditions", {}))  # TABLETOP MODE
+    if weather_line:
+        dm_note_parts.append(weather_line)
     dm_note_parts.append(format_dm_note_place(authoritative_state_packet["place"]) + travel_hints)
     dm_note_parts.append("")  # Blank line
     
@@ -757,11 +761,13 @@ def build_standard_dm_note(
         threat_guidance = "Monsters should be active threats per engagement rules. "
     else:
         threat_guidance = ""
+    weather_line = weather_note(world_conditions)  # TABLETOP MODE
+    weather_part = f"{weather_line} " if weather_line else ""
     
     if should_inject_creation_prompt:
         # Simplified DM note for module creation - no confusing plot/quest info
         dm_note = (
-            f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. "
+            f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. {weather_part}"
             f"Current module: {current_module_name}. "
             f"Current location: {current_location_name} ({current_location_id}) in the {current_area_name} area. "
             f"Active Player Characters (User Controlled): {party_members_str}. "
@@ -772,7 +778,7 @@ def build_standard_dm_note(
     else:
         # Normal DM note with all plot/quest/monster info
         dm_note = (
-            f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. "
+            f"Dungeon Master Note: Current date and time: {date_time_str}, {current_season} season. {weather_part}"
             f"Current module: {current_module_name}. "
             f"Current location: {current_location_name} ({current_location_id}) in the {current_area_name} area. "
             f"Active Player Characters (User Controlled): {party_members_str}. "

@@ -121,7 +121,7 @@ def apply_turn_time_sync(
     result["applied_minutes"] = clamped_minutes
 
     if clamped_minutes > 0:
-        update_world_time(str(clamped_minutes))
+        update_world_time(str(clamped_minutes), move_weather=False)
 
     refreshed_party_tracker = safe_read_json("party_tracker.json")
     if not isinstance(refreshed_party_tracker, dict):
