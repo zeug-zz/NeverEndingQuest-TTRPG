@@ -75,10 +75,11 @@ class MoveTests(_TempCampaign):
         AREA.write_text(json.dumps(area), encoding="utf-8")
 
     def _leave(self, source: str, who: str, goes_to: Any = "RO03",
-               members: list[str] = SOLO) -> mock.Mock:
+               members: list[str] = SOLO, sign: str = SIGN) -> mock.Mock:
         """Leave ``source`` at 10:00 and let the worker answer."""
-        elsewhere = "RO04" if source != "RO04" else "RO01"
-        thread = {"who": who, "wants": "a seat on a cart", "sign": SIGN,
+        elsewhere = next(room for room in ("RO04", "RO01", "RO05")
+                         if room not in (source, goes_to))
+        thread = {"who": who, "wants": "a seat on a cart", "sign": sign,
                   "discover": WHY, "goes_to": goes_to}
         with mock.patch("utils.llm_router.llm.call",
                         return_value=json.dumps({"threads": [thread]})) as call:
@@ -122,8 +123,8 @@ class MoveTests(_TempCampaign):
                 self.assertEqual(BU.read_bytes(), authored)
 
                 old = world_weaver.outbound_block(_at("RO02", members, "11:00:00"))
-                self.assertIn(SIGN, old)
-                self.assertIn(WHY, old)
+                self.assertIn("Merchant Vera has left for Trader's Rest and is not here", old)
+                self.assertNotIn(SIGN, old)
                 new = world_weaver.outbound_block(_at("RO03", members, "11:00:00"))
                 self.assertIn("WHO CAME HERE", new)
                 self.assertIn("Merchant Vera", new)
@@ -291,8 +292,8 @@ class MoveTests(_TempCampaign):
             self._turn()
         self.assertEqual(writers, [("RO001.json", threading.main_thread())])
 
-    def _save(self) -> None:
-        Path("party_tracker.json").write_text(json.dumps(_at("RO04")), encoding="utf-8")
+    def _save(self, members: list[str] = SOLO) -> None:
+        Path("party_tracker.json").write_text(json.dumps(_at("RO04", members)), encoding="utf-8")
         manager = save_game_manager.SaveGameManager()
         files = manager._collect_save_files("essential")[0]
         self.assertIn(AREA.as_posix(), files)
@@ -316,6 +317,89 @@ class MoveTests(_TempCampaign):
         self._load()
         self.assertIn("Merchant Vera", self._names("RO02"))
         self.assertNotIn("Merchant Vera", self._names("RO03"))
+
+    def test_vera_departure_survives_narrative_rewrite_and_load_undoes_it(self) -> None:
+        from core.ai import action_handler, adv_summary
+        from core.managers.location_manager import _apply_departure_area
+
+        vera_name = "Merchant Vera"
+        sign = "Vera waves from the watch platform."
+        line = "Merchant Vera has left for Scout's Watch and is not here"
+        Path("schemas").mkdir()
+        shutil.copy2(ROOT / "schemas/loca_schema.json", "schemas/loca_schema.json")
+        Path("modules/logs").mkdir()
+        for members in (SOLO, FOUR):
+            with self.subTest(size=len(members)):
+                self._fresh()
+                self._save(members)
+                vera = next(n for n in self._room("RO02")["npcs"] if n["name"] == vera_name)
+                call = self._leave("RO02", vera_name, "RO04", members, sign)
+                self.assertIn("visible in the room they left", call.call_args.args[1][0]["content"])
+                self._turn("RO01", members=members)
+                depot = _at("RO02", members, "11:00:00")
+                old_block = world_weaver.outbound_block(depot)
+                self.assertIn(line, old_block)
+                self.assertNotIn(sign, old_block)
+                self.assertFalse(world_weaver.has_news(depot))
+
+                room = self._room("RO02")
+                proposal = dict(room, npcs=room["npcs"] + [vera], adventureSummary="A brief visit.")
+                Path("party_tracker.json").write_text(
+                    json.dumps(_at("RO01", members)), encoding="utf-8")
+                with mock.patch.object(adv_summary, "llm") as router:
+                    router.call.return_value = json.dumps(proposal)
+                    adv_summary.update_location_json("A short visit.", room, "RO001")
+                self.assertNotIn(vera_name, self._names("RO02"))
+                self.assertEqual(self._room("RO02")["adventureSummary"], "A brief visit.")
+
+                baseline, rewritten = self._area(), self._area()
+                next(r for r in rewritten["locations"] if r["locationId"] == "RO02").update(
+                    proposal, adventureSummary="The visit ended.")
+                _apply_departure_area(str(AREA), MODULE, "RO001", baseline, rewritten)
+                self.assertNotIn(vera_name, self._names("RO02"))
+                self.assertEqual(self._room("RO02")["adventureSummary"], "The visit ended.")
+                with mock.patch("utils.llm_router.llm.call", return_value='{"threads": []}'):
+                    self._turn("RO04", members=members)
+                    world_weaver._job.join(5)
+                self.assertEqual(self._names("RO04").count(vera_name), 1)
+                self.assertIn(vera_name, world_weaver.outbound_block(_at("RO04", members)))
+
+                self._load()
+                self.assertEqual(self._names("RO02").count(vera_name), 1)
+                self.assertNotIn(vera_name, self._names("RO04"))
+                self.assertNotIn(line, world_weaver.outbound_block(depot) or "")
+
+                # A real arrival has an explicit movement action, even with a stale room hint.
+                self._leave("RO02", vera_name, "RO04", members)
+                self._turn("RO01", members=members)
+                self.assertIn(line, world_weaver.outbound_block(depot))
+                decision = {"action": "move", "newLocation": "RO02"}
+                with mock.patch.object(action_handler, "get_ai_npc_movement_decision", return_value=decision):
+                    self.assertTrue(action_handler.move_background_npc(
+                        vera_name, "Agrees to return with the party.", "RO02", depot))
+                self.assertEqual(self._names("RO02").count(vera_name), 1)
+                self.assertNotIn(vera_name, self._names("RO04"))
+                self.assertNotIn(line, world_weaver.outbound_block(depot) or "")
+
+    def test_only_eligible_people_are_offered_and_no_empty_move_offer(self) -> None:
+        def restrict(room: dict, names: set[str]) -> None:
+            for person in room["npcs"]:
+                if person["name"] not in names:
+                    person["disposition"] = "hostile"
+
+        for members in (SOLO, FOUR):
+            with self.subTest(size=len(members)):
+                self._fresh()
+                self._edit("RO02", lambda room: restrict(room, {"Merchant Vera"}))
+                call = self._leave("RO02", "Vera", members=members)
+                request = call.call_args.args[1][1]["content"]
+                self.assertIn('People who may walk: ["Merchant Vera"]', request)
+                self._fresh()
+                self._edit("RO02", lambda room: restrict(room, set()))
+                call = self._leave("RO02", "Vera", members=members)
+                system, request = [m["content"] for m in call.call_args.args[1]]
+                self.assertNotIn("goes_to", system)
+                self.assertNotIn("People who may walk", request)
 
     def test_a_proposal_from_the_loaded_over_timeline_never_lands(self) -> None:
         self._turn("RO02", "10:00:00")

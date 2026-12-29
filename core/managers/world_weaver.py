@@ -81,8 +81,9 @@ _HEARD_INSTRUCTION = "\nA person acts only on what they saw, heard or were told.
 _MOVE_INSTRUCTION = (
     '\nAt most one thread may also have "goes_to": a room id from the rooms listed, '
     "when that person would plausibly walk there while the party is away. Then who is "
-    "their name, and sign (noticed where they were) and discover point to where they "
-    "went. Never choose someone the party promised to meet, asked to wait, or left with "
+    "an exact name from People who may walk. Write sign as something visible in the room they left, "
+    "never a view from the destination. Discover may lead there. Never choose someone the party "
+    "promised to meet, asked to wait, or left with "
     "a task. If unsure, omit goes_to."
 )
 
@@ -589,7 +590,10 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
                     "place": last_place or departed_id}
         roster = {role: list(party_tracker_data.get(role) or [])
                   for role in ("partyMembers", "partyNPCs")}
-        rooms, people = weaver_moves.offer(departed["module"], departed["area"], departed_id)
+        rooms, people, eligible = weaver_moves.offer(
+            departed["module"], departed["area"], departed_id, party_tracker_data)
+        if rooms:
+            request += "\n\nPeople who may walk: %s" % json.dumps(eligible)
         held = weaver_places.brief(state.get("places", {}), departed["module"],
                                    departed["area"], departed_id)
         _waiting = state["campaignId"], key, threading.Thread(
@@ -643,7 +647,10 @@ def on_turn_end(party_tracker_data: dict[str, Any],
 
 
 def _render(record: dict[str, Any], now: str) -> Optional[str]:
-    threads = _valid_threads(record.get("threads"))
+    moved = record.get("moved", {})
+    # TABLETOP MODE: even a legacy move sign may describe the wrong room.
+    threads = [t for t in _valid_threads(record.get("threads")) or []
+               if any(t[key] != moved.get(key) for key in _FIELDS)]
     if not threads:
         return None
     # TABLETOP MODE: keep reasons discoverable without repeating the signs.
@@ -667,6 +674,35 @@ def _render(record: dict[str, Any], now: str) -> Optional[str]:
             break
         block = longer
     return block
+
+
+def protect_walked_npcs(module: str, area_id: str, area: dict, room_id: str, rewritten: dict) -> None:
+    """A narration-only rewrite cannot materialize a walked person from another room."""
+    if not isinstance(rewritten.get("npcs"), list) or not os.path.exists(STATE_FILE):
+        return
+    records = (_load_state() or {}).get("records", {})
+    prefix = _key(module, area_id, "")
+    walked = {moved["name"] for key, record in records.items()
+              if key.startswith(prefix) and isinstance(record, dict)
+              and isinstance(moved := record.get("moved"), dict)
+              and isinstance(moved.get("name"), str)}
+    if not walked:
+        return
+    blocked = {npc["name"] for room in area["locations"]
+               if room["locationId"] != room_id for npc in room.get("npcs", [])
+               if npc["name"] in walked}
+    rewritten["npcs"] = [npc for npc in rewritten["npcs"] if npc["name"] not in blocked]
+
+
+# TABLETOP MODE: canonical absence is standing context, not the turn's news.
+def _departure(record: dict[str, Any], here: RoomRef) -> str:
+    moved = record.get("moved")
+    if not moved:
+        return ""
+    target = weaver_moves.area_rooms(here.module, here.area_id).get(moved["to"], {})
+    if not any(npc["name"] == moved["name"] for npc in target.get("npcs", [])):
+        return ""
+    return f"{moved['name']} has left for {target['name'][:_MAX_FIELD_CHARS]} and is not here."
 
 
 # TABLETOP MODE: why someone who walked in is here. Background, never the turn's news.
@@ -737,7 +773,7 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
     # Reserve the news first, then spend the rest on whole background parts.
     headline = standing if news else signs if fresh_signs else word
     block = headline or ""
-    for part in (standing, signs, _arrivals(state["records"], here)):
+    for part in (_departure(record or {}, here), standing, signs, _arrivals(state["records"], here)):
         if part and part != headline and len(block) + len(part) + (2 if block else 0) <= _MAX_OUTBOUND_CHARS:
             block = block + "\n\n" + part if block else part
     if offer:

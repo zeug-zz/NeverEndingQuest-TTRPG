@@ -114,8 +114,11 @@ most once, and MUST NOT change authored `*_BU` files. Any doubt means no move.
 #### Scenario: The person walks
 - **WHEN** one game hour has passed since departure, the party (one or four) is in neither room, and the name matches exactly one person in the room left
 - **THEN** that whole record moves unchanged to the listed room in one atomic write
-- **AND** the thread, held unseen until then, shows its sign and way to discover in the old room
+- **AND** the move prompt offers only people allowed to leave, and omits move instructions if none qualify
+- **AND** a proposed sign describes what is visible from the room left; move-thread signs are not surfaced there
+- **AND** while the area roster and weaver state confirm the walk, the old room names the departure as standing context, not news
 - **AND** in the new room the Narrator is told who came, from where and why, as background that does not count as the turn's news
+- **AND** a narrative room rewrite cannot re-list that exact name from another room in the same area; an explicit return moves the record
 
 #### Scenario: The person stays
 - **WHEN** the person is a party member, companion, follower, monster, dead, hostile, hidden or captive, or a word of their name (trades and ranks aside) is in the room's plot hooks or an unfinished plot point or side quest

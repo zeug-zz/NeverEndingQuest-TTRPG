@@ -11,10 +11,12 @@ Deliberately blunt: any doubt means the person stays where they are.
 import json
 import os
 import re
+import sqlite3
 from typing import Any, Optional
 
 from core.ai.build_npc_context import extract_hidden_npcs_from_location
 from core.memory.narrator_continuity import word_exclusions
+from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
 from utils.scene_follower_state import FOLLOWER_STORE_PATH
@@ -54,17 +56,24 @@ def _people(room: dict[str, Any]) -> list[str]:
     return sorted(str(npc["name"]) for npc in room.get("npcs", []))
 
 
-def offer(module: str, area_id: str, source: str) -> tuple[dict[str, str], dict[str, list[str]]]:
-    """Return the rooms to offer (nearest first) and who is listed where now."""
+def offer(
+    module: str, area_id: str, source: str, tracker: dict[str, Any],
+) -> tuple[dict[str, str], dict[str, list[str]], list[str]]:
+    """Return destinations, roster snapshots and eligible source names."""
     try:
         rooms = _area(module, area_id)[2]
+        eligible = sorted(npc["name"] for npc in rooms[source].get("npcs", [])
+                          if _may_leave(npc, rooms[source], rooms, module, tracker))
+        if not eligible:
+            return {}, {}, []
         near = rooms[source].get("connectivity") or []
         ids = sorted((i for i in rooms if i != source and rooms[i].get("name")),
                      key=lambda i: i not in near)[:_MAX_ROOMS]
         return ({i: str(rooms[i]["name"]) for i in ids},
-                {i: _people(rooms[i]) for i in ids + [source]})
-    except (KeyError, TypeError, AttributeError):
-        return {}, {}
+                {i: _people(rooms[i]) for i in ids + [source]}, eligible)
+    except (KeyError, TypeError, AttributeError, OSError, ValueError, sqlite3.Error) as exc:
+        debug(f"WORLD_WEAVER: move offer unavailable ({type(exc).__name__})", category="world_weaver")
+        return {}, {}, []
 
 
 def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[str, dict],
