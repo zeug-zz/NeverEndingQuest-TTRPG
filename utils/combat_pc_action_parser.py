@@ -61,14 +61,68 @@ _MOVEMENT_VERBS = re.compile(
     re.IGNORECASE,
 )
 # TABLETOP MODE: Leaving a fight needs narrative context, not a movement receipt.
+PARTY_WITHDRAWAL_FACT = (
+    "A player calls the whole party out of the fight: they all leave now, whoever's turn it is. "
+    "Exit with party_left; do not hold."
+)
 _WITHDRAWAL_LANGUAGE = re.compile(
     r"\b(?:leav(?:e|es|ing)|fle(?:e|es|eing)|retreat(?:s|ing)?|withdraw(?:s|ing)?|"
     r"escap(?:e|es|ing)|(?:run(?:s|ning)?|(?:sprint|dash|walk)(?:s|ing)?)\s+(?:away|off|out)|"
     r"(?:pull|fall|back)(?:s|ing)?\s+(?:back|off|away)|get(?:s|ting)?\s+(?:out|away)|"
     r"make\s+a\s+break\s+for|(?:everyone|everybody|we\s+all|all\s+of\s+us)"
-    r"\s+(?:must\s+|should\s+)?run)\b",
+    r"[\s,]+(?:must\s+|should\s+)?run|"
+    r"(?:we|let's|all)\s+run(?=\s*(?:[.!;,]|$)|\s+(?:now|together)\b))\b",
     re.IGNORECASE,
 )
+_PARTY_ADDRESS = r"(?:all(?:\s+of\s+(?:us|you))?|everyone|everybody)"
+_WITHDRAWAL_LEAD_IN = re.compile(
+    r"^\s*(?:(?:guys|folks|friends|team|quick|quickly|now)\s*,\s*|i\s+say\b[\s,:]+)",
+    re.IGNORECASE,
+)
+_WHOLE_PARTY = re.compile(
+    rf"^\s*(?:{_PARTY_ADDRESS}|let's|we(?:'ll|'re)?|together)\b"
+    r"[\s,]*(?:(?:all|must|need\s+to|have\s+to|now|quickly|are|will)\s+)*",
+    re.IGNORECASE,
+)
+_SHORT_WITHDRAWAL = re.compile(
+    r"(?:run|out(?:\s+of\s+here)?)(?:\s+(?:now|quickly))?(?=\s*(?:,|$)|\s+together\b)",
+    re.IGNORECASE,
+)
+_TRAILING_PARTY = re.compile(rf"(?:\s+together|\s*,\s*{_PARTY_ADDRESS})\s*$", re.IGNORECASE)
+_WITHDRAWAL_HESITATION = re.compile(
+    r"\b(?:if|whether|maybe|perhaps|should|nobody|no\s+one|never|not|"
+    r"\w+n't|(?:should|shall|could|would|can|do|are|will)\s+we)\b",
+    re.IGNORECASE,
+)
+_STAYING = re.compile(
+    r"^\s*(?:i\s+(?:(?:am|will)\s+)?|i'(?:m|ll)\s+)"
+    r"(?:stay(?:ing)?\b(?!\s+(?:close|low|quiet|still|together|with)\b)|"
+    r"(?:not\s+(?:leaving|running|fleeing|going))\b|hold(?:ing)?\s+(?:here|my\s+ground)\b)"
+    r"|^\s*i\s+won't\s+(?:leave|run|flee)\b",
+    re.IGNORECASE,
+)
+
+
+def calls_party_withdrawal(text: str) -> bool:
+    """Recognize a direct group call to leave, not a proposal or a refusal."""
+    if text.lstrip().startswith("/") or "?" in text or _WITHDRAWAL_HESITATION.search(text):
+        return False
+    for clause in re.split(r"[.!;]", text):
+        clause = _WITHDRAWAL_LEAD_IN.sub("", clause, count=1).strip()
+        group = _WHOLE_PARTY.match(clause)
+        start = group.end() if group else 0
+        leaving = _WITHDRAWAL_LANGUAGE.match(clause, start) or _SHORT_WITHDRAWAL.match(clause, start)
+        if leaving and (group or _TRAILING_PARTY.fullmatch(clause, leaving.end())):
+            return True
+    return False
+
+
+def declares_staying(text: str) -> bool:
+    """Recognize a player's explicit declaration that they are staying."""
+    reply = re.sub(r"^\s*(?:no|not\s+me)\s*,\s*", "", text, count=1, flags=re.IGNORECASE)
+    return "?" not in text and bool(_STAYING.match(reply))
+
+
 _FORBIDDEN_KEYWORDS = re.compile(
     r"\b(attack|hit|shoot|slash|stab|fire|cast|spell|damage|strike|smite|punch|kick)\b",
     re.IGNORECASE,
@@ -564,7 +618,7 @@ def parse_pc_phase_action(
         result["fallback_reason"] = "empty_input"
         return result
 
-    if _WITHDRAWAL_LANGUAGE.search(clean):
+    if _WITHDRAWAL_LANGUAGE.search(clean) or calls_party_withdrawal(clean):
         result["fallback_reason"] = "withdrawal_intent"
         return result
 

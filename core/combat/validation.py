@@ -363,6 +363,7 @@ def validate_combat_response(
     multi_pc_manager: Any = None,
     *,
     dependencies: CombatValidationDependencies,
+    party_withdrawal: bool = False,
 ) -> Any:
     """Validate response using injected dependencies; preserve legacy order/policy."""
     parse_json_safely = dependencies.parse_json_safely
@@ -426,6 +427,8 @@ def validate_combat_response(
             if response_json and isinstance(response_json, dict):
                 if phase_state is None:
                     raise RuntimeError("authoritative phase state unavailable")
+                if party_withdrawal:
+                    phase_state["party_withdrawal"] = True
                 phase_ok, phase_reason = dependencies.phase_precheck(response_json, encounter_data, phase_state=phase_state)
                 if not phase_ok:
                     if "forbidden actor" in str(phase_reason).lower():
@@ -669,6 +672,10 @@ def validate_combat_response(
         {"role": "system", "content": f"Encounter Data:\n{json.dumps(encounter_data, indent=2)}"},
         {"role": "user", "content": f"Player Input: {user_input}"},
     ]
+    if party_withdrawal:
+        from utils.combat_pc_action_parser import PARTY_WITHDRAWAL_FACT
+
+        current_validation_entries.append({"role": "system", "content": PARTY_WITHDRAWAL_FACT})
     # TABLETOP MODE: The validator checks model math, not Python's round/phase facts.
     if expected_round is not None:
         current_validation_entries.append({"role": "system", "content": (

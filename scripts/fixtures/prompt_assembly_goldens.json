@@ -4,7 +4,7 @@
   "message_fields": ["role", "keys", "content_utf8_bytes", "content_sha256"],
   "live_dm_notes": {
     "1pc": [
-      "Dungeon Master Note: Current date and time: 1492 3 12, 9:30 AM (morning), Spring season. Weather: clear (under a roof or below ground it is only heard, or not noticed). Current module: Prompt Assembly Golden. Active Player Characters (User Controlled): Acheron. Accompanied by Party NPCs (DM Controlled): None. Party stats: Acheron: Level 1, XP 0/N/A, HP 10/12, STR:12 DEX:14 CON:12 INT:10 WIS:14 CHA:10.",
+      "Dungeon Master Note: Current date and time: 1492 3 12, 9:30 AM (morning), Spring season. Weather: clear (under a roof or below ground it is only heard, or not noticed). Current season and weather override older weather details in place descriptions. Current module: Prompt Assembly Golden. Active Player Characters (User Controlled): Acheron. Accompanied by Party NPCs (DM Controlled): None. Party stats: Acheron: Level 1, XP 0/N/A, HP 10/12, STR:12 DEX:14 CON:12 INT:10 WIS:14 CHA:10.",
       "Place: Quiet Gallery in Fixture Harbor.",
       "Doors: Copper Door.",
       "Exits: Blue Room [LOC02]; Chart Room [LOC03]; Salt Landing [LOC04]; Unmapped Stair (unexplored).",
@@ -25,7 +25,7 @@
       "--- WORLD STATE ---",
       "Current date and time: 1492 3 12, 9:30 AM (morning), Spring season",
       "Current module: Prompt Assembly Golden",
-      "Weather: clear (under a roof or below ground it is only heard, or not noticed).",
+      "Weather: clear (under a roof or below ground it is only heard, or not noticed). Current season and weather override older weather details in place descriptions.",
       "Place: Quiet Gallery in Fixture Harbor.",
       "Doors: Copper Door.",
       "Exits: Blue Room [LOC02]; Chart Room [LOC03]; Salt Landing [LOC04]; Unmapped Stair (unexplored).",

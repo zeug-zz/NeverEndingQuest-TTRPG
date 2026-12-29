@@ -352,6 +352,31 @@ class CombatNormalTurnResult:
     user_input_text: str = ""
     context_result: Any = None
     return_value: Any = None
+    party_withdrawal: bool = False
+
+
+def party_withdrawal_requested(
+    typed: str, actor: str, encounter_data: Dict[str, Any],
+    history: List[Dict[str, Any]],
+) -> bool:
+    """Ground the group call in the encounter roster and durable round history."""
+    from utils.character_identity import normalize_character_name
+    from utils.combat_pc_action_parser import calls_party_withdrawal
+    from utils.combat_phase_integrity_precheck import down_party_member, party_combatants
+
+    if not calls_party_withdrawal(typed) or down_party_member({}, encounter_data):
+        return False
+    current_round = encounter_data.get("combat_round", encounter_data.get("current_round", 1))
+    other_pcs = {
+        normalize_character_name(row["name"]) for row in party_combatants(encounter_data)
+        if row.get("type") == "player" and isinstance(row.get("name"), str)
+    }
+    other_pcs.discard(normalize_character_name(actor))
+    return not any(
+        msg.get("combat_stay", {}).get("round") == current_round
+        and msg["combat_stay"].get("actor") in other_pcs
+        for msg in history if isinstance(msg, dict) and isinstance(msg.get("combat_stay"), dict)
+    )
 
 
 def prepare_combat_normal_turn(
@@ -447,6 +472,18 @@ def prepare_combat_normal_turn(
         return CombatNormalTurnResult("continue", session, encounter_data, party_tracker_data, conversation_history)
     if phase_gate.raw_input == "Enemies turn.":
         user_input_text = "Enemies turn."
+
+    # TABLETOP MODE: Read only typed words, before inventory or model guidance.
+    from utils.combat_pc_action_parser import declares_staying
+
+    speaker = input_actor_name or party_tracker_data.get("active_character") or state.player_name_display
+    stay = {"combat_stay": {
+        "actor": dependencies.normalize_character_name(speaker),
+        "round": encounter_data.get("combat_round", encounter_data.get("current_round", 1)),
+    }} if declares_staying(clean_input) else {}
+    party_withdrawal = user_input_text != "Enemies turn." and party_withdrawal_requested(
+        clean_input, speaker, encounter_data, conversation_history,
+    )
 
     fast_command = dependencies.fast_command_stage(
         cmd=cmd,
@@ -587,7 +624,7 @@ def prepare_combat_normal_turn(
             typed = player_line(f"Player: {user_input_text}")
             # TABLETOP MODE: Keep the shown words with the result.
             record = {"role": "user",
-                      "content": with_told_narration(log_message, spoken_narration)}
+                      "content": with_told_narration(log_message, spoken_narration), **stay}
             if is_tagged(typed):
                 record["player_lines"] = [attributed(typed)]
             conversation_history.append(record)
@@ -636,11 +673,12 @@ def prepare_combat_normal_turn(
     conversation_history = dependencies.clean_combat_state_blocks(conversation_history)
     session.bind_history(conversation_history)
     # TABLETOP MODE: Keep the accepted input's durable identity outside prompt bytes.
-    conversation_history.append(build_accepted_input_record(context_result.user_prompt))
+    conversation_history.append({**build_accepted_input_record(context_result.user_prompt), **stay})
     dependencies.save_json(inputs.conversation_history_file, conversation_history)
     return CombatNormalTurnResult(
         "proceed", session, context_result.encounter_data, party_tracker_data,
         conversation_history, context_result.user_input_text, context_result,
+        party_withdrawal=party_withdrawal,
     )
 
 
@@ -849,6 +887,7 @@ class CombatRetryInputs:
     retry_feedback_note: Optional[str] = None
     max_retries: int = 5
     monster_templates: Optional[Dict[str, Any]] = None
+    party_withdrawal: bool = False
 
 
 @dataclass(frozen=True)
@@ -974,6 +1013,10 @@ def run_combat_provider_retry_stage(
                 party_tracker_data=inputs.party_tracker_data,
                 multi_pc_manager=inputs.multi_pc_manager,
             )
+            if inputs.party_withdrawal:
+                from utils.combat_pc_action_parser import PARTY_WITHDRAWAL_FACT
+
+                retry_request_history.append({"role": "system", "content": PARTY_WITHDRAWAL_FACT})
             result.retry_request_history = retry_request_history
 
             try:
@@ -1172,6 +1215,7 @@ def run_combat_provider_retry_stage(
                 inputs.user_input_text,
                 retry_validation_history,
                 multi_pc_manager=inputs.multi_pc_manager,
+                party_withdrawal=inputs.party_withdrawal,
             )
             dependencies.trace_stage("validation", validation_start)
             if validation_result is True:

@@ -166,6 +166,7 @@
 
 @HOLDING={
   trigger: "Player declares action for a PC who is NOT the Active PC",
+  exception: "A call for the whole party to leave is not held; follow the party_left rule now, whoever is active.",
   step1: "For a deferred or refused action, give one line inside the story about what prevents it or what happens instead. Name who acts next only if it helps.",
   step2: "Defer execution until that specific PC's turn",
   step3: "Remind at that PC's turn and confirm before executing",

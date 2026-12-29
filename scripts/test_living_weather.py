@@ -103,6 +103,7 @@ class CalendarTests(unittest.TestCase):
         self.assertEqual(weather_note({"weather": ""}), "")
         calm = weather_note({"weather": "rain"})
         self.assertIn("Weather: rain (under a roof or below ground", calm)
+        self.assertIn("Current season and weather override older weather details", calm)
         self.assertNotIn("just changed", calm)
         self.assertIn("just changed", weather_note({"weather": "rain", "weatherNews": True}))
 

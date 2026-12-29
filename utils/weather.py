@@ -145,7 +145,10 @@ def weather_note(world: dict) -> str:
     weather = str(world.get("weather") or "").strip()
     if not weather:
         return ""
-    note = f"Weather: {weather} (under a roof or below ground it is only heard, or not noticed)."
+    note = (
+        f"Weather: {weather} (under a roof or below ground it is only heard, or not noticed)."
+        " Current season and weather override older weather details in place descriptions."
+    )
     if world.get("weatherNews"):
         note += (
             " The weather has just changed: mention it in passing if the "
