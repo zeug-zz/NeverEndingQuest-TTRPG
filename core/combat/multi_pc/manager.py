@@ -95,70 +95,6 @@ def _normalize_combat_identity(name: Any) -> str:
     return normalized.strip("_")
 
 
-def _select_deterministic_template(seed_parts: List[Any], templates: List[str]) -> str:
-    """Pick a stable narration template from combat facts."""
-    return combat_narration.select_deterministic_template(seed_parts, templates)
-
-
-def _build_fast_path_narration(
-    kind: str,
-    actor_name: str,
-    target_name: str,
-    weapon_name: Optional[str] = None,
-    roll: Optional[int] = None,
-    ac: Optional[int] = None,
-    amount: Optional[int] = None,
-    hp_before: Optional[int] = None,
-    hp_after: Optional[int] = None,
-    status_text: Optional[str] = None,
-    flavor_text: Optional[str] = None,
-) -> str:
-    """Build deterministic ASCII-only combat narration for local fast-path commands."""
-    attack_name = (weapon_name or flavor_text or "strike").strip()
-    if kind == "attack_miss":
-        templates = [
-            "{actor}'s {attack_name} cuts empty air as {target} slips just outside the strike.",
-            "{actor} commits to the blow, but {target} twists away before the {attack_name} lands.",
-            "{target} jerks aside, and {actor}'s {attack_name} scrapes harmlessly past.",
-            "{actor}'s {attack_name} whistles past {target} with no purchase.",
-        ]
-        return _select_deterministic_template([kind, actor_name, target_name, attack_name, roll, ac], templates).format(
-            actor=actor_name,
-            attack_name=attack_name,
-            target=target_name,
-        )
-
-    if kind == "damage":
-        defeated = str(status_text or "").lower() in {"dead", "defeated", "unconscious"} or (hp_after is not None and hp_after <= 0)
-        bloodied = bool(hp_before is not None and hp_after is not None and hp_before > 0 and hp_after > 0 and hp_after <= (hp_before / 2))
-        templates = (
-            [
-                "{actor}'s {attack_name} crashes through {target}, and it collapses in a broken heap.",
-                "{actor} drives the final blow home, and {target} drops out of the fight.",
-                "{target} buckles under {actor}'s {attack_name} and falls still.",
-            ]
-            if defeated
-            else [
-                "{actor}'s {attack_name} lands hard, driving {target} back with a sharp impact.",
-                "{actor} catches {target} cleanly with the {attack_name}, forcing it to stagger.",
-                "{actor}'s strike bites into {target}, leaving it reeling but still fighting.",
-            ]
-        )
-        if bloodied and not defeated:
-            templates = [
-                "{actor}'s {attack_name} tears into {target}, leaving it staggered and visibly weakened.",
-                "{target} reels under {actor}'s blow, its defense breaking for a dangerous moment.",
-                "{actor}'s strike drives {target} back, and the fight starts to turn.",
-            ]
-        return _select_deterministic_template([kind, actor_name, target_name, attack_name, amount, hp_before, hp_after, status_text], templates).format(
-            actor=actor_name,
-            attack_name=attack_name,
-            target=target_name,
-        )
-
-    return f"{actor_name} resolves the action against {target_name}."
-
-
 @dataclass
 class MultiPCCombatManager:
     """
@@ -182,6 +118,7 @@ class MultiPCCombatManager:
 
     # Narrative Context (stored between commands)
     last_attack_weapon: Optional[str] = None
+    _last_attack_actor: str = field(init=False, default="", repr=False)
     last_target: Optional[Combatant] = None
 
     # Combat constants
@@ -211,6 +148,11 @@ class MultiPCCombatManager:
         """Initialize sub-managers with default state."""
         self._state = CombatStateManager()
         self._turns = TurnQueueManager(state_manager=self._state)
+
+    def remember_attack_weapon(self, actor_name: str, weapon_name: Optional[str]) -> None:
+        """TABLETOP MODE: Keep the last weapon with the actor who made the attack."""
+        self.last_attack_weapon = weapon_name
+        self._last_attack_actor = _normalize_combat_identity(actor_name)
 
     def bind_context_encounter(self, encounter: Optional[Dict[str, Any]]) -> None:
         """Bind the authoritative encounter used to revision prompt cache keys."""
@@ -920,7 +862,7 @@ class MultiPCCombatManager:
                 )
 
             # Store weapon for context carry-over
-            self.last_attack_weapon = weapon_name
+            self.remember_attack_weapon(actor_name, weapon_name)
 
             # Store as last target for /dmg command
             self.last_target = target
@@ -1012,13 +954,9 @@ class MultiPCCombatManager:
                 # Miss logic - pass to LLM for narration
                 weapon_context = f" with {weapon_name}" if weapon_name else ""
                 log_msg = f"[ALREADY_APPLIED] [System: {actor_name} attacked {target.name}{weapon_context} with roll {roll} vs AC {ac_display} and MISSED.]"
-                narration = _build_fast_path_narration(
-                    kind="attack_miss",
-                    actor_name=actor_name,
-                    target_name=target.name,
-                    weapon_name=weapon_name,
-                    roll=roll,
-                    ac=ac,
+                # TABLETOP MODE: Share attack prose and per-fight rotation.
+                narration = combat_narration.render_encounter_attack(
+                    encounter_data, actor_name, target.name, weapon_name, missed=True,
                 )
 
                 # TABLETOP MODE: Debug miss
@@ -1089,13 +1027,14 @@ class MultiPCCombatManager:
             except ValueError:
                 return "[skipTTS] Dungeon Master: [SYSTEM] Invalid amount. Usage: /dmg [amount] [flavor]", None, None, True
 
-            # Determine flavor text
+            # Determine flavor text without borrowing another actor's weapon.
+            weapon_name = self.last_attack_weapon if self._last_attack_actor == normalized_actor else None
             if len(args) > 1:
                 # User provided explicit flavor
                 flavor_text = " ".join(args[1:])
-            elif self.last_attack_weapon:
+            elif weapon_name:
                 # Fallback to context carry-over
-                flavor_text = f"{self.last_attack_weapon} damage"
+                flavor_text = f"{weapon_name} damage"
             else:
                 # Generic fallback
                 flavor_text = "damage"
@@ -1173,16 +1112,11 @@ class MultiPCCombatManager:
             result_hp_text = f"Result HP: {target.hp}/{target.max_hp}{status_update}."
             log_msg = f"[ALREADY_APPLIED] [System: {actor_name} dealt {amount} damage ({flavor_text}) to {target.name}. {result_hp_text}]"
 
-            narration = _build_fast_path_narration(
-                kind="damage",
-                actor_name=actor_name,
-                target_name=target.name,
-                weapon_name=self.last_attack_weapon,
-                amount=amount,
+            narration = combat_narration.render_encounter_attack(
+                encounter_data, actor_name, target.name, weapon_name,
                 hp_before=previous_hp,
                 hp_after=target.hp,
-                status_text=status_text,
-                flavor_text=flavor_text,
+                max_hp=target.max_hp,
             )
 
             self.record_pc_phase_event(
@@ -1194,7 +1128,7 @@ class MultiPCCombatManager:
                     "hp_before": previous_hp,
                     "hp_after": target.hp,
                     "status": status_text or target.status,
-                    "weapon": self.last_attack_weapon or "",
+                    "weapon": weapon_name or "",
                     "flavor": flavor_text,
                 },
                 narration=narration,
@@ -1208,7 +1142,7 @@ class MultiPCCombatManager:
                         "hp_before": previous_hp,
                         "hp_after": target.hp,
                         "status": status_text or target.status,
-                        "weapon": self.last_attack_weapon or "",
+                        "weapon": weapon_name or "",
                         "flavor": flavor_text,
                     },
                     mechanics_already_applied=True,

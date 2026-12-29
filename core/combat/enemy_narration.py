@@ -11,6 +11,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -19,6 +20,7 @@ from core.combat.enemy_resolution import (
     EnemyDeparture,
     EnemyResolutionLedger,
 )
+from core.combat.narration import combatant_display_name, render_attack_line
 from utils.enhanced_logger import debug
 
 
@@ -466,26 +468,31 @@ def build_enemy_batch_template_narration(ledger: EnemyResolutionLedger) -> str:
     """Compose natural deterministic combat prose with exact ledger facts."""
     if not isinstance(ledger, EnemyResolutionLedger):
         raise TypeError("ledger must be a completed EnemyResolutionLedger")
+    return _render_template_batch(ledger)
 
-    from core.combat.multi_pc.manager import _build_fast_path_narration
 
+# TABLETOP MODE: Re-rendering an immutable batch is a replay, not another attack.
+@lru_cache(maxsize=64)
+def _render_template_batch(ledger: EnemyResolutionLedger) -> str:
+    monster_types = dict(ledger.monster_types)
+    identities = dict.fromkeys(identity for entry in ledger.entries for identity in (entry.actor, entry.target))
+    names = {
+        identity: combatant_display_name(identity.name, identity.kind, monster_types.get(identity))
+        for identity in identities
+    }
     lines = []
     for entry in ledger.entries:
         roll_note = (
             f"(Rolled {entry.attack_total} vs AC {entry.armor_class}; "
             f"d20 {entry.d20})"
         )
-        flavor = _build_fast_path_narration(
-            kind="damage" if entry.hit else "attack_miss",
-            actor_name=entry.actor.name,
-            target_name=entry.target.name,
-            weapon_name=entry.action_name,
-            roll=entry.d20,
-            ac=entry.armor_class,
-            amount=entry.damage_total,
+        flavor = render_attack_line(
+            ledger.encounter_id, names[entry.actor], names[entry.target], entry.action_name,
+            attack_type="ranged" if entry.action_is_ranged else "melee",
+            missed=not entry.hit,
             hp_before=entry.target_hp_before,
             hp_after=entry.target_hp_after,
-            status_text=entry.target_status_after,
+            max_hp=entry.target_max_hp,
         )
         flavor = flavor.rstrip()
         if flavor.endswith("."):
@@ -504,9 +511,9 @@ def build_enemy_batch_template_narration(ledger: EnemyResolutionLedger) -> str:
                 if isinstance(max_hp, int) and max_hp > 0
                 else f"{entry.target_hp_after} HP"
             )
-            sentence += f" {entry.target.name} has {hp_text}."
+            sentence += f" {names[entry.target]} has {hp_text}."
             if entry.target_hp_before > 0 and entry.target_hp_after <= 0:
-                sentence += f" {entry.target.name} is down."
+                sentence += f" {names[entry.target]} is down."
         lines.append(sentence)
     for departure in ledger.departures:
         if departure.reason == "fled":
