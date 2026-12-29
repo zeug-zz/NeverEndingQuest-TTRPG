@@ -453,8 +453,8 @@ def _write_live_note_fixture(party_size: int) -> list[str]:
     area["locations"].append(chart_room)
     blue_room.update(
         npcs=[
-            {"name": "Merchant Vera"}, "Father Aldric", "Jeb",
-            {"name": "Masked Agent", "hidden": True}, "Enid", "Nella", "Fifth Visitor",
+            {"name": "Merchant Vera"}, {"name": "Father Aldric"}, {"name": "Jeb"},
+            {"name": "Masked Agent", "hidden": True}, {"name": "Enid"}, {"name": "Nella"}, {"name": "Fifth Visitor"},
         ],
         investigation_hooks=[{"clue": "Only on discovery does Father Aldric step out."}],
         monsters=[{"name": "Rust Monster"}],
