@@ -32,6 +32,11 @@ ADR-0034.
   agent through the validated intervention path.
 - It is recorded with its source; loading an earlier save undoes it.
 - It does not contradict existing canon or an authored fact.
+  For where a person is, the state of a place and who holds it, and weather,
+  the authored value is where the story STARTS; played state may move on from
+  it, and that is not a contradiction. It never undoes what has been played.
+  Layout and exits stay with ADR-0034. The four limits in this ADR still hold.
+  This is the Overseer's reading of the owner's yes, dated 2026-12-29.
 - It is scoped to one campaign.
 
 Eligible kinds: names, relationships, rumours, minor people, minor places,
