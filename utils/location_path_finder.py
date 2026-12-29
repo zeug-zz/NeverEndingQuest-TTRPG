@@ -71,8 +71,11 @@ from collections import deque, defaultdict
 from dataclasses import dataclass
 from itertools import zip_longest
 from typing import Dict, List, Tuple, Optional, TypedDict
+
+from core.ai.build_npc_context import extract_hidden_npcs_from_location
 from utils.module_path_manager import ModulePathManager
 from utils.file_operations import safe_read_json
+from utils.person_names import person_name, same_person, traveling_names
 
 
 # TABLETOP MODE: Interpret legacy area links without rewriting authored files.
@@ -108,6 +111,7 @@ class AuthoredExit(TypedDict):
     is_door: bool
     travel_id: Optional[str]
     travel_area_name: Optional[str]
+    arrival_npcs: List[str]
 
 
 _CONCEALED_NAME = re.compile(r"\b(?:secret|hidden|concealed)\b", re.IGNORECASE)
@@ -314,11 +318,30 @@ class RoomIndex:
         return f"{name} ({area}, {target.area_id})" + (f" - use '{alias}'" if alias else "")
 
 
+def _arrival_npcs(room: Dict, excluded: list[str]) -> List[str]:
+    if not isinstance(room.get("investigation_hooks", []), list):
+        return []
+    hidden = {name.casefold() for name in extract_hidden_npcs_from_location(room)}
+    names = []
+    for npc in _authored_entries(room, "npcs"):
+        if isinstance(npc, dict) and is_authored_concealed(npc):
+            continue
+        identity = person_name(npc).split("(")[0]
+        name = identity.replace(",", "").strip()
+        if (not name or name.casefold() in hidden or name in names
+                or any(same_person(identity, other) for other in excluded)):
+            continue
+        names.append(name)
+        if len(names) == 4:
+            break
+    return names
+
+
 def query_authored_exits(
     module_name: str,
     area_id: str,
     location: Dict,
-    module_areas: Dict[str, Dict],
+    module_areas: Dict[str, Dict], *, tracker: Dict | None = None,
 ) -> List[AuthoredExit]:
     """Read exit facts in the source module, never consulting global bare aliases.
 
@@ -363,18 +386,26 @@ def query_authored_exits(
             "is_door": link.door,
             "travel_id": travel_id,
             "travel_area_name": travel_area_name or None,
+            "arrival_npcs": [],
         }
 
     exits = [fact(link) for link in links]
+    travelers = traveling_names(tracker or {})
+    roster = [(ref, person_name(npc).split("(")[0]) for ref, room in index.rooms.items()
+              for npc in _authored_entries(room, "npcs")]
 
     # An undescribed duplicate of a concealed door should not announce that route.
     concealed_doors = {
         row["destination_id"] for row in exits
         if row["is_door"] and row["concealed"] and row["destination_known"]
     }
-    for row in exits:
+    for row, link in zip(exits, links):
         if row["destination_id"] in concealed_doors and not (row["way"] or row["way_description"]):
             row["concealed"] = True
+        if (travelers is not None and not row["concealed"] and link.destination is not None
+                and (row["destination_name"] or row["travel_area_name"])):
+            excluded = travelers + [name for ref, name in roster if ref != link.destination]
+            row["arrival_npcs"] = _arrival_npcs(index.rooms[link.destination], excluded)
     return exits
 
 

@@ -449,15 +449,23 @@ def _write_live_note_fixture(party_size: int) -> list[str]:
         }],
     )
     blue_room["connectivity"] = ["LOC01"]
-    area["locations"].append(
-        dict(blue_room, locationId="LOC03", name="Chart Room")
+    chart_room = dict(blue_room, locationId="LOC03", name="Chart Room")
+    area["locations"].append(chart_room)
+    blue_room.update(
+        npcs=[
+            {"name": "Merchant Vera"}, {"name": "Father Aldric"}, {"name": "Jeb"},
+            {"name": "Masked Agent", "hidden": True}, {"name": "Enid"}, {"name": "Nella"}, {"name": "Fifth Visitor"},
+        ],
+        investigation_hooks=[{"clue": "Only on discovery does Father Aldric step out."}],
+        monsters=[{"name": "Rust Monster"}],
     )
     # Keep the legacy connectivity encoding in both fixture files.
     _write_json(area_path, area)
     _write_json(backup_path, area)
     _write_json(module / "areas/AREA02.json", {
         "areaId": "AREA02", "areaName": "Salt Quay",
-        "locations": [dict(blue_room, locationId="LOC04", name="Salt Landing", connectivity=[])],
+        "locations": [dict(chart_room, locationId="LOC04", name="Salt Landing",
+                           connectivity=[], npcs=[{"name": "Ferryman"}])],
     })
     for name in tracker["partyMembers"]:
         _write_json(
@@ -841,12 +849,16 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                 self.assertIn("Place: Quiet Gallery in Fixture Harbor.", note)
                 self.assertIn("Doors: Copper Door.", note)
                 self.assertIn(
-                    "Exits: Blue Room [LOC02]; Chart Room [LOC03]; Salt Landing [LOC04]; "
+                    "Exits: Blue Room [LOC02] (there: Merchant Vera, Jeb, Enid, Nella); "
+                    "Chart Room [LOC03]; Salt Landing [LOC04] (there: Ferryman); "
                     "Unmapped Stair (unexplored).",
                     note,
                 )
                 self.assertIn("Established hubs: Lantern House (inn, party).", note)
                 self.assertNotIn("MISSING_EXIT", note)
+                for name in ("Father Aldric", "Masked Agent", "Fifth Visitor", "Rust Monster"):
+                    self.assertNotIn(name, note)
+                self.assertIn("only on arrival; the party does not know them before then", note)
                 self.assertEqual(
                     note.encode("utf-8"),
                     "\n".join(expected[f"{party_size}pc"]).encode("utf-8"),

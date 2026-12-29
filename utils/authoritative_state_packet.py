@@ -277,7 +277,7 @@ def build_authoritative_state_packet(
         "area_id": current_area_id,
         "area_name": _safe_string((resolved_area_data or {}).get("areaName")) or current_area_name,
         "landmarks": _extract_landmarks(place_location),
-        "exits": query_authored_exits(module_slug, current_area_id, place_location, module_areas),
+        "exits": query_authored_exits(module_slug, current_area_id, place_location, module_areas, tracker=party_tracker_data),
     }
     adjacent_location_ids = _extract_adjacent_location_ids(resolved_location_data)
     if not adjacent_location_ids and current_location_id:

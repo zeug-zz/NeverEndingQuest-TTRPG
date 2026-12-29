@@ -803,12 +803,12 @@ def create_module_validation_context(
                 if loc_id:
                     valid_location_ids.append(loc_id)
 
-                    # Track NPCs by location
-                    location_npcs = [
-                        npc.get("name")
-                        for npc in location.get("npcs", [])
-                        if npc.get("name")
-                    ]
+                    # TABLETOP MODE: Authored NPC entries can be names or objects.
+                    location_npcs = []
+                    for npc in location.get("npcs", []):
+                        name = npc.get("name") if isinstance(npc, dict) else npc
+                        if isinstance(name, str) and name:
+                            location_npcs.append(name)
                     if extract_hidden_npcs_from_location is not None:
                         location_npcs.extend(
                             sorted(
@@ -1034,6 +1034,7 @@ def create_module_validation_context(
 
         validation_context += """ENHANCED VALIDATION RULES:
 1. Known NPCs interact AT the current location only if in the "PRESENT at current location" list
+   When the party legally reaches an exit's destination, its arrival_npcs are already at that destination, not arriving from elsewhere; they need no NPC move or join action merely to be there.
 2. Hidden or revealable authored NPC identities from current-location investigation hooks count as PRESENT at the current location for validation purposes
 3. Mentioning a known NPC who is elsewhere is fine
 4. Invention comes first: unlisted or player-introduced people are allowed; when in doubt, accept

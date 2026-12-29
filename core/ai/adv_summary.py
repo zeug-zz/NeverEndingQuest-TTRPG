@@ -33,6 +33,7 @@ except:
 
 from jsonschema import validate, ValidationError
 from utils.module_path_manager import ModulePathManager
+from utils.person_names import block_traveling_additions, traveling_names  # TABLETOP MODE
 from utils.encoding_utils import sanitize_text, safe_json_load, safe_json_dump
 from core.managers.status_manager import status_generating_summary
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
@@ -317,6 +318,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
                 current_module = party_tracker.get("module", "").replace(" ", "_") if party_tracker else None
                 path_manager = ModulePathManager(current_module)
             except:
+                party_tracker = None
                 path_manager = ModulePathManager()  # Fallback to reading from file
             # Add extra debug for path manager to see if we're getting the right module data
             debug_print(f"ModulePathManager using module: {path_manager.module_name}")
@@ -353,6 +355,7 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
                 debug_print(f"Checking location {i}: {location.get('name')}")
                 if location.get("name") == location_info.get("name"): # Use .get for safety
                     debug_print(f"Found matching location at index {i}")
+                    block_traveling_additions(location, updated_location, traveling_names(party_tracker))  # TABLETOP MODE
                     changes = compare_and_update(all_locations["locations"][i], updated_location)
                     # TABLETOP MODE: Do not log room values that can contain Narrator-only fields.
                     debug_print(f"Location fields to update: {', '.join(changes) or 'none'}")

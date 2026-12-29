@@ -80,7 +80,8 @@ def _scene(party_size: int, *, resolved=False):
 
 
 class SharedPlaceValidationTests(unittest.TestCase):
-    def _run_turn(self, party_size, replies, verdicts, *, force_full=False, exhausted=False, resolved=False):
+    def _run_turn(self, party_size, replies, verdicts, *, force_full=False, exhausted=False,
+                  resolved=False, player=PLAYER):
         # Exercise the already-existing full-validation branch for pure prose;
         # the positive low-risk test below uses unpatched routing.
         routing = (
@@ -111,7 +112,7 @@ class SharedPlaceValidationTests(unittest.TestCase):
                 mock.patch.object(main, "log_rejected_narrator_turn") as rejection,
                 mock.patch.object(main.llm, "call", side_effect=verdicts) as validator,
                 mock.patch.object(sys, "stdin", types.SimpleNamespace(isatty=lambda: True)),
-                mock.patch("builtins.input", side_effect=[PLAYER, _TurnFinished]),
+                mock.patch("builtins.input", side_effect=[player, _TurnFinished]),
                 mock.patch("builtins.print"),
             ):
                 if exhausted:
@@ -231,6 +232,23 @@ class SharedPlaceValidationTests(unittest.TestCase):
                     [msg["role"] for msg in before
                      if not msg["content"].startswith("Location Details:")],
                 )
+
+    def test_party_arrival_can_narrate_a_person_already_at_destination(self):
+        narration = "You enter the Blue Room. Jeb greets you from beside the door."
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                _, commits, rejection, calls = self._run_turn(
+                    party_size, [_reply(narration)], ['{"valid":true}'],
+                    force_full=True, player="We go to the Blue Room.",
+                )
+                rejection.assert_not_called()
+                (commit,) = commits
+                self.assertEqual(json.loads(commit.args[0])["narration"], narration)
+                (call,) = calls
+                context = "\n".join(msg["content"] for msg in call.kwargs["messages"][:-1])
+                self.assertIn("LOC02: Merchant Vera, Father Aldric, Jeb", context)
+                self.assertIn('"arrival_npcs": ["Merchant Vera", "Jeb"', context)
+                self.assertIn("already at that destination, not arriving from elsewhere", context)
 
     def test_unrepeated_place_text_is_kept(self):
         packet = {
