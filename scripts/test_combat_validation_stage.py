@@ -1020,6 +1020,21 @@ class CombatValidationStageTests(unittest.TestCase):
                                 if m["content"].startswith(note)]
                         self.assertEqual(len(sent), int(companion))
 
+    def test_companion_fewer_dice_fact_reaches_enemy_batch_validator(self):
+        note = "Python fact: A companion may use fewer attack dice than it has; never reject a reply for that."
+        for pcs in (1, 4):
+            creatures = [{"name": "PC%d" % i, "type": "player"} for i in range(pcs)]
+            creatures.append({"name": "Scout Kira", "type": "npc"})
+            for user_input, expected in (("Enemies turn.", 1), ("Kira, strike!", 0)):
+                with self.subTest(pcs=pcs, user_input=user_input):
+                    deps, calls = _dependencies()
+                    validate_combat_response(
+                        '{"actions":[]}', {"encounterId": "FIXTURE", "creatures": creatures},
+                        user_input, dependencies=deps)
+                    sent = [m["content"] for m in calls["provider"][0]["messages"]
+                            if m["content"] == note]
+                    self.assertEqual(len(sent), expected)
+
     def test_invalid_provider_json_retries_then_accepts_valid_response(self):
         deps, calls = _dependencies(completions=[_provider_result("not-json"), _provider_result('{"valid":true,"feedback":{}}')])
         self.assertIs(self._run(deps), True)

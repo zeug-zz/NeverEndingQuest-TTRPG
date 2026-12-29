@@ -19,7 +19,7 @@ below; ADR-0027 otherwise remains in force. Python MAY promote a non-mechanical
 story fact to campaign canon without facilitator approval when all conditions
 hold.
 
-The owner sets these limits in their own words:
+The Overseer wrote these four limits, and the owner agreed to them on 2026-12-29:
 
 > "It never touches your characters, their belongings, health or finished quests. No named person dies out of your sight. Every change leaves a sign you can discover. Loading an earlier save undoes it."
 

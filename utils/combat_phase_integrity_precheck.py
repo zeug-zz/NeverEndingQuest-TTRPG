@@ -421,6 +421,46 @@ def _has_exit_action(response_json: Dict[str, Any]) -> bool:
     return False
 
 
+# TABLETOP MODE: The one exit allowed while enemies still stand.
+def _declares_party_left(response_json: Dict[str, Any]) -> bool:
+    """Return True if the exit action says the whole party has left the fight."""
+    actions = response_json.get("actions", [])
+    return any(
+        isinstance(action, dict)
+        and str(action.get("action", "")).strip().lower() == "exit"
+        and isinstance(action.get("parameters"), dict)
+        and action["parameters"].get("reason") == "party_left"
+        for action in (actions if isinstance(actions, list) else [])
+    )
+
+
+# TABLETOP MODE: A member at 0 HP has not left; the dead hold nobody back.
+def _down_party_member(response_json: Dict[str, Any], encounter_data: Dict[str, Any]) -> str:
+    """Name a living party member at 0 HP after this reply, else an empty string."""
+    damage: Dict[str, int] = {}
+    for action in response_json.get("actions", []):
+        if not isinstance(action, dict) or action.get("action") != "updateCharacterInfo":
+            continue
+        params = action.get("parameters")
+        if not isinstance(params, dict) or not isinstance(params.get("ops"), list):
+            continue
+        key = _normalize_name_key(params.get("characterName"))
+        for op_item in params["ops"]:
+            if isinstance(op_item, dict) and op_item.get("op") == "hp_delta":
+                damage[key] = damage.get(key, 0) + (_strict_int(op_item.get("delta")) or 0)
+
+    for creature in encounter_data.get("creatures", []):
+        if not isinstance(creature, dict) or creature.get("type") not in ("player", "npc"):
+            continue
+        if str(creature.get("status", "")).strip().lower() == "dead":
+            continue
+        hp_value = _strict_int(creature.get("currentHitPoints"))
+        name = str(creature.get("name", ""))
+        if hp_value is not None and hp_value + damage.get(_normalize_name_key(name), 0) <= 0:
+            return name
+    return ""
+
+
 def validate_already_applied_enemy_replay_precheck(
     response_json: Dict[str, Any],
     encounter_data: Dict[str, Any],
@@ -630,7 +670,14 @@ def validate_combat_phase_integrity_precheck(
     # Guard 3: Illegal exit while hostiles remain.
     if _has_exit_action(response_json):
         has_living_hostiles = _encounter_has_living_hostiles(encounter_data)
-        if has_living_hostiles is True:
+        if has_living_hostiles is True and _declares_party_left(response_json):
+            down = _down_party_member(response_json, encounter_data)
+            if down:
+                return False, (
+                    "Combat phase integrity precheck failed: the party has not left while "
+                    f"'{down}' is down. Remove the exit action and continue the fight."
+                )
+        elif has_living_hostiles is True:
             simulated_state, _ = _simulate_enemy_post_response_state(encounter_data, response_json)
             if simulated_state is None:
                 return False, (
