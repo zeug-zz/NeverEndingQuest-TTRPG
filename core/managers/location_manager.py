@@ -318,16 +318,17 @@ def _apply_departure_area(path: str, module: str, area_id: str,
     applied = False
     from core.managers.world_weaver import protect_walked_npcs  # TABLETOP MODE
     travelers = traveling_names(tracker)
-    for index, room in enumerate(current["locations"]):
+    live_rooms = current["locations"].copy()  # TABLETOP MODE: compare with the area as read.
+    for index, room in enumerate(live_rooms):
         room_id = room["locationId"]
         if room_id not in changed or room != old_rooms[room_id]:
             continue
         if occupied == RoomRef(module.replace(" ", "_"), area_id, room_id):
             continue
-        rewritten = dict(changed[room_id])
-        protect_walked_npcs(module.replace(" ", "_"), area_id, current, room_id, rewritten)
-        block_traveling_additions(room, rewritten, travelers)
-        current["locations"][index] = rewritten
+        rewritten_room = dict(changed[room_id])
+        protect_walked_npcs(module.replace(" ", "_"), area_id, current, room_id, rewritten_room)
+        block_traveling_additions(room, rewritten_room, travelers, live_rooms)
+        current["locations"][index] = rewritten_room
         applied = True
     if applied and not safe_write_json(path, current):
         raise OSError(f"Could not apply departure to {path}")

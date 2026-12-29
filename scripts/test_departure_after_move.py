@@ -39,6 +39,33 @@ TRACKER = Path("party_tracker.json")
 
 
 class DepartureRosterTests(unittest.TestCase):
+    def test_deferred_apply_filters_against_other_rooms_in_live_area(self) -> None:
+        for size in (1, 4):
+            with self.subTest(size=size), _sandbox(size):
+                resident = {"name": "Ranger Marcus"}
+                neighbor = ["Quartermaster Brann", {"name": "Dock Worker Finn"}, "Apprentice Jeb", resident]
+                baseline = _read(AREA)
+                baseline["locations"][0]["npcs"] = [resident]
+                baseline["locations"][1]["npcs"] = neighbor
+                _write(AREA, baseline)
+                updated = _read(AREA)
+                updated["locations"][0]["npcs"] = [
+                    resident, "Tom", {"name": "Brann"}, "Finn", "Jeb", "New Stranger",
+                ]
+
+                # An action records Tom in the destination after the rewrite was computed.
+                current = _read(AREA)
+                current["locations"][1]["npcs"].append({"name": "Messenger Tom"})
+                _write(AREA, current)
+                tracker = _read(TRACKER)
+                tracker["worldConditions"]["currentLocationId"] = "A02"
+                _write(TRACKER, tracker)
+
+                location_manager._apply_departure_area(str(AREA), MODULE, "CTR001", baseline, updated)
+                expected = current["locations"]
+                expected[0]["npcs"] = [resident, "New Stranger"]
+                self.assertEqual(_read(AREA)["locations"], expected)
+
     def test_deferred_apply_filters_against_the_live_travelers(self) -> None:
         for size in (1, 4):
             for store_ok in (True, False):

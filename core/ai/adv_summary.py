@@ -359,7 +359,9 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
                 debug_print(f"Checking location {i}: {location.get('name')}")
                 if location.get("name") == location_info.get("name"): # Use .get for safety
                     debug_print(f"Found matching location at index {i}")
-                    block_traveling_additions(location, updated_location, traveling_names(party_tracker))  # TABLETOP MODE
+                    block_traveling_additions(  # TABLETOP MODE: protect people already elsewhere.
+                        location, updated_location, traveling_names(party_tracker), all_locations["locations"],
+                    )
                     changes = compare_and_update(all_locations["locations"][i], updated_location)
                     # TABLETOP MODE: Do not log room values that can contain Narrator-only fields.
                     debug_print(f"Location fields to update: {', '.join(changes) or 'none'}")

@@ -35,8 +35,14 @@ def traveling_names(tracker: dict | None) -> list[str] | None:
         return None
 
 
-def block_traveling_additions(room: dict, rewritten: dict, travelers: list[str] | None) -> None:
+def block_traveling_additions(
+    room: dict, rewritten: dict, travelers: list[str] | None, area_rooms: list[dict],
+) -> None:
     if isinstance(rewritten.get("npcs"), list):
         existing = {person_name(n) for n in (room.get("npcs") or [])}
+        blocked = None if travelers is None else travelers + [
+            person_name(n) for other in area_rooms if other is not room
+            for n in (other.get("npcs") or [])
+        ]
         rewritten["npcs"] = [n for n in rewritten["npcs"] if (name := person_name(n)) in existing
-                             or (travelers is not None and not any(same_person(name, t) for t in travelers))]
+                             or (blocked is not None and not any(same_person(name, b) for b in blocked))]
