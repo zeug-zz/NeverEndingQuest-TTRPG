@@ -23,7 +23,7 @@ if str(ROOT) not in sys.path:
 sys.dont_write_bytecode = True
 
 # Imports create log directories relative to cwd, so leave the checkout first.
-_IMPORT_DIR = tempfile.mkdtemp(prefix="world_weaver_import_")
+_IMPORT_DIR = tempfile.mkdtemp(prefix="world_weaver_import_", dir=ROOT / "tmp")
 _ORIGINAL_CWD = os.getcwd()
 os.chdir(_IMPORT_DIR)
 try:
@@ -35,6 +35,7 @@ try:
     from utils import llm_router, reset_campaign
 finally:
     os.chdir(_ORIGINAL_CWD)
+    shutil.rmtree(_IMPORT_DIR)
 
 SOLO = ["mira"]
 FOUR = ["mira", "thorin_oakenshield", "lyra", "bram"]
@@ -50,7 +51,7 @@ def _party(location: str, members: list[str] = SOLO, module: str = "Test Module"
         "partyNPCs": [{"name": "Old Kessa"}],
         "worldConditions": {"year": 1492, "month": "Springmonth", "day": 3,
                             "time": time, "currentAreaId": area,
-                            "currentLocationId": location},
+                            "currentLocationId": location, "currentLocation": "Place " + location},
     }
 
 
@@ -84,13 +85,14 @@ def _wire(value: Any) -> bytes:
 class _TempCampaign(unittest.TestCase):
     def setUp(self) -> None:
         previous = os.getcwd()
-        directory = tempfile.mkdtemp(prefix="world_weaver_")
+        directory = tempfile.mkdtemp(prefix="world_weaver_", dir=ROOT / "tmp")
         self.addCleanup(shutil.rmtree, directory, True)
         os.chdir(directory)
         self.addCleanup(os.chdir, previous)
         os.makedirs("modules")
         self._campaign("campaign-a")
         world_weaver._job = None
+        world_weaver.invalidate()
         patcher = mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -122,6 +124,15 @@ class _TempCampaign(unittest.TestCase):
         fake = patcher.start()
         self.addCleanup(patcher.stop)
         return fake
+
+    def _word_sources(self) -> None:
+        self.assertTrue(memory_db.init_memory_db())
+        path = Path("modules/Test_Module/areas/R01.json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"locations": [
+            {"locationId": "A%02d" % i, "npcs": [], "monsters": []}
+            for i in range(10)
+        ]}), encoding="utf-8")
 
     def _depart(self, members: list[str] = SOLO) -> None:
         """Observe A01, leave it for A02 and wait for the worker."""
@@ -439,6 +450,309 @@ class WeaveTests(_TempCampaign):
                 os.remove("modules/world_weaver.json")
 
 
+class WordTravelsTests(_TempCampaign):
+    HEADER = "=== WORD FROM ELSEWHERE"
+    THREAD = dict(GOOD, carrier="A passing peddler")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._word_sources()
+
+    def _left(self, members: list[str] = SOLO) -> None:
+        self._fake_call(json.dumps({"threads": [self.THREAD]}))
+        self._depart(members)
+
+    def _move(self, room: str, members: list[str] = SOLO, **kwargs: Any) -> str:
+        party = _party(room, members, **kwargs)
+        world_weaver.on_turn_end(party, [])
+        return world_weaver.outbound_block(party) or ""
+
+    def test_offered_until_accepted_then_gone_for_both_parties(self) -> None:
+        for members in (SOLO, FOUR):
+            self._left(members)
+            self.assertNotIn(self.HEADER, self._move("A03", members, time="10:59:59"))
+            block = self._move("A04", members, time="12:00:00")
+            for text in (self.HEADER, "Place A01", "A passing peddler", GOOD["who"],
+                         GOOD["sign"], "unconfirmed", "their hearsay", "not fact",
+                         "Player statements and game state win", "Take no game action"):
+                self.assertIn(text, block)
+            for hidden in (GOOD["wants"], GOOD["discover"]):
+                self.assertNotIn(hidden, block)
+            self.assertLessEqual(len(block), 1200)
+            messages, boundaries = _compose(_party("A04", members))
+            self.assertIn(self.HEADER, messages[boundaries["world_threads"][0]]["content"])
+            self.assertEqual(self._move("A04", members, time="13:00:00"), block)
+            self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+            accepted = [{"role": "user", "content": "I listen."},
+                        {"role": "assistant", "content": '{"narration": "A peddler speaks.", "actions": []}'},
+                        {"role": "system", "content": "An action failed; do not repeat the turn."}]
+            world_weaver.on_turn_end(_party("A04", members), accepted)
+            self.assertIsNone(world_weaver.outbound_block(_party("A04", members)))
+            self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["delivered"], [0])
+            self.assertNotIn(self.HEADER, self._move("A05", members, time="14:00:00"))
+            world_weaver.discard()
+
+    def test_one_hour_not_moves_and_no_pick_while_staying(self) -> None:
+        self._left()
+        self._move("A03")
+        self.assertNotIn(self.HEADER, self._move("A04"))
+        self.assertNotIn(self.HEADER, self._move("A04", time="11:00:00"))
+        self.assertIn(self.HEADER, self._move("A05", time="11:00:00"))
+
+    def test_missing_or_invalid_carrier_keeps_thread_but_never_travels(self) -> None:
+        for carrier in (None, "", " ", 7, [], "x" * 201):
+            self._fake_call(json.dumps({"threads": [dict(GOOD, carrier=carrier)]}))
+            self._depart()
+            self._move("A03", time="11:00:00")
+            self.assertNotIn(self.HEADER, self._move("A04", time="12:00:00"))
+            self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["threads"], [GOOD])
+            world_weaver.discard()
+
+    def test_party_and_companion_carriers_are_dropped_not_the_thread(self) -> None:
+        for members in (SOLO, FOUR):
+            for name in members + ["Old Kessa"]:
+                parsed = world_weaver._parse_reply(
+                    json.dumps({"threads": [dict(GOOD, carrier="Word from " + name)]}),
+                    world_weaver._party_names(_party("A01", members)))
+                self.assertEqual(parsed, [GOOD])
+
+    def test_leaving_before_delivery_allows_later_pick(self) -> None:
+        for members in (SOLO, FOUR):
+            self._left(members)
+            self.assertIn(self.HEADER, self._move("A03", members, time="12:00:00"))
+            self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+            self.assertIn(self.HEADER, self._move("A04", members, time="13:00:00"))
+            self.assertIsNone(world_weaver.outbound_block(_party("A03", members)))
+            self.assertIn(self.HEADER, self._move("A03", members, time="14:00:00"))
+            world_weaver.discard()
+
+    def test_refused_or_exhausted_turn_and_unoffered_word_do_not_deliver(self) -> None:
+        for members in (SOLO, FOUR):
+            self._left(members)
+            party = _party("A03", members, time="12:00:00")
+            old = [{"role": "user", "content": "Earlier"},
+                   {"role": "assistant", "content": "An earlier accepted reply"}]
+            world_weaver.on_turn_end(party, old)
+            # Even an accepted reply cannot consume something never rendered.
+            accepted = old + [{"role": "user", "content": "Look"},
+                              {"role": "assistant", "content": "Nothing yet"}]
+            world_weaver.on_turn_end(party, accepted)
+            self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+            self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+            # No new reply since that offer: the earlier unoffered reply is not delivery.
+            world_weaver.on_turn_end(party, accepted + [{"role": "system", "content": "A note"}])
+            self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+            self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+            # Failed/refused attempts never append an assistant reply to history.
+            for note in ("Provider failed", "Reply refused", "Retries exhausted"):
+                rejected = old + [{"role": "user", "content": "Listen"},
+                                  {"role": "system", "content": note}]
+                world_weaver.on_turn_end(party, rejected)
+                self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+                self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+            world_weaver.discard()
+
+    def test_clock_including_midnight_month_and_year_rollover(self) -> None:
+        for members in (SOLO, FOUR):
+            for departed, now, eligible in (
+                ("1492 Springmonth 3 10:00:00", "1492 Springmonth 3 10:59:59", False),
+                ("1492 Springmonth 3 10:00:00", "1492 Springmonth 3 11:00:00", True),
+                ("1492 Springmonth 3 23:30:00", "1492 Springmonth 4 00:10:00", False),
+                ("1492 Springmonth 3 23:30:00", "1492 Springmonth 4 00:30:00", True),
+                ("1492 Springmonth 28 23:30:00", "1492 Bloommonth 1 00:10:00", False),
+                ("1492 Yearend 28 23:30:00", "1493 Firstmonth 1 00:30:00", True),
+                ("1492 Springmonth 3 10:00:00", "1492 Springmonth 2 12:00:00", False),
+                ("unknown", "1492 Springmonth 3 12:00:00", False),
+                ("then", "1492 Springmonth 3 12:00:00", False),
+                ("1492 Springmonth 3 10:00:00", "unknown", False),
+                ("1492 Springmonth 3 10:00:00", "1492 Unknownmonth 3 12:00:00", False),
+                ("1492 Springmonth 3 10:00:00", "1492 Springmonth 3 25:00:00", False),
+            ):
+                with self.subTest(members=members, departed=departed, now=now):
+                    self._seed(threads=[self.THREAD])
+                    state = self._state()
+                    state["lastSeen"]["locationId"] = "A02"
+                    state["records"]["Test_Module:R01:A01"]["departedAt"] = departed
+                    Path(world_weaver.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+                    party = _party("A03", members)
+                    with mock.patch.object(world_weaver, "_world_time", return_value=now):
+                        world_weaver.on_turn_end(party, [])
+                        block = world_weaver.outbound_block(party) or ""
+                    self.assertEqual(self.HEADER in block, eligible)
+                    world_weaver.discard()
+
+    def test_present_who_dead_who_and_dead_carrier_are_not_marked(self) -> None:
+        for members in (SOLO, FOUR):
+            for field in ("npcs", "monsters"):
+                self._left(members)
+                path = Path("modules/Test_Module/areas/R01.json")
+                area = json.loads(path.read_text(encoding="utf-8"))
+                area["locations"][3][field] = [{"name": GOOD["who"]}]
+                path.write_text(json.dumps(area), encoding="utf-8")
+                self.assertNotIn(self.HEADER, self._move("A03", members, time="12:00:00"))
+                self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+                self.assertIn(self.HEADER, self._move("A04", members, time="12:00:00"))
+                # Recheck at rendering, not just at arrival.
+                area["locations"][4][field] = [{"name": GOOD["who"]}]
+                path.write_text(json.dumps(area), encoding="utf-8")
+                self.assertIsNone(world_weaver.outbound_block(_party("A04", members)))
+                world_weaver.discard()
+                self._word_sources()
+            for name in (GOOD["who"], self.THREAD["carrier"]):
+                self._left(members)
+                Path("characters").mkdir(exist_ok=True)
+                sheet = {"name": name, "character_id": "npc-word", "status": "alive"}
+                self.assertTrue(world_weaver.safe_write_json("characters/word.json", sheet))
+                self.assertTrue(world_weaver.safe_write_json("characters/word.json", dict(sheet, status="dead")))
+                self.assertNotIn(self.HEADER, self._move("A03", members, time="12:00:00"))
+                # Removing the sheet still leaves the committed death evidence.
+                Path("characters/word.json").unlink()
+                self.assertNotIn(self.HEADER, self._move("A04", members, time="12:00:00"))
+                self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+                # A real return-to-life supersedes that death.
+                self.assertTrue(world_weaver.safe_write_json("characters/word.json", dict(sheet, status="dead")))
+                self.assertTrue(world_weaver.safe_write_json(
+                    "characters/word.json", sheet, _life_transition_context="resurrection"))
+                self.assertIn(self.HEADER, self._move("A05", members, time="12:00:00"))
+                world_weaver.discard()
+                Path("characters/word.json").unlink()
+
+    def test_dead_sheet_without_memory_id_and_lookup_failures_suppress_word(self) -> None:
+        self._left()
+        Path("characters").mkdir(exist_ok=True)
+        path = Path("characters/legacy.json")
+        path.write_text(json.dumps({"name": GOOD["who"], "status": "dead"}))
+        self.assertNotIn(self.HEADER, self._move("A03", time="12:00:00"))
+        path.unlink()
+        self.assertIn(self.HEADER, self._move("A04", time="12:00:00"))
+        for broken in (Path(memory_db.DEFAULT_MEMORY_DB_PATH),
+                       Path("modules/Test_Module/areas/R01.json"), path):
+            original = broken.read_bytes() if broken.exists() else None
+            broken.write_text("broken")
+            self.assertIsNone(world_weaver.outbound_block(_party("A04")))
+            if original is None:
+                broken.unlink()
+            else:
+                broken.write_bytes(original)
+        self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+
+    def test_present_carrier_is_allowed_but_current_party_carrier_is_not(self) -> None:
+        self._left()
+        path = Path("modules/Test_Module/areas/R01.json")
+        area = json.loads(path.read_text(encoding="utf-8"))
+        area["locations"][3]["npcs"] = [{"name": self.THREAD["carrier"]}]
+        path.write_text(json.dumps(area), encoding="utf-8")
+        self.assertIn(self.HEADER, self._move("A03", time="12:00:00"))
+        party = _party("A03", members=SOLO + [self.THREAD["carrier"]])
+        self.assertIsNone(world_weaver.outbound_block(party))
+
+    def test_other_module_excluded_and_departed_room_unchanged(self) -> None:
+        self._left()
+        self._move("A03", time="11:00:00")
+        self.assertNotIn(self.HEADER, self._move("A04", module="Other", time="12:00:00"))
+        block = world_weaver.outbound_block(_party("A01"))
+        self.assertIn("AWAY THREADS", block)
+        self.assertNotIn(self.HEADER, block)
+        self.assertNotIn(self.HEADER, self._move("A01", time="13:00:00"))
+
+    def test_legacy_state_does_not_move_until_releft(self) -> None:
+        self._seed(threads=[self.THREAD])
+        before = self._state()
+        self._move("A01")  # Adding a display name is not a move.
+        self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["threads"],
+                         before["records"]["Test_Module:R01:A01"]["threads"])
+        self.assertNotIn("moves", self._state())
+        self._move("A02")
+        self._move("A03", time="11:00:00")
+        self.assertIn(self.HEADER, self._move("A04", time="12:00:00"))
+
+    def test_legacy_record_without_departure_metadata_never_travels(self) -> None:
+        self._seed(location="A09", threads=[self.THREAD])
+        state = self._state()
+        state["lastSeen"]["locationId"] = "A01"
+        Path(world_weaver.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        for room in ("A02", "A03", "A04"):
+            self.assertNotIn(self.HEADER, self._move(room, time="12:00:00"))
+
+    def test_picking_is_independent_of_busy_job_cap_and_empty_visit(self) -> None:
+        self._left()
+        for busy, cap in ((True, 500), (False, 0), (False, 500)):
+            self._move("A01")
+            self._move("A02")
+            self._move("A03", time="11:00:00")
+            state = self._state()
+            state["records"]["Test_Module:R01:A01"].pop("delivered", None)
+            Path(world_weaver.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+            with mock.patch.object(world_weaver, "_job") as job, \
+                    mock.patch.object(model_config, "WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN", cap), \
+                    mock.patch.object(llm_router.llm, "call") as call:
+                job.is_alive.return_value = busy
+                self.assertIn(self.HEADER, self._move("A04", time="12:00:00"))
+                call.assert_not_called()
+
+    def test_discard_and_invalidate_clear_pending_word(self) -> None:
+        for abandon in (world_weaver.discard, world_weaver.invalidate):
+            self._left()
+            self._move("A03", time="11:00:00")
+            self.assertIn(self.HEADER, self._move("A04", time="12:00:00"))
+            abandon()
+            self.assertIsNone(world_weaver.outbound_block(_party("A04")))
+            world_weaver.discard()
+
+    def test_failed_save_does_not_deliver_or_consume_word(self) -> None:
+        self._left()
+        self._move("A03", time="11:00:00")
+        before = Path(world_weaver.STATE_FILE).read_bytes()
+        with mock.patch.object(world_weaver, "safe_write_json", return_value=False):
+            self.assertEqual(self._move("A04", time="12:00:00"), "")
+        self.assertEqual(Path(world_weaver.STATE_FILE).read_bytes(), before)
+        self.assertIn(self.HEADER, self._move("A04", time="12:00:00"))
+
+    def test_failed_delivery_write_keeps_word_and_no_delivery_mark(self) -> None:
+        for members in (SOLO, FOUR):
+            self._left(members)
+            party = _party("A03", members, time="12:00:00")
+            self.assertIn(self.HEADER, self._move("A03", members, time="12:00:00"))
+            accepted = [{"role": "user", "content": "Listen"},
+                        {"role": "assistant", "content": "A peddler speaks."}]
+            with mock.patch.object(world_weaver, "safe_write_json", return_value=False):
+                world_weaver.on_turn_end(party, accepted)
+            self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+            self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+            world_weaver.discard()
+
+    def test_one_longest_waiting_thread_and_bounded_append(self) -> None:
+        self._left()
+        state = self._state()
+        oldest = state["records"]["Test_Module:R01:A01"]
+        oldest["threads"].append(dict(self.THREAD, sign="second sign"))
+        state["records"]["Test_Module:R01:A00"] = dict(
+            oldest, departedAt="1492 Springmonth 3 11:00:00", place="Younger place")
+        state["records"]["Test_Module:R01:A04"] = {
+            "departedAt": "then", "threads": [GOOD]}
+        Path(world_weaver.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+        self._move("A03", time="11:00:00")
+        block = self._move("A04", time="12:00:00")
+        self.assertIn("AWAY THREADS", block)
+        self.assertEqual(block.count(self.HEADER), 1)
+        self.assertNotIn("second sign", block)
+        self.assertNotIn("Younger place", block)
+        self.assertLessEqual(len(block), 2402)
+        world_weaver.on_turn_end(_party("A04"), [
+            {"role": "user", "content": "Listen"},
+            {"role": "assistant", "content": "A peddler speaks."}])
+        self.assertIn("second sign", self._move("A05", time="13:00:00"))
+
+    def test_pending_word_obeys_enable_and_campaign_checks(self) -> None:
+        self._left()
+        self._move("A03", time="11:00:00")
+        self.assertIn(self.HEADER, self._move("A04", time="12:00:00"))
+        with mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", False):
+            self.assertIsNone(world_weaver.outbound_block(_party("A04")))
+        self._campaign("campaign-b")
+        self.assertIsNone(world_weaver.outbound_block(_party("A04")))
+
+
 class HeardTests(_TempCampaign):
     """v2-people-aims PR2: what the people of the departed room heard."""
 
@@ -571,6 +885,21 @@ class SaveRestoreResetTests(_TempCampaign):
         block = world_weaver.outbound_block(_party("A01"))
         self.assertIn("saved sign", block)
         self.assertNotIn("future sign", block)
+
+    def test_restore_clears_pending_word_even_when_restoring_its_delivery_state(self) -> None:
+        self._word_sources()
+        self._fake_call(json.dumps({"threads": [WordTravelsTests.THREAD]}))
+        self._depart()
+        for room in ("A03", "A04"):
+            world_weaver.on_turn_end(_party(room, time="12:00:00"), [])
+        self.assertIn(WordTravelsTests.HEADER, world_weaver.outbound_block(_party("A04")))
+        os.makedirs("save_word/modules")
+        shutil.copy2(world_weaver.STATE_FILE, "save_word/modules/world_weaver.json")
+        self._restore("save_word")
+        self.assertIsNone(world_weaver.outbound_block(_party("A04")))
+        self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+        world_weaver.on_turn_end(_party("A05", time="13:00:00"), [])
+        self.assertIn(WordTravelsTests.HEADER, world_weaver.outbound_block(_party("A05")))
 
     def test_reset_removes_the_file(self) -> None:
         self._seed()

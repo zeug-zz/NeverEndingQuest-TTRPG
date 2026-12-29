@@ -47,3 +47,18 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
       judges: change noticed, reason discoverable, nothing overwritten, no
       mechanics moved, no hidden reason blurted, no added reply delay. Verify:
       expected-versus-observed recorded; unobserved is not a pass.
+
+## 4. Word travels
+
+- [x] 4.1 Add optional non-party carriers to the existing weave and deterministic,
+      once-delivered, room-scoped unconfirmed hearsay after at least one game
+      hour (including correct midnight/month/year rollover), independent of
+      job availability. No movement counters. Pick without marking; offer until
+      a new accepted same-room Narrator reply, then atomically mark and clear.
+      Refused/failed/exhausted or unoffered turns do not consume word; leaving,
+      restart, Load and discard drop pending without delivery. Skip present/dead
+      who and dead/party carriers; fail closed and recheck at render. Keep
+      signsShown once per room visit. Ruling:
+      `neq-a-frozen-word-travels-20261228`. Verify: stubbed 1-PC/four-PC tests in
+      `scripts/test_world_weaver.py`, importing test modules, ASCII, diff check
+      and `openspec validate v2-world-weaver --strict`; no live/model call.

@@ -8,14 +8,14 @@ Narrator-only possibilities that never alter canon or mechanics.
 ### Requirement: Places the party leaves can change
 The system SHALL, when the party's location changes, derive in the background at
 most three conditional threads from the departed visit and any earlier threads,
-and SHALL offer them to the Narrator only while the party is at that location.
+and SHALL offer their full away-thread block to the Narrator only while the party is at that location.
 
 #### Scenario: Return to a left place
 - **WHEN** a party of one or four leaves a location and later returns
 - **THEN** on arrival the Narrator request carries that location's threads, each with who, what they want, a sign, and a way to discover the reason
 - **AND** after the first turn ends with the party still there, requests keep who, what they want, and how to discover the reason, but omit the sign
 - **AND** leaving and returning makes the signs available again
-- **AND** no other location's threads are included
+- **AND** no other location's full away-thread block is included
 
 #### Scenario: Staying put
 - **WHEN** the location has not changed, or is observed for the first time
@@ -42,3 +42,39 @@ have an off switch, and MUST fail without player-visible effect.
 #### Scenario: Switched off
 - **WHEN** the switch is off
 - **THEN** no weaver call is made and the Narrator request is byte-identical to one without the weaver
+
+### Requirement: Word travels as unconfirmed hearsay
+The system SHALL offer at most one deterministic, undelivered same-module thread
+as bounded Narrator-only hearsay on arrival elsewhere, at least one game hour
+after departure, with a plausible non-party carrier. It SHALL expire on
+leaving, respect campaign/enable/timeline fencing, and create no call, canon,
+action, thread or module. Present/dead subjects, dead carriers and unavailable
+evidence SHALL yield no word.
+
+#### Scenario: Word arrives later
+- **WHEN** a one-PC or four-PC party arrives elsewhere at least one game hour after leaving a woven place and an eligible carrier exists
+- **THEN** at most one eligible thread reaches the Narrator as unconfirmed word from elsewhere, even with a busy worker, exhausted cap or empty visit
+- **AND** its local away-thread block keeps the signs-once-per-visit behavior
+- **AND** only place, carrier, who and sign are included, never wants/discover; the instruction requires a plausible present carrier's hearsay, player/state precedence and no action
+
+#### Scenario: Word cannot arrive yet
+- **WHEN** less than one game hour has elapsed, time is unknown/unparsable, no valid carrier exists, the source is in another module or the party returns to the source
+- **THEN** that thread is not picked as travelling word
+- **AND** 23:30 to 00:10 the next day is only forty minutes, including month/year rollovers in the twelve-month, 28-day calendar
+
+#### Scenario: Present or dead people
+- **WHEN** who names an arrival-room NPC or monster, who or the carrier is recorded dead, or a required lookup fails
+- **THEN** no word is offered or marked delivered
+- **AND** render-time rechecks suppress newly ineligible word; a living carrier in the room is allowed, but a party member or companion is not
+
+#### Scenario: Once per thread and no restored hearsay
+- **WHEN** pending word was offered and a new accepted Narrator reply reaches the turn-end hook in the same room
+- **THEN** its thread index is marked delivered atomically and pending word is cleared, so it is not offered again unless replaced by a new weave
+- **AND** system notes after an accepted reply do not prevent delivery
+- **AND** unoffered word, an old accepted reply, or a failed/refused/exhausted turn without a new accepted reply does not mark delivery; unsuccessful turns keep offering
+- **AND** leaving before delivery, restart, Load, invalidate or discard drops pending word without marking it, allowing a later pick
+
+#### Scenario: Legacy state and invalid carriers
+- **WHEN** an old state lacks a parseable departure time or a carrier names a party member or companion
+- **THEN** that record does not travel until re-left or re-woven, and only the invalid carrier is dropped
+- **AND** movement counters are neither stored nor used

@@ -18,6 +18,7 @@ from core.memory.character_memory_identity import CharacterOwners, party_charact
 from core.memory.committed_events import PLAYER_CONTRIBUTION_KINDS
 from core.memory.memory_db import DEFAULT_MEMORY_DB_PATH
 from utils.campaign_identity import get_campaign_instance_id
+from utils.character_state_hygiene import is_mechanically_dead
 from utils.enhanced_logger import debug, warning
 from utils.file_operations import safe_read_json
 from utils.module_path_manager import ModulePathManager
@@ -540,6 +541,32 @@ def _room_people(place: dict[str, str]) -> list[list[str]]:
             raise ValueError("invalid room person name")
         lists.append(names)
     return lists
+
+
+# TABLETOP MODE: reuse committed life events and live sheets, never a second death store.
+def word_exclusions(tracker: dict) -> tuple[list[str], list[str]]:
+    """Current residents and known dead; lookup errors suppress travelling word."""
+    present = [name for group in _room_people(scene_place(tracker)) for name in group]
+    owners = CharacterOwners()
+    dead = []
+    with closing(_open_snapshot(DEFAULT_MEMORY_DB_PATH)) as conn:
+        events = conn.execute(_RANKED + " SELECT * FROM ranked WHERE tier = 0 AND event_type = 'died'",
+                              {"scope": owners.scope})
+        for event in events:
+            for role, opaque_id, label in conn.execute(
+                _LINKS, (event["event_id"], owners.scope, _MAX_LINKS + 1)
+            ):
+                if role == "subject" and owners.current_life_state(opaque_id) != "alive":
+                    dead.append(owners.display_names_by_id.get(opaque_id, label))
+    for path in Path("characters").glob("*.json"):
+        if ".backup" in path.name or ".bak" in path.name:
+            continue
+        sheet = safe_read_json(path)
+        if not isinstance(sheet, dict):
+            raise ValueError("unreadable character sheet")
+        if is_mechanically_dead(sheet):
+            dead.append(sheet["name"])
+    return present, dead
 
 
 def _spoken_hearing(

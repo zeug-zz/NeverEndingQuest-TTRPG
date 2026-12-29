@@ -34,7 +34,7 @@ Narrator P2 fencing exists.
 
 ### The weave
 
-`llm.call("world_weaver", ..., max_tokens=700, allow_fallback=False)`, simple
+`llm.call("world_weaver", ..., allow_fallback=False)`, simple
 tier, `low` Auto Router tier, with a `TASK_POLICY_SAMPLING` entry. Python parses
 the text as JSON and accepts at most 3 threads with fields `who`, `wants`,
 `sign`, `discover`, each a string of at most 200 chars. Threads whose `who`
@@ -61,8 +61,9 @@ a record: departure time, current time, the threads, and "possibilities,
 not facts; Narrator-only; show signs, reveal reasons only when the characters
 discover them; if player statements or game state disagree, they win; if
 barely any time passed, show nothing; take no game action because of this".
-At most 1200 chars. The step runs on retries too, so a shown sign does not
-vanish. It is never stored in conversation or chat history, journal or diary.
+At most 1200 chars. The step runs on retries too. Signs stay until the first
+turn spent in the room ends (`signsShown`), then only who/wants/discover remain;
+leaving clears the flag. It is never stored in conversation or chat history, journal or diary.
 With no record or the switch off, outbound bytes are unchanged (goldens). Host
 debug exports of the request do contain it.
 
@@ -75,7 +76,49 @@ file, so restoring a save restores its count.
 
 Per turn: no added wait or call while the party stays put; about 300 extra
 Narrator input tokens at a woven location; one background call of roughly 2k
-input and at most 700 output tokens per departure.
+input per departure. The call supplies no explicit output-token cap.
+
+### Word travels
+
+Ruling `neq-a-frozen-word-travels-20261228` permits an optional `carrier`
+(same 200-char limit); invalid or party/companion-naming carriers alone are
+dropped. The existing call asks for five short phrases instead of four; no
+new call or tighter output budget is introduced (the old 700-token design
+description did not match the current call).
+
+Compare module/area/location identity and remember the display name separately.
+Refresh each existing record's departure time/name when left, even without a
+job. No moves or leftMove counters. On arrival, expire pending word and pick at
+most one eligible thread: same module, another room, at least one game hour
+since departure. Parse the tracker HH:MM:SS time and twelve named 28-day months
+from `updates/update_world_time.py`; compare absolute calendar seconds, including
+midnight, month and year rollovers. No existing elapsed-game-calendar helper was
+found; unknown/unparsable dates do not travel. Pick longest-waiting record, key
+as tie-break, then thread order. Re-weaving replaces threads and delivery marks.
+
+Picking does not mark delivery. Rendering notes the offer; the next same-room
+turn-end hook requires a new accepted assistant reply after the current user
+turn, ignoring system notes and comparing the user/assistant transcript with
+the previous hook. Refresh that baseline even when no word was offered. Mark
+the unchanged source thread's index only in a successful atomic write, then
+clear pending word. Failed/refused/exhausted turns have no new assistant reply
+and keep offering. `main.py` appends accepted replies at 4424-4433 and appends
+failure system notes after them (f033d12d); validation rejections go to the
+separate rejected-turn log (7815 onward), not assistant history. No main.py edit.
+
+Reuse the continuity module's room NPC/monster reader, committed life-event
+ranking (newest died/resurrected per subject), and current mechanical sheet
+state. A small read-only evidence helper adds no store/schema or canonical
+mutation. Skip who matching room residents or known dead and exclude dead or
+party carriers, at pick and render. Lookup failure suppresses only word.
+
+Pending word lives only in-process, scoped to campaign and arrival room, and
+leaving/invalidate/discard/Load/restore/restart clear it without delivery marks,
+allowing a later pick. A failed arrival write installs no pending word.
+Append a bounded 1200-char hearsay block (or show it alone): place, carrier,
+who and sign, never wants/discover. Only a plausible present carrier may voice
+it as unconfirmed hearsay; player statements/state win and it causes no action.
+The existing local block remains unchanged; combined bound is 2402 chars.
 
 ### Preflight profiles
 
