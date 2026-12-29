@@ -317,14 +317,15 @@ def _apply_departure_area(path: str, module: str, area_id: str,
         raise ValueError("Cannot apply departure with no authoritative current room")
     applied = False
     travelers = traveling_names(tracker)
-    for index, room in enumerate(current["locations"]):
+    live_rooms = current["locations"].copy()  # TABLETOP MODE: compare with the area as read.
+    for index, room in enumerate(live_rooms):
         room_id = room["locationId"]
         if room_id not in changed or room != old_rooms[room_id]:
             continue
         if occupied == RoomRef(module.replace(" ", "_"), area_id, room_id):
             continue
         current["locations"][index] = dict(changed[room_id])
-        block_traveling_additions(room, current["locations"][index], travelers)
+        block_traveling_additions(room, current["locations"][index], travelers, live_rooms)
         applied = True
     if applied and not safe_write_json(path, current):
         raise OSError(f"Could not apply departure to {path}")
