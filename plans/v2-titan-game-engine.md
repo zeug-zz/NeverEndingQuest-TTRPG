@@ -1,6 +1,6 @@
 # V2 TITAN Game Engine - Master Plan
 
-Status: Consolidated planning baseline; runtime implementation not yet authorised.
+Status: Consolidated planning baseline; runtime implementation not yet authorised except for steps 1 and 2 of the lean order.
 Date: 2026-10-27
 Scope: A unified, campaign-scoped, agentic world engine behind the Narrator.
 Delivery: One overarching delivery goal, decomposed into focused OpenSpec changes.
@@ -9,6 +9,23 @@ s6/s7/s10.3. TITAN runtime follows the Narrator/Pilot prerequisites in this plan
 later integration is W5 and joint campaign evidence is W6. The withdrawn
 production-seed request is not an action; its separately authorized verification
 remains a release dependency. This pointer authorizes no goal or runtime work.
+
+## Lean order (owner decision 2026-12-29)
+
+The phases below stay as background. This is the lean build order:
+
+1. Weather, kept by Python.
+2. Word travels.
+3. People really move, reusing `moveBackgroundNPC`.
+4. Places and powers change with game time, leave signs players can discover,
+   and can be stopped by players.
+5. The five heads steer steps 3 and 4 as influences. Start with one background
+   call, not five agents.
+6. After its quality check, build roads and places between adventures from the
+   fragment library, carrying player choices forward.
+
+Only steps 1 and 2 are released for building. Steps 3-6 each need their own
+ruling. All six are PLANNED; this text does not claim that any exists.
 
 ## 1. Purpose and overriding experience
 

@@ -3,7 +3,7 @@
 - Date: 2026-03-10
 - Status: Accepted
 - Supersedes: None
-- Superseded by: None
+- Superseded by: ADR-0035 in part (human approval, only within its four limits)
 
 ## Context
 V2 architecture requires creative runtime adaptation while protecting canonical world integrity.

@@ -38,7 +38,7 @@ Status legend:
 - 0024 Hallucinated Monster Defense and Encounter Integrity Contract (Accepted)
 - 0025 Provider Factory and Transparent Fallback Strategy (Accepted)
 - 0026 Capability-Based LLM Router Facade (`llm.call`) (Planned)
-- 0027 V2 Prime Directive and Approval-Gated Canon Apply (Accepted)
+- 0027 V2 Prime Directive and Approval-Gated Canon Apply (Accepted; partly superseded by ADR-0035)
 - 0028 Homebrew Wave 1 Birble Plan Deferred After Dev Ingest Validation (Deferred)
 - 0029 Archive Save/Restore Portability and Routing Contract (Accepted)
 - 0030 Selective Upstream Patch Porting (Superseded)
@@ -46,7 +46,7 @@ Status legend:
 - 0032 Single Tabletop Runtime (Minimum Party Is One PC) (Accepted)
 - 0033 Firelight Rules Engine Under Python Host Authority (Accepted)
 - 0034 Spatial Authority and Projections (Accepted 2026-11-09)
-- 0035 Story Canon Without Blanket Approval (Proposed)
+- 0035 Story Canon Without Blanket Approval (Accepted)
 
 ## Supersession Map
 
@@ -55,6 +55,7 @@ Status legend:
 - ADR-0031 supersedes ADR-0002 and ADR-0030.
 - ADR-0031 amends ADR-0003 (rescopes upstream-first requirements).
 - ADR-0032 supersedes ADR-0004.
+- ADR-0035 supersedes ADR-0027's human-approval step only within ADR-0035's four limits.
 
 ## Notes
 
