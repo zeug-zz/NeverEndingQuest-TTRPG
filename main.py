@@ -6883,6 +6883,13 @@ def main_game_loop():
             current_area_id,
         )
 
+        # TABLETOP MODE: one piece of news a turn. Weaver signs or a word from
+        # elsewhere take it; a held weather change is only dropped in memory, so
+        # it stays on disk for a later turn.
+        weather_held = False
+        if world_weaver.has_news(party_tracker_data):
+            weather_held = bool(party_tracker_data["worldConditions"].pop("weatherNews", None))
+
         if party_members_stats:
             world_conditions = party_tracker_data["worldConditions"]
             # Use enhanced time formatting with context
@@ -7933,6 +7940,9 @@ def main_game_loop():
 
         # TABLETOP MODE: a turn that was taken back has not offered the change.
         if terminal_llm_failure and weather_news_taken:
+            weather.offer_news_again()
+        # TABLETOP MODE: a held change is saved again if a whole-tracker write this turn dropped it.
+        if weather_held:
             weather.offer_news_again()
 
         if terminal_llm_failure:

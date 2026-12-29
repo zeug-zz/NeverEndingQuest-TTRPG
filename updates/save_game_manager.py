@@ -76,6 +76,7 @@ from typing import Dict, List, Optional, Tuple, Any
 from utils.file_operations import safe_write_json, safe_read_json
 from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver
+from utils.scene_follower_state import FOLLOWER_STORE_PATH, _default_store, save_followers  # TABLETOP MODE
 from utils.campaign_identity import (
     CAMPAIGN_FILE, get_campaign_instance_id, get_or_create_campaign_instance_id, restore_campaign_state,
 )
@@ -286,6 +287,7 @@ class SaveGameManager:
             "modules/effects_tracker.json",
             "modules/default/effects_tracker.json",
             world_weaver.STATE_FILE,  # TABLETOP MODE: away threads
+            FOLLOWER_STORE_PATH,  # TABLETOP MODE: scene followers, such as a captive
         ])
         
         # Campaign continuity files (CRITICAL for module transitions)
@@ -1048,6 +1050,10 @@ class SaveGameManager:
             for sheet_path in _live_sheets():
                 if get_or_create_character_id(sheet_path) is None:
                     warning(f"FILE_OP: No character_id could be kept for {sheet_path}", category="save_game")
+            # TABLETOP MODE: "nobody" is a saved fact. Write the empty store only when
+            # none exists; an existing file, even a corrupt one, is saved as it is.
+            if not os.path.isfile(FOLLOWER_STORE_PATH) and not save_followers(_default_store()):
+                return False, "Failed to write scene follower store"
             # Create save directory
             save_path = self._create_save_directory()
             self.last_save_path = save_path
@@ -1805,6 +1811,10 @@ class SaveGameManager:
                                 debug(f"FILE_OP: Removed: {file_path}", category="save_game")
                     except Exception as e:
                         warning(f"FILE_OP: Could not fully clean {directory}", category="save_game")
+
+            # TABLETOP MODE: a save from before the store was saved has none; keep the running one.
+            if not os.path.isfile(os.path.join(save_path, FOLLOWER_STORE_PATH)):
+                info("FILE_OP: Save has no scene follower store; keeping the current one", category="save_game")
 
             # Now restore files from save
             restored_files = []

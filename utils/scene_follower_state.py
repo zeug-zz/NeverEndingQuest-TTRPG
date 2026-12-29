@@ -332,8 +332,11 @@ def save_followers(store: Dict[str, Any]) -> bool:
     try:
         if not isinstance(store, dict):
             return False
-        safe_write_json(_follower_path(), store)
-        return True
+        # TABLETOP MODE: safe_write_json cannot create the folder for its lock file,
+        # and a write it did not complete must read as False, not as saved.
+        path = _follower_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return bool(safe_write_json(path, store))
     except Exception as e:
         error(f"Failed to save scene_followers.json: {e}", exception=e, category="scene_followers")
         return False

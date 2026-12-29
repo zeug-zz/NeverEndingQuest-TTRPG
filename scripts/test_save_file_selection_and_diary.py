@@ -23,12 +23,14 @@ from core.memory.journal_pages import read_journal_pages
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
 from updates import plot_update, save_game_manager
+from utils import reset_campaign
 
 MODULE = "Test_Mod"
 BASE = f"modules/{MODULE}"
 DIARY = "data/players_diary.md"
 BOOKMARK = "data/players_diary_bookmark.json"
 QUESTS = f"{BASE}/player_quests_{MODULE}.json"
+FOLLOWER_STORE = "data/runtime/scene_followers.json"  # TABLETOP MODE
 
 SAVED_ESSENTIAL = {
     "party_tracker.json",
@@ -138,7 +140,8 @@ class SaveSelectionTests(SaveFixtureCase):
         self.build()
         _write(DIARY, "chronicle")
         _write(BOOKMARK, "{}")
-        expected = SAVED_ESSENTIAL
+        # TABLETOP MODE: every save carries the scene follower store, written on save.
+        expected = SAVED_ESSENTIAL | {FOLLOWER_STORE}
         for mode, wanted in (("essential", expected), ("full", expected | SAVED_FULL_ONLY)):
             with self.subTest(mode=mode):
                 folder, copied = self.save(mode=mode)
@@ -524,6 +527,133 @@ class LoadWithoutMemoryPackageTests(SaveFixtureCase):
 
         with patch.object(save_game_manager.shutil, "copy2", side_effect=copy):
             self.assert_not_loaded(folder)
+
+
+class SceneFollowerSaveTests(SaveFixtureCase):
+    """TABLETOP MODE: the scene follower store travels with every save and reset."""
+
+    PARTIES = DiaryRestoreTests.PARTIES
+    STORE = FOLLOWER_STORE
+    NOBODY = {"followers": []}
+    CAPTIVE = {
+        "followers": [{
+            "entity_id": "gorn",
+            "display_name": "Gorn",
+            "current_location": "cellar",
+            "since_turn": 3,
+            "disposition": "captive",
+            "lifecycle_state": "captive",
+            "visible_in_strip": True,
+        }]
+    }
+
+    def fresh(self, pcs):
+        """Empty the temporary campaign (the cwd), then build a party of pcs."""
+        for name in os.listdir("."):
+            if os.path.isdir(name):
+                shutil.rmtree(name)
+            else:
+                os.remove(name)
+        self.build(pcs)
+
+    def store(self, data):
+        _write(self.STORE, json.dumps(data))
+
+    def stored(self):
+        return json.loads(_read(self.STORE))
+
+    def saved_store(self, folder):
+        return json.loads(_read(f"{BASE}/saved_games/{folder}/{self.STORE}"))
+
+    def restore(self, folder):
+        ok, message = save_game_manager.SaveGameManager().restore_save_game(folder)
+        self.assertTrue(ok, message)
+
+    def test_captive_taken_after_save_is_gone_after_load(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                folder, _copied = self.save()
+                self.store(self.CAPTIVE)
+
+                self.restore(folder)
+
+                self.assertEqual(self.NOBODY, self.stored())
+
+    def test_captive_freed_after_save_is_back_after_load(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                self.store(self.CAPTIVE)
+                folder, _copied = self.save()
+                self.store(self.NOBODY)
+
+                self.restore(folder)
+
+                self.assertEqual(self.CAPTIVE, self.stored())
+
+    def test_save_with_no_followers_writes_an_empty_store(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                self.assertFalse(os.path.exists(self.STORE))
+
+                folder, copied = self.save()
+
+                self.assertIn(self.STORE, copied)
+                self.assertEqual(self.NOBODY, self.saved_store(folder))
+                self.assertEqual(self.NOBODY, self.stored())
+
+    def test_save_keeps_an_existing_store_as_it_is(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                _write(self.STORE, "not json")
+
+                folder, _copied = self.save()
+
+                self.assertEqual("not json", _read(f"{BASE}/saved_games/{folder}/{self.STORE}"))
+                self.assertEqual("not json", _read(self.STORE))
+
+    def test_save_fails_when_the_empty_store_cannot_be_written(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                with patch.object(save_game_manager, "save_followers", return_value=False):
+                    ok, message = save_game_manager.SaveGameManager().create_save_game("test")
+                self.assertFalse(ok)
+                self.assertIn("scene follower store", message)
+
+    def test_old_save_without_the_store_leaves_the_running_store_alone(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                folder, _copied = self.save()
+                os.remove(f"{BASE}/saved_games/{folder}/{self.STORE}")
+                self.store(self.CAPTIVE)
+
+                with patch.object(save_game_manager, "info") as logged:
+                    self.restore(folder)
+
+                self.assertEqual(self.CAPTIVE, self.stored())
+                self.assertTrue(any(
+                    "Save has no scene follower store" in str(call.args[0])
+                    for call in logged.call_args_list
+                ))
+
+    def test_reset_clears_the_store(self):
+        for pcs in self.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.fresh(pcs)
+                self.store(self.CAPTIVE)
+
+                with patch.object(reset_campaign, "create_backup"), \
+                        patch.object(reset_campaign, "discover_modules", return_value=[]), \
+                        patch.object(reset_campaign, "reset_global_state"), \
+                        patch.object(reset_campaign, "clear_all_files"):
+                    reset_campaign.perform_reset_logic()
+
+                self.assertFalse(os.path.exists(self.STORE))
 
 
 if __name__ == "__main__":

@@ -100,12 +100,11 @@ Prime directive:
 2. Runtime LLM creativity adapts framing, NPCs and hooks within Python truth.
 3. Proposal -> Python validation -> approval -> commit -> disclosure. Failed
    checks quarantine with deterministic remediation.
-4. Canon apply: ADR-0027 (blanket human approval before canon apply) is
-   deprecated by owner decision (2026-10-28); it belonged to the retired
-   Titan/EGO "self-improving" concept. A superseding ADR recording TITAN's staged
-   policy approval is a TITAN P0 deliverable. Until that ADR is accepted, no
-   automatic canon apply ships. Narrator derived artifacts (packets, agendas,
-   summaries) are not canon and are unaffected.
+4. Canon apply: ADR-0027's human approval is replaced by
+   [ADR-0035](../adrs/0035-story-canon-without-blanket-approval.md) (accepted by the
+   owner 2026-12-29), only within its four limits; outside them ADR-0027 stays.
+   Narrator derived artifacts (packets, agendas, summaries) are not canon and are
+   unaffected.
 
 ## 3. Shared terms
 
@@ -324,7 +323,7 @@ New Year target: slices 1 to 4, played in one 1-PC and one four-PC session by
 | 3 | A shared place | Exits, landmarks and position stay consistent from turn to turn | S1a, S2a, FR-23 Step 2 | A |
 | 4 | Players as co-authors | What a player invents stays part of the story, and the Story so far credits them | Small extension of Narrator P1 events, the session diary and the Story so far compiler | B |
 | 5 | Long memory | People and promises are recognised sessions later, and a save carries that memory | Narrator P2a, P2b, P3 (Hindsight, hybrid retrieval and bank fencing deferred, see below) | B |
-| 6 | A living world | Things change while the party is away, for reasons it can discover | One background world weaver first, then TITAN P0-P4 on Pilot P1-P3 | A |
+| 6 | A living world | Things change while the party is away, for reasons it can discover | TITAN lean order (see below) | A |
 | 7 | Long campaigns | Long sessions stay coherent and story hooks adapt to choices | Narrator P4, P5 | B |
 | 8 | People with their own aims | Allies and villains act on what they know and want | TITAN P5 | A |
 | 9 | Richer modules | New adventures arrive with detail the Narrator can use | Builder MB0-MB2 | first free stream |
@@ -334,6 +333,15 @@ New Year target: slices 1 to 4, played in one 1-PC and one four-PC session by
 N3 and N4 run whenever their owner-held inputs arrive; they do not wait for
 slices 1 to 9.
 
+Slice 6 is built in six steps: (1) weather kept by Python; (2) word travels; (3)
+people really move, reusing `moveBackgroundNPC`; (4) places and powers change with
+game time, with signs, and players can stop them; (5) the five heads as influences
+steering steps 3 and 4, one background call first, not five agents; (6) roads and
+places between adventures from the fragment library, after its quality check, with
+choices carried over. Only steps 1 and 2 are released for building; steps 3 to 6
+each get their own ruling. All six are planned, not existing. See the [TITAN plan's
+lean order](v2-titan-game-engine.md#lean-order-owner-decision-2026-12-29).
+
 Slice 4 captures what players add to the story after a turn: who said it, when,
 and what it concerns. Python rejects anything that would change mechanics. The
 record is attributed story memory, not canon, so it can ship under ADR-0027.
@@ -342,8 +350,9 @@ Slice 6 starts with one bounded background agent, the world weaver. It runs
 between turns, never delays a reply, and writes derived outlines and agendas
 only. Further agents are added when play shows a gap one agent cannot fill.
 
-Automatic promotion of story facts to canon waits for the owner's decision on
-[ADR-0035](../adrs/0035-story-canon-without-blanket-approval.md) (Proposed).
+The owner accepted [ADR-0035](../adrs/0035-story-canon-without-blanket-approval.md)
+on 2026-12-29; story facts may be promoted to canon automatically only within its
+four limits.
 
 Sequenced after the release line, still part of V2 and not cancelled: the
 Hindsight service, hybrid retrieval and bank fencing (Narrator P2a/P2b and Gate

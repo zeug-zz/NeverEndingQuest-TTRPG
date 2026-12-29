@@ -10,9 +10,11 @@ import sys
 import unittest
 from functools import partial
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from core.managers import world_weaver
 from scripts.test_storyteller_unreachable import (
     FAILURES, PLAYER, REPLY, _Game, _campaign, setUpModule, tearDownModule,
 )
@@ -52,7 +54,38 @@ class _NoteGame(_Game):
         return super().call(*args, **kwargs)
 
 
+class _HeldGame(_NoteGame):
+    """Turn one loses the disk copy of the change, as a whole-tracker write would."""
+
+    def call(self, *args, **kwargs):
+        if (kwargs.get("task") or args[0]) == "dm_main" and self.calls["dm_main"] == 1:
+            # The second request is turn one; the first is the opening.
+            tracker = json.loads(Path("party_tracker.json").read_text(encoding="utf-8"))
+            tracker["worldConditions"].pop("weatherNews", None)
+            Path("party_tracker.json").write_text(json.dumps(tracker), encoding="utf-8")
+        return super().call(*args, **kwargs)
+
+
 class WeatherNoteLoopTests(unittest.TestCase):
+    def test_held_change_stays_on_disk_and_is_offered_next_turn(self):
+        for party_size in (1, 4):
+            with self.subTest(party=party_size), _campaign(party_size, resumed=False):
+                _set_world(weather="rain", weatherNews=True)
+                disk_seen = []  # the saved change, as each turn's weather check reads it
+
+                def held_once(_tracker):
+                    disk_seen.append(_world().get("weatherNews"))
+                    return len(disk_seen) == 1  # signs or a word hold turn one only
+
+                game = _HeldGame({})
+                with mock.patch.object(world_weaver, "has_news", side_effect=held_once):
+                    game.play([PLAYER, PLAYER])
+                self.assertIn(LINE, game.notes[1])
+                self.assertNotIn(NEWS, game.notes[1])
+                self.assertEqual([True, True], disk_seen[:2])
+                self.assertIn(NEWS, game.notes[2])
+                self.assertNotIn("weatherNews", _world())
+
     def test_change_is_offered_once(self):
         for party_size in (1, 4):
             with self.subTest(party=party_size), _campaign(party_size, resumed=False):

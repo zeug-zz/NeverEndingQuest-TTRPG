@@ -15,6 +15,9 @@ imagination: the world answers what players did and invented.
   and may show the signs, scaled to the game time that has passed.
 - On the next departure, earlier threads are input to the next weave, so a
   thread develops, pays off or is dropped instead of being reinvented.
+- Word can travel by an optional plausible carrier, as one unconfirmed
+  Narrator-only hearsay item on a later arrival, without another call.
+  Go-ahead: Overseer ruling `neq-a-frozen-word-travels-20261228`.
 - Derived only: no canon apply (ADR-0035 is Proposed; ADR-0027 stays), no
   mechanics, HP, items, quests or deaths. Python stays authoritative.
 - On by default; one off switch; a per-campaign cap of 500 calls; any failure or
@@ -23,7 +26,7 @@ imagination: the world answers what players did and invented.
   no provider-switch notice to players.
 
 Non-goals: further agents, TITAN P0-P4, Pilot P1-P3, Narrator P5 agenda
-records, news that travels to other places, idle or wall-clock simulation,
+records, idle or wall-clock simulation,
 memory.db or core/memory changes, player-visible UI, new dependencies or
 harnesses.
 
@@ -45,7 +48,8 @@ None.
   rewrite history synchronously.
 - Extended: prompt_assembly, llm_router, model_config, save/restore, reset,
   `.gitignore`, one `main.py` call site, preflight stub responses.
-- No core/memory or canonical-writer edit. Coordinate `main.py` and
+- core/memory/narrator_continuity.py gains a read-only helper; no
+  canonical-writer edit. Coordinate `main.py` and
   save/restore with stream B; Narrator P2 fencing will supersede restore
   handling. No party-size branch (verified 1-PC and four-PC). On provider
   outage or quota the job is skipped; play is unaffected.
