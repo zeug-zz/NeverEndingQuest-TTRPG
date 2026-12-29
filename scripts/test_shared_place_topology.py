@@ -175,6 +175,35 @@ class TestSharedPlaceTopology(unittest.TestCase):
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(contents)
 
+    def test_exit_names_exclude_travelers_and_people_in_multiple_rooms(self) -> None:
+        self._write_json("modules/Fixture/areas/A001.json", {"locations": [
+            {"locationId": "A01", "name": "Entry", "connectivity": ["A02", "A03"]},
+            {"locationId": "A02", "name": "Gallery", "npcs": [
+                "Scout Kira", {"name": "Sylara"}, "Thane", "Vera", "Merchant Kael", "Guard",
+            ]},
+            {"locationId": "A03", "name": "Study", "npcs": ["Gate Guard"]},
+        ]})
+        self._write_json("modules/Fixture/areas/B001.json", {"locations": [
+            {"locationId": "B01", "name": "Landing", "npcs": [{"name": "Merchant Vera"}]},
+        ]})
+        self._write_json("modules/Other/areas/A001.json", {"locations": [
+            {"locationId": "A02", "name": "Gallery", "npcs": ["Kael"]},
+        ]})
+        self.party["partyNPCs"] = [{"name": "Kira"}]
+        path = "data/runtime/scene_followers.json"
+        for size in (1, 4):
+            self.party["partyMembers"] = [f"PC {i}" for i in range(size)]
+            for store, expected in (
+                (b'{"followers":[{"display_name":"Guide Sylara","disposition":"following"},'
+                 b'{"entity_id":"thane","disposition":"captive"}]}', [["Merchant Kael"], []]),
+                (b"{", [[], []]),
+                (b'{"followers":null}', [[], []]),
+            ):
+                with self.subTest(size=size, store=store):
+                    self._write_bytes(path, store)
+                    exits = build_authoritative_state_packet(self.party)["place"]["exits"]
+                    self.assertEqual([row["arrival_npcs"] for row in exits], expected)
+
     def test_travel_authority_names_both_authored_exits_with_the_same_id(self) -> None:
         entry = {
             "locationId": "A01", "name": "Entry", "connectivity": ["A02"],

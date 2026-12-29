@@ -63,6 +63,7 @@ from datetime import datetime
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
 from utils.location_path_finder import RoomRef
+from utils.person_names import block_traveling_additions, traveling_names  # TABLETOP MODE
 from utils.weather import KEPT_KEYS  # TABLETOP MODE
 import core.ai.cumulative_summary as cumulative_summary
 from core.managers import after_move  # TABLETOP MODE
@@ -316,14 +317,17 @@ def _apply_departure_area(path: str, module: str, area_id: str,
         raise ValueError("Cannot apply departure with no authoritative current room")
     applied = False
     from core.managers.world_weaver import protect_walked_npcs  # TABLETOP MODE
+    travelers = traveling_names(tracker)
     for index, room in enumerate(current["locations"]):
         room_id = room["locationId"]
         if room_id not in changed or room != old_rooms[room_id]:
             continue
         if occupied == RoomRef(module.replace(" ", "_"), area_id, room_id):
             continue
-        protect_walked_npcs(module.replace(" ", "_"), area_id, current, room_id, changed[room_id])
-        current["locations"][index] = changed[room_id]
+        rewritten = dict(changed[room_id])
+        protect_walked_npcs(module.replace(" ", "_"), area_id, current, room_id, rewritten)
+        block_traveling_additions(room, rewritten, travelers)
+        current["locations"][index] = rewritten
         applied = True
     if applied and not safe_write_json(path, current):
         raise OSError(f"Could not apply departure to {path}")
