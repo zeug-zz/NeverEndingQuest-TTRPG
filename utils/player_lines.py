@@ -41,15 +41,23 @@ def party_name(name: str, members: List[str]) -> str:
     return next((m for m in members if normalize_character_name(m) == identity), name)
 
 
-def player_line(content: str) -> str:
+def is_dm_note(content: str) -> bool:
+    """Recognize either narrator note envelope."""
+    return content.startswith(("Dungeon Master Note:", "--- WORLD STATE ---"))
+
+
+def player_line(content: str, *, typed_record: bool = False) -> str:
     """Return the line a player typed in one user message, or an empty string."""
     text = str(content or "")
-    if "--- PLAYER ACTION ---" in text:
+    if is_dm_note(text) or text.startswith(("Player:", "--- CURRENT COMBAT STATE ---")):
+        delimiter = " Player:" if is_dm_note(text) else "Player:"
+        text = text.partition(delimiter)[2].split("\n\nNow, continue the combat flow", 1)[0]
+    elif text.startswith(("[SYSTEM]", "System:", "Error Note:", "Location transition:", "Module transition:")):
+        return ""
+    elif "--- PLAYER ACTION ---" in text:
         # Combat turn prompt: the typed input, then a blank line and instructions.
         text = text.split("--- PLAYER ACTION ---", 1)[1].strip().split("\n\n", 1)[0]
-    elif "Player:" in text:
-        text = text.split("Player:", 1)[1].split("\n\nNow, continue the combat flow", 1)[0]
-    else:
+    elif not typed_record:
         return ""
     text = " ".join(text.split("\n[Inventory Context:", 1)[0].split())
     words = _SPEAKER.sub("", text)

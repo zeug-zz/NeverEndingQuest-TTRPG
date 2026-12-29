@@ -11,11 +11,10 @@ avoid poisoning, so weaver text must be labelled as possibility, not history.
 `main.py` calls `world_weaver.on_turn_end(party_tracker_data, history)` once,
 in the between-turn cleanup BEFORE location-transition compression, so the raw
 visit is still there. The function compares module + area + location id with the
-last one it saw (room ids repeat across areas). No change, or first observation: no call (so startup and resume add
-none). Change: copy the last 20 user/assistant messages (cap 6000 chars), the
-departure world time and earlier threads, start one daemon thread and return.
-A job already running means this departure is skipped. No queue, no retry, no
-timer: time away never advances the world by itself.
+last one it saw (room ids repeat across areas). On departure, capture the last
+30 entries of typed input and narration (cap 36000 chars), departure world time
+and earlier threads. A busy worker leaves only the newest departure waiting,
+started at turn end when free. Load/reset clear it. No timer or queue.
 
 ### Storage
 
@@ -71,12 +70,12 @@ debug exports of the request do contain it.
 
 `ENABLE_WORLD_WEAVER` in `model_config.py` (off: no file read, call or block)
 and `WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN = 500`. A job is counted before its
-call. One job is one provider attempt. The cap counter is part of the state
+call; a timeout can retry once within that job. The cap counter is part of the state
 file, so restoring a save restores its count.
 
 Per turn: no added wait or call while the party stays put; about 300 extra
-Narrator input tokens at a woven location; one background call of roughly 2k
-input per departure. The call supplies no explicit output-token cap.
+Narrator input tokens at a woven location; one background job per departure
+with the bounded visit above. The call supplies no explicit output-token cap.
 
 ### Word travels
 
@@ -116,8 +115,9 @@ Pending word lives only in-process, scoped to campaign and arrival room, and
 leaving/invalidate/discard/Load/restore/restart clear it without delivery marks,
 allowing a later pick. A failed arrival write installs no pending word.
 Append a bounded 1200-char hearsay block (or show it alone): place, carrier,
-who and sign, never wants/discover. Only a plausible present carrier may voice
-it as unconfirmed hearsay; player statements/state win and it causes no action.
+who and sign, never wants/discover. Someone present who would speak may relay
+what they heard from the carrier, even if the carrier is elsewhere. If nobody
+would speak, leave it unsaid. Player statements/state win; it causes no action.
 The existing local block remains unchanged; combined bound is 2402 chars.
 
 ### Preflight profiles
