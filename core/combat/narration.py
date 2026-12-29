@@ -66,8 +66,8 @@ _ATTACK_LINES = {
     },
     "thrown": {
         "miss": (
-            "{actor}'s throw flashes past {target} and clatters away.",
-            "{actor} hurls hard, but the weapon skids along the ground beyond {target}.",
+            "{actor}'s throw flashes past {target} and is gone.",
+            "{actor} hurls hard, but the throw goes long, well beyond {target}.",
             "{target} jerks aside, and {actor}'s throw passes through empty air.",
             "{target} watches {actor}'s throw go wide by a hand.",
             "End over end the weapon flies from {actor}, just missing {target}.",
