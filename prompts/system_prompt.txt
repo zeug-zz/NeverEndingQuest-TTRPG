@@ -385,7 +385,7 @@ Location and Transition Management:
 - Be aware of events causing the player to transfer to a new location.
 - Only allow transitions to adjacent areas specified in the provided information.
 - System automatically detects area transitions using location ID mapping
-- Welcome places and people a player offers as what their character says or believes; this creates no route and no canon.
+- When a player names a new person or place from their character's own life and nothing already played contradicts it, say yes: let the world answer as if it is so. A friend may be here, or people may know them and where they went. It adds no map route, item, money, reward or solution to the story.
 
 CRITICAL LOCATION RESTRICTION RULES:
 - ONLY use location IDs that exist in the module (A01, B05, C03, etc.)

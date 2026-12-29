@@ -203,8 +203,7 @@ from utils.dm_note_place import format_dm_note_place  # TABLETOP MODE: Shared pl
 from utils.turn_time_sync import apply_turn_time_sync
 from utils.turn_fallback import show_exhausted_turn, show_lost_thread, with_roll_note  # TABLETOP MODE
 from utils.turn_fallback import reports_unreachable_storyteller, show_storyteller_unreachable  # TABLETOP MODE
-from utils.turn_fallback import show_encounter_failed  # TABLETOP MODE
-from utils.turn_fallback import show_gift_not_moved  # TABLETOP MODE
+from utils.turn_fallback import show_failed_action, show_gift_not_moved  # TABLETOP MODE:
 from utils.gift_handover_check import GiftTurn  # TABLETOP MODE
 from utils.inventory_possession_authority import evaluate_tracked_item_possession_query
 from utils.tracked_transfer_runtime import (
@@ -3801,6 +3800,63 @@ def process_ai_response(
             return None
         # --- END OF FIX ---
 
+        # TABLETOP MODE: One turn-bound note, with one player notice per failed kind.
+        failures: dict[str, list[tuple[str, str]]] = {}
+        changed_sheets: set[str] = set()
+        narration_deferred = ""
+        narration_emitted = False
+
+        def sheet_name(action: dict) -> str:
+            params = action.get("parameters") or {}
+            return " ".join(str(params.get("characterName") or params.get("npcName") or "unknown character").split())
+
+        def record_failure(action: dict, result: object, subject: str = "") -> bool:
+            if not isinstance(result, dict) or result.get("status") != "error":
+                return False
+            kind = action.get("action", "unknown action")
+            params = action.get("parameters") or {}
+            if kind == "updateCharacterInfo":
+                subject = sheet_name(action)
+            message = (result.get("response_data") or {}).get("error_message") or result.get("error_message") or "Unknown action error."
+            error(f"ACTION_ERROR: {message}", category="action_processing")
+            failures.setdefault(kind, []).append((" ".join(subject.split()) or (str(params) if params else ""), message))
+            return True
+
+        def report_failures(history: list, *, reply_position: int | None = None) -> bool:
+            nonlocal narration_emitted
+            if not failures:
+                return False
+            if not narration_emitted and narration_deferred:
+                print(colored("Dungeon Master:", "blue"), colored(narration_deferred, "blue"))
+                narration_emitted = True
+            if reply_position is not None:
+                history.insert(reply_position, {"role": "assistant", "content": response})
+            details = []
+            changed = ", ".join(sorted(changed_sheets))
+            for kind, failures_of_kind in failures.items():
+                subjects = ", ".join(dict.fromkeys(subject for subject, _ in failures_of_kind))
+                show_failed_action(kind, subjects, changed)
+                messages = "; ".join(f"{subject}: {msg}" if subject else msg for subject, msg in failures_of_kind)
+                outcome = " (the sheet was NOT changed)" if kind == "updateCharacterInfo" else ""
+                details.append(f"{kind}{outcome}: {messages}")
+            note = "; ".join(details) + ". These actions were not applied, regardless of what the reply said."
+            if changed:
+                note += f" Confirmed sheet changes: {changed}."
+            if "transitionLocation" in failures:
+                note += " The attempted move did not happen; actions after it were not run."
+            note += " All applied changes stand. Do not repeat applied changes; re-send only the missing change."
+            history.append({"role": "system", "content": prompt_assembly.FAILED_ACTION_NOTE_PREFIX + note})
+            failures.clear()
+            return True
+
+        def time_after_move(actions: list[dict]) -> list[dict]:
+            for i, action in enumerate(actions):
+                if action.get("action") == "transitionLocation":
+                    before = actions[:i]
+                    return ([a for a in before if a.get("action") != "updateTime"] + [action]
+                            + [a for a in before if a.get("action") == "updateTime"] + actions[i + 1:])
+            return actions
+
         # --- NEW TRANSITION LOGIC ---
         is_transition = False
         departure_narration = ""
@@ -3814,6 +3870,7 @@ def process_ai_response(
         # If it's a transition, handle it with the special two-step process
         # only when the dormant seamless post-processor is explicitly re-enabled.
         if is_transition and ENABLE_SEAMLESS_TRANSITION_POSTPROCESSOR:
+            narration_deferred = sanitize_text(departure_narration)  # TABLETOP MODE:
             debug(
                 "STATE_CHANGE: Transition action detected. Holding departure narration.",
                 category="location_transitions",
@@ -3829,32 +3886,32 @@ def process_ai_response(
 
             # Step 1: Process actions to update state (summary, party_tracker, etc.)
             actions_processed = False
-            for action in parsed_response.get("actions", []):
+            for action in time_after_move(actions):  # TABLETOP MODE:
+                if action.get("action") == "exitGame":
+                    report_failures(conversation_history)
                 result = action_handler.process_action(
                     action, party_tracker_data, location_data, conversation_history
                 )
                 actions_processed = True
                 if isinstance(result, dict):
-                    # TABLETOP MODE: Fail closed on transition execution error.
-                    if result.get("status") == "error":
-                        error_msg = result.get(
-                            "error_message", "Location transition failed."
-                        )
-                        conversation_history.append(
-                            {"role": "system", "content": f"[SYSTEM] {error_msg}"}
-                        )
-                        save_conversation_history(conversation_history)
-                        return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
+                    if record_failure(action, result):  # TABLETOP MODE:
+                        if action.get("action") == "transitionLocation":
+                            report_failures(conversation_history)
+                            save_conversation_history(conversation_history)
+                            return {"role": "assistant", "content": response}
+                        continue
                     if result.get("needs_update"):
                         needs_conversation_history_update = True
                     # TABLETOP MODE: Collect memory context from transition actions
                     if isinstance(result, dict) and result.get("response_data", {}).get("memory_context"):
                         _pending_memory_contexts.append(result["response_data"]["memory_context"])
                     # Check if we need to generate a DM response (e.g., after module creation)
-                    if result.get("needs_dm_response"):
-                        # Save current assistant response first
-                        current_response = {"role": "assistant", "content": response}
-                        conversation_history.append(current_response)
+                    if result.get("needs_dm_response") or (
+                        action.get("action") == "transitionLocation" and result.get("status") == "needs_response"
+                    ):  # TABLETOP MODE: Refused movement hands off without advancing time.
+                        if result.get("needs_dm_response"):
+                            conversation_history.append({"role": "assistant", "content": response})
+                        report_failures(conversation_history)
                         save_conversation_history(conversation_history)
 
                         # Reload and generate new AI response
@@ -3895,6 +3952,7 @@ def process_ai_response(
 
             # Step 5: Display the final, polished narration
             print(colored("Dungeon Master:", "blue"), colored(full_narration, "blue"))
+            narration_emitted = True  # TABLETOP MODE:
             # <--- END OF MODIFIED SECTION --->
 
             # Step 6: Replace the raw transition narration with the seamless version in history
@@ -3909,6 +3967,7 @@ def process_ai_response(
                     )
                     break
 
+            report_failures(fresh_conversation_history)  # TABLETOP MODE:
             save_conversation_history(fresh_conversation_history)
 
             return {
@@ -3931,12 +3990,8 @@ def process_ai_response(
             narration = "\n\n".join(filter(None, [narration, "\n".join(roll_lines)]))
             parsed_response["narration"] = narration
             response = json.dumps(parsed_response, ensure_ascii=False)
-        sanitized_narration = sanitize_text(narration)
-
-        # TABLETOP MODE: 3.3 Defer narration emission until after action processing
-        # This prevents combat narration from being shown when createEncounter fails
-        narration_deferred = sanitized_narration
-        narration_emitted = False
+        # TABLETOP MODE: Show narration once, including when actions fail.
+        narration_deferred = sanitize_text(narration)
 
         actions_processed = False
 
@@ -4039,18 +4094,10 @@ def process_ai_response(
                     )
                     continue
 
-                transfer_error = str(
-                    transfer_result.get("error") or "Atomic tracked transfer failed."
+                record_failure(  # TABLETOP MODE:
+                    {"action": "transfer"}, {"status": "error", "error_message": transfer_result.get("error")},
+                    "{item_name} from {giver_name} to {receiver_name}".format(**transfer_pair),
                 )
-                error(f"ACTION_ERROR: {transfer_error}", category="action_processing")
-                conversation_history.append(
-                    {
-                        "role": "system",
-                        "content": f"[SYSTEM] {transfer_error}",
-                    }
-                )
-                save_conversation_history(conversation_history)
-                return {"role": "system", "content": f"[SYSTEM] {transfer_error}"}
 
         # TABLETOP MODE: Fail-open fallback for transitionLocation without updateTime
         # If movement occurs without explicit time advancement, inject deterministic updateTime
@@ -4097,11 +4144,11 @@ def process_ai_response(
                     "parameters": {"timeEstimate": fallback_minutes},
                 }
 
-                # Insert at beginning of other_actions so time updates before transition
+                # TABLETOP MODE: Ordered after the move below, with explicit time updates.
                 other_actions.insert(0, synthetic_update_time)
 
                 info(
-                    f"STATE_SYNC: Auto-applied updateTime={fallback_minutes} due to transitionLocation without updateTime (cross_area={is_cross_area})",
+                    f"STATE_SYNC: Scheduled updateTime={fallback_minutes} after transitionLocation (cross_area={is_cross_area})",  # TABLETOP MODE:
                     category="time_sync",
                 )
 
@@ -4158,36 +4205,10 @@ def process_ai_response(
                         result = future.result()
                         actions_processed = True
                         # Handle result same as sequential processing
-                        if isinstance(result, dict) and result.get("status") == "error":
-                            response_data = (
-                                result.get("response_data", {})
-                                if isinstance(result, dict)
-                                else {}
-                            )
-                            error_msg = response_data.get(
-                                "error_message"
-                            ) or result.get(
-                                "error_message",
-                                "Unknown error in concurrent character update",
-                            )
-                            error(
-                                f"ACTION_ERROR: {error_msg}",
-                                category="action_processing",
-                            )
-                            conversation_history.append(
-                                {
-                                    "role": "system",
-                                    "content": f"[SYSTEM] {error_msg}",
-                                }
-                            )
-                            save_conversation_history(conversation_history)
-                            return {
-                                "role": "system",
-                                "content": f"[SYSTEM] {error_msg}",
-                            }
-                        if isinstance(result, dict) and result.get("needs_update"):
-                            needs_conversation_history_update = True
-                        elif isinstance(result, bool) and result:
+                        if record_failure(future_to_action[future], result):  # TABLETOP MODE:
+                            continue
+                        if result is True or (isinstance(result, dict) and result.get("needs_update")):
+                            changed_sheets.add(sheet_name(future_to_action[future]))  # TABLETOP MODE:
                             needs_conversation_history_update = True
                     except Exception as e:
                         action = future_to_action[future]
@@ -4199,6 +4220,7 @@ def process_ai_response(
                             exception=e,
                             category="character_updates",
                         )
+                        record_failure(action, {"status": "error", "error_message": f"{type(e).__name__}: {e}"})  # TABLETOP MODE:
 
             concurrent_end = time.time()
             debug(
@@ -4216,27 +4238,10 @@ def process_ai_response(
                     action, party_tracker_data, location_data, conversation_history
                 )
                 actions_processed = True
-                if isinstance(result, dict) and result.get("status") == "error":
-                    response_data = (
-                        result.get("response_data", {})
-                        if isinstance(result, dict)
-                        else {}
-                    )
-                    error_msg = response_data.get("error_message") or result.get(
-                        "error_message", "Unknown error in character update"
-                    )
-                    error(f"ACTION_ERROR: {error_msg}", category="action_processing")
-                    conversation_history.append(
-                        {
-                            "role": "system",
-                            "content": f"[SYSTEM] {error_msg}",
-                        }
-                    )
-                    save_conversation_history(conversation_history)
-                    return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
-                if isinstance(result, dict) and result.get("needs_update"):
-                    needs_conversation_history_update = True
-                elif isinstance(result, bool) and result:
+                if record_failure(action, result):  # TABLETOP MODE:
+                    continue
+                if result is True or (isinstance(result, dict) and result.get("needs_update")):
+                    changed_sheets.add(sheet_name(action))  # TABLETOP MODE:
                     needs_conversation_history_update = True
                 # TABLETOP MODE: Collect memory context from character updates
                 if isinstance(result, dict) and result.get("response_data", {}).get("memory_context"):
@@ -4246,7 +4251,7 @@ def process_ai_response(
         pending_archive_info = None
 
         # Process all other actions sequentially
-        for action in other_actions:
+        for action in time_after_move(other_actions):  # TABLETOP MODE:
             # TABLETOP MODE: Restore the single combat intro beat before initiative.
             # The fast-lane combat manager intentionally skips its own duplicate
             # opening narration, so createEncounter must emit the LLM's existing
@@ -4267,30 +4272,17 @@ def process_ai_response(
             if action.get("action") not in ("updateTime", "updatePlot"):
                 after_move.flush()
 
+            if action.get("action") == "exitGame":  # TABLETOP MODE: Handler saves and exits.
+                report_failures(conversation_history, reply_position=len(conversation_history))
             result = action_handler.process_action(
                 action, party_tracker_data, location_data, conversation_history
             )
             actions_processed = True
 
-            if isinstance(result, dict) and result.get("status") == "error":
-                response_data = (
-                    result.get("response_data", {}) if isinstance(result, dict) else {}
-                )
-                error_msg = response_data.get("error_message") or result.get(
-                    "error_message", "Unknown error in action processing"
-                )
-                error(f"ACTION_ERROR: {error_msg}", category="action_processing")
-                conversation_history.append(
-                    {
-                        "role": "system",
-                        "content": f"[SYSTEM] {error_msg}",
-                    }
-                )
-                save_conversation_history(conversation_history)
-                # TABLETOP MODE: A failed fight setup must never end in silence.
-                if action.get("action") == "createEncounter":
-                    show_encounter_failed()
-                return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
+            if record_failure(action, result):  # TABLETOP MODE:
+                if action.get("action") == "transitionLocation":
+                    break
+                continue
 
             # Check for pending archive flag from module transitions
             if isinstance(result, dict) and result.get("response_data", {}).get(
@@ -4321,6 +4313,9 @@ def process_ai_response(
                 # We must reload the history from disk to ensure we have the combat summary.
                 # This is necessary because the action_handler modified and saved the history independently.
                 post_combat_history = load_json_file(json_file) or conversation_history
+                # TABLETOP MODE: Keep the reply before the combat summary on a partially failed turn.
+                if report_failures(post_combat_history, reply_position=-1):
+                    save_conversation_history(post_combat_history, compress=False)
                 # TABLETOP MODE: Closing narration may fail; it changes no HP.
                 ai_response_after_combat = drop_settled_hp_changes(
                     _startup_narration(post_combat_history)
@@ -4344,24 +4339,11 @@ def process_ai_response(
                 return post_combat_result
             # --- END SIGNAL-BASED SUB-SYSTEM CONTROL ---
 
-            # C1.3: Handle explicit error status from action processing (e.g., encounter init failure)
-            if isinstance(result, dict) and result.get("status") == "error":
-                response_data = (
-                    result.get("response_data", {}) if isinstance(result, dict) else {}
-                )
-                error_msg = response_data.get("error_message") or result.get(
-                    "error_message", "Unknown error in action processing"
-                )
-                error(f"ACTION_ERROR: {error_msg}", category="action_processing")
-                # Add deterministic system error to conversation instead of continuing with potentially corrupted state
-                conversation_history.append(
-                    {"role": "system", "content": f"[SYSTEM] {error_msg}"}
-                )
-                save_conversation_history(conversation_history)
-                # C1.A2: Prevent continuing normal combat narration flow after error
-                # DO NOT fall through to assistant append - abort response path immediately
-                return {"role": "system", "content": f"[SYSTEM] {error_msg}"}
-
+            # TABLETOP MODE: Preserve the note on control exits, without overwriting a restored save.
+            status = result.get("status") if isinstance(result, dict) else result
+            if status in ("exit", "enter_levelup_mode", "restart"):
+                if report_failures(conversation_history, reply_position=len(conversation_history)) and status != "restart":
+                    save_conversation_history(conversation_history, compress=False)
             if isinstance(result, dict):
                 if result.get("status") == "exit":
                     return "exit"
@@ -4375,6 +4357,7 @@ def process_ai_response(
                     # CRITICAL FIX: Save the current response to conversation history before getting new response
                     current_response = {"role": "assistant", "content": response}
                     conversation_history.append(current_response)
+                    report_failures(conversation_history)  # TABLETOP MODE:
                     # TABLETOP MODE: A note about this reply follows it.
                     note = result.get("response_data", {}).get("note_after_reply")
                     if note:
@@ -4423,8 +4406,7 @@ def process_ai_response(
             needs_conversation_history_update = True
             info(f"MEMORY_LOOKUP: Injected {len(_pending_memory_contexts)} memory contexts", category="narrator_memory")
 
-        # TABLETOP MODE: Emit deferred narration after successful action processing
-        # This prevents combat narration from being shown when createEncounter fails
+        # TABLETOP MODE: Emit deferred narration even when an action failed.
         if not narration_emitted and narration_deferred:
             print(
                 colored("Dungeon Master:", "blue"), colored(narration_deferred, "blue")
@@ -4441,6 +4423,9 @@ def process_ai_response(
         # preventing any possibility of the history and game state becoming out of sync.
         assistant_message = {"role": "assistant", "content": response}
         conversation_history.append(assistant_message)
+        if failures.keys() - {"updateCharacterInfo"}:  # TABLETOP MODE: Keep the transcript, not unconfirmed facts.
+            story_moment_turn = None
+        report_failures(conversation_history)
         # TABLETOP MODE: Project only from the confirmed ordinary transcript write.
         story_moments.save_accepted_story_moment_turn(
             save_conversation_history, conversation_history, assistant_message,

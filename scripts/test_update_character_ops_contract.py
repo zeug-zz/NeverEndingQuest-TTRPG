@@ -142,8 +142,7 @@ class TestOpsRuntimeSourceContracts(unittest.TestCase):
         with open(main_path, "r", encoding="utf-8") as file_handle:
             main_source = file_handle.read()
 
-        self.assertIn('result.get("response_data", {})', main_source)
-        self.assertIn('response_data.get("error_message")', main_source)
+        self.assertIn('(result.get("response_data") or {}).get("error_message")', main_source)
 
     def test_action_handler_surfaces_ops_route_error_details(self):
         self.assertIn('ops_route.get("error_message")', self.content["action_handler"])

@@ -315,8 +315,14 @@ def _prepare_companion_damage(encounter, manager, armor):
 
 
 # TABLETOP MODE: Only current-round structured PC actions protect the last blow.
+PC_ATTACK_ROUND = "pc_attack_round"
+
+
 def _player_attacked(encounter, manager):
     current = encounter.get("combat_round", encounter.get("current_round", 1))
+    recorded = encounter.get(PC_ATTACK_ROUND)
+    if type(recorded) is int and recorded == current:
+        return True
     return any(e.get("round") == current and e.get("phase") == "PC_PHASE"
                and e.get("actor") in manager.pc_states
                and e.get("kind") in {
@@ -324,18 +330,30 @@ def _player_attacked(encounter, manager):
                } for e in getattr(manager, "pc_phase_event_ledger", []))
 
 
+def stage_pc_attack(encounter: Dict[str, Any], manager: Any) -> bool:
+    """Stamp a locally applied attack before its encounter write."""
+    current = encounter.get("combat_round", encounter.get("current_round", 1))
+    if encounter.get(PC_ATTACK_ROUND) == current or not _player_attacked(encounter, manager):
+        return False
+    encounter[PC_ATTACK_ROUND] = current
+    return True
+
+
 def record_pc_enemy_hp_loss(
-    before: Mapping[str, Any], after: Mapping[str, Any], manager: Any, source_key: str,
+    before: Mapping[str, Any], after: Dict[str, Any], manager: Any, source_key: Optional[str],
 ) -> None:
-    """Record model-resolved enemy HP loss only after a successful PC-phase commit."""
+    """Stage attack evidence, or record the ledger event given a committed source key."""
     if manager is None or manager.combat_phase != "PC_PHASE" or not manager.current_pc_name:
         return
     old = {c.get("name"): c.get("currentHitPoints") for c in before.get("creatures", [])
            if c.get("type") == "enemy"}
     losses = [c["name"] for c in after.get("creatures", []) if c.get("type") == "enemy"
-              and type(old.get(c.get("name"))) is int
-              and type(c.get("currentHitPoints")) is int
-              and c["currentHitPoints"] < old[c["name"]]]
+               and type(old.get(c.get("name"))) is int
+               and type(c.get("currentHitPoints")) is int
+               and c["currentHitPoints"] < old[c["name"]]]
+    if losses and source_key is None:
+        after[PC_ATTACK_ROUND] = before.get("combat_round", before.get("current_round", 1))
+        return
     if losses:
         manager.record_pc_phase_event(
             "attack_damage", manager.current_pc_name,

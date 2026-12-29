@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change tt-authoritative-transition-inventory-runtime-reset. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Same-module transition validation SHALL use fresh authoritative topology
 Same-module `transitionLocation` requests SHALL be validated against a fresh authoritative topology snapshot derived from current module area data rather than a stale cached runtime graph.
 
@@ -17,7 +19,7 @@ Same-module `transitionLocation` requests SHALL be validated against a fresh aut
 - **AND** fresh area topology confirms the edge is valid
 - **THEN** runtime SHALL use the fresh topology result for same-module transition validation
 
-### Requirement: Same-module transition execution SHALL commit canonical location state before narration depends on it
+### Requirement: Same-module transition SHALL commit location before dependent narration
 For same-module movement, runtime SHALL commit canonical location state successfully before any downstream arrival or scene narration is treated as authoritative history.
 
 #### Scenario: Successful same-module move commits tracker state
@@ -25,12 +27,5 @@ For same-module movement, runtime SHALL commit canonical location state successf
 - **THEN** runtime SHALL update canonical party location state to the destination before any arrival-dependent scene context is generated
 
 #### Scenario: Failed same-module move leaves canonical location unchanged
-- **WHEN** a same-module `transitionLocation` request fails validation or execution
+- **WHEN** a same-module `transitionLocation` request fails validation or its canonical tracker commit fails
 - **THEN** runtime SHALL preserve the prior canonical location state unchanged
-
-#### Scenario: Inferred sublocation commit applies before same-turn encounter creation
-- **WHEN** runtime infers a valid same-module sublocation commit from narrow descent reconciliation
-- **AND** the same turn also produces `createEncounter`
-- **THEN** runtime SHALL apply the inferred canonical location commit before encounter creation consumes location truth
-- **AND** encounter identity and downstream history SHALL anchor to the inferred destination rather than the stale parent room
-

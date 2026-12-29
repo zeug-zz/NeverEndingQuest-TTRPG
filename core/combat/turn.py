@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 from core.combat.debug_dumps import combat_debug_dumps_enabled
 # TABLETOP MODE: Python checks an enemy turn before the model validator.
-from core.combat.enemy_turn import check_enemy_reply
+from core.combat.enemy_turn import check_enemy_reply, stage_pc_attack
 from core.combat.request_context import with_combat_context
 import core.combat.validation as combat_validation
 from utils.encoding_utils import safe_json_load
@@ -566,6 +566,10 @@ def prepare_combat_normal_turn(
     if pc_action_decision.import_error is not None:
         dependencies.debug("Combat PC phase parser import failed; continuing to LLM path", category="combat_events")
     if pc_action_decision.status is PCActionDecisionStatus.HANDLED:
+        # TABLETOP MODE: Parser misses also count, even with no encounter HP write.
+        if stage_pc_attack(encounter_data, multi_pc_manager):
+            if not dependencies.fast_command_io_factory().persist_encounter(inputs.encounter_id, encounter_data):
+                raise OSError("could not save the parsed PC attack")
         parse_result = pc_action_decision.parse_result or {}
         mechanical_feedback = parse_result.get("mechanical_feedback")
         spoken_narration = parse_result.get("spoken_narration")

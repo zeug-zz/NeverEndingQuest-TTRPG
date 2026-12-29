@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 # TABLETOP MODE: Boundary hooks are inert unless sandbox fault injection is authorized.
+from core.combat.enemy_turn import PC_ATTACK_ROUND
 from core.combat.turn_fault_injection import maybe_inject_combat_turn_fault
 
 
@@ -688,10 +689,11 @@ def commit_combat_turn(
     )
     if projected_encounter_id != encounter_id:
         raise TurnCommitError("encounter_stage", encounter_path)
-    if "turn_receipts" in durable_encounter:
-        final_projection["turn_receipts"] = copy.deepcopy(
-            durable_encounter["turn_receipts"]
-        )
+    # TABLETOP MODE: Use committed attack history, not a possibly stale projection.
+    final_projection.pop(PC_ATTACK_ROUND, None)
+    for key in ("turn_receipts", PC_ATTACK_ROUND):
+        if key in durable_encounter:
+            final_projection[key] = copy.deepcopy(durable_encounter[key])
     try:
         if finalize_encounter is not None:
             finalized = finalize_encounter(

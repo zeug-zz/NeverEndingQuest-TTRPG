@@ -38,8 +38,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -58,8 +58,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-interior_tavern-1-startup",
-          "evidence_sha256": "acb5e79464c9941feb3256a281c83b3f94fe03a046ae6b10f18ebf9d7fb0ea47"
+          "run_id": "at-20261229T005736Z-interior_tavern-1-startup",
+          "evidence_sha256": "02ce6c6b46afcd2ced6423a64e7ab75ff8e5a8f26a40d1a8b98dbb1e11909bda"
         }
       },
       "resume": {
@@ -77,8 +77,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -97,8 +97,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-interior_tavern-1-resume",
-          "evidence_sha256": "24cafb7b49917b2f6a899ca3b628ed314559ef1a41b5836d99637a446e8be3a1"
+          "run_id": "at-20261229T005736Z-interior_tavern-1-resume",
+          "evidence_sha256": "862d79d1b92c3975bfe9536fdf69ce2c7dd9aacb0cc8955e1dd143ca26e915d4"
         }
       }
     },
@@ -130,8 +130,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -150,8 +150,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-interior_tavern-4-startup",
-          "evidence_sha256": "e9cfda5329b404746d3c443625abad07e60e84b8d41092850a9377c8a8b8dc10"
+          "run_id": "at-20261229T005736Z-interior_tavern-4-startup",
+          "evidence_sha256": "f72bbca09bbe0754b561f1d07f94b40a945a73e48ae5149d206dd0484b1f7484"
         }
       },
       "resume": {
@@ -169,8 +169,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -189,8 +189,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-interior_tavern-4-resume",
-          "evidence_sha256": "9ed0a4aaedc36a156a3f129d56da7df94917611efecfaf9d785c4587a1e21d10"
+          "run_id": "at-20261229T005736Z-interior_tavern-4-resume",
+          "evidence_sha256": "8f4ddbb938482081fa8c996cb8aa5bd497461026fe24794c376aece866f78cea"
         }
       }
     },
@@ -219,8 +219,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -239,8 +239,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-landscape_village-1-startup",
-          "evidence_sha256": "f398fa81687b57cd450d875c0106bb0c89412c9788a1f99310286ae78158dc05"
+          "run_id": "at-20261229T005736Z-landscape_village-1-startup",
+          "evidence_sha256": "5a7dba8628c9a5d8442045dab3f5c19b3e78aad2ab87338626aafd2a1295019f"
         }
       },
       "resume": {
@@ -258,8 +258,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -278,8 +278,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-landscape_village-1-resume",
-          "evidence_sha256": "e20e3f1c55ce45dbe8e8b7e1316bfcdd71b7be5b2cf8bb059423182fb75b32d5"
+          "run_id": "at-20261229T005736Z-landscape_village-1-resume",
+          "evidence_sha256": "543c40a802a88196ed2a5bbbd9dfa747e090d30607ded73b370a22c9457b7c60"
         }
       }
     },
@@ -311,8 +311,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -331,8 +331,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-landscape_village-4-startup",
-          "evidence_sha256": "7c3aec831dbce04a8216c6dcaf9a5c1eb297b90f4d182a0df23e457ed4f570dc"
+          "run_id": "at-20261229T005736Z-landscape_village-4-startup",
+          "evidence_sha256": "5df8bc2ced5e12841dd139d738cf166bf72c0495f3706b274b627617e5f0b934"
         }
       },
       "resume": {
@@ -350,8 +350,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -370,8 +370,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-landscape_village-4-resume",
-          "evidence_sha256": "89d50a98d1a073731efb0dee924095f7ba183d2a94622904bb7a2c9d11f32abb"
+          "run_id": "at-20261229T005736Z-landscape_village-4-resume",
+          "evidence_sha256": "dbb541f6667de7676c1643e6861ec0cdac22f74adc797df0ac778c7d9b842185"
         }
       }
     },
@@ -400,8 +400,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -420,8 +420,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-transition_tower_approach-1-startup",
-          "evidence_sha256": "a9f9dc2f3bac9baf91bd11db69603a7fcfe90a15fb65896b173b0175b601aede"
+          "run_id": "at-20261229T005736Z-transition_tower_approach-1-startup",
+          "evidence_sha256": "512c22c6010571615ddf454ff341dd4da0c89d506636ee4ab1e061ad220a9f54"
         }
       },
       "resume": {
@@ -439,8 +439,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -459,8 +459,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-transition_tower_approach-1-resume",
-          "evidence_sha256": "7d6f48e00c04cbaff36ea79fbb91bbbd28c338e0ab2537c576348b0f4830608a"
+          "run_id": "at-20261229T005736Z-transition_tower_approach-1-resume",
+          "evidence_sha256": "4f06ccfc7c51abbbc7fe84e93c104ae0de0ea4386ab1d78bdc1884af1fdd0247"
         }
       }
     },
@@ -492,8 +492,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -512,8 +512,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-transition_tower_approach-4-startup",
-          "evidence_sha256": "85667fdfdc78a5676524a50ce323aa14aece1486cb8d5119a06abe09e8dfe936"
+          "run_id": "at-20261229T005736Z-transition_tower_approach-4-startup",
+          "evidence_sha256": "414592178e11b6168dc000ec192e0cc039dc26c75d953ac54da3374027630f4c"
         }
       },
       "resume": {
@@ -531,8 +531,8 @@
           },
           {
             "source_file": "main.py",
-            "source_line": 4862,
-            "source_file_sha256": "65ffae45a39754b721fd7fdc320d8d6529f7871c104c25766754503dd46f8226",
+            "source_line": 4847,
+            "source_file_sha256": "8ac38eb934e8e2190538388e5b133a0b15a1f285b62400c4ed45dffe3abb6d7d",
             "count": 2
           }
         ],
@@ -551,8 +551,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-transition_tower_approach-4-resume",
-          "evidence_sha256": "0f4580714998646d424f0111fe74c7567e3309775d5c4b5882ebfe867c6a3987"
+          "run_id": "at-20261229T005736Z-transition_tower_approach-4-resume",
+          "evidence_sha256": "33e5ded5b1ae722e1af3bdac7cb67a241af8b64b2d1da5548a82fa197f9738dd"
         }
       }
     },
@@ -577,13 +577,13 @@
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1482,
-            "source_file_sha256": "a6678c87674ecf11cba50cc73d843b6028697c529c35cd7378ec38337377416e",
+            "source_file_sha256": "8c449c96be9b77185f64bb597c746376cdd4bf2dbc615412f514c7a22c239a2a",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1626,
-            "source_file_sha256": "a6678c87674ecf11cba50cc73d843b6028697c529c35cd7378ec38337377416e",
+            "source_file_sha256": "8c449c96be9b77185f64bb597c746376cdd4bf2dbc615412f514c7a22c239a2a",
             "count": 1
           }
         ],
@@ -602,8 +602,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-combat_stage_tavern_zones-1-startup",
-          "evidence_sha256": "8a5d10da3654525a6547fe28cf35676b71571a24170ec76a4e58f9215f491316"
+          "run_id": "at-20261229T005736Z-combat_stage_tavern_zones-1-startup",
+          "evidence_sha256": "adf654d223108c901293573cc266e1f1222007ebdc1dcb8620a8c1a9a0d7be42"
         }
       },
       "resume": {
@@ -633,13 +633,13 @@
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1482,
-            "source_file_sha256": "a6678c87674ecf11cba50cc73d843b6028697c529c35cd7378ec38337377416e",
+            "source_file_sha256": "8c449c96be9b77185f64bb597c746376cdd4bf2dbc615412f514c7a22c239a2a",
             "count": 1
           },
           {
             "source_file": "core/combat/combat_manager.py",
             "source_line": 1626,
-            "source_file_sha256": "a6678c87674ecf11cba50cc73d843b6028697c529c35cd7378ec38337377416e",
+            "source_file_sha256": "8c449c96be9b77185f64bb597c746376cdd4bf2dbc615412f514c7a22c239a2a",
             "count": 1
           }
         ],
@@ -658,8 +658,8 @@
           }
         ],
         "provenance": {
-          "run_id": "sunday-20261227T170526Z-combat_stage_tavern_zones-4-startup",
-          "evidence_sha256": "f1554faf0fb16d276956f0c036a3958d251dc8aa70328e7b91d201d8e7e64c35"
+          "run_id": "at-20261229T005736Z-combat_stage_tavern_zones-4-startup",
+          "evidence_sha256": "3bb28a47ca5b1ff12bfa7644ab21d0c2a6867ea6e54e404029583f9a025ba535"
         }
       },
       "resume": {

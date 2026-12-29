@@ -2,37 +2,36 @@
 
 ## Purpose
 TBD - created by archiving change journal-diary-storyteller-mvp. Update Purpose after archive.
+
 ## Requirements
-### Requirement: Story compilation SHALL use confirmed diary entries only
-The system SHALL build the downloadable "story so far" artifact from confirmed diary entries only and SHALL exclude draft diary content by design.
-
-#### Scenario: Draft content is excluded from story source query
-- **WHEN** the story compiler assembles source material for the downloadable story artifact
-- **THEN** it SHALL query confirmed diary entries only and SHALL NOT include draft diary rows in the compilation input
-
-#### Scenario: Story order follows world-time chronology
-- **WHEN** multiple confirmed diary entries exist
-- **THEN** the story compiler SHALL assemble them in deterministic world-time order for the output narrative
 
 ### Requirement: Story artifact generation SHALL support cache reuse
-The system SHALL cache the generated story artifact using a fingerprint derived from confirmed diary content so unchanged confirmed history does not require redundant regeneration.
+The system SHALL cache the rendered Story PDF using a fingerprint derived from the rendered story input and PDF layout version.
 
 #### Scenario: Cached story is reused when confirmed fingerprint matches
-- **WHEN** the confirmed diary fingerprint matches an existing cached story artifact
-- **THEN** the system SHALL reuse that cached artifact instead of regenerating it
+- **WHEN** the current fingerprint matches an existing cached PDF file
+- **THEN** the system SHALL reuse the file instead of rendering it again
 
 #### Scenario: Story is regenerated when confirmed fingerprint changes
-- **WHEN** confirmed diary content changes and produces a new fingerprint
-- **THEN** the system SHALL generate a new story artifact and SHALL update cache metadata accordingly
+- **WHEN** the story input or layout version changes and yields a new fingerprint
+- **THEN** the system SHALL render the current PDF if that fingerprint has no cached file and SHALL record the resulting file in the cache
 
 ### Requirement: Story download SHALL fail safely
-The story route SHALL provide a safe error response when generation or file rendering fails and SHALL not mutate confirmed diary state on failure.
+The story route SHALL provide a structured error response if reading or rendering the story fails and SHALL leave the journal unchanged.
 
 #### Scenario: Story generation failure returns safe error response
-- **WHEN** story text or PDF rendering fails during a download request
-- **THEN** the route SHALL return a structured error response and SHALL leave confirmed diary data unchanged
+- **WHEN** the journal file is not valid JSON, its top level is neither a list nor an object, its `entries` value is not a list, an entry is invalid, or the PDF cannot be produced
+- **THEN** the route SHALL return a structured error response without exposing internal error details or changing the journal
 
 #### Scenario: No confirmed entries yields non-corrupt response
-- **WHEN** the user requests a story download and no confirmed diary entries exist
-- **THEN** the system SHALL return a safe non-corrupt response rather than generating a malformed story artifact
+- **WHEN** the user requests a story download and the running journal is empty, absent, or an object with no `entries` key
+- **THEN** the system SHALL return a valid PDF with the message `The journal is empty.` if rendering succeeds
 
+### Requirement: The journal is the one story
+The journal (`journal.json`) is the one story: the Diary tab and the Story PDF SHALL show its pages with display tidying only, without changing stored text or making model calls.
+
+#### Scenario: Diary and PDF render the same journal pages
+- **WHEN** a player views the Diary or downloads the Story PDF
+- **THEN** both views SHALL use the same journal pages, headings and bodies in file order
+- **AND** display tidying SHALL leave the stored journal untouched
+- **AND** the PDF wraps text and MAY transliterate or omit glyphs its font does not support

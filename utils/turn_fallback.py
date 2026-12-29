@@ -18,7 +18,7 @@ from utils.enhanced_logger import error
 
 LOST_THREAD_LINE = "I lost the thread for a moment. Please say that again."
 UNREACHABLE_LINE = "The storyteller could not be reached. Type your line to go on."
-ENCOUNTER_FAILED_LINE = "The moment passes without a fight. Type your line to go on."
+ENCOUNTER_FAILED_LINE = "The fight did not go ahead as planned."
 ROLL_NOTE = (
     "Keep the requestRoll action. Narrate only the attempt, end by asking that "
     "character for the roll, and do not say whether it succeeds."
@@ -78,15 +78,23 @@ def show_gift_not_moved(line: str) -> None:
     _print_dm(line)
 
 
+def show_failed_action(kind: str, subjects: str, changed: str) -> None:
+    """Report the outcome without exposing internal error details."""
+    applied = f" Changes were applied to the sheets for {changed}." if changed else ""
+    stands = "The changes that went through stand; tell me only what is missing"
+    lines = {
+        "updateCharacterInfo": f"The sheet was not changed by the failed update for {subjects}.{applied} {stands}, or check the sheet.",
+        "transfer": f"The item did not change hands: {subjects}.",
+        "createEncounter": ENCOUNTER_FAILED_LINE,
+        "transitionLocation": "The attempted move did not happen.",
+    }
+    _print_dm(lines.get(kind, f"Part of that did not happen. {stands}."))
+
+
 def show_storyteller_unreachable() -> None:
     """Tell the player, in one plain line, that no reply is coming."""
     _print_dm(UNREACHABLE_LINE)
     status_ready()
-
-
-def show_encounter_failed() -> None:
-    """Tell the player, in one plain line, that no fight was started."""
-    _print_dm(ENCOUNTER_FAILED_LINE)
 
 
 def reports_unreachable_storyteller(model_step: Callable) -> Callable:

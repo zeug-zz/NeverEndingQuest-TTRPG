@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 try:
     from model_config import DM_MAIN_MODEL
 except Exception:  # pragma: no cover - defensive import for provider-free use
-    DM_MAIN_MODEL = "gpt-4.1-2025-04-14"
+    from model_config import OPENAI_FALLBACK_MODEL as DM_MAIN_MODEL
 
 from utils.ai_client_factory import get_chat_completion_params
 from utils.llm_router import GameLLMTerminalError, llm

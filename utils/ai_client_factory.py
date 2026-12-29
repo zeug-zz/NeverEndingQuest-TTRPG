@@ -337,7 +337,8 @@ def get_chat_model_name() -> str:
             
     except ImportError:
         # Safe fallback if imports fail
-        return "gpt-4.1-2025-04-14"
+        from model_config import OPENAI_FALLBACK_MODEL
+        return OPENAI_FALLBACK_MODEL
 
 
 def get_model_display_name() -> str:
@@ -723,11 +724,13 @@ def get_model_config(task_id: str, original_openai_model: Optional[str] = None) 
             COMPLEX_TASKS,
             TASK_OVERRIDES,
             TASK_TEMPERATURES,
+            OPENAI_FALLBACK_MODEL,
         )
     except ImportError:
         # Fallback if imports fail - use OpenAI defaults
+        from model_config import OPENAI_FALLBACK_MODEL
         return {
-            "model": original_openai_model or "gpt-4.1-2025-04-14",
+            "model": original_openai_model or OPENAI_FALLBACK_MODEL,
             "temperature": 0.7,
             "extra_body": {},
             "use_openrouter": False,
@@ -741,7 +744,7 @@ def get_model_config(task_id: str, original_openai_model: Optional[str] = None) 
     
     if not is_openrouter:
         return {
-            "model": original_openai_model or "gpt-4.1-2025-04-14",
+            "model": original_openai_model or OPENAI_FALLBACK_MODEL,
             "temperature": TASK_TEMPERATURES.get(task_id, 0.7),
             "extra_body": {},
             "use_openrouter": False,
@@ -821,8 +824,10 @@ def get_chat_completion_params(
     retry_tier: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Return flat Chat Completions kwargs for the resolved model family."""
+    from model_config import OPENAI_FALLBACK_MODEL
+
     model_config = get_model_config(task_id, original_openai_model)
-    model = model_config.get("model", original_openai_model or "gpt-4.1-2025-04-14")
+    model = model_config.get("model", original_openai_model or OPENAI_FALLBACK_MODEL)
     temperature = temperature_override
     if temperature is None:
         temperature = model_config.get("temperature")

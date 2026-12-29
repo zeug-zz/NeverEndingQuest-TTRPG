@@ -275,7 +275,7 @@ try:
     # full app configuration present.
     from model_config import DM_MAIN_MODEL
 except Exception:  # pragma: no cover - defensive import
-    DM_MAIN_MODEL = "gpt-4.1-2025-04-14"
+    from model_config import OPENAI_FALLBACK_MODEL as DM_MAIN_MODEL
 
 # Repository root used to anchor the schema directory for
 # ``ModuleValidator``. ``utils/toolkit_llm_final_reconciliation.py`` lives at

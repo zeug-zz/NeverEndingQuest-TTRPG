@@ -1,21 +1,8 @@
 ## Purpose
 
 Define authoritative validation behavior for off-location NPC arrival state synchronization so deterministic checks control arrival truth and LLM validation cannot override deterministic outcomes.
+
 ## Requirements
-### Requirement: Deterministic validator is authoritative for arrival sync
-
-Off-location NPC mention SHALL require a state-sync action only when narration includes explicit physical-arrival semantics, except where deterministic scene-presence reconciliation safely normalizes current-scene presence.
-
-#### Scenario: Deterministic scene-presence reconcile blocks LLM re-litigation
-- **GIVEN** deterministic runtime classifies one NPC mention as safe scene presence eligible for reconciliation
-- **WHEN** narrator validation executes
-- **THEN** runtime SHALL preserve the deterministic reconcile result for that NPC-presence dimension
-- **AND** LLM validation SHALL NOT reintroduce a missing-arrival failure solely because explicit movement plumbing was omitted
-
-#### Scenario: Explicit join remains unreconciled by scene-presence path
-- **GIVEN** narration crosses from scene presence into durable party-join semantics
-- **WHEN** deterministic runtime evaluates the response
-- **THEN** scene-presence reconciliation SHALL NOT bypass explicit party-membership requirements
 
 ### Requirement: LLM validator SHALL NOT re-litigate deterministic arrival results
 
@@ -129,24 +116,34 @@ The packet-enabled validation handoff SHALL remain additive during this migratio
 - **AND** packet-enabled overlapping truths SHALL still come from the authoritative state packet
 
 ### Requirement: Travel-intent validation SHALL prefer reconciliation over rejection when movement is legal
-For turns classified as travel intent, narrator validation SHALL prefer runtime reconciliation over missing-action rejection when narrated movement is legal, topology-safe, and safely resolvable.
+For turns classified as travel intent, narrator validation SHALL NOT reject a legal, topology-safe, resolvable destination solely because `transitionLocation` is missing. It SHALL NOT infer a move from that alone.
 
 #### Scenario: Legal narrated movement without explicit travel action
 - **WHEN** a turn is classified as travel intent
 - **AND** narrated movement is legal and safely resolvable
 - **AND** explicit `transitionLocation` is missing
-- **THEN** validation SHALL allow runtime travel reconciliation to proceed
-- **AND** the turn SHALL NOT fail solely for missing explicit travel action
+- **THEN** the turn SHALL NOT fail solely for missing explicit travel action
+- **AND** the location SHALL change only if the narrated-arrival rule applies, the resolved transition ID selects the named room, and the ordinary transition validates
 
 #### Scenario: Illegal travel remains blocking
 - **WHEN** a turn is classified as travel intent
 - **AND** narrated movement is topology-illegal or unsafe to resolve
 - **THEN** validation SHALL continue to block the travel commit
-- **AND** runtime SHALL NOT treat reconcile-first behavior as a bypass for impossible movement
 
 #### Scenario: Ambiguous travel requests clarification instead of wrong commit
 - **WHEN** a turn is classified as travel intent
-- **AND** narrated movement cannot be resolved safely to one destination or one progress interpretation
+- **AND** narrated movement cannot be resolved safely to one destination
 - **THEN** validation SHALL preserve safe current truth or request clarification
 - **AND** SHALL NOT require an arbitrary exact destination commit
 
+### Requirement: Arrival sync SHALL reject and never inject
+Off-location NPC mention SHALL require a state-sync action only when narration includes explicit physical-arrival semantics. Deterministic validation SHALL be authoritative and SHALL NOT inject that action.
+
+#### Scenario: Arrival without an action is rejected
+- **WHEN** narration says a uniquely resolved known NPC who is absent from the effective scene and not otherwise exempt arrives
+- **AND** no `moveBackgroundNPC` or `updatePartyNPCs` add action names that NPC
+- **THEN** runtime SHALL reject the response
+
+#### Scenario: Mention only stays valid
+- **WHEN** narration mentions an off-location NPC without saying they arrive
+- **THEN** arrival sync SHALL pass without any action

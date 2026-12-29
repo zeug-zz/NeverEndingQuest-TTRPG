@@ -12,7 +12,9 @@ and SHALL offer them to the Narrator only while the party is at that location.
 
 #### Scenario: Return to a left place
 - **WHEN** a party of one or four leaves a location and later returns
-- **THEN** the Narrator request carries that location's threads, each with a sign and a way to discover the reason
+- **THEN** on arrival the Narrator request carries that location's threads, each with who, what they want, a sign, and a way to discover the reason
+- **AND** after the first turn ends with the party still there, requests keep who, what they want, and how to discover the reason, but omit the sign
+- **AND** leaving and returning makes the signs available again
 - **AND** no other location's threads are included
 
 #### Scenario: Staying put

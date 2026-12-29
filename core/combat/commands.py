@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
+from core.combat.enemy_turn import stage_pc_attack
 from core.combat.display_tags import (
     display_combatant_names,
     strip_already_applied_for_display,
@@ -720,6 +721,10 @@ def run_fast_commands_stage(
             active_encounter_id=active_encounter_id,
             tactical_features=tactical_features,
         )
+        # TABLETOP MODE: Persist new attack evidence before publishing the result.
+        attack_recorded = bool(log_msg and encounter_id and stage_pc_attack(encounter_data, multi_pc_manager))
+        if attack_recorded and not io.persist_encounter(encounter_id, encounter_data):
+            raise OSError("could not save the PC attack")
         if mechanical_feedback:
             io.emit(display_combatant_names(
                 strip_already_applied_for_display(mechanical_feedback)
@@ -734,7 +739,7 @@ def run_fast_commands_stage(
             conversation_history.append({"role": "user", "content": log_msg})
             io.save_json(conversation_history_file, conversation_history)
             io.debug(f"[COMBAT_MANAGER] Injected system log: {log_msg}", category="combat_events")
-            if encounter_id and encounter_data:
+            if encounter_id and encounter_data and not attack_recorded:
                 if not io.persist_encounter(encounter_id, encounter_data):
                     io.warning("STATE_PERSIST: Failed to persist fast-lane encounter state", category="combat_events")
                 else:
