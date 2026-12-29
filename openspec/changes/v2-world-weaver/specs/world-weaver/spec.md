@@ -78,3 +78,11 @@ evidence SHALL yield no word.
 - **WHEN** an old state lacks a parseable departure time or a carrier names a party member or companion
 - **THEN** that record does not travel until re-left or re-woven, and only the invalid carrier is dropped
 - **AND** movement counters are neither stored nor used
+
+### Requirement: One piece of news a turn
+The Narrator SHALL receive at most one of: weaver signs (a room's away threads not yet noticed), a word from elsewhere, or a weather change, in that priority order. A piece that waits SHALL stay pending for a later turn and SHALL NOT be marked delivered. A held weather change SHALL remain in the saved party tracker.
+
+#### Scenario: Signs hold back the word and the weather
+- **WHEN** a room has fresh signs and a pending word for that room, and the weather has just changed, on the same turn
+- **THEN** only the signs reach the Narrator; the word is neither offered nor marked delivered, and the weather change stays on disk
+- **AND** the word is offered on the next turn after the signs are noticed, and the weather change on a turn with no other news

@@ -10,6 +10,7 @@ Architecture:
   that asks the model for up to three conditional threads about the departed
   visit. It never waits, queues, retries or runs on a timer.
 - outbound_block() renders the current location's threads for the Narrator.
+- has_news() reports whether that block carries news this turn (signs or the word).
 - Derived only: nothing here writes canon, history or mechanics, and every
   failure leaves the game exactly as it was.
 - discard()/invalidate() bump a generation so a job started on an abandoned
@@ -471,32 +472,58 @@ def _render(record: dict[str, Any], now: str) -> Optional[str]:
     return block[:_MAX_BLOCK_CHARS]
 
 
+def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional[str], bool]:
+    """The room's Narrator block, and whether it carries news this turn.
+
+    Shared by outbound_block (offers the word) and has_news (only looks).
+    Fresh signs take the turn: a word from elsewhere waits for a later one.
+    """
+    here = _location(party_tracker_data)
+    if here is None or not os.path.exists(STATE_FILE):
+        return None, False
+    with _lock:
+        state = _load_state()
+        pending = _pending_word
+    key = _key(here.module, here.area_id, here.location_id)
+    record = state["records"].get(key) if state else None
+    signs = _render(record, _world_time(party_tracker_data)) if isinstance(record, dict) else None
+    fresh = bool(signs) and not record.get("signsShown")
+    block = signs or ""
+    word_due = bool(state and pending and pending["campaignId"] == state["campaignId"]
+                    and pending["room"] == key and _word_allowed(pending, party_tracker_data))
+    if word_due and not fresh:
+        if offer:
+            pending["offered"] = True
+        word = (
+            "=== WORD FROM ELSEWHERE (Narrator-only; unconfirmed) ===\n"
+            "Place: {place}; carrier: {carrier}; who: {who}; sign: {sign}\n"
+            "Mention only if someone present could plausibly carry it, as their hearsay; "
+            "it is not fact. Player statements and game state win. "
+            "Take no game action because of it."
+        ).format(**pending)
+        return (block + "\n\n" if block else "") + word[:_MAX_BLOCK_CHARS], True
+    return block or None, fresh
+
+
 def outbound_block(party_tracker_data: dict[str, Any]) -> Optional[str]:
     """Return the Narrator block for the current location, if it has threads."""
     if not _enabled():
         return None
     try:
-        here = _location(party_tracker_data)
-        if here is None or not os.path.exists(STATE_FILE):
-            return None
-        with _lock:
-            state = _load_state()
-            pending = _pending_word
-        key = _key(here.module, here.area_id, here.location_id)
-        record = state["records"].get(key) if state else None
-        block = _render(record, _world_time(party_tracker_data)) if isinstance(record, dict) else ""
-        if state and pending and pending["campaignId"] == state["campaignId"] and pending["room"] == key and _word_allowed(pending, party_tracker_data):
-            pending["offered"] = True
-            word = (
-                "=== WORD FROM ELSEWHERE (Narrator-only; unconfirmed) ===\n"
-                "Place: {place}; carrier: {carrier}; who: {who}; sign: {sign}\n"
-                "Mention only if someone present could plausibly carry it, as their hearsay; "
-                "it is not fact. Player statements and game state win. "
-                "Take no game action because of it."
-            ).format(**pending)
-            block = (block + "\n\n" if block else "") + word[:_MAX_BLOCK_CHARS]
-        return block or None
+        return _outbound(party_tracker_data, offer=True)[0]
     except Exception as exc:
         debug("WORLD_WEAVER: block skipped (%s)" % type(exc).__name__,
               category="world_weaver")
         return None
+
+
+def has_news(party_tracker_data: dict[str, Any]) -> bool:
+    """True when this turn's block would carry fresh signs or the word. Reads only."""
+    if not _enabled():
+        return False
+    try:
+        return _outbound(party_tracker_data, offer=False)[1]
+    except Exception as exc:
+        debug("WORLD_WEAVER: news check skipped (%s)" % type(exc).__name__,
+              category="world_weaver")
+        return False

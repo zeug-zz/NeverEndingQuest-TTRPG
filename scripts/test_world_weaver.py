@@ -728,8 +728,9 @@ class WordTravelsTests(_TempCampaign):
         oldest["threads"].append(dict(self.THREAD, sign="second sign"))
         state["records"]["Test_Module:R01:A00"] = dict(
             oldest, departedAt="1492 Springmonth 3 11:00:00", place="Younger place")
+        # TABLETOP MODE: A04's signs were noticed already, so they do not hold the word back.
         state["records"]["Test_Module:R01:A04"] = {
-            "departedAt": "then", "threads": [GOOD]}
+            "departedAt": "then", "threads": [GOOD], "signsShown": True}
         Path(world_weaver.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
         self._move("A03", time="11:00:00")
         block = self._move("A04", time="12:00:00")
@@ -751,6 +752,57 @@ class WordTravelsTests(_TempCampaign):
             self.assertIsNone(world_weaver.outbound_block(_party("A04")))
         self._campaign("campaign-b")
         self.assertIsNone(world_weaver.outbound_block(_party("A04")))
+
+    @staticmethod
+    def _visit(room: str, leaving_for: str) -> list[dict[str, str]]:
+        return [{"role": "user", "content": "I look around the room."},
+                {"role": "assistant", "content": "Narration in %s." % room},
+                {"role": "user", "content": "Location transition: Room (%s) to Next (%s)" % (room, leaving_for)}]
+
+    def _turn(self, party: dict[str, Any], history: list[dict[str, Any]]) -> None:
+        world_weaver.on_turn_end(party, history)
+        if world_weaver._job is not None:
+            world_weaver._job.join(5)
+            self.assertFalse(world_weaver._job.is_alive())
+
+    def test_fresh_signs_take_the_turn_and_the_word_waits(self) -> None:
+        accepted = [{"role": "user", "content": "I listen."},
+                    {"role": "assistant", "content": '{"narration": "A peddler speaks.", "actions": []}'}]
+        for members in (SOLO, FOUR):
+            with self.subTest(pcs=len(members)):
+                self._left(members)  # A01 keeps the word's thread; the party is at A02
+                self._turn(_party("A03", members, time="11:00:00"), self._visit("A02", "A03"))
+                self._fake_call(json.dumps({"threads": [GOOD]}))  # A03 keeps plain signs
+                self._turn(_party("A04", members, time="11:30:00"), self._visit("A03", "A04"))
+                self._turn(_party("A03", members, time="12:00:00"), self._visit("A04", "A03"))
+                party = _party("A03", members, time="12:00:00")
+                self.assertFalse(world_weaver.has_news(_party("A09", members)))
+
+                # Fresh signs take the turn: the word is held back, not offered or delivered.
+                self.assertTrue(world_weaver.has_news(party))
+                signs = world_weaver.outbound_block(party) or ""
+                self.assertIn("sign: a new notice", signs)
+                self.assertNotIn(self.HEADER, signs)
+                self.assertNotIn("offered", world_weaver._pending_word)
+
+                # Staying through a turn notices the signs; the word goes out next turn.
+                self._turn(party, [])
+                self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+                self.assertTrue(world_weaver.has_news(party))
+                self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+                self.assertTrue(world_weaver._pending_word["offered"])
+                self._turn(party, accepted)
+                self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["delivered"], [0])
+                self.assertFalse(world_weaver.has_news(party))
+                self.assertNotIn(self.HEADER, world_weaver.outbound_block(party) or "")
+                world_weaver.discard()
+
+    def test_has_news_is_false_when_switched_off(self) -> None:
+        self._left()
+        self._turn(_party("A03", time="11:00:00"), self._visit("A02", "A03"))
+        self.assertTrue(world_weaver.has_news(_party("A03", time="11:00:00")))
+        with mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", False):
+            self.assertFalse(world_weaver.has_news(_party("A03", time="11:00:00")))
 
 
 class HeardTests(_TempCampaign):
