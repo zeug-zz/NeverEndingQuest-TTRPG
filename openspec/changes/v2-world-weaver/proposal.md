@@ -18,8 +18,11 @@ imagination: the world answers what players did and invented.
 - Word can travel by an optional plausible carrier, as one unconfirmed
   Narrator-only hearsay item on a later arrival, without another call.
   Go-ahead: Overseer ruling `neq-a-frozen-word-travels-20261228`.
-- Derived only: no canon apply (ADR-0035 is Proposed; ADR-0027 stays), no
-  mechanics, HP, items, quests or deaths. Python stays authoritative.
+- No mechanics, HP, items, quests or deaths. Python stays authoritative. The
+  only canon apply is the move below (ADR-0035, accepted).
+- A thread may name a room its person walks to; Python moves the record after
+  one game hour under a blunt stay rule. Ruling
+  `neq-a-people-move-reading-20261229`.
 - On by default; one off switch; a per-campaign cap of 500 calls; any failure or
   timeout does nothing.
 - One router option so a background failure makes no fallback call and raises

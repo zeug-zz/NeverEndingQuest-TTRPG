@@ -128,6 +128,31 @@ next booked run. A scripted departure now produces a `world_weaver` call:
 the stub needs an explicit response for it, or the fail-closed stub marks the
 run failed even though the game swallows the error.
 
+### A person walks to another room
+
+`goes_to` is an optional field of one thread; rooms are offered nearest first
+(max 12) and only when the area lists named rooms, else the request is
+unchanged. `utils/weaver_moves.py` holds the stay rule and the single write;
+`on_turn_end` applies it on the game thread, so `main.py` is unchanged.
+
+The thread waits in the record as `move` so the Narrator never hears of a walk
+that has not happened; on success it joins `threads` and `moved` keeps the
+reason for the destination while the person is there.
+
+"Changed since the job started" compares who is listed in the two rooms, not
+the file's bytes: the departure cleanup rewrites the left room's summary in the
+same area file after nearly every departure. The pending cleanup is waited for,
+since it skips a room that changed under it.
+
+Name words that are trades, ranks or epithets are ignored by the plot check;
+otherwise "Merchant's Dilemma" would pin every merchant. An unlisted title only
+makes its bearer stay.
+
+Left out: other areas or modules, leaving the map, re-description, prisoners,
+`moveBackgroundNPC`. Known gaps: a promise made at the table but absent from
+plot text rests on the prompt alone; Load restores only the saved module's
+areas, as for all area state.
+
 ## Risks
 
 - The 1200-char block limit holds three short threads; with long fields later

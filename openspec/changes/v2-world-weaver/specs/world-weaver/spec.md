@@ -22,7 +22,7 @@ and SHALL offer their full away-thread block to the Narrator only while the part
 - **THEN** no weaver call is made
 
 ### Requirement: Derived and Narrator-only
-Threads MUST NOT change canonical state, mechanics, history or spatial facts
+Apart from the move in "A person may walk to another room", threads MUST NOT change canonical state, mechanics, history or spatial facts
 (layout, exits, routes, open facts), MUST be marked
 as possibilities that yield to player statements and game state, and MUST NOT
 be written to player-visible records or cross campaigns or restored timelines.
@@ -86,3 +86,35 @@ The Narrator SHALL receive at most one of: weaver signs (a room's away threads n
 - **WHEN** a room has fresh signs and a pending word for that room, and the weather has just changed, on the same turn
 - **THEN** only the signs reach the Narrator; the word is neither offered nor marked delivered, and the weather change stays on disk
 - **AND** the word is offered on the next turn after the signs are noticed, and the weather change on a turn with no other news
+
+### Requirement: A person may walk to another room
+The same weaver call MAY add `goes_to` to one thread, naming a room Python
+listed (same area, at most twelve, with names). Python SHALL move that person
+only when every condition below holds, SHALL write only on the game thread at a
+turn boundary with the canonical writer, SHALL try each departure's proposal at
+most once, and MUST NOT change authored `*_BU` files. Any doubt means no move.
+
+#### Scenario: The person walks
+- **WHEN** one game hour has passed since departure, the party (one or four) is in neither room, and the name matches exactly one person in the room left
+- **THEN** that whole record moves unchanged to the listed room in one atomic write
+- **AND** the thread, held unseen until then, shows its sign and way to discover in the old room
+- **AND** in the new room the Narrator is told who came, from where and why, as background that does not count as the turn's news
+
+#### Scenario: The person stays
+- **WHEN** the person is a party member, companion, follower, monster, dead, hostile, hidden or captive, or a word of their name (trades and ranks aside) is in the room's plot hooks or an unfinished plot point or side quest
+- **OR** the name matches none or several, or someone so named is already in the destination
+- **OR** who is listed in either room changed since the job started, or required evidence cannot be read
+- **THEN** nothing moves and the thread that asked is not shown
+
+#### Scenario: Waiting or dropped
+- **WHEN** under an hour has passed, the party is in the destination or another module, or a departure cleanup of either room is pending
+- **THEN** the proposal waits
+- **AND** it is dropped if the party returns to or leaves the old room again first
+
+#### Scenario: Missing or bad goes_to
+- **WHEN** `goes_to` is absent or is not a listed room
+- **THEN** the thread behaves exactly as without the field
+
+#### Scenario: Load and reset undo
+- **WHEN** an earlier save of the module is loaded or the campaign is reset
+- **THEN** people are where that timeline had them, and no proposal from the abandoned timeline lands
