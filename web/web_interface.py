@@ -4939,6 +4939,8 @@ def open_browser():
     port = _configured_web_port
 
     url = f'http://localhost:{port}'
+    # TABLETOP MODE: Give users a manual URL if automation hides the browser.
+    print(f"[SYSTEM] If the game page does not appear, open {url} in your browser yourself.", flush=True)
     preferred_browser = get_preferred_browser_setting()
 
     try:
