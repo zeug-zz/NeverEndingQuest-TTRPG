@@ -199,5 +199,47 @@ class TestRestoreClearsScreenHistory(unittest.TestCase):
         self.assertIn("save_message_cache", body_calls)
 
 
+class TestSaveLoadChapterNotice(unittest.TestCase):
+    def test_notice_is_emitted_before_waiting_only_with_pending_work(self):
+        path = REPO_ROOT / "web" / "web_interface.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names = {"handle_action", "_announce_pending_chapter"}
+        functions = [node for node in tree.body
+                     if isinstance(node, ast.FunctionDef) and node.name in names]
+        for node in functions:
+            node.decorator_list = []
+        for action, method, verb in (
+            ("saveGame", "create_save_game", "saving"),
+            ("restoreGame", "restore_save_game", "loading"),
+            ("restoreGame", "restore_save_game_global", "loading"),
+            ("restoreArchiveZip", "restore_save_game_archive", "loading"),
+        ):
+            for has_work, running in ((False, False), (True, False), (False, True)):
+                with self.subTest(method=method, has_work=has_work, running=running):
+                    events = mock.Mock()
+                    namespace = dict(
+                        debug=mock.Mock(), emit=events.emit, socketio=events.socketio,
+                        after_move=mock.Mock(has_work=lambda: has_work, running=lambda: running),
+                    )
+                    exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), "exec"),
+                         namespace)
+                    manager = mock.Mock()
+                    setattr(manager, method, events.operation)
+                    events.operation.return_value = (False, "Stopped for test")
+                    parameters = {"sourceModule": "test"} if method.endswith("_global") else {}
+                    with mock.patch("updates.save_game_manager.SaveGameManager", return_value=manager):
+                        namespace["handle_action"]({"action": action, "parameters": parameters})
+                    expected = []
+                    if running or has_work:
+                        expected += [
+                            mock.call.emit("system_message", {"content":
+                                f"Finishing your last chapter before {verb}. This can take a minute."}),
+                            mock.call.socketio.sleep(0),
+                        ]
+                    operation = next(call for call in events.mock_calls if call[0] == "operation")
+                    self.assertEqual(events.mock_calls[:-1], [*expected, operation])
+                    self.assertEqual(events.mock_calls[-1][1][0], "error")
+
+
 if __name__ == "__main__":
     unittest.main()

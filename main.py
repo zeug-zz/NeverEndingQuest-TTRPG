@@ -7945,16 +7945,20 @@ def main_game_loop():
         if weather_held:
             weather.offer_news_again()
 
+        # TABLETOP MODE: these exits skip the normal turn-end hook.
         if terminal_llm_failure:
+            world_weaver.on_turn_rejected()
             continue
 
         # TABLETOP MODE: Step 3.2 - Creation-flow redirect is terminal for this turn.
         if new_pc_creation_redirected:
+            world_weaver.on_turn_rejected()
             status_ready()
             continue
 
         # TABLETOP MODE C1.1: Fail-closed - do NOT execute invalid responses after validation exhaustion
         if not valid_response_received:
+            world_weaver.on_turn_rejected()
             error(
                 "FAILURE: Failed to generate a valid response after 5 attempts. STOPPING to prevent desync.",
                 category="ai_validation",

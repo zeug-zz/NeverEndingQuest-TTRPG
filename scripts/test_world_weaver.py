@@ -484,13 +484,38 @@ class WordTravelsTests(_TempCampaign):
             self.assertEqual(self._move("A04", members, time="13:00:00"), block)
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
             accepted = [{"role": "user", "content": "I listen."},
-                        {"role": "assistant", "content": '{"narration": "A peddler speaks.", "actions": []}'},
+                        {"role": "assistant", "content": '{"narration": "The innkeeper put up a notice, says the peddler.", "actions": []}'},
                         {"role": "system", "content": "An action failed; do not repeat the turn."}]
             world_weaver.on_turn_end(_party("A04", members), accepted)
             self.assertIsNone(world_weaver.outbound_block(_party("A04", members)))
             self.assertEqual(self._state()["records"]["Test_Module:R01:A01"]["delivered"], [0])
             self.assertNotIn(self.HEADER, self._move("A05", members, time="14:00:00"))
             world_weaver.discard()
+
+    def test_ignored_word_has_three_turns_then_can_travel_again(self) -> None:
+        for members in (SOLO, FOUR):
+            with self.subTest(pcs=len(members)):
+                self._left(members)
+                party = _party("A03", members, time="12:00:00")
+                world_weaver.on_turn_end(party, [])
+                history = []
+                for narration in ("A peddler speaks.", "You see a new door.",
+                                  "The innkeeper nods."):
+                    self.assertTrue(world_weaver.has_news(party))
+                    for _ in range(2):  # Rebuilding the prompt is not a new turn.
+                        self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+                    history += [
+                        {"role": "user", "content": "I listen."},
+                        {"role": "assistant", "content": json.dumps({
+                            "narration": narration, "actions": ["innkeeper notice"],
+                        })},
+                    ]
+                    world_weaver.on_turn_end(party, history)
+                    self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+                self.assertFalse(world_weaver.has_news(party))
+                self.assertIsNone(world_weaver.outbound_block(party))
+                self.assertIn(self.HEADER, self._move("A04", members, time="13:00:00"))
+                world_weaver.discard()
 
     def test_one_hour_not_moves_and_no_pick_while_staying(self) -> None:
         self._left()
@@ -535,7 +560,7 @@ class WordTravelsTests(_TempCampaign):
             world_weaver.on_turn_end(party, old)
             # Even an accepted reply cannot consume something never rendered.
             accepted = old + [{"role": "user", "content": "Look"},
-                              {"role": "assistant", "content": "Nothing yet"}]
+                              {"role": "assistant", "content": "The innkeeper put up a notice."}]
             world_weaver.on_turn_end(party, accepted)
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
             self.assertIn(self.HEADER, world_weaver.outbound_block(party))
@@ -544,12 +569,11 @@ class WordTravelsTests(_TempCampaign):
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
             self.assertIn(self.HEADER, world_weaver.outbound_block(party))
             # Failed/refused attempts never append an assistant reply to history.
-            for note in ("Provider failed", "Reply refused", "Retries exhausted"):
-                rejected = old + [{"role": "user", "content": "Listen"},
-                                  {"role": "system", "content": note}]
-                world_weaver.on_turn_end(party, rejected)
-                self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
-                self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+            world_weaver.on_turn_rejected()
+            self.assertIn(self.HEADER, world_weaver.outbound_block(party))
+            world_weaver.on_turn_rejected()
+            self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
+            self.assertIsNone(world_weaver.outbound_block(party))
             world_weaver.discard()
 
     def test_clock_including_midnight_month_and_year_rollover(self) -> None:
@@ -714,7 +738,7 @@ class WordTravelsTests(_TempCampaign):
             party = _party("A03", members, time="12:00:00")
             self.assertIn(self.HEADER, self._move("A03", members, time="12:00:00"))
             accepted = [{"role": "user", "content": "Listen"},
-                        {"role": "assistant", "content": "A peddler speaks."}]
+                        {"role": "assistant", "content": "The innkeeper put up a notice."}]
             with mock.patch.object(world_weaver, "safe_write_json", return_value=False):
                 world_weaver.on_turn_end(party, accepted)
             self.assertNotIn("delivered", self._state()["records"]["Test_Module:R01:A01"])
@@ -741,7 +765,7 @@ class WordTravelsTests(_TempCampaign):
         self.assertLessEqual(len(block), 2402)
         world_weaver.on_turn_end(_party("A04"), [
             {"role": "user", "content": "Listen"},
-            {"role": "assistant", "content": "A peddler speaks."}])
+            {"role": "assistant", "content": "The innkeeper put up a notice."}])
         self.assertIn("second sign", self._move("A05", time="13:00:00"))
 
     def test_pending_word_obeys_enable_and_campaign_checks(self) -> None:
@@ -767,7 +791,7 @@ class WordTravelsTests(_TempCampaign):
 
     def test_fresh_signs_take_the_turn_and_the_word_waits(self) -> None:
         accepted = [{"role": "user", "content": "I listen."},
-                    {"role": "assistant", "content": '{"narration": "A peddler speaks.", "actions": []}'}]
+                    {"role": "assistant", "content": '{"narration": "The innkeeper put up a notice.", "actions": []}'}]
         for members in (SOLO, FOUR):
             with self.subTest(pcs=len(members)):
                 self._left(members)  # A01 keeps the word's thread; the party is at A02

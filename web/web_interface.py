@@ -3527,6 +3527,15 @@ def handle_user_input(data):
         'queue_size': user_input_queue.qsize()
     })
 
+# TABLETOP MODE: Tell the requesting page before the synchronous save/load barrier.
+def _announce_pending_chapter(operation: str) -> None:
+    if after_move.has_work() or after_move.running():
+        emit('system_message', {
+            'content': f"Finishing your last chapter before {operation}. This can take a minute.",
+        })
+        socketio.sleep(0)
+
+
 @socketio.on('action')
 def handle_action(data):
     """Handle direct action requests from the UI (save, load, reset)."""
@@ -3562,6 +3571,7 @@ def handle_action(data):
             manager = SaveGameManager()
             description = parameters.get("description", "")
             save_mode = parameters.get("saveMode", "essential")
+            _announce_pending_chapter("saving")
             success, message = manager.create_save_game(description, save_mode)
             if success:
                 # TABLETOP MODE: Archive auto-zip trigger for save_mode=full
@@ -3630,6 +3640,7 @@ def handle_action(data):
             save_folder = parameters.get("saveFolder")
             # TABLETOP MODE: Module-aware restore routing for global save catalog
             source_module = parameters.get("sourceModule") or parameters.get("module")
+            _announce_pending_chapter("loading")
 
             # TABLETOP MODE: Route to global restore when module is provided;
             # otherwise preserve legacy saveFolder-only behavior.
@@ -3654,6 +3665,7 @@ def handle_action(data):
             from updates.save_game_manager import SaveGameManager
             manager = SaveGameManager()
             zip_name = parameters.get("zipName")
+            _announce_pending_chapter("loading")
 
             # TABLETOP MODE: Restore from validated archive zip path
             success, message = manager.restore_save_game_archive(zip_name)

@@ -115,7 +115,10 @@ class CoreChatInventoryContract(unittest.TestCase):
             node for node in ast.walk(main_loop)
             if isinstance(node, ast.If) and ast.unparse(node.test) == "terminal_llm_failure"
         )
-        self.assertEqual(ast.unparse(terminal_guard.body[0]), "continue")
+        self.assertEqual(
+            [ast.unparse(statement) for statement in terminal_guard.body],
+            ["world_weaver.on_turn_rejected()", "continue"],
+        )
         exhaustion_guard = next(
             node for node in ast.walk(main_loop)
             if isinstance(node, ast.If) and "not valid_response_received" in ast.unparse(node.test)

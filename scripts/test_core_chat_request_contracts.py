@@ -1140,6 +1140,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     status_events = []
                     processed = []
                     lost_thread_lines = []
+                    weaver = mock.Mock()
 
                     def invoke_generation(*args, **kwargs):
                         namespace = {
@@ -1199,6 +1200,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "retry_count": 0,
                             "terminal_llm_failure": False,
                             "valid_response_received": False,
+                            "world_weaver": weaver,
                             "ai_response_content": "STALE FAILED RESPONSE",
                             "is_valid": False,
                             "validation_reason": "",
@@ -1266,6 +1268,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     self.assertEqual(saves, [earlier])
                     self.assertEqual(status_events, ["ready"])
                     self.assertEqual(lost_thread_lines, ["shown"])
+                    weaver.on_turn_rejected.assert_called_once_with()
                     self.assertEqual(processed, ['{"narration":"fresh-next-input"}'])
                     if owner == "generation":
                         self.assertEqual((facade.generation_calls, facade.validation_calls), (2, 1))
