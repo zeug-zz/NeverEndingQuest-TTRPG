@@ -689,6 +689,40 @@ class CompanionDamageFactsTests(unittest.TestCase):
                 self.assertIn("Companions MAY finish foes", prompt)
                 self.assertNotIn("must leave:", prompt)
 
+    def test_passing_players_direct_a_companion_finish_for_one_and_four_pcs(self):
+        line = "Python fact: finish %s this turn: Scout Kira attack 1 (Bow) against it now"
+        for pcs in (1, 4):
+            with self.subTest(pcs=pcs):
+                turn = self.scenario(pcs)
+                turn.encounter["creatures"][0]["currentHitPoints"] = 1
+                turn.encounter["creatures"][1]["currentHitPoints"] = 1
+                self.assertNotIn("Python fact: finish", self.prompt(turn))
+                turn.pc_phase_event_ledger = []
+                prompt = self.prompt(turn)
+                self.assertIn(line % "Giant Rat_1", prompt)
+                # One die fells one foe only.
+                self.assertEqual(1, prompt.count("Python fact: finish"))
+                turn.encounter["openingEnemyBatchPending"] = True
+                self.assertNotIn("Python fact: finish", self.prompt(turn))
+                del turn.encounter["openingEnemyBatchPending"]
+                turn.encounter["creatures"][-1]["status"] = "charmed"
+                self.assertNotIn("Python fact: finish", self.prompt(turn))
+                # Two weapons on one die with different hit lists still fell one foe.
+                turn = self.scenario(pcs)
+                turn.pc_phase_event_ledger = []
+                for foe in turn.encounter["creatures"][:2]:
+                    foe["currentHitPoints"] = 1
+                self.sheets["Scout Kira"]["attacksAndSpellcasting"].append(
+                    {"name": "Dagger", "attackBonus": 0, "damageDice": "1d4", "damageBonus": 1})
+                turn.encounter["preroll_cache"]["rolls"] = turn.encounter["preroll_cache"][
+                    "rolls"].replace("available: Bow)", "available: Bow or Dagger)")
+                self.assertEqual(1, self.prompt(turn, "Giant Rat_2: 14").count(
+                    "Python fact: finish"))
+                turn = self.scenario(pcs, dice=(1,))
+                turn.encounter["creatures"][0]["currentHitPoints"] = 1
+                turn.pc_phase_event_ledger = []
+                self.assertNotIn("Python fact: finish", self.prompt(turn))
+
     def test_two_companions_cumulative_damage_uses_initiative_order(self):
         turn = self.scenario(pool="1,2,3,4,5,6")
         turn.encounter["creatures"][0]["currentHitPoints"] = 19
