@@ -74,6 +74,11 @@ def in_job() -> bool:
     return getattr(_local, "job", None) is not None
 
 
+def owns_game() -> bool:
+    """Whether this thread is running the game loop."""
+    return _game_owner is threading.current_thread()
+
+
 @contextmanager
 def writing() -> Iterator[None]:
     """Guard scratch/cache writes against work that has already expired."""
@@ -320,7 +325,7 @@ def _abandon(job: _Job) -> None:
 
 
 def _can_apply() -> bool:
-    return _game_paused.is_set() or _game_owner is threading.current_thread()
+    return _game_paused.is_set() or owns_game()
 
 
 def _apply_finished(through: Optional[_Job] = None) -> None:
@@ -437,7 +442,7 @@ def start(
     work: Compute, early: Optional[Apply] = None, *,
     key: Optional[TransitionKey] = None, journal_key: Optional[str] = None,
 ) -> bool:
-    """Queue compute; TABLETOP MODE: journal-only jobs leave held departures alone."""
+    """Queue compute; TABLETOP MODE: non-history jobs leave held departures alone."""
     global _deferred
     with _state_lock:
         if key is not None and any(job.key == key for job in _jobs):

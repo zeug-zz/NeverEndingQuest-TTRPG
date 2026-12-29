@@ -12,19 +12,23 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
+from core.managers import after_move
 from core.memory import memory_ingest
 from utils.llm_router import llm
 from core.memory.journal_pages import read_journal_pages
 from core.memory.memory_db import init_memory_db
 from core.memory.memory_ingest import backfill_memory_db_from_histories
-from updates import save_game_manager
+from updates import plot_update, save_game_manager
 
 MODULE = "Test_Mod"
 BASE = f"modules/{MODULE}"
 DIARY = "data/players_diary.md"
 BOOKMARK = "data/players_diary_bookmark.json"
+QUESTS = f"{BASE}/player_quests_{MODULE}.json"
 
 SAVED_ESSENTIAL = {
     "party_tracker.json",
@@ -293,6 +297,84 @@ class DiaryRestoreTests(SaveFixtureCase):
         self.assertFalse(os.path.exists(DIARY))
         self.assertFalse(os.path.exists(BOOKMARK))
         self.assertEqual(["saved beat"], [p["summary"] for p in read_journal_pages()])
+
+
+class QuestRefreshSaveLoadTests(SaveFixtureCase):
+    """Save and Load drain the background quest rewrite before they act."""
+
+    def test_save_pressed_at_once_then_load_keeps_the_loaded_game(self):
+        for pcs in DiaryRestoreTests.PARTIES:
+            with self.subTest(pcs=len(pcs)):
+                self.check_save_and_load(pcs)
+                shutil.rmtree("modules")
+
+    def check_save_and_load(self, pcs):
+        self.build(pcs)
+        plot = f"{BASE}/module_plot.json"
+        _write(plot, json.dumps({"plotPoints": [{"id": "P1"}]}))
+        _write(QUESTS, '{"quests": {}}')
+        manager = save_game_manager.SaveGameManager()
+        ok, message = manager.create_save_game("before quest")
+        self.assertTrue(ok, message)
+        old_folder = Path(manager.last_save_path).name
+        destination = Path(manager.get_save_directory(), "quest_save")
+        destination.mkdir(exist_ok=True)
+        release = Event()
+
+        def model(*, task, messages, **kwargs):
+            status = "completed" if "completed" in messages[-1]["content"] else "in progress"
+            if task == "plot_update":
+                return json.dumps({"P1": {"status": status}})
+            self.assertTrue(after_move.in_job())
+            self.assertTrue(release.wait(5), "formatting blocked the plot update")
+            return json.dumps({"P1": status})
+
+        def published():
+            return json.loads(_read(QUESTS))["quests"]
+
+        @after_move.gameplay
+        def run_game():
+            def held_departure():
+                self.fail("quest refresh took the held departure")
+
+            after_move.defer(lambda: None, prepare=held_departure, room=(MODULE, "A1", "L1"))
+            for status in ("in progress", "completed"):
+                plot_update.update_plot("P1", status, "", "module_plot.json")
+            self.assertTrue(after_move.deferred())
+            self.assertEqual(published(), {})
+            after_move.flush()
+            self.assertFalse(after_move.has_work())
+            release.set()
+            with patch.object(manager, "_create_save_directory", return_value=str(destination)):
+                ok, message = manager.create_save_game("after quest")
+            self.assertTrue(ok, message)
+            self.assertEqual(published()["P1"]["playerDescription"], "completed")
+            saved = json.loads((destination / plot).read_text(encoding="utf-8"))
+            self.assertEqual(saved["plotPoints"][0]["status"], "completed")
+
+            release.clear()
+            plot_update.update_plot("P1", "completed", "", "module_plot.json")
+            release.set()
+            with patch.object(manager, "_save_current_game_first", return_value=None):
+                ok, message = manager.restore_save_game_global(MODULE, old_folder)
+            self.assertTrue(ok, message)
+            loaded = _read(plot), _read(QUESTS)
+            after_move.apply_ready()
+            self.assertEqual((_read(plot), _read(QUESTS)), loaded)
+            self.assertEqual(json.loads(loaded[0]), {"plotPoints": [{"id": "P1"}]})
+
+        with (
+            patch.object(plot_update, "load_schema", return_value={}),
+            patch.object(llm, "call", side_effect=model),
+            patch.object(after_move, "model_slot", wraps=after_move.model_slot) as slot,
+        ):
+            try:
+                run_game()
+            finally:
+                release.set()
+                after_move.join(5)
+        self.assertEqual(slot.call_count, 3)
+        self.assertFalse(after_move.take_reload())
 
 
 class LoadWithoutMemoryPackageTests(SaveFixtureCase):

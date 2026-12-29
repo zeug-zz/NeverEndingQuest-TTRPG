@@ -209,16 +209,19 @@ def format_quest_batch(quests_to_format):
         return None
 
 
-def format_quests_for_player(module_name):
+def format_quests_for_player(module_name, plot_data=None, write=None):
     """
     Main function to format all active/completed quests for a module
     
     Args:
         module_name (str): Name of the module
+        plot_data (dict): Plot snapshot; read from disk when omitted
+        write (callable): Replaces safe_write_json to hold back publication
         
     Returns:
         bool: Success or failure
     """
+    write = write or safe_write_json
     try:
         normalized_module = _normalize_module_name(module_name)
         info(
@@ -230,7 +233,7 @@ def format_quests_for_player(module_name):
         path_manager = ModulePathManager(normalized_module)
         plot_path = path_manager.get_plot_path()
         
-        plot_data = safe_read_json(plot_path)
+        plot_data = plot_data or safe_read_json(plot_path)
         if not plot_data:
             error(f"FAILURE: Could not load plot data for {normalized_module}", category="quest_formatting")
             return False
@@ -261,7 +264,7 @@ def format_quests_for_player(module_name):
             debug("No active or completed quests to format", category="quest_formatting")
             # Still save an empty player quests file
             player_quests_path = _get_player_quests_path(normalized_module)
-            return safe_write_json(player_quests_path, player_quests)
+            return write(player_quests_path, player_quests)
         
         debug(f"Found {len(quests_to_format)} quests to format", category="quest_formatting")
         
@@ -321,7 +324,7 @@ def format_quests_for_player(module_name):
         # Save the player quests file
         player_quests_path = _get_player_quests_path(normalized_module)
         
-        if safe_write_json(player_quests_path, player_quests):
+        if write(player_quests_path, player_quests):
             info(f"SUCCESS: Saved player-friendly quests to {player_quests_path}", category="quest_formatting")
             return True
         else:
