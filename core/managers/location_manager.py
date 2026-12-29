@@ -316,7 +316,6 @@ def _apply_departure_area(path: str, module: str, area_id: str,
     if not (occupied.module and occupied.area_id and occupied.location_id):
         raise ValueError("Cannot apply departure with no authoritative current room")
     applied = False
-    from core.managers.world_weaver import protect_walked_npcs  # TABLETOP MODE
     travelers = traveling_names(tracker)
     live_rooms = current["locations"].copy()  # TABLETOP MODE: compare with the area as read.
     for index, room in enumerate(live_rooms):
@@ -326,7 +325,6 @@ def _apply_departure_area(path: str, module: str, area_id: str,
         if occupied == RoomRef(module.replace(" ", "_"), area_id, room_id):
             continue
         rewritten_room = dict(changed[room_id])
-        protect_walked_npcs(module.replace(" ", "_"), area_id, current, room_id, rewritten_room)
         block_traveling_additions(room, rewritten_room, travelers, live_rooms)
         current["locations"][index] = rewritten_room
         applied = True

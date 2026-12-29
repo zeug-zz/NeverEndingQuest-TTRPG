@@ -679,24 +679,6 @@ def _render(record: dict[str, Any], now: str) -> Optional[str]:
     return block
 
 
-def protect_walked_npcs(module: str, area_id: str, area: dict, room_id: str, rewritten: dict) -> None:
-    """A narration-only rewrite cannot materialize a walked person from another room."""
-    if not isinstance(rewritten.get("npcs"), list) or not os.path.exists(STATE_FILE):
-        return
-    records = (_load_state() or {}).get("records", {})
-    prefix = _key(module, area_id, "")
-    walked = {moved["name"] for key, record in records.items()
-              if key.startswith(prefix) and isinstance(record, dict)
-              and isinstance(moved := record.get("moved"), dict)
-              and isinstance(moved.get("name"), str)}
-    if not walked:
-        return
-    blocked = {person_name(npc) for room in area["locations"]
-               if room["locationId"] != room_id for npc in room.get("npcs", [])
-               if person_name(npc) in walked}
-    rewritten["npcs"] = [npc for npc in rewritten["npcs"] if person_name(npc) not in blocked]
-
-
 # TABLETOP MODE: canonical absence is standing context, not the turn's news.
 def _departure(record: dict[str, Any], here: RoomRef) -> str:
     moved = record.get("moved")

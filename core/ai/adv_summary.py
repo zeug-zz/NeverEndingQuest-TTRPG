@@ -343,10 +343,6 @@ def update_location_json(adventure_summary, location_info, current_area_id_from_
                 debug_print(f"File keys: {list(all_locations.keys())}")
                 sys.exit(f"Fatal: 'locations' array missing from area file")
             
-            # TABLETOP MODE: narration cannot put a walked person back.
-            from core.managers.world_weaver import protect_walked_npcs
-            protect_walked_npcs(path_manager.module_name, current_area_id_from_main,
-                                all_locations, location_info["locationId"], updated_location)
             debug_print(f"Locations count: {len(all_locations.get('locations', []))}")
             debug_print(f"Looking for location name: {location_info.get('name')}")
             
