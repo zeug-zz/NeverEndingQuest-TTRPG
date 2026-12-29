@@ -100,9 +100,9 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
         }
         area = {"locations": [
             location,
-            {"locationId": "L02", "name": "Smugglers' Cellar"},
+            {"locationId": "L02", "name": "Smugglers' Cellar", "npcs": ["Hatch Keeper"]},
             {"locationId": "L03", "name": "Market"},
-            {"locationId": "L04", "name": "Royal Vault", "secret": True},
+            {"locationId": "L04", "name": "Royal Vault", "secret": True, "npcs": ["Vault Keeper"]},
             {"locationId": "L05", "name": "Secret Garden"},
         ]}
         notes = [
@@ -110,6 +110,8 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
             for members in PARTIES
         ]
         self.assertEqual(notes[0], notes[1])
+        self.assertNotIn("Keeper", notes[0])
+        self.assertNotIn("only on arrival", notes[0])
         lines = dict(line.split(": ", 1) for line in notes[0].splitlines() if ": " in line)
         self.assertEqual(lines["Landmarks"], "Old Well (By the bank); A hidden chest under the bench.")
         self.assertEqual(lines["Doors"], "Oak Door.")

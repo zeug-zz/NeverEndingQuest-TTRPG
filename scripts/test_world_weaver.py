@@ -612,7 +612,9 @@ class WordTravelsTests(_TempCampaign):
             self.assertNotIn(self.HEADER, self._move("A03", members, time="10:59:59"))
             block = self._move("A04", members, time="12:00:00")
             for text in (self.HEADER, "Place A01", "A passing peddler", GOOD["who"],
-                         GOOD["sign"], "unconfirmed", "heard it from the carrier", "not fact",
+                         GOOD["sign"], "unconfirmed", "heard from the carrier", "not fact",
+                         "Answer the player first", "in THIS reply", "in one sentence",
+                         "If nobody is present, leave it unsaid",
                          "Player statements and game state win", "Take no game action"):
                 self.assertIn(text, block)
             for hidden in (GOOD["wants"], GOOD["discover"]):
