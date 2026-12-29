@@ -456,7 +456,7 @@ class CombatEnemyNarrationTests(unittest.TestCase):
         self.assertEqual(first, build_enemy_batch_template_narration(first_batch))
         self.assertIn("the fourth wolf", first.casefold())
         self.assertIn("bolt", first)
-        self.assertRegex(first, r"(?:out of the fight|ends the fight|fight is over|fight no further)")
+        self.assertRegex(first, r"(?:lies still|crumples|topples|drops|goes down|to the ground)")
         self.assertIn(f"{original.target.name} is down.", first)
         self.assertNotRegex(first, r"\b(?:dead|killed)\b")
 

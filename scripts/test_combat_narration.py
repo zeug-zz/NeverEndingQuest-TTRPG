@@ -20,6 +20,12 @@ from core.combat.multi_pc import manager as multi_pc_manager
 from utils import combat_pc_action_parser as parser
 
 
+FLAT_OR_FALSE = (
+    r"\b(?:its|he|his|she|her|they|their|bloodied|finds the mark|out of the fight|"
+    r"fight is over|telling|cleanly|decisive|blood|fur|bone|armou?r|dead|dies|killed)\b"
+)
+
+
 class ForbiddenSideEffect(BaseException):
     """Fatal guard used to catch writes or network activity in these tests."""
 
@@ -117,7 +123,7 @@ class TestCombatNarrationParity(unittest.TestCase):
             self.assertRegex(line, r"\barrow\b")
             self.assertIn("Alder", line)
             self.assertIn("the fourth wolf", line.lower())
-            self.assertNotRegex(line, r"\b(?:it|its|he|she|they)\b")
+            self.assertNotRegex(line, r"\b(?:its|he|she|they)\b")
 
     def test_four_pc_weapon_context_does_not_follow_the_active_tab(self):
         encounter, party, manager = self._fight(4)
@@ -141,11 +147,11 @@ class TestCombatNarrationParity(unittest.TestCase):
             )
             self.assertTrue(parser.apply_pc_phase_parse_result(parsed, manager, encounter, None, "briar"))
             _, spoken, _, _ = manager.handle_combat_command("/dmg 9", encounter, "briar")
-            self.assertRegex(spoken, r"\b(?:throw|thrown|toss)\b")
+            self.assertRegex(spoken, r"\b(?:throw|hurls|weapon)\b")
             _, spoken, _, _ = manager.handle_combat_command(
                 "/att wolf_4 9 fire bolt", encounter, "cinder"
             )
-            self.assertRegex(spoken, r"\b(?:spell|magic)\b")
+            self.assertRegex(spoken, r"\b(?:spell|magic|power|[Ll]ight)\b")
             self.assertNotRegex(spoken, r"\b(?:arrow|bolt)\b")
             _, spoken, _, _ = manager.handle_combat_command("/att wolf_4 9", encounter, "dawn")
             self.assertIn("Dawn", spoken)
@@ -153,10 +159,10 @@ class TestCombatNarrationParity(unittest.TestCase):
 
     def test_all_kinds_cycle_six_distinct_safe_lines_per_outcome(self):
         weapons = {
-            "Longbow": "arrow", "Heavy Crossbow": "bolt", "Javelin": "throw|thrown|toss",
-            "Greatsword": "blade|cut", "Warhammer": "blow|swing|weapon|strike|thump",
-            "Eldritch Blast": "spell|magic", "Unarmed Strike": "unarmed|bare|weapon",
-            None: "attack|hit|miss|mark|catches",
+            "Longbow": "arrow", "Heavy Crossbow": "bolt", "Javelin": "throw|hurls|weapon",
+            "Greatsword": "blade|cut|steel|edge", "Warhammer": "blow|swing|weapon|thump|hammers|impact",
+            "Eldritch Blast": "spell|magic|power|light|shudder", "Unarmed Strike": "blow|strike|lashes",
+            None: "attack|actor|rush|connects|misses|reeling|stop|meet|alder",
         }
         for weapon, terms in weapons.items():
             for outcome, args in {
@@ -176,17 +182,27 @@ class TestCombatNarrationParity(unittest.TestCase):
                     for line in lines:
                         self.assertIn("Alder", line)
                         self.assertIn("Lord Voss", line)
-                        self.assertRegex(line, rf"\b(?:{terms})\b")
-                        self.assertNotRegex(line, r"\b(?:it|its|he|she|they|dead|killed)\b")
-                        self.assertNotRegex(line.lower(), r"\b(?:a arrow|an bolt)\b")
+                        self.assertRegex(line.lower(), rf"\b(?:{terms})")
+                        self.assertNotRegex(line.lower(), FLAT_OR_FALSE)
+                        self.assertNotRegex(line.lower(), r"\b(?:a arrow|a bolt|an bolt)\b")
                         self.assertIs(line.isascii(), True)
-                    if outcome == "bloodied":
-                        self.assertTrue(all("bloodied" in line for line in lines))
 
-        self.assertEqual(
-            narration.render_attack_line(None, "Wolf", "Alder", "bite"),
-            "Wolf's attack finds the mark on Alder.",
-        )
+    def test_each_cell_has_six_lines_with_varied_openings(self):
+        for kind, outcomes in narration._ATTACK_LINES.items():
+            for outcome, lines in outcomes.items():
+                with self.subTest(kind=kind, outcome=outcome):
+                    self.assertEqual(len(set(lines)), 6)
+                    openings = [line.split()[0].replace("'s", "") for line in lines]
+                    self.assertLessEqual(max(map(openings.count, openings)), 2)
+                    for line in lines:
+                        self.assertNotRegex(line.lower(), FLAT_OR_FALSE)
+
+    def test_every_sentence_starts_with_a_capital_for_a_common_monster(self):
+        for _ in range(6):
+            line = narration.render_attack_line(
+                "capitals", "Alder", "the wolf", "longbow", hp_before=5, hp_after=0, max_hp=5,
+            )
+            self.assertNotRegex(line, r"(?:^|\. )[a-z]")
 
     def test_encounter_id_varies_the_first_line_and_reproduces_it_in_fresh_state(self):
         def starting_lines():
