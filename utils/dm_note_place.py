@@ -24,6 +24,8 @@ def _exit_label(exit_fact: AuthoredExit) -> str:
         return f"{way.rstrip('.')} (unexplored)" if way else "Unexplored way"
     travel_id = exit_fact["travel_id"]
     label = f"{name} [{travel_id}]" if travel_id else name
+    if exit_fact["arrival_npcs"]:
+        label += f" (there: {', '.join(exit_fact['arrival_npcs'])})"
     return f"{label} via {way.rstrip('.')}" if way else label
 
 
@@ -50,5 +52,7 @@ def format_dm_note_place(place: dict[str, Any]) -> str:
     lines.append(f"Exits: {'; '.join(exits) or 'None listed'}.")
     if concealed:
         lines.append(f"Concealed (Narrator only, reveal when found): {'; '.join(concealed)}.")
+    if any(exit_fact["arrival_npcs"] for exit_fact in place["exits"]):
+        lines.append("Use 'there' names only on arrival; the party does not know them before then.")
     lines.append("Players and narrator may invent colour and detail; narration alone creates no route.")
     return sanitize_text("\n".join(lines))

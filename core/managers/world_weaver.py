@@ -549,13 +549,13 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
     if word_due and not fresh:
         if offer:
             pending["offered"] = True
+        # TABLETOP MODE: give the player their answer before relaying the hearsay.
         word = (
             "=== WORD FROM ELSEWHERE (Narrator-only; unconfirmed) ===\n"
             "Place: {place}; carrier: {carrier}; who: {who}; sign: {sign}\n"
-            "Let someone present who would talk pass this on as unconfirmed hearsay: "
-            "they heard it from the carrier, who need not be here. "
-            "If nobody present would tell it, leave it unsaid; "
-            "it is not fact. Player statements and game state win. "
+            "Answer the player first, then in THIS reply have one person present say it in one sentence "
+            "as unconfirmed hearsay they heard from the carrier, who need not be here. "
+            "If nobody is present, leave it unsaid. It is not fact. Player statements and game state win. "
             "Take no game action because of it."
         ).format(**pending)
         return (block + "\n\n" if block else "") + word[:_MAX_BLOCK_CHARS], True
