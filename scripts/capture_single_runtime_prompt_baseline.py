@@ -34,8 +34,8 @@ STATIC_PROMPT_ASSETS = {
         "byte_length": 74726,
     },
     "prompts/combat/combat_sim_prompt_multipc_compressed.txt": {
-        "sha256": "c7cd95b931f3038facf5819f570138db15a0d7504e7bb09b7ef992d9c8a15d93",
-        "byte_length": 34238,
+        "sha256": "d3f6214632f9bec32e2bc778153086a9a0976783562794d6419a577ffda34ca6",
+        "byte_length": 34522,
     },
 }
 

@@ -387,6 +387,7 @@
   exit: "MANDATORY when all enemies dead/unconscious/defeated (including fled creatures)",
   exit_rule: "Call exit when ALL enemies have status dead/unconscious/defeated - even for trivial encounters, training fights, or when creatures flee peacefully",
   flee_handling: "Creature that successfully escapes battlefield -> status='defeated' -> then call exit when all resolved",
+  leaving: "The one exception to the exit rules: when the whole party has clearly left the fight or the enemies have let them go, call exit with parameters {\"reason\":\"party_left\"} and leave living enemies as they are; anyone still fighting or down means the party has NOT left.",
   non_threatening: "Even harmless/training encounters (e.g., snow rat) MUST call exit when encounter concludes",
   npc_damage: "Allied NPCs: use updateCharacterInfo for HP/ammo",
   request_roll: "Prefer requestRoll for player-facing saving throws, ability checks, skill checks, and concentration saves. Stop after issuing requestRoll.",

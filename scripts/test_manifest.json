@@ -1030,6 +1030,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_combat_party_left_exit.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_combat_persistence_phase_stages.py",
       "kind": "unittest",
       "tier": "core",
