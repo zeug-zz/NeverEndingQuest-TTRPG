@@ -608,6 +608,10 @@ def build_multi_pc_dm_note(
     # --- MECHANICAL STATE SECTION ---
     dm_note_parts.append("=== MECHANICAL STATE [CURRENT TURN] ===")
     dm_note_parts.append("NARRATIVE MEMORY MAY BE STALE - USE THESE VALUES AS TRUTH:")
+    dm_note_parts.append(
+        "For your judgement only: do not say hit point numbers or restate where a follower stands "
+        "unless it changes or a player asks. Wounds show in how people move, not in numbers."
+    )
     for pc_name in party_members:
         if pc_name in characters_data:
             pc_data = characters_data[pc_name]

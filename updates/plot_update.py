@@ -7,6 +7,8 @@ import json
 import re
 from jsonschema import validate, ValidationError
 import time
+from functools import partial
+from uuid import uuid4
 
 # Import OpenAI usage tracking (safe - won't break if fails)
 try:
@@ -16,6 +18,7 @@ except:
     USAGE_TRACKING_AVAILABLE = False
     def track_response(r): pass
 
+from core.managers import after_move
 from utils.module_path_manager import ModulePathManager
 from utils.file_operations import safe_write_json, safe_read_json
 from utils.enhanced_logger import debug, info, warning, error, set_script_name
@@ -151,6 +154,23 @@ def update_party_tracker(plot_point_id, new_status, plot_impact, plot_filename):
 
     debug(f"STATE_CHANGE: Party tracker updated for plot point {plot_point_id}", category="plot_updates")
 
+def _compute_quest_refresh(module_name, plot_data):
+    """TABLETOP MODE: Format in an after-move job; only the callback writes."""
+    from utils.quest_player_formatter import format_quests_for_player
+
+    held = []
+    with after_move.model_slot():
+        format_quests_for_player(module_name, plot_data, write=lambda *args: held.append(args) or True)
+    if not held:
+        return None
+
+    def publish():
+        if not safe_write_json(*held[0]):
+            raise OSError(f"Could not save player quests file: {held[0][0]}")
+
+    return publish
+
+
 def update_plot(plot_point_id_param, new_status_param, plot_impact_param, plot_filename_param, max_retries=3): # Renamed params
     normalized_status_param = normalize_plot_status(new_status_param)
     try:
@@ -244,12 +264,18 @@ Examples:
 
             debug(f"STATE_CHANGE: Plot information updated for plot point {plot_point_id_param}", category="plot_updates")
             
-            # Generate player-friendly quest descriptions
+            # TABLETOP MODE: Only the projection is deferred, never the plot write.
             try:
                 from utils.quest_player_formatter import format_quests_for_player
                 if current_module:
                     debug(f"QUEST_FORMAT: Updating player-friendly quests for module {current_module}", category="plot_updates")
-                    format_quests_for_player(current_module)
+                    if after_move.owns_game() and not after_move.in_job():
+                        after_move.start(
+                            partial(_compute_quest_refresh, current_module, plot_info_data),
+                            journal_key=f"quests:{uuid4()}",
+                        )
+                    else:
+                        format_quests_for_player(current_module)
             except Exception as e:
                 warning(f"QUEST_FORMAT: Failed to update player-friendly quests: {e}", category="plot_updates")
             

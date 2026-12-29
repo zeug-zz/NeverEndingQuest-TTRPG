@@ -614,14 +614,21 @@ def parse_pc_phase_action(
             changes_parts.append(f"{actor_name} expended a {slot_label} spell slot")
 
         changes_text = ". ".join(changes_parts) + "."
-        narration = _pick_template(
-            [actor_name, "magic_missile", len(allocations)],
-            [
-                f"{actor_name} gestures and arcane darts streak unerringly to their marks.",
-                f"Silvery darts fly from {actor_name}'s hand, each finding its target with precision.",
-                f"{actor_name} speaks the incantation, and shimmering missiles race unerringly home.",
-            ],
-        )
+        # TABLETOP MODE: Describe the combined result once per target.
+        damage_by_target = {}
+        for alloc in allocations:
+            name = alloc["target"]["name"]
+            damage_by_target[name] = damage_by_target.get(name, 0) + alloc["damage"]
+        narration_lines = []
+        for name, damage in damage_by_target.items():
+            target = next(alloc["target"] for alloc in allocations if alloc["target"]["name"] == name)
+            hp = target["hp"]
+            narration_lines.append(combat_narration.render_encounter_attack(
+                encounter_data, actor_name, name, "Magic Missile", actor_sheet=caster_state,
+                hp_before=hp, hp_after=hp - damage if isinstance(hp, int) else None,
+                max_hp=target["max_hp"],
+            ))
+        narration = " ".join(narration_lines)
 
         total_dmg = sum(a["damage"] for a in allocations)
         target_list = ", ".join(a["target"]["name"] for a in allocations)
@@ -908,13 +915,8 @@ def parse_pc_phase_action(
             })
         else:
             # MISS - use deterministic miss path
-            miss_narration = _pick_template(
-                ["attack_miss", actor_name, target["name"], attack_roll, target_ac],
-                [
-                    f"{actor_name}'s attack cuts empty air as {target['name']} slips just outside the strike.",
-                    f"{actor_name} commits to the blow, but {target['name']} twists away.",
-                    f"{target['name']} jerks aside, and {actor_name}'s attack scrapes harmlessly past.",
-                ],
+            miss_narration = combat_narration.render_encounter_attack(
+                encounter_data, actor_name, target["name"], weapon_name, missed=True,
             )
             result.update({
                 "handled": True,
@@ -1086,8 +1088,8 @@ def apply_pc_phase_parse_result(
         except Exception:
             pass
 
-    if weapon_name:
-        multi_pc_manager.last_attack_weapon = weapon_name
+    if kind in {"weapon_attack_hit", "weapon_attack_miss"}:
+        multi_pc_manager.remember_attack_weapon(actor_name, weapon_name)
 
     # Record ledger event
     ledger_event = result.get("ledger_event")

@@ -12,11 +12,18 @@ import os
 import pathlib
 import socket
 import unittest
+from collections import OrderedDict
 from unittest import mock
 
 from core.combat import narration
 from core.combat.multi_pc import manager as multi_pc_manager
 from utils import combat_pc_action_parser as parser
+
+
+FLAT_OR_FALSE = (
+    r"\b(?:its|he|his|she|her|they|their|bloodied|finds the mark|out of the fight|"
+    r"fight is over|telling|cleanly|decisive|blood|fur|bone|armou?r|dead|dies|killed)\b"
+)
 
 
 class ForbiddenSideEffect(BaseException):
@@ -71,59 +78,162 @@ class TestCombatNarrationParity(unittest.TestCase):
         empty_seed_index = hashlib.sha1(b"").digest()[0] % len(templates)
         self.assertEqual(narration.select_deterministic_template([], templates), templates[empty_seed_index])
 
-    def test_multi_pc_facade_uses_shared_chooser_and_keeps_private_patch_point(self):
-        with mock.patch.object(narration, "select_deterministic_template", return_value="shared") as chooser:
-            result = multi_pc_manager._build_fast_path_narration(
-                "attack_miss", "Acheron", "Goblin", weapon_name="axe", roll=9, ac=15
-            )
-        self.assertEqual(result, "shared")
-        chooser.assert_called_once()
-        self.assertEqual(
-            multi_pc_manager._build_fast_path_narration(
-                "attack_miss", "Acheron", "Goblin", weapon_name="axe", roll=9, ac=15
-            ),
-            "Acheron's axe cuts empty air as Goblin slips just outside the strike.",
-        )
-        with mock.patch.object(multi_pc_manager, "_select_deterministic_template", return_value="patched"):
-            self.assertEqual(
-                multi_pc_manager._build_fast_path_narration(
-                    "attack_miss", "Acheron", "Goblin", weapon_name="axe", roll=9, ac=15
-                ),
-                "patched",
-            )
+    def _fight(self, size):
+        names = ["Alder", "Briar", "Cinder", "Dawn"][:size]
+        encounter = {
+            "encounterId": f"fight-line-party-{size}",
+            "creatures": [
+                {"name": name.lower(), "type": "player", "currentHitPoints": 20}
+                for name in names
+            ] + [{
+                "name": "Wolf_4", "monsterType": "Wolf", "type": "enemy",
+                "armorClass": 15, "currentHitPoints": 20, "maxHitPoints": 20,
+                "status": "alive",
+            }],
+        }
+        manager = multi_pc_manager.MultiPCCombatManager()
+        manager._state.pc_states.update({
+            name: multi_pc_manager.PCCombatState(name, current_hp=20, max_hp=20) for name in names
+        })
+        manager.initialize_turn_queue(encounter)
+        return encounter, {"partyMembers": names}, manager
 
-    def test_natural_language_parser_uses_shared_chooser_and_keeps_private_patch_point(self):
-        encounter = {"creatures": [{"name": "Goblin", "type": "enemy", "armorClass": 15}]}
-        party = {"partyMembers": ["Acheron"]}
-        with mock.patch.object(narration, "select_deterministic_template", return_value="shared") as chooser:
-            result = parser.parse_pc_phase_action(
-                "attack goblin roll 9 with axe", encounter, party, "Acheron"
+    def test_solo_slash_and_natural_language_share_the_miss_rotation(self):
+        encounter, party, manager = self._fight(1)
+        sheet = {"name": "Alder", "attacksAndSpellcasting": [{"name": "Longbow", "type": "ranged"}]}
+        lines = []
+        with mock.patch.object(narration, "safe_read_json", return_value=sheet):
+            for _ in range(3):
+                feedback, spoken, log, handled = manager.handle_combat_command(
+                    "/att wolf_4 9 longbow", encounter, "alder"
+                )
+                self.assertTrue(handled)
+                self.assertIn("Miss. (Rolled 9 vs AC 15)", feedback)
+                parsed = parser.parse_pc_phase_action(
+                    "attack Wolf_4 roll 9 with longbow", encounter, party, "alder"
+                )
+                self.assertEqual(parsed["log_msg"], log)
+                lines.extend((spoken, parsed["spoken_narration"]))
+            _, next_line, _, _ = manager.handle_combat_command(
+                "/att wolf_4 9 longbow", encounter, "alder"
             )
-        self.assertEqual(result["spoken_narration"], "Dungeon Master: shared")
-        chooser.assert_called_once()
-        with mock.patch.object(parser, "_pick_template", return_value="patched"):
+        self.assertEqual(len(set(lines)), 6)
+        self.assertIn(next_line, lines)
+        for line in lines:
+            self.assertRegex(line, r"\barrow\b")
+            self.assertIn("Alder", line)
+            self.assertIn("the fourth wolf", line.lower())
+            self.assertNotRegex(line, r"\b(?:its|he|she|they)\b")
+
+    def test_four_pc_weapon_context_does_not_follow_the_active_tab(self):
+        encounter, party, manager = self._fight(4)
+        sheets = {
+            "alder": {"name": "Alder", "attacksAndSpellcasting": [{"name": "Longbow", "type": "ranged"}]},
+            "briar": {"name": "Briar", "attacksAndSpellcasting": [{"name": "Dagger", "type": "ranged"}]},
+            "cinder": {"name": "Cinder", "attacksAndSpellcasting": [{"name": "Fire Bolt", "type": "ranged"}]},
+            "dawn": {"name": "Dawn"},
+        }
+        with mock.patch.object(
+            narration, "safe_read_json", side_effect=lambda path: sheets.get(pathlib.Path(path).stem)
+        ):
+            manager.handle_combat_command("/att wolf_4 18 longbow", encounter, "alder")
+            _, spoken, _, _ = manager.handle_combat_command("/dmg 1", encounter, "briar")
+            self.assertIn("Briar", spoken)
+            self.assertNotIn("arrow", spoken)
+            _, spoken, _, _ = manager.handle_combat_command("/dmg 1", encounter, "alder")
+            self.assertIn("arrow", spoken)
             parsed = parser.parse_pc_phase_action(
-                "attack goblin roll 9 with axe",
-                encounter,
-                party,
-                "Acheron",
+                "attack Wolf_4 roll 18 with dagger", encounter, party, "briar"
             )
-        self.assertEqual(parsed["spoken_narration"], "Dungeon Master: patched")
+            self.assertTrue(parser.apply_pc_phase_parse_result(parsed, manager, encounter, None, "briar"))
+            _, spoken, _, _ = manager.handle_combat_command("/dmg 9", encounter, "briar")
+            self.assertRegex(spoken, r"\b(?:throw|hurls|weapon)\b")
+            _, spoken, _, _ = manager.handle_combat_command(
+                "/att wolf_4 9 fire bolt", encounter, "cinder"
+            )
+            self.assertRegex(spoken, r"\b(?:spell|magic|power|[Ll]ight)\b")
+            self.assertNotRegex(spoken, r"\b(?:arrow|bolt)\b")
+            _, spoken, _, _ = manager.handle_combat_command("/att wolf_4 9", encounter, "dawn")
+            self.assertIn("Dawn", spoken)
+            self.assertNotRegex(spoken, r"\b(?:throw|arrow|spell|blade)\b")
 
-    def test_multi_pc_attack_and_damage_output_matches_legacy_templates(self):
-        self.assertEqual(
-            multi_pc_manager._build_fast_path_narration(
-                "attack_miss", "Acheron", "Goblin", weapon_name="axe", roll=9, ac=15
-            ),
-            "Acheron's axe cuts empty air as Goblin slips just outside the strike.",
-        )
-        self.assertEqual(
-            multi_pc_manager._build_fast_path_narration(
-                "damage", "Acheron", "Goblin", weapon_name="axe", amount=5,
-                hp_before=7, hp_after=2, status_text="alive",
-            ),
-            "Goblin reels under Acheron's blow, its defense breaking for a dangerous moment.",
-        )
+    def test_all_kinds_cycle_six_distinct_safe_lines_per_outcome(self):
+        weapons = {
+            "Longbow": "arrow", "Heavy Crossbow": "bolt", "Javelin": "throw|hurls|weapon",
+            "Greatsword": "blade|cut|steel|edge", "Warhammer": "blow|swing|weapon|thump|hammers|impact",
+            "Eldritch Blast": "spell|magic|power|light|shudder", "Unarmed Strike": "blow|strike|lashes",
+            None: "attack|actor|rush|connects|misses|reeling|stop|meet|alder",
+        }
+        for weapon, terms in weapons.items():
+            for outcome, args in {
+                "miss": {"missed": True}, "hit": {"hp_after": 14},
+                "bloodied": {"hp_after": 8}, "last": {"hp_after": 0},
+            }.items():
+                with self.subTest(weapon=weapon, outcome=outcome):
+                    lines = [
+                        narration.render_attack_line(
+                            f"test-{weapon}-{outcome}", "Alder", "Lord Voss", weapon,
+                            hp_before=20, max_hp=20, **args,
+                        )
+                        for _ in range(7)
+                    ]
+                    self.assertEqual(len(set(lines[:6])), 6)
+                    self.assertEqual(lines[0], lines[-1])
+                    for line in lines:
+                        self.assertIn("Alder", line)
+                        self.assertIn("Lord Voss", line)
+                        self.assertRegex(line.lower(), rf"\b(?:{terms})")
+                        self.assertNotRegex(line.lower(), FLAT_OR_FALSE)
+                        self.assertNotRegex(line.lower(), r"\b(?:a arrow|a bolt|an bolt)\b")
+                        self.assertIs(line.isascii(), True)
+
+    def test_each_cell_has_six_lines_with_varied_openings(self):
+        for kind, outcomes in narration._ATTACK_LINES.items():
+            for outcome, lines in outcomes.items():
+                with self.subTest(kind=kind, outcome=outcome):
+                    self.assertEqual(len(set(lines)), 6)
+                    openings = [line.split()[0].replace("'s", "") for line in lines]
+                    self.assertLessEqual(max(map(openings.count, openings)), 2)
+                    for line in lines:
+                        self.assertNotRegex(line.lower(), FLAT_OR_FALSE)
+
+    def test_every_sentence_starts_with_a_capital_for_a_common_monster(self):
+        for _ in range(6):
+            line = narration.render_attack_line(
+                "capitals", "Alder", "the wolf", "longbow", hp_before=5, hp_after=0, max_hp=5,
+            )
+            self.assertNotRegex(line, r"(?:^|\. )[a-z]")
+
+    def test_encounter_id_varies_the_first_line_and_reproduces_it_in_fresh_state(self):
+        def starting_lines():
+            with mock.patch.object(narration, "_FIGHT_COUNTS", OrderedDict()):
+                return [
+                    narration.render_attack_line(
+                        f"opening-{number}", "Alder", "Lord Voss", "longbow", missed=True
+                    )
+                    for number in range(12)
+                ]
+
+        first = starting_lines()
+        self.assertGreater(len(set(first)), 1)
+        self.assertEqual(starting_lines(), first)
+
+    def test_common_monster_ordinals_preserve_multiword_names_and_possessives(self):
+        for name, monster_type, expected in (
+            ("Wolf", "Wolf", "the wolf"),
+            ("Wolf_1", "Wolf", "the first wolf"),
+            ("Wolf_4", "Wolf", "the fourth wolf"),
+            ("Wolf_20", "Wolf", "the twentieth wolf"),
+            ("Wolf_21", "Wolf", "the wolf 21"),
+            ("Corrupted Cave Fisher", "Corrupted Cave Fisher", "the corrupted cave fisher"),
+            ("Corrupted Cave Fisher_12", "Corrupted Cave Fisher", "the twelfth corrupted cave fisher"),
+            ("Lord Voss", "Knight", "Lord Voss"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(narration.combatant_display_name(name, "enemy", monster_type), expected)
+        wolf = narration.combatant_display_name("Wolf_4", "enemy", "Wolf")
+        self.assertTrue(narration.render_attack_line(None, wolf, "Alder", "longbow", missed=True)
+                        .startswith("The fourth wolf's arrow"))
 
     def test_parser_magic_missile_healing_and_movement_narration_parity(self):
         encounter = {
@@ -146,23 +256,12 @@ class TestCombatNarrationParity(unittest.TestCase):
             movement = parser.parse_pc_phase_action(
                 "move north", encounter, party, "Acheron"
             )
-        self.assertEqual(
-            missile["spoken_narration"],
-            "Dungeon Master: Acheron speaks the incantation, and shimmering missiles race unerringly home.",
-        )
+        self.assertRegex(missile["spoken_narration"], r"Acheron.*spell.*Goblin")
         self.assertEqual(
             healing["spoken_narration"],
             "Dungeon Master: A warm radiance flows from Acheron into Merisiel, mending injuries.",
         )
         self.assertEqual(movement["spoken_narration"], "Dungeon Master: Acheron move north.")
-
-        miss = parser.parse_pc_phase_action(
-            "attack goblin roll 9 with axe", encounter, party, "Acheron"
-        )
-        self.assertEqual(
-            miss["spoken_narration"],
-            "Dungeon Master: Acheron's attack cuts empty air as Goblin slips just outside the strike.",
-        )
 
     def test_publication_emits_legacy_line_then_flushes(self):
         events = []

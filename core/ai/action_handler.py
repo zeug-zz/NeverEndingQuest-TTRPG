@@ -1733,13 +1733,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                             except OSError:
                                 pass
                             # C1.2: Return explicit error status instead of silent continue
-                            # Reset status and return error to prevent fake combat continuation
-                            try:
-                                from core.managers.status_manager import status_ready
-
-                                status_ready()
-                            except Exception:
-                                pass
                             print(
                                 "[DEBUG ACTION_HANDLER] ========== CREATE ENCOUNTER END - NO ENEMIES ==========\n"
                             )
@@ -1897,12 +1890,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                         f"TABLETOP MODE: Combat simulation startup failed for encounter '{encounter_id}'",
                         category="combat_processing",
                     )
-                    try:
-                        from core.managers.status_manager import status_ready
-
-                        status_ready()
-                    except Exception:
-                        pass
                     return {
                         "status": "error",
                         "error_message": "Combat could not start because another combat session is already active. Continue the current encounter.",
@@ -2021,13 +2008,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     print(
                         "[DEBUG ACTION_HANDLER] ========== CREATE ENCOUNTER END WITH ERROR ==========\n"
                     )
-                    # Reset status on error
-                    try:
-                        from core.managers.status_manager import status_ready
-
-                        status_ready()
-                    except Exception:
-                        pass
             else:
                 print(
                     f"[DEBUG ACTION_HANDLER] FAILED! Encounter was not created successfully"
@@ -2039,12 +2019,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                 )
                 # C1.2: Return explicit error status instead of silent continue
                 # TABLETOP MODE: 3.1 Enrich error message with missing monster details
-                try:
-                    from core.managers.status_manager import status_ready
-
-                    status_ready()
-                except Exception:
-                    pass
                 # Extract missing monster info from builder output
                 error_detail = "Combat encounter creation failed."
                 if result.stdout:
@@ -2090,12 +2064,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
             print("Error output:", e.stderr)
             print("Standard output:", e.stdout)
             # C1.2: Return explicit error status on subprocess failure
-            try:
-                from core.managers.status_manager import status_ready
-
-                status_ready()
-            except Exception:
-                pass
             return _encounter_builder_failure(
                 conversation_history, f"Combat builder subprocess failed: {e}", builder_succeeded, e.stdout or "",
             )
@@ -2105,12 +2073,6 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
 
             traceback.print_exc()
             # C1.2: Return explicit error status on unexpected exception
-            try:
-                from core.managers.status_manager import status_ready
-
-                status_ready()
-            except Exception:
-                pass
             return _encounter_builder_failure(conversation_history, f"Unexpected error during encounter creation: {e}", builder_succeeded)
 
     elif action_type == ACTION_UPDATE_TIME:
@@ -2619,29 +2581,11 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                         "error_message": f"Character update exception for {character_name}: {str(e)}"
                     },
                 )
-            finally:
-                # Always reset status after character update completes
-                try:
-                    from core.managers.status_manager import status_ready
-
-                    status_ready()
-                    debug(
-                        "STATE_CHANGE: Status reset after character update",
-                        category="character_updates",
-                    )
-                except Exception:
-                    pass
+            # TABLETOP MODE: Only the input boundary signals ready, not an action.
         else:
             print(
                 "ERROR: No character name provided and no player found in party tracker."
             )
-            # Reset status even if no character was found
-            try:
-                from core.managers.status_manager import status_ready
-
-                status_ready()
-            except Exception:
-                pass
             return create_return(
                 status="error",
                 needs_update=False,
@@ -2839,22 +2783,6 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                 except Exception as e:
                     print(f"WARNING: Module created but stitching failed: {e}")
 
-                # Reset processing status to ready
-                try:
-                    from core.managers.status_manager import status_ready
-
-                    status_ready()
-                    debug(
-                        "STATE_CHANGE: Status reset to ready",
-                        category="session_management",
-                    )
-                except Exception as e:
-                    error(
-                        f"FAILURE: Error resetting status",
-                        exception=e,
-                        category="session_management",
-                    )
-
                 # Signal module creation complete
                 dm_note = f"Dungeon Master Note: New module '{module_name}' has been successfully created and integrated into the world. You may now guide the party to this new adventure."
                 conversation_history.append({"role": "user", "content": dm_note})
@@ -2882,43 +2810,11 @@ Please use a valid location that exists in the current area ({current_area_id}) 
             else:
                 print(f"ERROR: Failed to create module")
 
-                # Reset status even on failure
-                try:
-                    from core.managers.status_manager import status_ready
-
-                    status_ready()
-                    debug(
-                        "STATE_CHANGE: Status reset after failure",
-                        category="session_management",
-                    )
-                except Exception as e:
-                    error(
-                        f"FAILURE: Error resetting status after failure",
-                        exception=e,
-                        category="session_management",
-                    )
-
         except Exception as e:
             print(f"ERROR: Exception while creating module: {str(e)}")
             import traceback
 
             traceback.print_exc()
-
-            # Reset status on exception
-            try:
-                from core.managers.status_manager import status_ready
-
-                status_ready()
-                debug(
-                    "STATE_CHANGE: Status reset after exception",
-                    category="session_management",
-                )
-            except Exception as status_e:
-                error(
-                    f"FAILURE: Error resetting status after exception",
-                    exception=status_e,
-                    category="session_management",
-                )
 
     elif action_type == ACTION_ESTABLISH_HUB:
         debug(
@@ -3502,31 +3398,9 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                                 maybe_create_long_rest_journal_checkpoint,
                             )
 
-                            checkpoint_result = (
-                                maybe_create_long_rest_journal_checkpoint(
-                                    conversation_history,
-                                    party_tracker_data,
-                                )
+                            maybe_create_long_rest_journal_checkpoint(
+                                conversation_history, party_tracker_data
                             )
-                            checkpoint_status = str(
-                                checkpoint_result.get("status", "unknown")
-                            ).strip()
-
-                            if checkpoint_status == "written":
-                                info(
-                                    "REST: Long-rest journal checkpoint appended",
-                                    category="character_updates",
-                                )
-                            elif checkpoint_status in {"duplicate", "no_delta"}:
-                                debug(
-                                    f"REST: Long-rest journal checkpoint skipped ({checkpoint_status})",
-                                    category="character_updates",
-                                )
-                            else:
-                                warning(
-                                    f"REST: Long-rest journal checkpoint degraded ({checkpoint_status})",
-                                    category="character_updates",
-                                )
                         except Exception as journal_error:
                             warning(
                                 f"REST: Long-rest journal checkpoint failed open: {journal_error}",
@@ -3808,6 +3682,8 @@ def _process_character_rest(
     try:
         from utils.file_operations import safe_read_json
         from updates.update_character_info import (
+            _find_class_feature_entry,
+            _normalize_spell_slot_level,
             update_character_info,
             find_character_file_fuzzy,
         )
@@ -3876,8 +3752,16 @@ def _process_character_rest(
             "exhaustion_reduced": False,
         }
 
-        # Build update actions list
+        # TABLETOP MODE: Keep the original prose for the structured-op fallback.
         update_actions = []
+        resource_ops = []
+        prose_only = False
+        target_name = matched_name or character_name
+        is_pc = _normalize_party_character_identity(target_name) in {
+            _normalize_party_character_identity(pc)
+            for pc in party_tracker_data.get("partyMembers", [])
+        }
+        role = "player" if is_pc else character_data.get("character_role")
 
         # Check if character is a Warlock (for short rest spell slot recovery)
         character_class = character_data.get("class", "").lower()
@@ -3894,15 +3778,11 @@ def _process_character_rest(
             if current_hp < max_hp:
                 rest_ops.append({"op": "hp_delta", "delta": max_hp - current_hp})
                 results["hp_restored"] = max_hp - current_hp
-            role = character_data.get("character_role")
-            if (_normalize_party_character_identity(character_name) in
-                {_normalize_party_character_identity(pc) for pc in party_tracker_data.get("partyMembers", [])}
-                and character_data.get("hitDiceRemaining", character_data["level"]) != character_data["level"]):
+            if is_pc and character_data.get("hitDiceRemaining", character_data["level"]) != character_data["level"]:
                 from utils.character_ops_routing import HitDiceBalance
                 rest_ops.append(HitDiceBalance(op="hit_dice_balance", value=character_data["level"]))
-                role = "player"
             if rest_ops and not update_character_info(
-                matched_name or character_name, "", character_role=role, ops=rest_ops
+                target_name, "", character_role=role, ops=rest_ops
             ):
                 warning(
                     f"REST: Failed to restore hit points for {character_name}",
@@ -3935,6 +3815,8 @@ def _process_character_rest(
                         update_actions.append(
                             f"Restores {slots_diff} level {level_key.replace('level', '')} spell slot(s)"
                         )
+                        resource_ops.append({"op": "spell_slot_delta", "level": level_key, "delta": slots_diff})
+                        prose_only |= _normalize_spell_slot_level(level_key) != level_key
                         results["spell_slots_restored"] += slots_diff
 
         # Handle class features that refresh on rest
@@ -3957,23 +3839,20 @@ def _process_character_rest(
                     update_actions.append(
                         f"Refreshes {feature_name} usage ({current_uses} -> {max_uses})"
                     )
+                    resource_ops.append({"op": "feature_usage_set", "feature": feature_name, "current": max_uses})
+                    prose_only |= _find_class_feature_entry(class_features, feature_name) is not feature
                     results["features_reset"].append(feature_name)
 
         # Handle exhaustion reduction (long rest only)
         if rest_type == "long":
-            condition_affected = character_data.get("condition_affected", [])
-            exhaustion_present = False
-
             # Schema: condition_affected is list[string], not list[dict]
-            for condition in condition_affected:
-                if isinstance(condition, str) and condition.lower().startswith(
-                    "exhaustion"
-                ):
-                    exhaustion_present = True
-                    break
-
-            if exhaustion_present:
+            exhaustion = [
+                condition for condition in character_data.get("condition_affected", [])
+                if isinstance(condition, str) and condition.lower().startswith("exhaustion")
+            ]
+            if exhaustion:
                 update_actions.append("Removes exhaustion condition")
+                resource_ops.extend({"op": "condition_remove", "condition": condition} for condition in exhaustion)
                 results["exhaustion_reduced"] = True
 
         # Execute updates via update_character_info
@@ -3983,8 +3862,11 @@ def _process_character_rest(
                 update_actions
             )
 
-            # Call update_character_info which will handle the actual file update
-            success = update_character_info(character_name, combined_action)
+            # Ambiguous targets stay on the legacy prose path, not the ops router.
+            success = update_character_info(
+                target_name, combined_action, character_role=role,
+                ops=None if prose_only else resource_ops,
+            )
 
             if success:
                 debug(

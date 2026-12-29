@@ -219,6 +219,34 @@ class PublishQueueTests(unittest.TestCase):
 
 
 class TravelPublicationTests(unittest.TestCase):
+    def test_rest_checkpoint_leaves_departure_for_the_move_job(self):
+        from core.ai import cumulative_summary
+
+        for party_size in (1, 4):
+            with self.subTest(pcs=party_size), _game(_Stub(), party_size), mock.patch.object(
+                cumulative_summary, "generate_enhanced_summary_from_messages", return_value="Rest page"
+            ):
+                _move("A01", "A02", defer=True)
+                history = [{"role": "user", "content": "[fixture turn]"},
+                           {"role": "assistant", "content": "[fixture reply]"}]
+                try:
+                    self.assertEqual(cumulative_summary.maybe_create_long_rest_journal_checkpoint(
+                        history, _read(TRACKER)
+                    ), "queued")
+                    self.assertTrue(after_move.deferred())
+                    _arrive()
+                    main._queue_after_move(_read(HISTORY), _read(TRACKER))
+                    self.assertFalse(after_move.deferred())
+                finally:
+                    after_move.join(WAIT)
+                self.assertTrue(after_move.take_reload())
+                self.assertEqual(
+                    [entry["checkpoint"]["kind"] for entry in _read(JOURNAL)["entries"]],
+                    ["long_rest", "transition"],
+                )
+                self.assertEqual(_read(AREA)["locations"][0]["monsters"], [])
+                self.assertEqual(_snapshots(), [])
+
     def test_summarized_latest_transition_does_not_queue_older_visits(self):
         with _scene(1) as history:
             history[2:2] = [

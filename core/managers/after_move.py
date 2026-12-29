@@ -34,13 +34,16 @@ class Abandoned(BaseException):
 
 
 class _Job:
-    def __init__(self, key: Optional[TransitionKey], room: Optional[RoomKey]) -> None:
+    def __init__(
+        self, key: Optional[TransitionKey], room: Optional[RoomKey], journal_key: Optional[str]
+    ) -> None:
         self.lock = threading.RLock()
         self.done = threading.Event()
         self.abandoned = threading.Event()
         self.deadline = time.monotonic() + LIMIT_SECONDS
         self.key = key
         self.room = room
+        self.journal_key = journal_key
         self.apply: Optional[Apply] = None
 
 
@@ -69,6 +72,11 @@ _reload_due = False
 
 def in_job() -> bool:
     return getattr(_local, "job", None) is not None
+
+
+def owns_game() -> bool:
+    """Whether this thread is running the game loop."""
+    return _game_owner is threading.current_thread()
 
 
 @contextmanager
@@ -209,7 +217,7 @@ def running() -> bool:
 def has_work() -> bool:
     """Whether a barrier may publish work that changes the current history."""
     with _state_lock:
-        return _deferred is not None or bool(_jobs)
+        return _deferred is not None or any(job.journal_key is None for job in _jobs)
 
 
 def pending(key: TransitionKey) -> bool:
@@ -317,7 +325,7 @@ def _abandon(job: _Job) -> None:
 
 
 def _can_apply() -> bool:
-    return _game_paused.is_set() or _game_owner is threading.current_thread()
+    return _game_paused.is_set() or owns_game()
 
 
 def _apply_finished(through: Optional[_Job] = None) -> None:
@@ -338,7 +346,8 @@ def _apply_finished(through: Optional[_Job] = None) -> None:
         try:
             if apply is not None:
                 # Even a partially failed application could have changed disk state.
-                _reload_due = True
+                if job.journal_key is None:
+                    _reload_due = True
                 _run_logged(apply, "Applying after-move results")
         finally:
             with _state_lock:
@@ -430,14 +439,15 @@ def _wait_for_compute(jobs: tuple[_Job, ...], deadline: float) -> None:
 
 
 def start(
-    work: Compute, early: Optional[Apply] = None, *, key: Optional[TransitionKey] = None
-) -> None:
-    """Snapshot held work on the caller, then compute without joining older jobs."""
+    work: Compute, early: Optional[Apply] = None, *,
+    key: Optional[TransitionKey] = None, journal_key: Optional[str] = None,
+) -> bool:
+    """Queue compute; TABLETOP MODE: non-history jobs leave held departures alone."""
     global _deferred
     with _state_lock:
         if key is not None and any(job.key == key for job in _jobs):
-            return
-        held = _deferred
+            return False
+        held = _deferred if journal_key is None else None
     prepare = held.prepare if held is not None else None
     try:
         departure = prepare() if prepare is not None else None
@@ -447,8 +457,8 @@ def start(
             if held is not None:
                 _deferred = None
                 held.taken.set()
-        return
-    job = _Job(key, held.room if held is not None else None)
+        return False
+    job = _Job(key, held.room if held is not None else None, journal_key)
 
     def run() -> None:
         _local.job = job
@@ -481,12 +491,21 @@ def start(
             job.done.set()
 
     with _state_lock:
+        if journal_key is not None and any(
+            queued.journal_key == journal_key and not queued.abandoned.is_set() for queued in _jobs
+        ):
+            return False
         _jobs.append(job)
-        threading.Thread(target=run, name="after-move", daemon=True).start()
+        try:
+            threading.Thread(target=run, name="after-move", daemon=True).start()
+        except RuntimeError:
+            _jobs.pop()
+            raise
         if held is not None:
             # A waiter always sees the held cleanup or the registered job.
             _deferred = None
             held.taken.set()
+    return True
 
 
 def departure_snapshots() -> List[str]:

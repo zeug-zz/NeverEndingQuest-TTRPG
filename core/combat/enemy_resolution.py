@@ -176,6 +176,8 @@ class EnemyResolutionLedger:
     bloodied: tuple[EnemyBloodiedFlag, ...]
     departures: tuple[EnemyDeparture, ...] = ()
     cover_updates: tuple[EnemyCoverUpdate, ...] = ()
+    # TABLETOP MODE: Display metadata, not mechanics or provider prompt input.
+    monster_types: tuple[tuple[CombatantIdentity, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1201,6 +1203,10 @@ def plan_enemy_batch(
             seed=seed,
             entries=tuple(entries),
             bloodied=tuple(bloodied_flags),
+            monster_types=tuple(
+                (identity, creature["monsterType"]) for identity, creature in enemies
+                if isinstance(creature.get("monsterType"), str)
+            ),
         )
     except _Decline as decline:
         return _decline(decline.reason_code, batch_label)

@@ -312,7 +312,7 @@ class CombatEnemyNarrationTests(unittest.TestCase):
         lines = text.splitlines()
         self.assertEqual(len(lines), len(ledger.entries))
         for line, entry in zip(lines, ledger.entries):
-            self.assertIn(entry.actor.name, line)
+            self.assertIn(entry.actor.name.casefold(), line.casefold())
             self.assertIn(entry.target.name, line)
             self.assertIn(
                 f"(Rolled {entry.attack_total} vs AC {entry.armor_class}; "
@@ -437,6 +437,28 @@ class CombatEnemyNarrationTests(unittest.TestCase):
         self.assertIn("critical hit", second_line.casefold())
         self.assertNotIn("20/20 HP", first_line)
         self.assertIn("13/20 HP", second_line)
+
+    def test_template_names_numbered_monsters_and_does_not_kill_a_down_pc(self):
+        ledger = _ledger(1)
+        original = ledger.entries[0]
+        wolf = CombatantIdentity("Wolf_4", "enemy")
+        attack = replace(
+            original, actor=wolf, action_name="Light Crossbow", action_is_ranged=True,
+            hit=True, target_hp_after=0, target_status_after="unconscious",
+        )
+        first_batch = replace(
+            ledger, encounter_id="numbered-narration", entries=(attack,),
+            monster_types=((wolf, "Wolf"),),
+        )
+        first = build_enemy_batch_template_narration(first_batch)
+        second = build_enemy_batch_template_narration(replace(first_batch, round_number=2))
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, build_enemy_batch_template_narration(first_batch))
+        self.assertIn("the fourth wolf", first.casefold())
+        self.assertIn("bolt", first)
+        self.assertRegex(first, r"(?:lies still|crumples|topples|drops|goes down|to the ground)")
+        self.assertIn(f"{original.target.name} is down.", first)
+        self.assertNotRegex(first, r"\b(?:dead|killed)\b")
 
     def test_realistic_correct_multi_enemy_narrations_pass_audit(self):
         same_target = _audit_ledger()

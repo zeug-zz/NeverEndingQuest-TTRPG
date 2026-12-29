@@ -66,6 +66,65 @@ class HitDiceTests(unittest.TestCase):
             )
         return output.getvalue()
 
+    def test_long_rest_restores_resources_without_a_model(self):
+        for size in (1, 4):
+            with self.subTest(pcs=size):
+                self.party(size)
+                spellcasting = create_test_character("Chronos", "Wizard", 4, 25)["spellcasting"]
+                spellcasting["spellSlots"] = {"level1": {"current": 1, "max": 4}}
+                self.write_sheet(
+                    hitDiceRemaining=1,
+                    spellcasting=spellcasting,
+                    classFeatures=[{
+                        "name": "Second Wind", "description": "Test feature",
+                        "usage": {"current": 0, "max": 2, "refreshOn": "shortRest"},
+                    }],
+                    condition="exhaustion",
+                    condition_affected=["exhaustion", "poisoned", "Exhaustion (1)"],
+                )
+                output = self.rest("long")
+                sheet = self.sheet()
+                self.assertEqual(sheet["hitPoints"], 25, output)
+                self.assertEqual(sheet["hitDiceRemaining"], 5)
+                self.assertEqual(sheet["spellcasting"]["spellSlots"]["level1"]["current"], 4)
+                self.assertEqual(sheet["classFeatures"][0]["usage"]["current"], 2)
+                self.assertEqual(sheet["condition_affected"], ["poisoned"])
+                for name in get_party_tracker()["partyMembers"][1:]:
+                    self.assertEqual(self.sheet(name)["hitPoints"], 25)
+
+    def test_character_update_does_not_open_input_mid_turn(self):
+        for size in (1, 4):
+            with self.subTest(pcs=size):
+                self.party(size)
+                with (
+                    patch("core.managers.status_manager.status_ready") as ready,
+                    patch("updates.update_character_effects.update_character_effects"),
+                ):
+                    result = process_action({
+                        "action": "updateCharacterInfo",
+                        "parameters": {"characterName": "Chronos", "ops": [{"op": "hp_delta", "delta": 1}]},
+                    }, get_party_tracker(), {}, [])
+                self.assertTrue(result["needs_update"])
+                self.assertEqual(self.sheet()["hitPoints"], 5)
+                ready.assert_not_called()
+
+    def test_ambiguous_rest_feature_uses_prose_only(self):
+        from core.ai.action_handler import _process_character_rest
+        from updates.update_character_info import get_last_ops_routing_marker
+
+        self.party(1)
+        self.write_sheet(classFeatures=[
+            {"name": "Test Feature", "description": "Feature fixture",
+             "usage": {"current": 0, "max": 1, "refreshOn": "shortRest"}}
+            for _ in range(2)
+        ])
+        with patch("updates.update_character_info.load_conversation_history",
+                   side_effect=RuntimeError("stop before prose model call")) as enter_fallback:
+            _process_character_rest("Chronos", "long", get_party_tracker())
+        enter_fallback.assert_called_once()
+        self.assertEqual(get_last_ops_routing_marker()["reason"], "ops_absent")
+        self.assertEqual(self.sheet()["hitPoints"], 25)
+
     def test_offer_roll_cap_and_save_restore(self):
         self.party(1)
         self.write_sheet(hitDiceRemaining=4)
