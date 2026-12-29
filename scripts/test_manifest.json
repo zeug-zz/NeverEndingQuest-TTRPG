@@ -6067,6 +6067,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_weaver_places.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_web_boundary.py",
       "kind": "unittest",
       "tier": "core",
