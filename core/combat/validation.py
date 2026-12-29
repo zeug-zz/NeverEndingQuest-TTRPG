@@ -692,6 +692,10 @@ def validate_combat_response(
             "the leader) is for the narrator and is never a reason to reject. Still "
             "check damage math, HP and status."
         )})
+        if user_input.strip() == "Enemies turn.":
+            current_validation_entries.append({"role": "system", "content": (
+                "Python fact: A companion may use fewer attack dice than it has; never reject a reply for that."
+            )})
     if multi_pc_manager and authoritative_phase_context is not None:
         try:
             phase_context_json = json.dumps(
