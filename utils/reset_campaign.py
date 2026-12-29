@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from core.managers import after_move  # TABLETOP MODE
 from core.managers import world_weaver
+from utils.scene_follower_state import FOLLOWER_STORE_PATH  # TABLETOP MODE
 from utils.pc_manager import replace_party_tracker_data
 from core.memory.memory_portability import snapshot_memory_db
 from utils.character_state_hygiene import LIFE_TRANSITIONS_FIELD
@@ -402,6 +403,13 @@ def clear_campaign_memory():
         Path(f"data/memory.db{suffix}").unlink(missing_ok=True)
     print("  [PASS] Cleared campaign memory")
 
+def _discard_scene_followers():
+    """TABLETOP MODE: Remove the scene follower store; no follower survives a reset."""
+    if os.path.exists(FOLLOWER_STORE_PATH):
+        os.remove(FOLLOWER_STORE_PATH)
+        print(f"  [PASS] Deleted {FOLLOWER_STORE_PATH}")
+
+
 def perform_reset_logic():
     """The core logic of the reset, without prompts or top-level error handling."""
     after_move.join()  # TABLETOP MODE
@@ -409,6 +417,7 @@ def perform_reset_logic():
     backup_dir = create_backup()
     # TABLETOP MODE: away threads never survive a reset.
     world_weaver.discard()
+    _discard_scene_followers()  # TABLETOP MODE
     after_move.discard_departures()  # TABLETOP MODE
     
     # Phase 2: Reset all modules
@@ -424,6 +433,7 @@ def perform_reset_logic():
     # TABLETOP MODE: again, now that campaign identity is gone, in case the
     # running game wrote between the first discard and here.
     world_weaver.discard()
+    _discard_scene_followers()  # TABLETOP MODE
     
     # Phase 4: Clear all generated files
     clear_all_files()
