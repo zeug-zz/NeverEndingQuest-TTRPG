@@ -34,7 +34,11 @@ from scripts.core_chat_test_safety import arm_process_tripwires
 _PROCESS_TRIPWIRES = arm_process_tripwires()
 
 from scripts.test_llm_router import ProviderTripwire
-from core.combat.turn import CombatRetryDependencies, CombatRetryInputs, run_combat_provider_retry_stage
+from core.combat.turn import (
+    CombatRetryDependencies, CombatRetryInputs, party_withdrawal_requested,
+    run_combat_provider_retry_stage,
+)
+from utils.combat_pc_action_parser import PARTY_WITHDRAWAL_FACT
 
 
 class ExternalWriteDenied(BaseException):
@@ -151,6 +155,47 @@ class CombatRetryStageTests(unittest.TestCase):
         self.assertLessEqual(len(self.calls["provider"]), 5)
         self.assertEqual(len(self.calls["provider"]), 1)
         self.assertEqual(self.history, [{"role": "system", "content": "seed"}, {"role": "user", "content": "attack"}])
+
+    def test_withdrawal_uses_durable_round_and_roster(self):
+        typed = "Let's get out of here, everyone run!"
+        for count in (1, 4):
+            with self.subTest(count=count):
+                encounter = {"combat_round": 3, "creatures": [
+                    {"type": "player", "name": f"PC {i}", "currentHitPoints": 4}
+                    for i in range(count)
+                ]}
+                self.assertTrue(party_withdrawal_requested(typed, "PC 0", encounter, []))
+                encounter["creatures"][0]["status"] = "unconscious"
+                self.assertFalse(party_withdrawal_requested(typed, "PC 0", encounter, []))
+                encounter["creatures"][0]["status"] = "alive"
+                encounter["creatures"].append({
+                    "type": "npc", "name": "Companion", "currentHitPoints": 0,
+                })
+                self.assertFalse(party_withdrawal_requested(typed, "PC 0", encounter, []))
+                encounter["creatures"].pop()
+                stay = [{"combat_stay": {"actor": "pc_1", "round": 3}}]
+                self.assertEqual(party_withdrawal_requested(typed, "PC 0", encounter, stay), count == 1)
+                encounter["combat_round"] = 4
+                self.assertTrue(party_withdrawal_requested(typed, "PC 0", encounter, stay))
+                encounter["combat_round"] = 3
+                if count == 4:
+                    encounter["creatures"][1].update(status="defeated", defeatReason="fled", currentHitPoints=0)
+                self.assertTrue(party_withdrawal_requested(typed, "PC 0", encounter, stay))
+                self.assertTrue(party_withdrawal_requested(
+                    typed, "PC 0", encounter, [{"combat_stay": {"actor": "pc_0", "round": 3}}],
+                ))
+
+    def test_withdrawal_fact_is_outbound_only_and_reaches_the_retry_validator(self):
+        self.replies = [json.dumps({
+            "narration": "The party leaves.",
+            "actions": [{"action": "exit", "parameters": {"reason": "party_left"}}],
+        })]
+        inputs = replace(self.inputs, user_input_text="Everyone run!", party_withdrawal=True)
+        self.assertTrue(self._run_guarded(inputs).valid_response)
+        sent = self.calls["provider"][0]["messages"]
+        self.assertIn({"role": "system", "content": PARTY_WITHDRAWAL_FACT}, sent)
+        self.assertTrue(self.calls["validation"][0][1]["party_withdrawal"])
+        self.assertNotIn({"role": "system", "content": PARTY_WITHDRAWAL_FACT}, self.history)
 
     def test_invalid_json_feedback_is_local_and_ordered_before_recovery(self):
         self.replies = ["not-json", '{"narration":"recovered","actions":[]}']
@@ -622,6 +667,7 @@ class CombatRetryStageTests(unittest.TestCase):
                     "user_input_text": source_inputs.user_input_text,
                     "temperature_used": None,
                     "monster_templates": {},
+                    "normal_turn": SimpleNamespace(party_withdrawal=False),
                     "len": len,
                     "session": SimpleNamespace(bind_history=lambda value: forbidden("history")),
                     "initial_conversation_length": len(source_inputs.conversation_history),
@@ -780,10 +826,11 @@ class CombatRetryStageTests(unittest.TestCase):
             usage_tracking_available=True,
         )
 
-        def actual_validator(response, encounter, user_input, history, *, multi_pc_manager):
+        def actual_validator(response, encounter, user_input, history, *, multi_pc_manager, party_withdrawal):
             return validate_combat_response(
                 response, encounter, user_input, conversation_history=history,
                 multi_pc_manager=multi_pc_manager, dependencies=validation_deps,
+                party_withdrawal=party_withdrawal,
             )
 
         dependencies = replace(

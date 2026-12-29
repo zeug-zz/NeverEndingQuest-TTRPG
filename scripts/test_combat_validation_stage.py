@@ -1003,6 +1003,23 @@ class CombatValidationStageTests(unittest.TestCase):
         self.assertEqual(encounter, encounter_before)
         self.assertEqual(trusted_history, history_before)
 
+    def test_party_withdrawal_fact_is_in_the_validator_request(self):
+        from utils.combat_pc_action_parser import PARTY_WITHDRAWAL_FACT
+
+        for withdrawal in (False, True):
+            with self.subTest(withdrawal=withdrawal):
+                deps, calls = _dependencies()
+                validate_combat_response(
+                    '{"narration":"The party leaves.","actions":[{"action":"exit",'
+                    '"parameters":{"reason":"party_left"}}]}',
+                    {"encounterId": "FIXTURE", "creatures": []}, "Everyone run!",
+                    dependencies=deps, party_withdrawal=withdrawal,
+                )
+                self.assertEqual(
+                    {"role": "system", "content": PARTY_WITHDRAWAL_FACT}
+                    in calls["provider"][0]["messages"], withdrawal,
+                )
+
     def test_companion_guidance_is_never_a_validator_reject_reason(self):
         note = "Python fact: companion conduct guidance"
         for pcs in (1, 4):

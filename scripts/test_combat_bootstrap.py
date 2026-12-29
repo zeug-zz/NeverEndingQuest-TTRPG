@@ -246,7 +246,7 @@ class CombatBootstrapTests(unittest.TestCase):
         self.assertNotIn(b"[PC_LIST]", asset_bytes)
         self.assertEqual(
             hashlib.sha256(asset_bytes).hexdigest(),
-            "af9615d1ab1e25744f1e7dc695fcfbb8fcb6d800434855026677a26d843a4dce",
+            "a991177e144022fbf453996db52502eeeea8a57a1ebc654039bafe9f24758c8c",
         )
 
         party_shapes = (
@@ -412,7 +412,7 @@ class CombatBootstrapTests(unittest.TestCase):
             events.append(("temperature", validation_attempt))
             return temperature - 0.1 * validation_attempt
 
-        def validate(response, encounter, prompt, history, *, multi_pc_manager):
+        def validate(response, encounter, prompt, history, *, multi_pc_manager, party_withdrawal=False):
             validations.append((response, encounter, prompt, history, multi_pc_manager))
             events.append(("validate", prompt))
             if isinstance(validation, list):

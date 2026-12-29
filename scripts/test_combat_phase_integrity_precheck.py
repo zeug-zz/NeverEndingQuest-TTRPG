@@ -81,6 +81,25 @@ def _build_already_applied_history(target: str = "Goblin Scout", amount: int = 1
 class TestCombatPhaseIntegrityPrecheck(unittest.TestCase):
     """Deterministic phase-integrity checks and fail-open behavior."""
 
+    def test_authorized_party_exit_allows_out_of_turn_departure_but_not_attack(self):
+        from utils.combat_phase_integrity_precheck import validate_combat_phase_integrity_precheck
+
+        encounter = _build_encounter()
+        encounter["creatures"].append({"type": "player", "name": "Acheron", "currentHitPoints": 5})
+        phase = _base_phase_state(forbidden_actors=["Acheron"])
+        response = _build_response(
+            narration="Acheron moves away with the party.",
+            actions=[{"action": "exit", "parameters": {"reason": "party_left"}}],
+        )
+        self.assertFalse(validate_combat_phase_integrity_precheck(response, encounter, phase)[0])
+        phase["party_withdrawal"] = True
+        self.assertTrue(validate_combat_phase_integrity_precheck(response, encounter, phase)[0])
+        encounter["creatures"][-1]["status"] = "dying"
+        self.assertIn("is down", validate_combat_phase_integrity_precheck(response, encounter, phase)[1])
+        encounter["creatures"][-1]["status"] = "alive"
+        response["plan"] = "Acheron moves away. Acheron attacks."
+        self.assertIn("forbidden actor", validate_combat_phase_integrity_precheck(response, encounter, phase)[1])
+
     def test_forbidden_actor_action_fails(self):
         from utils.combat_phase_integrity_precheck import validate_combat_phase_integrity_precheck
 

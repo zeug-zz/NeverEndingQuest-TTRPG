@@ -1453,11 +1453,14 @@ def validate_combat_response(
     user_input: str,
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     multi_pc_manager: Any = None,
+    *,
+    party_withdrawal: bool = False,
 ) -> Any:
     from core.combat.validation import validate_combat_response as validate_stage
     return validate_stage(
         response, encounter_data, user_input, conversation_history, multi_pc_manager,
         dependencies=_build_combat_validation_dependencies(),
+        party_withdrawal=party_withdrawal,
     )
 
 
@@ -4233,6 +4236,7 @@ def _run_combat_simulation_internal(encounter_id, party_tracker_data, location_i
                  diagnostic_temperature=temperature_used,
                  # TABLETOP MODE: The enemy-turn check reads attack facts.
                  monster_templates=monster_templates,
+                 party_withdrawal=normal_turn.party_withdrawal,
              ),
             _build_combat_retry_dependencies(),
         )

@@ -319,7 +319,8 @@ def _complete_enemy_batch_handoff(response_json: Dict[str, Any], phase_state: Di
 
 
 def _find_forbidden_actor_action(
-    text: str, forbidden_actors: List[str]
+    text: str, forbidden_actors: List[str],
+    withdrawing_actors: frozenset[str] = frozenset(),
 ) -> Optional[Dict[str, Any]]:
     """Find a bounded, syntactically attributed forbidden actor action."""
     for actor_name in forbidden_actors:
@@ -342,6 +343,9 @@ def _find_forbidden_actor_action(
                     action_match = _PLANNED_ACTOR_ACTION_TAIL.match(suffix)
             if not action_match:
                 continue
+            if (_normalize_name_key(trimmed) in withdrawing_actors
+                    and action_match.group("verb").lower() in {"move", "moves"}):
+                continue
             start = max(actor_match.start() - 6, 0)
             end = min(actor_match.end() + action_match.end() + 48, len(text))
             return {
@@ -353,9 +357,11 @@ def _find_forbidden_actor_action(
     return None
 
 
-def _has_forbidden_actor_action(text: str, forbidden_actors: List[str]) -> Optional[str]:
+def _has_forbidden_actor_action(
+    text: str, forbidden_actors: List[str], withdrawing_actors: frozenset[str]
+) -> Optional[str]:
     """Return actor name only when the same classifier attributes an action."""
-    match = _find_forbidden_actor_action(text, forbidden_actors)
+    match = _find_forbidden_actor_action(text, forbidden_actors, withdrawing_actors)
     return match["name"] if match else None
 
 
@@ -434,9 +440,21 @@ def _declares_party_left(response_json: Dict[str, Any]) -> bool:
     )
 
 
-# TABLETOP MODE: A member at 0 HP has not left; the dead hold nobody back.
-def _down_party_member(response_json: Dict[str, Any], encounter_data: Dict[str, Any]) -> str:
-    """Name a living party member at 0 HP after this reply, else an empty string."""
+# TABLETOP MODE: A down member has not left; dead or departed allies hold nobody back.
+def party_combatants(encounter_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Return party combatants still in the encounter, including down allies."""
+    return [
+        creature for creature in encounter_data.get("creatures", [])
+        if isinstance(creature, dict) and creature.get("type") in {"player", "npc"}
+        and str(creature.get("status", "")).strip().lower() not in {
+            "dead", "departed", "fled", "escaped", "inactive",
+        }
+        and creature.get("defeatReason") != "fled"
+    ]
+
+
+def down_party_member(response_json: Dict[str, Any], encounter_data: Dict[str, Any]) -> str:
+    """Name a down party member after this reply, else an empty string."""
     damage: Dict[str, int] = {}
     for action in response_json.get("actions", []):
         if not isinstance(action, dict) or action.get("action") != "updateCharacterInfo":
@@ -449,14 +467,14 @@ def _down_party_member(response_json: Dict[str, Any], encounter_data: Dict[str, 
             if isinstance(op_item, dict) and op_item.get("op") == "hp_delta":
                 damage[key] = damage.get(key, 0) + (_strict_int(op_item.get("delta")) or 0)
 
-    for creature in encounter_data.get("creatures", []):
-        if not isinstance(creature, dict) or creature.get("type") not in ("player", "npc"):
-            continue
-        if str(creature.get("status", "")).strip().lower() == "dead":
-            continue
-        hp_value = _strict_int(creature.get("currentHitPoints"))
+    for creature in party_combatants(encounter_data):
+        hp_value = _strict_int(creature.get("currentHitPoints", creature.get("hitPoints")))
         name = str(creature.get("name", ""))
-        if hp_value is not None and hp_value + damage.get(_normalize_name_key(name), 0) <= 0:
+        status = str(creature.get("status", "")).strip().lower()
+        conditions = creature.get("conditions")
+        if (status in {"unconscious", "dying", "stable"}
+                or (isinstance(conditions, list) and "unconscious" in conditions)
+                or (hp_value is not None and hp_value + damage.get(_normalize_name_key(name), 0) <= 0)):
             return name
     return ""
 
@@ -642,7 +660,13 @@ def validate_combat_phase_integrity_precheck(
     # Guard 1: Forbidden phase actor actions.
     forbidden_actors = phase_state.get("forbidden_actors")
     if isinstance(forbidden_actors, list) and forbidden_actors:
-        offending_actor = _has_forbidden_actor_action(combined_text, forbidden_actors)
+        # A trusted group exit can narrate allies moving out, not taking attacks.
+        withdrawing_actors = frozenset()
+        if phase_state.get("party_withdrawal") is True and _declares_party_left(response_json):
+            withdrawing_actors = frozenset(
+                _normalize_name_key(row.get("name")) for row in party_combatants(encounter_data)
+            )
+        offending_actor = _has_forbidden_actor_action(combined_text, forbidden_actors, withdrawing_actors)
         if offending_actor:
             return False, (
                 "Combat phase integrity precheck failed: "
@@ -671,7 +695,7 @@ def validate_combat_phase_integrity_precheck(
     if _has_exit_action(response_json):
         has_living_hostiles = _encounter_has_living_hostiles(encounter_data)
         if has_living_hostiles is True and _declares_party_left(response_json):
-            down = _down_party_member(response_json, encounter_data)
+            down = down_party_member(response_json, encounter_data)
             if down:
                 return False, (
                     "Combat phase integrity precheck failed: the party has not left while "

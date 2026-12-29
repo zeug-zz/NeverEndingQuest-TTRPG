@@ -88,7 +88,9 @@ _DUMMY_CONFIG.OPENAI_API_KEY = "DUMMY_OPENAI_KEY_FOR_PC_ACTION_PARSER_TEST"
 _DUMMY_CONFIG.OPENROUTER_API_KEY = "DUMMY_OPENROUTER_KEY_FOR_PC_ACTION_PARSER_TEST"
 sys.modules["config"] = _DUMMY_CONFIG
 
-from utils.combat_pc_action_parser import apply_pc_phase_parse_result, parse_pc_phase_action
+from utils.combat_pc_action_parser import (
+    apply_pc_phase_parse_result, calls_party_withdrawal, declares_staying, parse_pc_phase_action,
+)
 
 
 SAMPLE_ENCOUNTER = {
@@ -550,6 +552,36 @@ class TestMovement(unittest.TestCase):
 
 
 class TestFallback(unittest.TestCase):
+    def test_whole_party_withdrawal_is_not_a_question_negation_or_solo_action(self):
+        for typed in (
+            "Let's get out of here, everyone run!", "we all pull back",
+            "Everybody retreat", "All withdraw!", "we flee", "Flee together", "Let's run!",
+            "Everyone, run!", "We'll retreat.",
+            "Run, everyone!", "All of you, run!", "Everybody out, we leave now",
+            "Guys, let's get out of here", "I say we all flee",
+        ):
+            with self.subTest(typed=typed):
+                self.assertTrue(calls_party_withdrawal(typed))
+                result = parse_pc_phase_action(typed, SAMPLE_ENCOUNTER, SAMPLE_PARTY, "Acheron")
+                self.assertEqual(result["fallback_reason"], "withdrawal_intent")
+        for typed in (
+            "I flee", "I run, everyone keep fighting", "we run to the ogre",
+            "Everyone here?", "Everyone run?", "Should we leave", "Shall we retreat",
+            "Nobody run", "We are not leaving", "We aren't leaving", "Maybe we should leave",
+            "Let's run to the door and hold it", "Should we run?", "I leave the fight",
+            "Nobody run!", "I attack while everyone runs", "He tries to run, everyone get him",
+        ):
+            with self.subTest(typed=typed):
+                self.assertFalse(calls_party_withdrawal(typed))
+
+    def test_staying_requires_an_explicit_declaration(self):
+        for typed in ("I stay", "I'm staying here", "I'll hold my ground", "I am not leaving", "I won't leave"):
+            self.assertTrue(declares_staying(typed), typed)
+        for typed in ("No, I will stay", "Not me, I'm staying"):
+            self.assertTrue(declares_staying(typed), typed)
+        for typed in ("Should I stay?", "I stay close to you", "I am not staying", "If I stay here"):
+            self.assertFalse(declares_staying(typed), typed)
+
     """Test fallback behavior for unrecognized or empty input."""
 
     def test_empty_input(self):
