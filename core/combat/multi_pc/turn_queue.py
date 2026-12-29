@@ -229,17 +229,6 @@ class TurnQueueManager:
             and not self._is_inactive_combatant(entry[2])
         ]
 
-    def is_target_number(self, partial_name: str, number: int) -> bool:
-        """True when the number picks a numbered combatant of this name."""
-        query, typed_number = _split_target_name(partial_name)
-        if not query or typed_number is not None:
-            return False
-        named = [_split_target_name(c.name) for c in self.turn_queue]
-        groups = {base for base, index in named if index and query in base}
-        return any(
-            base in groups and (index or 1) == number for base, index in named
-        )
-
     def living_enemy_names(self, partial_name: Optional[str] = None) -> List[str]:
         """Return living enemy display names, optionally limited to target matches."""
         candidates = (

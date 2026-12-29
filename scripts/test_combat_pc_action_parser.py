@@ -523,11 +523,23 @@ class TestMovement(unittest.TestCase):
 
     def test_movement_without_forbidden_keywords(self):
         result = parse_pc_phase_action(
-            "retreat behind the shield wall",
+            "dash behind the shield wall",
             SAMPLE_ENCOUNTER, SAMPLE_PARTY, "Merisiel"
         )
         self.assertTrue(result["handled"])
         self.assertEqual(result["kind"], "movement")
+
+    def test_withdrawal_language_falls_through_without_mechanics(self):
+        for text in (
+            "I leave the fight and run after Vitreol",
+            "I flee", "I run away", "I retreat behind the shield wall",
+            "we all pull back", "I withdraw", "let's get out of here", "I escape",
+            "everyone run", "I disengage and sprint out of the fight",
+        ):
+            with self.subTest(text=text):
+                result = parse_pc_phase_action(text, SAMPLE_ENCOUNTER, SAMPLE_PARTY, "Acheron")
+                self.assertFalse(result["handled"])
+                self.assertIsNone(result["ledger_event"])
 
     def test_movement_with_attack_keyword_falls_back(self):
         result = parse_pc_phase_action(

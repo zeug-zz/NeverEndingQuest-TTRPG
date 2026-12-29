@@ -53,9 +53,10 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
 - [x] 4.1 Add optional non-party carriers to the existing weave and deterministic,
       once-delivered, room-scoped unconfirmed hearsay after at least one game
       hour (including correct midnight/month/year rollover), independent of
-      job availability. No movement counters. Pick without marking; offer until
-      a new accepted same-room Narrator reply, then atomically mark and clear.
-      Refused/failed/exhausted or unoffered turns do not consume word; leaving,
+      job availability. No movement counters. Pick without marking; offer on up
+      to three turns per room visit. Only a new accepted same-room Narrator reply
+      that takes up the news atomically marks it delivered. Other turns do not
+      consume the word; leaving,
       restart, Load and discard drop pending without delivery. Skip present/dead
       who and dead/party carriers; fail closed and recheck at render. Keep
       signsShown once per room visit. Ruling:

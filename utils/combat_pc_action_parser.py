@@ -57,7 +57,16 @@ _SUPPORTED_SINGLE_TARGET_HEALING_SPELL_LEVELS = {
 _TargetInfo = Dict[str, Any]
 _MAGIC_MISSILE = re.compile(r"\b(magic\s*missile|missile)\b", re.IGNORECASE)
 _MOVEMENT_VERBS = re.compile(
-    r"\b(move|step|walk|run|advance|retreat|withdraw|approach|circle|dash|disengage|sprint)\b",
+    r"\b(move|step|walk|run|advance|approach|circle|dash|disengage|sprint)\b",
+    re.IGNORECASE,
+)
+# TABLETOP MODE: Leaving a fight needs narrative context, not a movement receipt.
+_WITHDRAWAL_LANGUAGE = re.compile(
+    r"\b(?:leav(?:e|es|ing)|fle(?:e|es|eing)|retreat(?:s|ing)?|withdraw(?:s|ing)?|"
+    r"escap(?:e|es|ing)|(?:run(?:s|ning)?|(?:sprint|dash|walk)(?:s|ing)?)\s+(?:away|off|out)|"
+    r"(?:pull|fall|back)(?:s|ing)?\s+(?:back|off|away)|get(?:s|ting)?\s+(?:out|away)|"
+    r"make\s+a\s+break\s+for|(?:everyone|everybody|we\s+all|all\s+of\s+us)"
+    r"\s+(?:must\s+|should\s+)?run)\b",
     re.IGNORECASE,
 )
 _FORBIDDEN_KEYWORDS = re.compile(
@@ -553,6 +562,10 @@ def parse_pc_phase_action(
     clean = text.strip()
     if not clean:
         result["fallback_reason"] = "empty_input"
+        return result
+
+    if _WITHDRAWAL_LANGUAGE.search(clean):
+        result["fallback_reason"] = "withdrawal_intent"
         return result
 
     candidates = _build_target_candidates(encounter_data, party_tracker_data)

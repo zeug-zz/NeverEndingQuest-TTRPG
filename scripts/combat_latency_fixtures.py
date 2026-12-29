@@ -1539,6 +1539,20 @@ def _character_payload(name: str, initiative: int) -> Dict[str, Any]:
     }
 
 
+def _latency_fixture_character_payload(name: str, initiative: int) -> Dict[str, Any]:
+    """Return a baseline combat sheet carrying its scripted weapon."""
+    payload = _character_payload(name, initiative)
+    payload["equipment"] = [{
+        "item_name": "training blade",
+        "item_type": "weapon",
+        "description": "Combat latency fixture training blade.",
+        "quantity": 1,
+        "equipped": True,
+        "damage": "1d6+2 slashing",
+    }]
+    return payload
+
+
 def build_capture_character_payload(
     name: str, initiative: int, overrides: Optional[Dict[str, Any]] = None
 ) -> Dict[str, Any]:
@@ -1774,7 +1788,7 @@ def build_mp_fixture() -> Dict[str, Any]:
         for name in PC_NAMES:
             safe_write_json(
                 str(Path("characters") / (name.lower() + ".json")),
-                _character_payload(name, PC_INITIATIVES[name]),
+                _latency_fixture_character_payload(name, PC_INITIATIVES[name]),
             )
         encounter = _encounter_payload()
         safe_write_json("modules/encounters/encounter_fixture_mp.json", encounter)
@@ -1822,7 +1836,7 @@ def build_one_pc_fixture() -> Dict[str, Any]:
         safe_write_json("party_tracker.json", party)
         safe_write_json(
             str(Path("characters") / "acheron.json"),
-            _character_payload(ONE_PC_NAME, ONE_PC_INITIATIVE),
+            _latency_fixture_character_payload(ONE_PC_NAME, ONE_PC_INITIATIVE),
         )
         encounter = _one_pc_encounter_payload()
         safe_write_json("modules/encounters/encounter_fixture_one_pc.json", encounter)

@@ -59,6 +59,7 @@ except ImportError:
 # TABLETOP MODE: Internal imports - fail fast if missing
 from utils.module_path_manager import ModulePathManager
 from utils.enhanced_logger import debug, info, error
+from utils.pc_manager import get_character_state
 from utils.combat_latency_trace import (
     build_work_unit_trace_context,
     set_trace_context,
@@ -93,6 +94,73 @@ def _normalize_combat_identity(name: Any) -> str:
     normalized = re.sub(r"[^a-z0-9_]", "_", normalized)
     normalized = re.sub(r"_+", "_", normalized)
     return normalized.strip("_")
+
+
+def _attack_words(name: str) -> List[str]:
+    return re.findall(r"[^\W_]+", name.casefold())
+
+
+def _carried_weapon_matches(query: List[str], name: str) -> bool:
+    if not query:
+        return False
+    # Joining tolerates split compounds; singular alternatives tolerate typed plurals.
+    return all(
+        word in name
+        or (len(word) > 2 and word.endswith("s") and word[:-1] in name)
+        or (word.endswith("staves") and word[:-6] + "staff" in name)
+        for word in query
+    )
+
+
+def _listed_spell_matches(sheet: Dict[str, Any], query: str) -> bool:
+    spellcasting = sheet.get("spellcasting")
+    spells = spellcasting.get("spells") if isinstance(spellcasting, dict) else None
+    return isinstance(spells, dict) and any(
+        isinstance(name, str) and "".join(_attack_words(name)) == query
+        for level in spells.values() if isinstance(level, list)
+        for name in level
+    )
+
+
+# TABLETOP MODE: Refuse only when a readable sheet does not support the named attack.
+def _unavailable_attack_feedback(actor_name: str, weapon_name: str) -> Optional[str]:
+    sheet = get_character_state(actor_name)
+    if not isinstance(sheet, dict) or not sheet:
+        return None
+    equipment = sheet.get("equipment", [])
+    attacks = sheet.get("attacksAndSpellcasting", [])
+    if not isinstance(equipment, list) or not isinstance(attacks, list):
+        return None
+    query = _attack_words(weapon_name)
+    compact = "".join(query)
+    equipment_weapons = [
+        entry
+        for entry in equipment
+        if isinstance(entry, dict) and entry.get("item_type") == "weapon"
+        and isinstance(entry.get("item_name"), str)
+    ]
+    weapon_keys = {"".join(_attack_words(entry["item_name"])) for entry in equipment_weapons}
+    carried = {
+        "".join(_attack_words(entry["item_name"])): entry["item_name"]
+        for entry in equipment_weapons
+        if type(entry.get("quantity")) is int and entry["quantity"] > 0
+    }
+    if compact == "unarmedstrike" or any(_carried_weapon_matches(query, key) for key in carried):
+        return None
+    if compact and _listed_spell_matches(sheet, compact):
+        return None
+    if any(
+        isinstance(entry, dict) and isinstance(entry.get("name"), str)
+        and compact and "".join(_attack_words(entry["name"])) == compact
+        and (entry.get("type") == "spell" or compact not in weapon_keys)
+        for entry in attacks
+    ):
+        return None
+    available = (
+        f"You're carrying {', '.join(carried.values())}."
+        if carried else "You're not carrying any weapons."
+    )
+    return f"You don't have a weapon named {weapon_name}. {available}"
 
 
 @dataclass
@@ -812,46 +880,28 @@ class MultiPCCombatManager:
             if len(args) < 2:
                 return "Dungeon Master: [SYSTEM] Usage: /att [target] [roll] [weapon]", None, None, True
 
-            # Check if optional weapon argument is present (last argument if not a number)
-            # Standard args: target... roll
-            # Enhanced args: target... roll weapon...
-
-            # Find the roll (first number from the right)
-            roll_index = -1
-            roll = None
-            weapon_parts = []
-
-            # Iterate backwards to find the roll
+            # The rightmost number separates a possibly numbered target from the weapon.
             for i in range(len(args) - 1, -1, -1):
                 try:
                     roll = int(args[i])
                     roll_index = i
                     break
                 except ValueError:
-                    weapon_parts.insert(0, args[i])
-
-            if roll is None:
+                    continue
+            else:
                 return "Dungeon Master: [SYSTEM] Invalid roll. Usage: /att [target] [roll] [weapon]", None, None, True
 
-            # Target is everything before the roll
             target_name = " ".join(args[:roll_index])
-
-            # Weapon is everything after the roll (already collected in weapon_parts)
-            weapon_name = " ".join(weapon_parts) if weapon_parts else None
-
-            # TABLETOP MODE: A lone living match needs no creature number.
-            if self._turns.is_target_number(target_name, roll):
-                living_matches = self._turns.living_enemy_names(target_name)
-                if len(living_matches) != 1:
-                    feedback = (
-                        "Which target do you mean? Living matches: "
-                        f"{', '.join(living_matches)}. "
-                        f"Type /att {target_name} <creature number> <roll> [weapon]."
-                        if living_matches else
-                        "Usage: /att [target] [roll] [weapon]. "
-                        f"Example: /att {target_name} {roll} 14"
-                    )
-                    return f"Dungeon Master: [SYSTEM] {feedback}", None, None, True
+            # TABLETOP MODE: Never pick from several living foes by a bare name,
+            # regardless of whether the roll happens to be a creature number.
+            living_matches = self._turns.living_enemy_names(target_name)
+            if len(living_matches) > 1:
+                return (
+                    "Dungeon Master: [SYSTEM] Which target do you mean? "
+                    f"Living matches: {', '.join(living_matches)}. "
+                    f"Type /att {target_name} <creature number> <roll> [weapon].",
+                    None, None, True,
+                )
 
             target = self.find_target(target_name, encounter_data)
             if not target:
@@ -864,6 +914,11 @@ class MultiPCCombatManager:
                     None,
                     True,
                 )
+
+            # TABLETOP MODE: Check the acting PC's weapon before changing attack state.
+            weapon_name = " ".join(args[roll_index + 1:]) or None
+            if weapon_name and (feedback := _unavailable_attack_feedback(actor_name, weapon_name)):
+                return f"Dungeon Master: {feedback}", None, None, True
 
             # Store weapon for context carry-over
             self.remember_attack_weapon(actor_name, weapon_name)

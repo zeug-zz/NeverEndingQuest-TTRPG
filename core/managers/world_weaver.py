@@ -38,6 +38,13 @@ _MAX_FIELD_CHARS = 200
 _MAX_VISIT_MESSAGES = 20
 _MAX_VISIT_CHARS = 6000
 _MAX_BLOCK_CHARS = 1200
+_MAX_WORD_OFFERS = 3
+_COMMON_WORDS = frozenset(
+    "about again after before came come could down from goes going have here into just "
+    "like look looks made more most much near only over passing people place room said "
+    "says seen some speaks still their them then there these they this those time told took "
+    "turn upon very want well went were what when where which will with word would your".split()
+)
 _FIELDS = ("who", "wants", "sign", "discover")
 _MARKERS = ("Location transition:", "Module transition:")
 _INSTRUCTIONS = (
@@ -336,11 +343,37 @@ def _pick_word(state: dict[str, Any], here: str, now: str,
         for index, thread in enumerate(_valid_threads(record.get("threads")) or []):
             if not thread.get("carrier") or index in delivered or not _word_allowed(thread, tracker):
                 continue
-            return {"campaignId": state["campaignId"], "room": here,
+            return {"campaignId": state["campaignId"], "room": here, "offers": 0,
                     "source": key, "index": index, "threads": record["threads"],
                     "place": str(record.get("place") or key)[:_MAX_FIELD_CHARS],
                     **thread}
     return None
+
+
+def _word_tokens(text: str) -> set[str]:
+    return {word for word in _words(text).split() if word.isalpha() and len(word) >= 4} - _COMMON_WORDS
+
+
+def _word_taken_up(pending: dict[str, Any], reply: dict[str, Any]) -> bool:
+    """Require two distinct hits, including a detail of the news, not just its teller."""
+    spoken = _word_tokens(_message_text(reply))
+    details = _word_tokens(f"{pending['place']} {pending['sign']}")
+    people = _word_tokens(f"{pending['who']} {pending['carrier']}")
+    return bool(spoken & details) and len(spoken & (details | people)) >= 2
+
+
+def _count_word_offer(pending: dict[str, Any]) -> bool:
+    if not pending.pop("offered", False):
+        return False
+    pending["offers"] += 1
+    return True
+
+
+def on_turn_rejected() -> None:
+    """Close out an offer when the game skips the ordinary turn-end hook."""
+    with _lock:
+        if _pending_word:
+            _count_word_offer(_pending_word)
 
 
 def _start_if_departed(party_tracker_data: dict[str, Any],
@@ -366,12 +399,12 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
                 record["signsShown"] = True
                 changed = True
             state["lastPlace"] = place
-            # TABLETOP MODE: only a newly accepted reply consumes an offered word.
+            # TABLETOP MODE: count once per turn; only narrated uptake delivers it.
             pending = _pending_word
             replies = [m for m in history if m.get("role") in ("user", "assistant")]
             delivered = False
-            if (pending and pending.pop("offered", False) and replies != pending["history"]
-                    and replies and replies[-1]["role"] == "assistant"):
+            if (pending and _count_word_offer(pending) and replies != pending["history"] and replies
+                    and replies[-1]["role"] == "assistant" and _word_taken_up(pending, replies[-1])):
                 source = state["records"].get(pending["source"], {})
                 if source.get("threads") == pending["threads"] and pending["campaignId"] == state["campaignId"]:
                     source["delivered"] = list(source.get("delivered", [])) + [pending["index"]]
@@ -490,7 +523,8 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
     fresh = bool(signs) and not record.get("signsShown")
     block = signs or ""
     word_due = bool(state and pending and pending["campaignId"] == state["campaignId"]
-                    and pending["room"] == key and _word_allowed(pending, party_tracker_data))
+                    and pending["room"] == key and pending["offers"] < _MAX_WORD_OFFERS
+                    and _word_allowed(pending, party_tracker_data))
     if word_due and not fresh:
         if offer:
             pending["offered"] = True

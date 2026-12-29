@@ -100,9 +100,16 @@ class TestCombatNarrationParity(unittest.TestCase):
 
     def test_solo_slash_and_natural_language_share_the_miss_rotation(self):
         encounter, party, manager = self._fight(1)
-        sheet = {"name": "Alder", "attacksAndSpellcasting": [{"name": "Longbow", "type": "ranged"}]}
+        sheet = {
+            "name": "Alder",
+            "equipment": [{"item_name": "Longbow", "item_type": "weapon", "quantity": 1}],
+            "attacksAndSpellcasting": [{"name": "Longbow", "type": "ranged"}],
+        }
         lines = []
-        with mock.patch.object(narration, "safe_read_json", return_value=sheet):
+        with (
+            mock.patch.object(narration, "safe_read_json", return_value=sheet),
+            mock.patch.object(multi_pc_manager, "get_character_state", return_value=sheet),
+        ):
             for _ in range(3):
                 feedback, spoken, log, handled = manager.handle_combat_command(
                     "/att wolf_4 9 longbow", encounter, "alder"
@@ -128,13 +135,22 @@ class TestCombatNarrationParity(unittest.TestCase):
     def test_four_pc_weapon_context_does_not_follow_the_active_tab(self):
         encounter, party, manager = self._fight(4)
         sheets = {
-            "alder": {"name": "Alder", "attacksAndSpellcasting": [{"name": "Longbow", "type": "ranged"}]},
+            "alder": {
+                "name": "Alder",
+                "equipment": [{"item_name": "Longbow", "item_type": "weapon", "quantity": 1}],
+                "attacksAndSpellcasting": [{"name": "Longbow", "type": "ranged"}],
+            },
             "briar": {"name": "Briar", "attacksAndSpellcasting": [{"name": "Dagger", "type": "ranged"}]},
-            "cinder": {"name": "Cinder", "attacksAndSpellcasting": [{"name": "Fire Bolt", "type": "ranged"}]},
+            "cinder": {"name": "Cinder", "attacksAndSpellcasting": [{"name": "Fire Bolt", "type": "spell"}]},
             "dawn": {"name": "Dawn"},
         }
-        with mock.patch.object(
-            narration, "safe_read_json", side_effect=lambda path: sheets.get(pathlib.Path(path).stem)
+        with (
+            mock.patch.object(
+                narration, "safe_read_json", side_effect=lambda path: sheets.get(pathlib.Path(path).stem)
+            ),
+            mock.patch.object(
+                multi_pc_manager, "get_character_state", side_effect=lambda name, **_: sheets.get(name)
+            ),
         ):
             manager.handle_combat_command("/att wolf_4 18 longbow", encounter, "alder")
             _, spoken, _, _ = manager.handle_combat_command("/dmg 1", encounter, "briar")

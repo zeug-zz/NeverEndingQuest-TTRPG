@@ -236,11 +236,11 @@ PROMPT_ASSEMBLY_BASELINES = {
 }
 PROMPT_ASSET_BASELINES = {
     "prompts/combat/combat_sim_prompt.txt": "148d4211474c9189ec54b43ee5fa39eb505a3d1a8d284d7d42581e25ccc7e54b",
-    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "d3f6214632f9bec32e2bc778153086a9a0976783562794d6419a577ffda34ca6",
+    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "af9615d1ab1e25744f1e7dc695fcfbb8fcb6d800434855026677a26d843a4dce",
     "prompts/initiative_tracker_compressed.txt": "de4692d2cbaa6d9dbe0cb252a1f5554582888ac0cbfd13dbca3fcec3f21bad1d",
     "prompts/combat/combat_validation_prompt.txt": "71b50257e5571068dd2fd23d5b8aa8397f4f92c2c0b9e90ca0c40c18fd43fea6",
     "prompts/combat/combat_validation_prompt_compressed.txt": "0710ac705f4181ccc654a83f8d75c0ec4d2a046cc37765cc99f59288e7cf423b",
-    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "646a9e664ca1078e02649afdaae9e9f9f011b0e434955fabae5b80859ae5016b",
+    "prompts/combat/combat_validation_prompt_multipc_compressed.txt": "f5e83474cf061a7a90d2968aea7cc2878d92fadb3fcac756bb13fcd18ceb24c5",
 }
 
 NARRATOR_OWNER = ("main.py", "get_ai_response")
@@ -1140,6 +1140,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     status_events = []
                     processed = []
                     lost_thread_lines = []
+                    weaver = mock.Mock()
 
                     def invoke_generation(*args, **kwargs):
                         namespace = {
@@ -1199,6 +1200,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "retry_count": 0,
                             "terminal_llm_failure": False,
                             "valid_response_received": False,
+                            "world_weaver": weaver,
                             "ai_response_content": "STALE FAILED RESPONSE",
                             "is_valid": False,
                             "validation_reason": "",
@@ -1266,6 +1268,7 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                     self.assertEqual(saves, [earlier])
                     self.assertEqual(status_events, ["ready"])
                     self.assertEqual(lost_thread_lines, ["shown"])
+                    weaver.on_turn_rejected.assert_called_once_with()
                     self.assertEqual(processed, ['{"narration":"fresh-next-input"}'])
                     if owner == "generation":
                         self.assertEqual((facade.generation_calls, facade.validation_calls), (2, 1))

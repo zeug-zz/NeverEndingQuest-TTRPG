@@ -68,10 +68,10 @@ evidence SHALL yield no word.
 - **AND** render-time rechecks suppress newly ineligible word; a living carrier in the room is allowed, but a party member or companion is not
 
 #### Scenario: Once per thread and no restored hearsay
-- **WHEN** pending word was offered and a new accepted Narrator reply reaches the turn-end hook in the same room
+- **WHEN** pending word was offered and a new accepted Narrator reply takes it up in the same room, using distinctive words from the thread rather than incidental narration
 - **THEN** its thread index is marked delivered atomically and pending word is cleared, so it is not offered again unless replaced by a new weave
 - **AND** system notes after an accepted reply do not prevent delivery
-- **AND** unoffered word, an old accepted reply, or a failed/refused/exhausted turn without a new accepted reply does not mark delivery; unsuccessful turns keep offering
+- **AND** ignored or unoffered word, an old reply, or a failed/refused/exhausted turn does not mark delivery; retry on later turns, with at most three offers per room visit
 - **AND** leaving before delivery, restart, Load, invalidate or discard drops pending word without marking it, allowing a later pick
 
 #### Scenario: Legacy state and invalid carriers
