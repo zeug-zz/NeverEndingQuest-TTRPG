@@ -2039,6 +2039,35 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_living_weather.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_living_weather_dm_note.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_living_weather_time_steps.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_llm_classification.py",
       "kind": "unittest",
       "tier": "core",
