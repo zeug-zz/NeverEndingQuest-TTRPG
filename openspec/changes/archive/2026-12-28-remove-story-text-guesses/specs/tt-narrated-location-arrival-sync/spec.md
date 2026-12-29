@@ -1,0 +1,31 @@
+## MODIFIED Requirements
+
+### Requirement: Runtime SHALL reconcile explicit narrated arrival into one known location
+
+When the typed line asks to go (recognized cues, including bare `yes`) and the reply narrates arriving at one uniquely resolved named location in the active module, runtime SHALL add a move proposal to that location without `transitionLocation`. Arrival counts only when not negated and not inside double-quoted or curly single-quoted speech. It SHALL commit only if the ordinary transition resolves and validates. Without the player's request, runtime SHALL NOT commit it.
+
+#### Scenario: Hermit's Refuge narrated arrival commits party location
+- **GIVEN** the party is currently recorded at `RO01`
+- **AND** runtime knows `TW04` as `Hermit's Refuge`, and the resolved transition ID selects that room
+- **AND** the player's line asks to go to Hermit's Refuge
+- **AND** the reply narrates the party arriving at Hermit's Refuge
+- **AND** no explicit `transitionLocation` or `updatePartyTracker.currentLocationId` is present
+- **WHEN** narrated-location-arrival reconciliation runs
+- **THEN** runtime SHALL add a move to `TW04`, committed when the ordinary transition validates
+- **AND** when the move commits, later UI/location refresh SHALL read the corrected party location
+
+### Requirement: Narrated arrival reconciliation SHALL support conservative room-title aliases
+
+Narrated-location-arrival reconciliation SHALL support conservative aliases derived from canonical room metadata so natural room-title prose can still commit the correct location.
+
+#### Scenario: Room prefix is omitted in arrival narration
+- **GIVEN** runtime knows `NIG04` as `Room 4: Priest's Lodging`
+- **AND** the player's line asks to go there
+- **AND** the narration says the party steps into `the priest's lodging`
+- **AND** no explicit `transitionLocation` or explicit `updatePartyTracker.currentLocationId` is present
+- **WHEN** narrated-location-arrival reconciliation runs
+- **THEN** runtime SHALL treat that room-title alias as valid evidence for `NIG04`
+
+#### Scenario: Alias collision remains uncommitted
+- **WHEN** the same stripped room-title alias could resolve to more than one different location ID
+- **THEN** narrated-location-arrival reconciliation SHALL fail open and SHALL NOT commit location

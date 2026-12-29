@@ -314,6 +314,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_attack_record_survives_load.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_authoritative_state_packet_foundation.py",
       "kind": "unittest",
       "tier": "quarantine",
@@ -3891,6 +3900,15 @@
     },
     {
       "path": "scripts/test_recovery_journal.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
+      "path": "scripts/test_refused_character_update.py",
       "kind": "unittest",
       "tier": "core",
       "tripwire_helpers": [],

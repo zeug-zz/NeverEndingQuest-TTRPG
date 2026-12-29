@@ -5,33 +5,6 @@ TBD - created by archiving change travel-reconcile-first-autocommit. Update Purp
 
 ## Requirements
 
-### Requirement: Runtime SHALL auto-commit legal narrated travel on clear travel-intent turns
-When a turn is classified as travel intent and the assistant narration clearly establishes legal movement that is compatible with current authoritative world truth, runtime SHALL reconcile and commit that travel state even if explicit `transitionLocation` is missing.
-
-#### Scenario: Explicit narrated arrival without explicit transition action
-- **WHEN** the turn is classified as travel intent
-- **AND** the assistant narration clearly establishes arrival at one reachable destination
-- **AND** no explicit `transitionLocation` action is present
-- **THEN** runtime SHALL commit the destination as current location
-- **AND** the turn SHALL NOT fail solely because the explicit travel action was omitted
-
-#### Scenario: Implicit same-module sublocation descent commits one adjacent authored target
-- **WHEN** the turn is classified as travel intent
-- **AND** the assistant narration and/or player utterance clearly establish descent or entry from the current room into one uniquely resolvable adjacent authored sublocation
-- **AND** no explicit `transitionLocation` or explicit `updatePartyTracker.currentLocationId` action is present
-- **THEN** runtime SHALL commit that adjacent authored destination as current location
-- **AND** runtime SHALL NOT require the destination name to appear verbatim if the local scene evidence is still uniquely resolvable
-
-### Requirement: Runtime SHALL preserve in-transit progress when travel is clear but arrival is not exact
-When travel intent is clear but narration does not safely justify exact arrival at one destination, runtime SHALL preserve a soft in-transit/progress state rather than forcing a false exact destination or rejecting the turn.
-
-#### Scenario: Travel progress toward known destination without exact arrival
-- **WHEN** the turn is classified as travel intent
-- **AND** the assistant narration clearly establishes movement toward a known reachable destination
-- **AND** the narration does not clearly establish exact arrival
-- **THEN** runtime SHALL persist in-transit or progress-toward state
-- **AND** runtime SHALL NOT force an exact destination commit for that turn
-
 ### Requirement: Runtime SHALL fail closed on impossible travel and clarify unsafe ambiguity
 Reconcile-first travel SHALL remain bounded by topology truth and safe destination resolution.
 
@@ -54,21 +27,3 @@ Reconcile-first travel SHALL be additive and SHALL preserve explicit `transition
 - **WHEN** a response includes a valid explicit `transitionLocation`
 - **THEN** runtime SHALL continue to process that explicit travel action normally
 - **AND** reconcile-first inference SHALL NOT override it unnecessarily
-
-### Requirement: Committed same-module movement SHALL be reconciled or rejected
-When input or narration clearly commits the party to a different authored same-module location and no matching `transitionLocation` is present, runtime SHALL infer a transition only for one uniquely resolved topology-safe destination; otherwise it SHALL reject the response before successful acceptance.
-
-#### Scenario: Clear movement missed by the current intent vocabulary
-- **GIVEN** the party is at `CA02` and authored topology allows a move to `CA01`
-- **AND** the G4 step-five input has a continuative movement cue and a directional destination cue
-- **AND** the candidate response has no action names and synthetic narration uniquely places the party at `CA01`
-- **WHEN** travel reconciliation evaluates the response
-- **THEN** runtime SHALL add a matching `transitionLocation` for `CA01` before any successful acceptance or validation skip
-
-#### Scenario: Committed movement cannot be safely resolved
-- **GIVEN** narration clearly commits the party to a different location
-- **AND** the destination is unknown, ambiguous, or not topology-safe
-- **AND** no matching `transitionLocation` is present
-- **WHEN** runtime evaluates the candidate response
-- **THEN** runtime SHALL reject the response before successful acceptance
-- **AND** canonical current location SHALL remain unchanged

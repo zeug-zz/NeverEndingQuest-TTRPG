@@ -2,36 +2,27 @@
 
 ## Purpose
 TBD - created by archiving change tt-travel-intent-state-sync-guard. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Clear travel-intent turns SHALL not accept narration-only arrival without location state sync
-When the player clearly expresses travel intent, the runtime SHALL reject a response that narrates arrival, entry, emergence, or traversal into a new location unless the action bundle includes a matching `transitionLocation` state change.
+On a travel-intent turn the runtime SHALL reject an asserted commit whose destination is unknown or not topology-safe. Blockers, clarifiers, same-room no-ops and unresolved prose that the guard treats as noncommittal SHALL pass without injecting a move. The guard SHALL NOT inject actions. A move without `transitionLocation` SHALL be added only by narrated-arrival reconciliation.
 
 #### Scenario: Travel narration reaches a new location without transition action
-- **WHEN** the user utterance is classified as travel intent
-- **AND** the assistant response explicitly narrates the party reaching or entering a new location
-- **AND** the response omits `transitionLocation`
-- **THEN** runtime validation SHALL reject the response before acceptance
+- **GIVEN** the resolved transition ID selects the named legal location
+- **WHEN** the player's line asks to go
+- **AND** the reply narrates arriving at one named legal location without `transitionLocation`
+- **THEN** the guard SHALL not reject solely for the missing action
+- **AND** narrated-arrival reconciliation SHALL add a move proposal, committed only if the ordinary transition validates
 
 #### Scenario: Valid travel response commits state
 - **WHEN** the user utterance is classified as travel intent
-- **AND** the assistant response narrates movement to a new location
-- **AND** the action bundle includes `transitionLocation`
+- **AND** the action bundle includes `transitionLocation` to a legal destination
 - **THEN** the travel state-sync guard SHALL pass
 
-### Requirement: Travel-intent turns SHALL remain action-free only when the response keeps the party at the current location
-A travel-intent response SHALL be allowed to omit `transitionLocation` only when it explicitly blocks, aborts, or defers movement while keeping the party grounded at the current location.
-
-#### Scenario: Current-location blocker response remains valid without transition
-- **WHEN** the user utterance is classified as travel intent
-- **AND** the assistant response explicitly states that movement is blocked from the current location
-- **AND** the response does not narrate arrival at a different location
-- **THEN** runtime validation SHALL allow the response without `transitionLocation`
-
-#### Scenario: Clarification response remains valid without transition
-- **WHEN** the user utterance is classified as travel intent
-- **AND** the assistant response asks the player to choose or clarify a route before travel completes
-- **AND** the response does not narrate arrival at a different location
-- **THEN** runtime validation SHALL allow the response without `transitionLocation`
+#### Scenario: Illegal destination is rejected
+- **WHEN** a travel-intent response targets a destination that is not topology-safe
+- **THEN** runtime validation SHALL reject the response before acceptance
 
 ### Requirement: Travel-intent responses SHALL reject explicit contradictory mixed-location narration
 The runtime SHALL reject a travel-intent response that explicitly narrates conflicting location outcomes within the same response when no valid action-state transition explains both locations.
@@ -49,4 +40,3 @@ The travel-state sync guard SHALL defer to existing validation when the narratio
 - **WHEN** the user utterance is classified as travel intent
 - **AND** the response contains travel-adjacent atmosphere but no explicit arrival or destination commitment
 - **THEN** the travel-state sync guard SHALL NOT reject on that basis alone
-
