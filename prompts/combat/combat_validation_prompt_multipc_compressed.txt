@@ -62,7 +62,7 @@ Ally NPC companions may legally attack enemies during the non-PC batch; this is 
   exit_condition: "exit REQUIRED when ALL enemies are dead/unconscious/defeated; flag INVALID if combat ends without exit",
   exit_includes_fled: "Creatures with status='defeated' (fled/escaped) count as resolved - exit MUST still be called",
   trivial_encounters: "Even non-threatening encounters (training, fleeing rats, etc.) MUST call exit when concluded",
-  party_left: "The one exception to the exit rules: exit with reason 'party_left' and living enemies unchanged is VALID when the whole party has clearly left the fight or the enemies have let them go, and INVALID while anyone in the party is still fighting or down"
+  party_left: "Exit with reason 'party_left' and living enemies unchanged is valid when the whole party has left or the enemies let them go. A player can speak for the whole party unless another player has said they are staying this round. A lone character leaving a larger party is not enough. Exit is invalid while anyone in the party is still fighting or down."
 }
 
 @FLOW_RULES={

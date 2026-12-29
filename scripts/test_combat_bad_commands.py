@@ -8,10 +8,11 @@
 import copy
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from core.combat.commands import FastCommandIO, run_fast_commands_stage
 from core.combat.display_tags import display_combatant_names
+from core.combat.multi_pc import manager as manager_module
 from core.combat.multi_pc.manager import MultiPCCombatManager
 from core.combat.turn import CombatNormalTurnInputs, prepare_combat_normal_turn
 from web.extensions.player.projections import _project_combatant
@@ -44,7 +45,7 @@ def _io():
     )
 
 
-def _turn(manager, encounter, text):
+def _turn(manager, encounter, text, *, parse_natural=False):
     """Run one typed line through the real command stage with a stubbed model."""
     io = _io()
     history = []
@@ -58,7 +59,8 @@ def _turn(manager, encounter, text):
     deps.deterministic_command_stage.return_value = SimpleNamespace(
         control_action="proceed", status="ok"
     )
-    deps.pc_action_enabled = False
+    deps.pc_action_enabled = parse_natural
+    deps.enhance_inventory_context.return_value.user_input_text = text
     deps.assemble_context.return_value = SimpleNamespace(
         return_early=True, return_value=None
     )
@@ -133,13 +135,116 @@ class BadCommandTest(unittest.TestCase):
                     for combatant in manager._turns.turn_queue:
                         if combatant.name in ("Wolf", "Wolf_2", "Wolf_3"):
                             combatant.status = "dead"
-                    self.assertIn(outcome, _turn(manager, encounter, text)[4])
+                    sheet = {"equipment": [
+                        {"item_name": "Battleaxe", "item_type": "weapon", "quantity": 1}
+                    ]}
+                    with patch.object(manager_module, "get_character_state", return_value=sheet):
+                        self.assertIn(outcome, _turn(manager, encounter, text)[4])
                     self.assertEqual(manager.last_target.name, "Wolf_4")
+
+    def test_bare_wolf_asks_which_even_when_roll_is_not_a_creature_number(self):
+        for party in PARTIES:
+            for text in ("/att wolf 4 battleaxe", "/att wolf 17"):
+                with self.subTest(size=len(party), text=text):
+                    manager, encounter = _fight(party, ("Wolf", "Wolf_2", "Wolf_3"))
+                    before = copy.deepcopy(encounter)
+                    with patch.object(manager_module, "get_character_state") as load:
+                        result, deps, io, history, shown = _turn(manager, encounter, text)
+                    load.assert_not_called()
+                    self.assertEqual(result.control_action, "continue")
+                    self.assertIn("Which target do you mean? Living matches: Wolf, Wolf 2, Wolf 3.", shown)
+                    self.assertEqual(io.emit.call_count, 1)
+                    deps.assemble_context.assert_not_called()
+                    io.persist_encounter.assert_not_called()
+                    self.assertIsNone(manager.last_target)
+                    self.assertEqual((encounter, history, manager.pc_phase_event_ledger), (before, [], []))
+
+    def test_missing_weapon_names_only_carried_weapons_and_spends_nothing(self):
+        sheet = {
+            "equipment": [
+                {"item_name": "Longsword", "item_type": "weapon", "quantity": 1},
+                {"item_name": "Shortbow", "item_type": "weapon", "quantity": 1},
+                {"item_name": "Battleaxe", "item_type": "weapon", "quantity": 0},
+                {"item_name": "Rope", "item_type": "equipment", "quantity": 1},
+            ],
+            "attacksAndSpellcasting": [{"name": "Battleaxe", "type": "melee"}],
+        }
+        for party in PARTIES:
+            with self.subTest(size=len(party)):
+                manager, encounter = _fight(party)
+                before = copy.deepcopy(encounter)
+                with patch.object(manager_module, "get_character_state", return_value=sheet) as load:
+                    result, deps, io, history, shown = _turn(manager, encounter, "/att rat 2 4 battleaxe")
+                self.assertEqual(load.call_args.args[0], party[0])
+                self.assertEqual(result.control_action, "continue")
+                self.assertEqual(
+                    shown, "Dungeon Master: You don't have a weapon named battleaxe. "
+                    "You're carrying Longsword, Shortbow.",
+                )
+                self.assertEqual(io.emit.call_count, 1)
+                deps.assemble_context.assert_not_called()
+                io.persist_encounter.assert_not_called()
+                self.assertIsNone(manager.last_target)
+                self.assertEqual((encounter, history, manager.pc_phase_event_ledger), (before, [], []))
+
+    def test_attack_accepts_carried_weapon_aliases_and_sheet_attacks(self):
+        sheet = {
+            "equipment": [
+                {"item_name": name, "item_type": "weapon", "quantity": 1}
+                for name in ("Light Crossbow", "Greatsword", "Quarterstaff", "Longbow +1", "Handaxe")
+            ],
+            "spellcasting": {"spells": {"cantrips": ["Fire Bolt"], "level1": ["Magic Missile"]}},
+            "attacksAndSpellcasting": [
+                {"name": "Ray of Frost", "type": "spell"},
+                *({"name": name, "type": "melee"} for name in ("Claws", "Bite", "Unarmed", "Punch", "Kick")),
+            ],
+        }
+        choices = (
+            "Greatsword", "crossbow", "sword", "staff", "bow", "longbow", "light-crossbow",
+            "hand axe", "hand-axes", "quarter staff", "quarterstaves", "firebolt",
+            "magicmissile", "rayoffrost", "claws", "bite", "unarmed", "punch", "kick",
+        )
+        for party in PARTIES:
+            for choice in choices:
+                with self.subTest(size=len(party), choice=choice):
+                    manager, encounter = _fight(party, ("Wolf",))
+                    with patch.object(manager_module, "get_character_state", return_value=sheet):
+                        _, _, _, _, shown = _turn(manager, encounter, f"/att wolf 18 {choice}")
+                    self.assertIn("Hit!", shown)
+                    self.assertEqual(manager.pc_phase_event_ledger[0]["kind"], "attack_hit_pending_damage")
+
+    def test_attack_is_not_blocked_when_sheet_cannot_be_read(self):
+        for party in PARTIES:
+            with self.subTest(size=len(party)):
+                manager, encounter = _fight(party, ("Wolf",))
+                with patch.object(manager_module, "get_character_state", return_value=None):
+                    _, _, _, _, shown = _turn(manager, encounter, "/att wolf 18 crossbow")
+                self.assertIn("Hit!", shown)
+
+    def test_withdrawal_reaches_narrator_and_movement_only_describes_movement(self):
+        for party in PARTIES:
+            for text in ("I leave the fight and run after Vitreol", "we all pull back", "everyone run",
+                         "move behind the pillar"):
+                with self.subTest(size=len(party), text=text):
+                    manager, encounter = _fight(party)
+                    self.assertEqual(manager.combat_phase, "PC_PHASE")
+                    result, deps, io, _, _ = _turn(manager, encounter, text, parse_natural=True)
+                    if text.startswith("move"):
+                        self.assertEqual(result.control_action, "continue")
+                        deps.assemble_context.assert_not_called()
+                        deps.emit.assert_called_once()
+                        self.assertIn("behind the pillar", deps.emit.call_args.args[0])
+                    else:
+                        deps.assemble_context.assert_called_once()
+                        self.assertEqual(deps.assemble_context.call_args.args[0].user_input_text, text)
+                        deps.emit.assert_not_called()
+                        self.assertFalse(manager.pc_phase_event_ledger)
+                    io.persist_encounter.assert_not_called()
 
     def test_unambiguous_rolls_and_explicit_targets(self):
         for party in PARTIES:
             for text, target in (
-                ("/att rat 17", "Giant Rat"), ("/att rat 2 14", "Giant Rat_2"),
+                ("/att rat 1 17", "Giant Rat"), ("/att rat 2 14", "Giant Rat_2"),
             ):
                 with self.subTest(size=len(party), text=text):
                     manager, encounter = _fight(party)
@@ -182,7 +287,9 @@ class BadCommandTest(unittest.TestCase):
 
     def test_hit_line_shows_a_space_and_stores_the_id(self):
         manager, encounter = _fight(PARTIES[0])
-        _, _, _, _, shown = _turn(manager, encounter, "/att rat 2 17 longsword")
+        sheet = {"equipment": [{"item_name": "Longsword", "item_type": "weapon", "quantity": 1}]}
+        with patch.object(manager_module, "get_character_state", return_value=sheet):
+            _, _, _, _, shown = _turn(manager, encounter, "/att rat 2 17 longsword")
         self.assertIn("Hit!", shown)
         self.assertEqual(manager.last_target.name, "Giant Rat_2")
         _, _, _, history, shown = _turn(manager, encounter, "/dmg 9")
