@@ -38,6 +38,36 @@ HISTORY = Path("modules/conversation_history/conversation_history.json")
 TRACKER = Path("party_tracker.json")
 
 
+class DepartureRosterTests(unittest.TestCase):
+    def test_deferred_apply_filters_against_the_live_travelers(self) -> None:
+        for size in (1, 4):
+            for store_ok in (True, False):
+                with self.subTest(size=size, store_ok=store_ok), _sandbox(size):
+                    baseline = _read(AREA)
+                    existing = ["Sylara", {"name": "Merchant Vera"}]
+                    baseline["locations"][0]["npcs"] = existing + ["Guard"]
+                    _write(AREA, baseline)
+                    updated = _read(AREA)
+                    updated["locations"][0]["npcs"] = existing + [
+                        "Scout Kira", {"name": "Thane"}, "Merchant Kael", "Vera",
+                    ]
+                    updated["locations"][0]["adventureSummary"] = "The party passed through."
+                    tracker = _read(TRACKER)
+                    tracker["worldConditions"]["currentLocationId"] = "A02"
+                    tracker["partyNPCs"] = ["Kira", "Vera"]
+                    _write(TRACKER, tracker)
+                    _write(Path("data/runtime/scene_followers.json"), {"followers": [
+                        {"source_npc_name": "Thane", "display_name": "Prisoner", "disposition": "captive"},
+                        {"display_name": "Sylara", "disposition": "following"},
+                    ]} if store_ok else {"followers": None})
+                    location_manager._apply_departure_area(str(AREA), MODULE, "CTR001", baseline, updated)
+                    expected = existing + (["Merchant Kael"] if store_ok else [])
+                    self.assertEqual(_read(AREA)["locations"], [
+                        dict(baseline["locations"][0], npcs=expected, adventureSummary="The party passed through."),
+                        baseline["locations"][1],
+                    ])
+
+
 def _write(path: Path, data: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data), encoding="utf-8")

@@ -23,6 +23,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RoomPersonRewriteTests(unittest.TestCase):
+    def test_rewrite_does_not_add_party_companions(self) -> None:
+        schema = json.loads((ROOT / "schemas/loca_schema.json").read_text(encoding="utf-8"))
+        location = json.loads(
+            (ROOT / "modules/Capture_Arena/areas/CTR001_BU.json").read_text(encoding="utf-8")
+        )["locations"][0]
+        existing, departing, newcomer, traveler, alias = [
+            {"name": name, "description": "A merchant.", "attitude": "Friendly"}
+            for name in ("Merchant Vera", "Thane", "Merchant Kael", "Scout Kira", "Vera")
+        ]
+        location["npcs"] = [existing, departing]
+        rewritten = dict(location, npcs=[existing, traveler, newcomer, alias])
+        for size in (1, 4):
+            tracker = {
+                "module": "Capture_Arena",
+                "partyMembers": [f"PC {i}" for i in range(size)],
+                "partyNPCs": ["Kira", {"name": "Vera"}],
+            }
+            with self.subTest(size=size):
+                self._assert_rewrite(tracker, schema, location, rewritten, [existing, newcomer])
+
     def test_rewrite_preserves_only_omitted_fields_for_remaining_people(self) -> None:
         schema = json.loads((ROOT / "schemas/loca_schema.json").read_text(encoding="utf-8"))
         location = json.loads(
