@@ -213,3 +213,33 @@ threads, walks or held changes, but MUST NOT override any existing limit.
 - **WHEN** the same force is credited for two consecutive new held changes in one area
 - **THEN** it is excluded from that area's leanings until a different force is credited
 - **AND** only a newly accepted held change counts, using leaning A as the attribution proxy without requiring a model-supplied tag
+
+### Requirement: The road between adventures
+The system SHALL offer a short optional road when `updatePartyTracker` requests
+a new module and the enabled weaver can accept a job. The road SHALL live in
+the existing weaver state as origin, destination, stops and progress, not as
+a room, and SHALL NOT introduce combat.
+
+#### Scenario: Setting out
+- **WHEN** a one-PC or four-PC party requests an available adventure
+- **THEN** the party sets out without switching modules or waiting for the weaver
+- **AND** one background job is charged to the existing campaign cap and uses the party's deeds and both adventures' objectives
+- **AND** it may return one or two optional stops grounded in those deeds, loose ends, promises or the next adventure, each offering something or someone to deal with, with room for non-threatening scenes
+
+#### Scenario: Passing through or arriving
+- **WHEN** the party goes on using the same module-change action
+- **THEN** it advances to the next ready stop or arrives through the existing module-change path
+- **AND** Python adds four hours per leg through the existing world clock without also applying model-authored travel time
+- **AND** a pending, failed or malformed answer, off switch, spent cap on departure, interrupted job on Load or broken road never prevents normal arrival
+
+#### Scenario: Playing or turning back on the road
+- **WHEN** either DM note builder renders an on-road turn
+- **THEN** it identifies the origin, destination, current road stage, and how to go on or turn back
+- **AND** companions and followers remain present, but the origin room's exits, residents, changes, signs and hearsay are not presented as current
+- **AND** a valid `transitionLocation` back into the origin cancels the road
+- **AND** road replies can be accepted without a stop ID, remain in history and the chronicle, and do not enter the origin room's departure summary or rewrite
+
+#### Scenario: Save, Load and reset
+- **WHEN** play is saved on the road and restored
+- **THEN** completed stop data and progress return with the weaver file, but an abandoned job cannot publish into the restored timeline
+- **AND** reset clears the road with the weaver file
