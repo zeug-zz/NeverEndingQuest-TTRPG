@@ -446,6 +446,10 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         reply = _decode(content)
         if reply is None:
             return
+        rendered = json.dumps(reply, ensure_ascii=False).casefold() if private else ""
+        if any(json.dumps(a["wants"].casefold(), ensure_ascii=False)[1:-1] in rendered for a in private):
+            debug("WORLD_WEAVER: skipped proposal that repeated a private aim", category="world_weaver")
+            return
         snapshot = _publish(generation, key, departed_at, threads, departed, people,
                             reply, party_names, held[2], campaign, area, wants)
         if snapshot is not None:

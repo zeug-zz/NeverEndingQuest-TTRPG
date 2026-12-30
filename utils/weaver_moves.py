@@ -135,7 +135,8 @@ def aim_people(departed: dict, tracker: dict, visit: str, carry: set[str]) -> tu
         blocked.update(person_name(n).casefold() for n in tracker.get("partyMembers") or [])
         blocked.update(person_name(n).casefold() for n in npcs if isinstance(n, dict)
                        and (str(n.get("disposition", "")).casefold() == "hostile" or _UNFIT.search(json.dumps(n))))
-        eligible = {name for n in npcs if (name := person_name(n)) and name.casefold() not in blocked}
+        eligible = {name for n in npcs if (name := person_name(n)).isprintable()
+                    and len(name) <= 80 and name.casefold() not in blocked}
         return sorted(n for n in eligible if n.casefold() in mentioned), eligible & carry
     except (KeyError, TypeError, AttributeError, OSError, ValueError, sqlite3.Error) as exc:
         debug(f"WORLD_WEAVER: aim evidence unavailable ({type(exc).__name__})", category="world_weaver")

@@ -6078,6 +6078,15 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_weaver_aims.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": false
+    },
+    {
       "path": "scripts/test_weaver_forces.py",
       "kind": "unittest",
       "tier": "core",

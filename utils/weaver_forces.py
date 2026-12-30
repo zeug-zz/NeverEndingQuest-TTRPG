@@ -21,7 +21,7 @@ GUIDE = "\nPrivate leanings may inform threads, walks or changes if they fit. Ne
 AIM_GUIDE = (
     "\nPrivate aims belong to people, not forces. Use only their observable consequences through existing "
     "threads, changes or walks. Credit the person only when the party could know. Never tell the Narrator "
-    "the aim or next step, even in wants or discover. A party deed can stop it."
+    "the aim itself; show the next step through its visible effects. A party deed can stop it."
 )
 
 
