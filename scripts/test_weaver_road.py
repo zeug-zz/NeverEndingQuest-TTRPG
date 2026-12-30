@@ -9,6 +9,7 @@ import json
 import io
 import sys
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
@@ -90,7 +91,10 @@ class RoadTests(_TempCampaign):
                     def call(*args, **kwargs):
                         release.wait(2)
                         return '{"stop":"Rain clears at the ford."}'
-                    with mock.patch.object(llm, "call", side_effect=call):
+                    with (
+                        mock.patch.object(llm, "call", side_effect=call),
+                        mock.patch.object(world_weaver, "_ROAD_WAIT_SECONDS", 0),
+                    ):
                         try:
                             self.assertEqual(self._step(party), (True, True))
                             if restore:
@@ -113,6 +117,92 @@ class RoadTests(_TempCampaign):
                     if restore:
                         self.assertEqual(self._step(party), (False, True))
                     self.assertNotIn("road", self._state())
+
+    def test_road_scene_waits_for_stop_publication(self):
+        party = _party("A01", SOLO, "Origin")
+        started = threading.Event()
+        release = threading.Event()
+
+        def model(*args, **kwargs):
+            started.set()
+            if not release.wait(2):
+                return "{}"
+            return '{"stop":"Rain clears at the ford."}'
+
+        with mock.patch.object(llm, "call", side_effect=model):
+            self.assertEqual(self._step(party), (True, True))
+            worker = world_weaver._road_job
+            real_join = worker.join
+
+            def join(timeout):
+                release.set()
+                real_join(timeout)
+
+            try:
+                self.assertTrue(started.wait(2))
+                with (
+                    mock.patch.object(world_weaver, "_ROAD_WAIT_SECONDS", 1),
+                    mock.patch.object(worker, "join", side_effect=join) as wait,
+                ):
+                    scene = world_weaver.road_scene(party)
+                wait.assert_called_once_with(1)
+                self.assertEqual(scene["stop"], "Rain clears at the ford.")
+                self.assertFalse(scene["shown"])
+                self.assertNotIn("arrival", scene)
+            finally:
+                release.set()
+                self._wait()
+
+    def test_road_scene_times_out_to_arrival(self):
+        party = _party("A01", FOUR, "Origin")
+        Path("modules/world_registry.json").write_text(json.dumps({"modules": {"Next": {"startingLocation": {
+            "locationId": "B01", "locationName": "Mill", "areaId": "R02",
+        }}}}))
+        areas = Path("modules/Next/areas")
+        areas.mkdir()
+        (areas / "R02.json").write_text(json.dumps({"locations": [
+            {"locationId": "B01", "description": "A wheel turns. A bird sings."},
+        ]}))
+        started = threading.Event()
+        release = threading.Event()
+
+        def model(*args, **kwargs):
+            started.set()
+            release.wait(3)
+            return '{"stop":"Rain clears at the ford."}'
+
+        with mock.patch.object(llm, "call", side_effect=model):
+            self.assertEqual(self._step(party), (True, True))
+            worker = world_weaver._road_job
+            try:
+                self.assertTrue(started.wait(2))
+                with (
+                    mock.patch.object(world_weaver, "_ROAD_WAIT_SECONDS", 0.02),
+                    mock.patch.object(worker, "join", wraps=worker.join) as wait,
+                ):
+                    before = time.monotonic()
+                    scene = world_weaver.road_scene(party)
+                    elapsed = time.monotonic() - before
+                wait.assert_called_once_with(0.02)
+                self.assertLess(elapsed, 1)
+                self.assertTrue(worker.is_alive())
+                self.assertEqual(scene["stop"], "")
+                self.assertEqual(scene["arrival"], "Mill")
+                self.assertEqual(scene["sight"], "A wheel turns")
+            finally:
+                release.set()
+                self._wait()
+
+    def test_road_scene_does_not_join_without_a_running_job(self):
+        party = _party("A01", SOLO, "Origin")
+        for job in (None, threading.Thread()):
+            with (
+                self.subTest(job=job),
+                mock.patch.object(world_weaver, "_road_job", job),
+                mock.patch.object(threading.Thread, "join", autospec=True) as wait,
+            ):
+                self.assertEqual(world_weaver.road_scene(party), {})
+                wait.assert_not_called()
 
     def test_ordinary_turn_counts_and_only_traveling_followers_are_present(self):
         for members in (SOLO, FOUR):
@@ -177,7 +267,11 @@ class RoadTests(_TempCampaign):
                      "arrival": "Mill", "sight": "A wheel turns."},
                     party,
                 )
-                self.assertIn(f"ARRIVAL at Mill at {expected}. A wheel turns.", note)
+                self.assertIn(
+                    f"ARRIVAL at Mill. The clock then reads {expected}; tell the time of day in words, "
+                    "never the digits. A wheel turns.",
+                    note,
+                )
 
     def _dispatch_modules(self):
         config = types.ModuleType("config")
@@ -319,6 +413,7 @@ class RoadReturnTests(unittest.TestCase):
                         mock.patch.object(main, "action_handler", action_handler),
                         mock.patch.object(action_handler, "_settle_departures_before_move", return_value=None),
                         mock.patch.object(llm, "call", side_effect=model),
+                        mock.patch.object(world_weaver, "_ROAD_WAIT_SECONDS", 0),
                     ):
                         history = [{"role": "assistant", "content": "The last reply from the saved game."}]
                         move = [{"action": "updatePartyTracker", "parameters": {
@@ -361,7 +456,7 @@ class RoadReturnTests(unittest.TestCase):
                                 self.assertTrue(shown["shown"])
                                 frames.append((shown, world_weaver.road_note(shown, tracker), "arrival"))
                             else:
-                                self.assertIn("ARRIVAL at The Mill at ", turn_note)
+                                self.assertIn("ARRIVAL at The Mill. The clock then reads ", turn_note)
                         self.assertNotIn("A cart waits at the ford.", output.getvalue())
                         self.assertEqual(json.loads(path.read_text())["worldConditions"]["currentLocationId"], "N02")
                         self.assertFalse(world_weaver.road_scene(tracker))

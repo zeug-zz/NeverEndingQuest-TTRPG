@@ -44,6 +44,7 @@ from utils.player_lines import player_line, split_player_block
 
 STATE_FILE = "modules/world_weaver.json"
 ROAD_TRAVEL_MINUTES = "240"  # TABLETOP MODE: shared road duration for narration and Python.
+_ROAD_WAIT_SECONDS = 5
 _MAX_RECORDS = 20
 _MAX_THREADS = 3
 _MAX_FIELD_CHARS = 200
@@ -551,6 +552,10 @@ def _road(state: dict, tracker: dict) -> dict:
 
 def road_scene(tracker: dict) -> dict:
     """Single road projection for the Narrator and validator."""
+    # TABLETOP MODE: wait before locking so _make_stop can publish.
+    job = _road_job
+    if job is not None and job.is_alive():
+        job.join(_ROAD_WAIT_SECONDS)
     with _lock:
         road = _road(_load_state() or {}, tracker)
         if not road:
@@ -573,7 +578,9 @@ def road_note(road: dict, tracker: dict) -> str:
                  "this reply brings them to this stop and no further; tell it in your own words: " + road["stop"])
     else:
         arrival_minutes = (int(world["time"][:2]) * 60 + int(world["time"][3:5]) + int(ROAD_TRAVEL_MINUTES)) % 1440
-        stage = f'If they go on, this reply tells the rest of the way and the ARRIVAL at {road["arrival"]} at {arrival_minutes // 60:02d}:{arrival_minutes % 60:02d}. {road["sight"]}.'
+        stage = (f'If they go on, this reply tells the rest of the way and the ARRIVAL at {road["arrival"]}. '
+                 f'The clock then reads {arrival_minutes // 60:02d}:{arrival_minutes % 60:02d}; '
+                 f'tell the time of day in words, never the digits. {road["sight"]}.')
         if road["stop"]:
             stage += " Going on settles nothing: anyone waiting at the stop stays there, and what they asked stays open unless a player's own words accept it, offer help, or bring them along; if they do, narrate that accepted action."
     return (f'On the road between {road["from"]} and {road["to"]}. '
