@@ -7383,6 +7383,16 @@ def main_game_loop():
                         f"{threat_guidance}"
                     )
 
+            if not use_roster_dm_note_layout:
+                from utils.multi_pc_dm_note import format_present_scene_followers
+
+                scene_follower_lines = format_present_scene_followers(
+                    current_location_id_note, module_name=current_module_name
+                )
+                if scene_follower_lines:
+                    dm_note += "\n--- SCENE FOLLOWERS PRESENT HERE ---\n"
+                    dm_note += "\n".join(scene_follower_lines) + "\n"
+
             # TABLETOP MODE: Retain the compact group DM-note instruction layout.
             # This does not select another runtime or fresh-combat prompt path.
             party_members = party_tracker_data.get("partyMembers", [])
