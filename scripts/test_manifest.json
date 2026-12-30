@@ -410,6 +410,17 @@
       "needs_config": false
     },
     {
+      "path": "scripts/test_campaign_chronicle_requests.py",
+      "kind": "unittest",
+      "tier": "core",
+      "tripwire_helpers": [
+        "core_chat_test_safety"
+      ],
+      "provider_network_markers": [],
+      "browser_markers": [],
+      "needs_config": true
+    },
+    {
       "path": "scripts/test_capture_area_hydration.py",
       "kind": "unittest",
       "tier": "quarantine",

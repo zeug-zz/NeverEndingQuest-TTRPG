@@ -287,6 +287,7 @@ def handle_party_data_request_impl(emit_fn: Callable[..., None], error_fn: Calla
             follower_identity_keys,
             follower_is_cleanup_state,
             follower_visible_in_strip,
+            get_follower_records,
             load_followers,
             normalize_scene_follower_record,
         )
@@ -610,7 +611,7 @@ def handle_party_data_request_impl(emit_fn: Callable[..., None], error_fn: Calla
 
                     if not active_encounter_id and current_location_data:
                         follower_store = load_followers()
-                        follower_list = follower_store.get('followers', []) if isinstance(follower_store, dict) else []
+                        follower_list = get_follower_records(follower_store, module_name=current_module)
                         for follower in follower_list:
                             normalized_follower = normalize_scene_follower_record(follower)
                             if not normalized_follower:

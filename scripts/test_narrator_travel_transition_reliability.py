@@ -10,6 +10,7 @@ import sys
 import tempfile
 import types
 import unittest
+from importlib import import_module
 from pathlib import Path
 from unittest import mock
 
@@ -294,6 +295,115 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                 self._assert_ambiguous_dispatch(
                     scratch, action_handler, location_manager, party_size,
                 )
+
+    def test_module_travel_syncs_only_followers_from_the_departure_room(self):
+        self.enterContext(mock.patch.dict(sys.modules, {"config": _make_config_stub()}))
+        from core.ai import action_handler
+        from utils.authoritative_state_packet import build_authoritative_state_packet
+        from utils.multi_pc_dm_note import format_present_scene_followers
+
+        scene_follower_state = import_module("utils.scene_follower_state")
+        campaign_stub = types.ModuleType("core.managers.campaign_manager")
+        campaign_stub.CampaignManager = mock.Mock()
+        campaign_stub.CampaignManager.return_value.get_accumulated_summaries_context.return_value = ""
+        self.enterContext(mock.patch.dict(sys.modules, {"core.managers.campaign_manager": campaign_stub}))
+        TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        for party_size in (1, 4):
+            for outcome in ("same_id", "different_id", "refused", "write_failed"):
+                with (
+                    self.subTest(party_size=party_size, outcome=outcome),
+                    tempfile.TemporaryDirectory(prefix="module_followers_", dir=TMP_ROOT) as scratch,
+                ):
+                    tracker = _make_party_tracker(party_size)
+                    old_module, new_module = tracker["module"], "Other_Module"
+                    old_id = tracker["worldConditions"]["currentLocationId"]
+                    new_id = "CA01" if outcome == "different_id" else old_id
+                    records = [
+                        {"entity_id": "guide", "display_name": "Road Guide", "disposition": "following",
+                         "source_module": old_module, "current_location": old_id},
+                        {"entity_id": "watcher", "display_name": "Left Watcher", "disposition": "present",
+                         "source_module": old_module, "current_location": old_id},
+                        {"entity_id": "legacy", "display_name": "Legacy Watcher", "disposition": "present",
+                         "current_location": old_id},
+                        {"entity_id": "distant", "display_name": "Distant Guide", "disposition": "following",
+                         "source_module": "Third_Module", "current_location": old_id},
+                    ]
+                    for record in records:
+                        record.update(lifecycle_state="present", since_turn=1)
+                    tracker_path = Path(scratch) / "party_tracker.json"
+                    followers_path = Path(scratch) / "scene_followers.json"
+                    self.assertTrue(safe_write_json(str(tracker_path), tracker))
+                    self.assertTrue(safe_write_json(str(followers_path), {"followers": records}))
+                    before = followers_path.read_bytes()
+                    original_directory = Path.cwd()
+                    try:
+                        os.chdir(scratch)
+                        with (
+                            mock.patch.object(scene_follower_state, "FOLLOWER_STORE_PATH", str(followers_path)),
+                            mock.patch.object(action_handler, "_settle_departures_before_move",
+                                              return_value="Departure refused" if outcome == "refused" else None),
+                            mock.patch.object(action_handler, "safe_json_dump",
+                                              wraps=action_handler.safe_json_dump) as save,
+                        ):
+                            if outcome == "write_failed":
+                                save.return_value = False
+                            result = action_handler.process_action(
+                                {"action": "updatePartyTracker",
+                                 "parameters": {"module": new_module, "currentLocationId": new_id}},
+                                tracker, {}, [],
+                            )
+                            committed = safe_read_json(str(tracker_path))
+                            if outcome in {"refused", "write_failed"}:
+                                self.assertEqual(result["status"], "error")
+                                self.assertEqual(committed, tracker)
+                                self.assertEqual(followers_path.read_bytes(), before)
+                                continue
+
+                            self.assertEqual(committed["module"], new_module)
+                            self.assertEqual(committed["partyMembers"], tracker["partyMembers"])
+                            store = scene_follower_state.load_followers()
+                            guide = scene_follower_state.find_follower(store, "guide")
+                            self.assertEqual(guide["current_location"], new_id)
+                            self.assertEqual(guide["source_module"], old_module)
+                            for entity in ("watcher", "legacy", "distant"):
+                                record = scene_follower_state.find_follower(store, entity)
+                                self.assertEqual(record["current_location"], old_id)
+
+                            lines = format_present_scene_followers(new_id, module_name=new_module)
+                            self.assertEqual(len(lines), 1)
+                            self.assertIn("Road Guide", lines[0])
+                            old_lines = format_present_scene_followers(old_id, module_name=old_module)
+                            self.assertEqual(len(old_lines), 2)
+                            self.assertTrue(all("Watcher" in line for line in old_lines))
+                            packet = build_authoritative_state_packet(committed)
+                            self.assertEqual(
+                                [entry["entity_id"] for entry in packet["scene_followers"]], ["guide"],
+                            )
+
+                            # A status update is not a move, even with the party's room in context.
+                            parameters = {"entity": "watcher", "disposition": "neutral"}
+                            room = {"locationId": new_id}
+                            result = action_handler.update_scene_follower(committed, room, parameters)
+                            self.assertTrue(result["needs_update"], result)
+                            watcher = scene_follower_state.find_follower(scene_follower_state.load_followers(), "watcher")
+                            self.assertEqual(watcher["current_location"], old_id)
+                            self.assertEqual(watcher["disposition"], "neutral")
+                            self.assertNotIn("Left Watcher", "\n".join(
+                                format_present_scene_followers(new_id, module_name=new_module)
+                            ))
+
+                            result = action_handler.update_scene_follower(
+                                committed, room, {**parameters, "currentLocation": new_id},
+                            )
+                            self.assertTrue(result["needs_update"], result)
+                            watcher = scene_follower_state.find_follower(scene_follower_state.load_followers(), "watcher")
+                            self.assertEqual((watcher["current_module"], watcher["current_location"]), (new_module, new_id))
+                            self.assertEqual(watcher["source_module"], old_module)
+                            self.assertIn("Left Watcher", "\n".join(
+                                format_present_scene_followers(new_id, module_name=new_module)
+                            ))
+                    finally:
+                        os.chdir(original_directory)
 
     def _assert_ambiguous_dispatch(self, scratch, action_handler, location_manager, party_size):
         tracker = _make_party_tracker(party_size)

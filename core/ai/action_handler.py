@@ -829,9 +829,11 @@ def update_scene_follower(party_tracker_data, location_data, parameters):
     current_location_id = str(
         (party_tracker_data.get("worldConditions", {}) or {}).get("currentLocationId", "")
     ).strip().upper()
+    requested_location = str(
+        parameters.get("currentLocation") or parameters.get("current_location") or ""
+    ).strip().upper()
     target_location_id = str(
-        parameters.get("currentLocation")
-        or parameters.get("current_location")
+        requested_location
         or location_data.get("locationId")
         or current_location_id
         or ""
@@ -842,6 +844,12 @@ def update_scene_follower(party_tracker_data, location_data, parameters):
             f"scene_follower_invalid_location: '{target_location_id}' does not match current location '{current_location_id}'.",
             "invalid_location",
         )
+
+    # TABLETOP MODE: A placement sets both coordinates; a status edit sets neither.
+    placement = {"current_location": target_location_id}
+    module = party_tracker_data.get("module")
+    if target_location_id and isinstance(module, str) and module.strip():
+        placement["current_module"] = module.strip()
 
     state = str(parameters.get("state") or parameters.get("lifecycleState") or parameters.get("lifecycle_state") or "").strip().lower()
     operation = str(parameters.get("operation") or parameters.get("actionType") or "").strip().lower()
@@ -902,7 +910,8 @@ def update_scene_follower(party_tracker_data, location_data, parameters):
         existing["disposition"] = "hidden"
         existing["display_name"] = str(existing.get("display_name") or requested_name).strip()
         existing["entity_id"] = entity_id
-        existing["current_location"] = target_location_id or current_location_id
+        if requested_location:
+            existing.update(placement)
         if not save_followers(store):
             return _scene_follower_validation_error(
                 "scene_follower_persist_failed: could not hide follower record.",
@@ -915,6 +924,7 @@ def update_scene_follower(party_tracker_data, location_data, parameters):
         return {"status": "continue", "needs_update": True}
 
     follower_record = find_follower(store, entity_id) or find_follower(store, requested_name)
+    is_new = follower_record is None
     if follower_record is None:
         follower_record = create_follower_record(
             store,
@@ -929,7 +939,8 @@ def update_scene_follower(party_tracker_data, location_data, parameters):
             )
 
     follower_record["entity_id"] = entity_id
-    follower_record["current_location"] = target_location_id or current_location_id
+    if is_new or requested_location:
+        follower_record.update(placement)
     follower_record["since_turn"] = parameters.get("sinceTurn") or parameters.get("since_turn") or follower_record.get("since_turn") or 1
     follower_record["display_name"] = str(parameters.get("displayName") or parameters.get("display_name") or grounding.get("entity_name") or requested_name).strip()
     follower_record["entity_type"] = str(parameters.get("entityType") or parameters.get("entity_type") or grounding.get("entity_type") or follower_record.get("entity_type") or "").strip().lower()
@@ -2274,6 +2285,7 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                         old_location_id=current_location_id,
                         new_location_id=new_location_id,
                         reason="transitionLocation",
+                        old_module=origin.module,
                     )
                     moved_count = len(follower_sync.get("moved", []))
                     skipped_count = len(follower_sync.get("skipped", []))
@@ -2977,6 +2989,7 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                 )
 
             current_module = current_party_data.get("module", "Unknown")
+            departure_id = (current_party_data.get("worldConditions") or {}).get("currentLocationId", "")
 
             # Check if module is being changed
             new_module = parameters.get("module")
@@ -3122,7 +3135,25 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                 )
 
             # Save updated party tracker
-            safe_json_dump(current_party_data, "party_tracker.json")
+            if not safe_json_dump(current_party_data, "party_tracker.json"):
+                return create_return(
+                    status="error", response_data={"error_message": "Party tracker save failed."},
+                )
+
+            # TABLETOP MODE: Move followers only after the new module and room are committed.
+            if new_module and new_module != current_module and current_module != "Unknown":
+                from utils.scene_follower_state import sync_traveling_followers_to_location
+
+                follower_sync = sync_traveling_followers_to_location(
+                    departure_id,
+                    (current_party_data.get("worldConditions") or {}).get("currentLocationId", ""),
+                    reason="updatePartyTracker",
+                    old_module=current_module,
+                    new_module=current_party_data["module"],
+                )
+                if not follower_sync["ok"]:
+                    warning(f"STATE_SYNC: Module follower sync degraded: {follower_sync['errors']}",
+                            category="scene_followers")
             print(
                 f"DEBUG: [Party Tracker After Update] Module: {current_party_data.get('module', 'Unknown')}"
             )
