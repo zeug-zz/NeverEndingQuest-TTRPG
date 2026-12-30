@@ -229,6 +229,8 @@ AUTO_ROUTER_TASK_ALLOWED_MODELS = {
     "travel_narration": _NARRATOR_MODELS,
     "dm_validation": _VALIDATION_MODELS,
     "adventure_summary": _STEERED_MODELS,
+    "summaries": _STEERED_MODELS,
+    "npc_builder": _STEERED_MODELS,
     "location_summarizer": _STEERED_MODELS,
     "compression": _STEERED_MODELS,
     "location_compression": _STEERED_MODELS,

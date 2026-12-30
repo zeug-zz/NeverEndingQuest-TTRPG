@@ -234,6 +234,14 @@ class TestAutoRouterCostTier(unittest.TestCase):
         for task, models in table.items():
             self.assertGreaterEqual(len({m.split("/")[0] for m in models}), 2, task)
 
+    def test_chronicle_and_npc_builder_use_the_steered_models(self) -> None:
+        for task in ("summaries", "npc_builder"):
+            with self.subTest(task=task):
+                self.assertEqual(self._sent_plugins(task), [{
+                    "id": "jev-router",
+                    "allowed_models": ["meta/muse-ember-1.1", "openai/gpt-6-luna"],
+                }])
+
     def test_unlisted_task_and_direct_route_send_no_model_list(self) -> None:
         self.assertIsNone(self._sent_plugins("builders"))
         for task in ("combat_main", "combat_validation", "travel_narration"):
