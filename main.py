@@ -1767,6 +1767,8 @@ def validate_ai_response(
             return (False, error_msg)
 
         road_only = road_note and not any(a.get("action") == "transitionLocation" for a in response_json["actions"])
+        same_room_return = road_note and all(a.get("action") != "transitionLocation"
+            or a["parameters"].get("newLocation") == current_location_id for a in response_json["actions"])
         if road_only:
             location_data = {}  # TABLETOP MODE: No origin-room residents on the road.
         # TABLETOP MODE: Build authoritative packet as soon as strict location
@@ -1911,7 +1913,7 @@ def validate_ai_response(
 
             travel_sync_decision = evaluate_travel_state_sync_decision(
                 response_json=response_json,
-                is_travel_intent=is_travel_intent and not road_only,
+                is_travel_intent=is_travel_intent and not same_room_return,
                 current_location_name=packet_world.get("current_location_name")
                 or party_tracker_data["worldConditions"].get("currentLocation", ""),
                 current_location_id=packet_world.get("current_location_id")
@@ -4269,7 +4271,7 @@ def process_ai_response(
 
         # Track pending archive info for delayed processing
         pending_archive_info = None
-        road_clock, roadside_narration = False, ""
+        road_clock, road_back, roadside_narration = False, False, ""
 
         # Process all other actions sequentially
         for action in time_after_move(other_actions):  # TABLETOP MODE:
@@ -4309,6 +4311,7 @@ def process_ai_response(
 
             road_result = result.get("response_data", {}) if isinstance(result, dict) else {}
             road_clock = road_clock or road_result.get("road_clock", False)
+            road_back = road_back or bool(road and action.get("action") == "transitionLocation")
             roadside_narration = roadside_narration or road_result.get("road_stop", "")
             # Check for pending archive flag from module transitions
             if isinstance(result, dict) and result.get("response_data", {}).get(
@@ -4432,9 +4435,9 @@ def process_ai_response(
             needs_conversation_history_update = True
             info(f"MEMORY_LOOKUP: Injected {len(_pending_memory_contexts)} memory contexts", category="narrator_memory")
 
-        if road and not road_clock:  # TABLETOP MODE: An ordinary turn can reveal the stop.
+        if road and not (road_clock or road_back):  # TABLETOP MODE: An ordinary turn can reveal the stop.
             roadside_narration = world_weaver.finish_road_turn(party_tracker_data, road)
-        if roadside_narration:
+        if roadside_narration and not road_back:
             narration_deferred = f"{narration_deferred}\n\n{sanitize_text(roadside_narration)}".strip()
             parsed_response["narration"] = narration_deferred
             response = json.dumps(parsed_response)
@@ -6919,7 +6922,7 @@ def main_game_loop():
         # elsewhere take it; a held weather change is only dropped in memory, so
         # it stays on disk for a later turn.
         road = world_weaver.road_scene(party_tracker_data)  # TABLETOP MODE: Resolve scene once per turn.
-        road_note = world_weaver.road_note(road) if road else ""
+        road_note = world_weaver.road_note(road, party_tracker_data) if road else ""
         if road:
             from utils.multi_pc_dm_note import format_present_scene_followers
             road_note = "\n".join([road_note, *format_present_scene_followers(
@@ -7574,6 +7577,8 @@ def main_game_loop():
                         ]
 
                         if new_location == current_location_id:
+                            if road:  # TABLETOP MODE: Return intent needs no path to the tracker room.
+                                continue
                             # Same location transition - STRIP the action instead of retrying
                             info(
                                 f"VALIDATION: Same-location transition detected ({current_location_id}), stripping action",

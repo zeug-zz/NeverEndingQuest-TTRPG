@@ -559,12 +559,14 @@ def road_scene(tracker: dict) -> dict:
         return road
 
 
-def road_note(road: dict) -> str:
+def road_note(road: dict, tracker: dict) -> str:
+    world = tracker["worldConditions"]
     stage = ("At the stop: " if road["shown"] else "The game adds these words BELOW your reply. "
              "Do not retell them; only answer the player and lead up to them: ") + road["stop"]
     return (f'On the road between {road["from"]} and {road["to"]}. '
             f'{stage if road["stop"] else "Setting out; no stop is ready."} Go on: updatePartyTracker module="{road["to"]}". '
-            "Turn back: transitionLocation to a valid origin-module room. No combat or travel updateTime.")
+            f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
+            "or another known room in the origin module. No combat or travel updateTime.")
 
 
 def _make_stop(origin: str, target: str, visit: str) -> None:

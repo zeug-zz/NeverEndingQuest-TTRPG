@@ -238,7 +238,8 @@ a room, and SHALL NOT introduce combat.
 - **WHEN** either DM note builder renders an on-road turn
 - **THEN** it identifies the origin, destination, current road stage, and how to go on or turn back
 - **AND** companions and followers remain present, but the origin room's exits, residents, changes, signs and hearsay are not presented as current
-- **AND** a valid `transitionLocation` within the origin module cancels the road and otherwise follows existing travel behavior
+- **AND** the note names the room left and its ID; returning to it clears the road without moving or adding time, while a valid move to another origin-module room follows existing travel behavior
+- **AND** no roadside stop is shown on a turn that cancels the road
 - **AND** road replies require no stop ID and belong to the outgoing adventure's history and chronicle; they do not cause a rewrite of the room left behind
 
 #### Scenario: Save, Load and reset

@@ -906,7 +906,7 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                 for shown in (False, True):
                     note = main.world_weaver.road_note({
                         "from": tracker["module"], "to": "Next", "stop": "Rain clears at the ford.", "shown": shown,
-                    })
+                    }, tracker)
                     with (
                         self.subTest(shown=shown),
                         mock.patch("utils.validation_routing.should_skip_llm_validation", return_value=(False, "test")),

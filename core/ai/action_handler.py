@@ -2137,6 +2137,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         origin = RoomRef.from_tracker(party_tracker_data)
         current_location_id = origin.location_id
         current_area_id = origin.area_id
+        if new_location_name_or_id == current_location_id and world_weaver.road_scene(party_tracker_data):
+            world_weaver.finish_road_turn(party_tracker_data)
+            return create_return(response_data={"road_clock": True})
 
         # Use the global location graph for validation fallbacks.
         from main import location_graph

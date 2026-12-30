@@ -5,6 +5,7 @@
 """Provider-free road lifecycle tests for one and four PCs."""
 
 import json
+import io
 import sys
 import threading
 import types
@@ -119,7 +120,7 @@ class RoadTests(_TempCampaign):
                     followers = format_present_scene_followers("A01", module_name="Origin", traveling_only=True)
                 self.assertEqual(len(followers), 1)
                 self.assertIn("Guide", followers[0])
-                note = "\n".join([world_weaver.road_note(road), *followers])
+                note = "\n".join([world_weaver.road_note(road, party), *followers])
                 self.assertIn("The game adds these words BELOW your reply.", note)
                 self.assertIn("Do not retell them; only answer the player and lead up to them:", note)
                 messages, _ = prompt_assembly.compose_narrator_prompt([
@@ -131,7 +132,7 @@ class RoadTests(_TempCampaign):
                     self.assertIn(text, wire)
                 self.assertNotIn("Watcher", wire)
                 self.assertEqual(world_weaver.finish_road_turn(party, road), "Rain clears at the ford.")
-                shown = world_weaver.road_note(world_weaver.road_scene(party))
+                shown = world_weaver.road_note(world_weaver.road_scene(party), party)
                 self.assertIn("At the stop: Rain clears at the ford.", shown)
                 self.assertNotIn("Do not retell", shown)
                 self.assertEqual(self._step(party), (False, True, ""))
@@ -203,6 +204,75 @@ class RoadTests(_TempCampaign):
                     self.assertIn("pending_archive", result["response_data"])
                     self.assertEqual(tracker["module"], "Next")
                     self.assertEqual(tracker["worldConditions"]["time"], "14:00:00")
+
+
+class RoadReturnTests(unittest.TestCase):
+    def test_return_and_set_out_again_through_validation_and_commit(self):
+        from scripts.test_shared_place_validation import _make_config_stub, _scene, main, validation_routing
+
+        for party_size in (1, 4):
+            for room_id, room_name in (("LOC01", "Quiet Gallery"), ("LOC02", "Blue Room")):
+                with (
+                    self.subTest(party_size=party_size, room_id=room_id),
+                    _scene(party_size),
+                    mock.patch.dict(sys.modules, {
+                        "config": _make_config_stub(), "main": main,
+                        "web.web_interface": types.ModuleType("web.web_interface"),
+                    }),
+                    mock.patch.object(main, "is_creation_mode_active", return_value=False),
+                    mock.patch.object(main.after_move, "flush"),
+                    mock.patch.object(main, "save_conversation_history", return_value=True),
+                    mock.patch.object(validation_routing, "should_skip_llm_validation", return_value=(False, "test")),
+                ):
+                    from core.ai import action_handler
+
+                    world_weaver.discard()
+                    path = Path("party_tracker.json")
+                    tracker = json.loads(path.read_text())
+                    tracker["worldConditions"].update(month="Springmonth", moonPhase="Full", majorEventsUnderway=[])
+                    path.write_text(json.dumps(tracker))
+                    identity_path = Path("modules/campaign.json")
+                    identity_path.write_text(json.dumps({"campaign_instance_id": "road-back-fixture"}))
+                    with (
+                        mock.patch.object(main, "action_handler", action_handler),
+                        mock.patch.object(main, "location_graph", types.SimpleNamespace(nodes={"fixture": True})),
+                        mock.patch.object(llm, "call", side_effect=lambda *args, **kwargs: (
+                            '{"stop":"A cart waits at the ford."}' if args else '{"valid":true}'
+                        )),
+                        mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
+                    ):
+                        history = []
+                        set_out = {"action": "updatePartyTracker", "parameters": {"module": "Next"}}
+                        setting_out = json.dumps({"narration": "We set out.", "actions": [set_out]})
+                        main.process_ai_response(setting_out, tracker, {}, history)
+                        world_weaver._job.join(2)
+                        road = world_weaver.road_scene(tracker)
+                        self.assertEqual(road["stop"], "A cart waits at the ford.")
+                        note = world_weaver.road_note(road, tracker)
+                        self.assertIn("transitionLocation to Quiet Gallery (LOC01)", note)
+                        reply = json.dumps({"narration": f"You turn back to {room_name}.", "actions": [
+                            {"action": "transitionLocation", "parameters": {"newLocation": room_id}},
+                            *([{"action": "updateTime", "parameters": {"timeEstimate": "5"}}] if room_id == "LOC01" else []),
+                        ]})
+                        valid, accepted = main.validate_ai_response(
+                            reply, f"Go back to {room_name}.", "Fixture validator.", history, tracker, road_note=note,
+                        )
+                        self.assertTrue(valid, accepted)
+                        main.process_ai_response(accepted, tracker, {}, history, road=road)
+                        returned = json.loads(path.read_text())
+                        self.assertEqual(returned["worldConditions"]["currentLocationId"], room_id, output.getvalue()[-2400:])
+                        expected_time = tracker["worldConditions"]["time"] if room_id == "LOC01" else "09:50:00"
+                        self.assertEqual(returned["worldConditions"]["time"], expected_time)
+                        self.assertFalse(world_weaver.road_scene(returned))
+                        self.assertNotIn("A cart waits at the ford.", output.getvalue())
+                        self.assertNotIn("A cart waits at the ford.", str(history))
+                        if room_id == "LOC01":
+                            self.assertFalse(any("Location transition:" in m["content"] for m in history))
+                        main.process_ai_response(setting_out, returned, {}, history)
+                        world_weaver._job.join(2)
+                        self.assertEqual(world_weaver.road_scene(returned)["to"], "Next")
+                        self.assertEqual(json.loads(Path(world_weaver.STATE_FILE).read_text())["jobsUsed"], 2)
+                    world_weaver.discard()
 
 
 if __name__ == "__main__":

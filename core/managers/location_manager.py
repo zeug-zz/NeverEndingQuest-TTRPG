@@ -547,9 +547,9 @@ def handle_location_transition(
         error(f"VALIDATION: Origin or resolved destination '{new_location}' not found in its area", category="location_transitions")
         return None
 
-    if current_location_info and not skip_departure:  # TABLETOP MODE: road talk is not a room visit.
+    if current_location_info:
         # TABLETOP MODE: written before the departure rewrite reads the area.
-        if last_heard:
+        if last_heard and not skip_departure:  # TABLETOP MODE: Road talk is not a room visit.
             current_location_info[LAST_HEARD_KEY] = last_heard
             if not safe_write_json(path_manager.get_area_path(current_area_id), current_area_data):
                 warning("FILE_OP: Could not record what was last heard here", category="location_transitions")
@@ -562,7 +562,7 @@ def handle_location_transition(
 
         # TABLETOP MODE: reconcile and summarize the place being LEFT, now or
         # behind the arrival text.
-        _clean_up_departure(
+        if not skip_departure: _clean_up_departure(
             current_area_id, current_location_info, origin.module,
             current_location, new_location, defer_departure,
         )
