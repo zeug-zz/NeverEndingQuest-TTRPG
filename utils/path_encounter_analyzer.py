@@ -16,6 +16,13 @@ from utils.module_path_manager import ModulePathManager
 from utils.location_path_finder import LocationGraph, RoomRef
 
 
+def has_gameplay_encounter(entries: object) -> bool:
+    """Distinguish persisted encounters from authored encounter templates."""
+    return isinstance(entries, list) and any(
+        isinstance(entry, dict) and "encounterId" in entry for entry in entries
+    )
+
+
 def analyze_path_for_encounters(
     path: list[RoomRef],
     location_graph: LocationGraph,
@@ -110,10 +117,7 @@ def analyze_path_for_encounters(
 
                         # Check for GAMEPLAY encounters (have encounterId key)
                         # Template encounters (type/description) don't count as visited
-                        has_encounter_entries = any(
-                            isinstance(e, dict) and 'encounterId' in e
-                            for e in encounters
-                        )
+                        has_encounter_entries = has_gameplay_encounter(encounters)
                         break
 
         # Check exploration status

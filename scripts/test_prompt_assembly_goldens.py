@@ -408,7 +408,7 @@ class _LiveNoteCaptured(BaseException):
     """Stop the game loop before it can process a response or accept a second turn."""
 
 
-def _write_live_note_fixture(party_size: int) -> list[str]:
+def _write_live_note_fixture(party_size: int, *, farther_rooms: bool = False) -> list[str]:
     tracker, _, _, system_prompt, _ = _write_narrator_fixture(party_size, False)
     tracker["worldConditions"].update(
         currentLocation="Quiet Gallery", year=1492, month=3, day=12,
@@ -451,6 +451,14 @@ def _write_live_note_fixture(party_size: int) -> list[str]:
     blue_room["connectivity"] = ["LOC01"]
     chart_room = dict(blue_room, locationId="LOC03", name="Chart Room")
     area["locations"].append(chart_room)
+    if farther_rooms:
+        chart_room["connectivity"] = ["LOC01", "LOC05", "LOC06"]
+        area["locations"].extend([
+            dict(chart_room, locationId="LOC05", name="Watch House", connectivity=["LOC03"],
+                 encounters=[{"encounterId": "VISIT01"}], npcs=["Offstage Sentry"]),
+            dict(chart_room, locationId="LOC06", name="Unvisited Loft", connectivity=["LOC03"],
+                 encounters=[{"description": "Authored encounter only"}]),
+        ])
     blue_room.update(
         npcs=[
             {"name": "Merchant Vera"}, {"name": "Father Aldric"}, {"name": "Jeb"},
@@ -480,7 +488,7 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
         try:
-            names = _write_live_note_fixture(party_size)
+            names = _write_live_note_fixture(party_size, farther_rooms=True)
             captured = []
             fixed_time_sync = partial(main.apply_turn_time_sync, now_ts=DateTime(2025, 1, 1))
 
@@ -855,8 +863,12 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                     note,
                 )
                 self.assertIn("Established hubs: Lantern House (inn, party).", note)
+                self.assertIn("Farther visited places: Watch House [LOC05].", note)
+                self.assertIn("go there in one move and account for the whole route", note)
+                self.assertIn("in the same reply, or say what prevents it", note)
                 self.assertNotIn("MISSING_EXIT", note)
-                for name in ("Father Aldric", "Masked Agent", "Nella", "Rust Monster"):
+                for name in ("Father Aldric", "Masked Agent", "Nella", "Rust Monster",
+                             "Unvisited Loft", "Offstage Sentry"):
                     self.assertNotIn(name, note)
                 self.assertIn("only on arrival; the party does not know them before then", note)
                 self.assertEqual(

@@ -50,9 +50,15 @@ def format_dm_note_place(place: dict[str, Any]) -> str:
     if doors:
         lines.append(f"Doors: {'; '.join(doors)}.")
     lines.append(f"Exits: {'; '.join(exits) or 'None listed'}.")
+    if farther := place.get("farther_visited"):
+        labels = [f"{_ROOM_PREFIX.sub('', room['name'])} [{room['id']}]" for room in farther]
+        lines.append(f"Farther visited places: {'; '.join(labels)}.")
     if concealed:
         lines.append(f"Concealed (Narrator only, reveal when found): {'; '.join(concealed)}.")
     if any(exit_fact["arrival_npcs"] for exit_fact in place["exits"]):
         lines.append("Use 'there' names only on arrival; the party does not know them before then.")
-    lines.append("Players and narrator may invent colour and detail; narration alone creates no route.")
+    lines.append("If the player wants to go to a farther known place and the way is clear, "
+                 "go there in one move and account for the whole route's time. "
+                 "Do what they asked to do on arrival in the same reply, or say what prevents it. "
+                 "Players and narrator may invent colour and detail; narration alone creates no route.")
     return sanitize_text("\n".join(lines))
