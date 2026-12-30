@@ -3769,6 +3769,9 @@ def process_ai_response(
         json_content = extract_json_from_codeblock(response)
         parsed_response = json.loads(json_content)
         actions = parsed_response.get("actions", [])
+        if not (ordinary_player_input or should_inject_creation_prompt):  # TABLETOP MODE: Opening/Load narration cannot travel between modules.
+            actions = [a for a in actions if a.get("action") != "updatePartyTracker"
+                       or not (a.get("parameters") or {}).get("module")]
 
         # TABLETOP MODE: Normalize final action authority before execution.
         try:
@@ -4271,7 +4274,7 @@ def process_ai_response(
 
         # Track pending archive info for delayed processing
         pending_archive_info = None
-        road_clock, road_back, roadside_narration = False, False, ""
+        road_clock, road_back = False, False
 
         # Process all other actions sequentially
         for action in time_after_move(other_actions):  # TABLETOP MODE:
@@ -4300,7 +4303,7 @@ def process_ai_response(
             if action.get("action") == "exitGame":  # TABLETOP MODE: Handler saves and exits.
                 report_failures(conversation_history, reply_position=len(conversation_history))
             result = action_handler.process_action(
-                action, party_tracker_data, location_data, conversation_history
+                action, party_tracker_data, location_data, conversation_history, **({"road": road} if road else {}),
             )
             actions_processed = True
 
@@ -4312,7 +4315,6 @@ def process_ai_response(
             road_result = result.get("response_data", {}) if isinstance(result, dict) else {}
             road_clock = road_clock or road_result.get("road_clock", False)
             road_back = road_back or bool(road and action.get("action") == "transitionLocation")
-            roadside_narration = roadside_narration or road_result.get("road_stop", "")
             # Check for pending archive flag from module transitions
             if isinstance(result, dict) and result.get("response_data", {}).get(
                 "pending_archive"
@@ -4435,12 +4437,8 @@ def process_ai_response(
             needs_conversation_history_update = True
             info(f"MEMORY_LOOKUP: Injected {len(_pending_memory_contexts)} memory contexts", category="narrator_memory")
 
-        if road and not (road_clock or road_back):  # TABLETOP MODE: An ordinary turn can reveal the stop.
-            roadside_narration = world_weaver.finish_road_turn(party_tracker_data, road)
-        if roadside_narration and not road_back:
-            narration_deferred = f"{narration_deferred}\n\n{sanitize_text(roadside_narration)}".strip()
-            parsed_response["narration"] = narration_deferred
-            response = json.dumps(parsed_response)
+        if road and not road_back:  # TABLETOP MODE
+            world_weaver.finish_road_turn(party_tracker_data, road)
         # TABLETOP MODE: Emit deferred narration even when an action failed.
         if not narration_emitted and narration_deferred:
             print(
@@ -6055,7 +6053,7 @@ def main_game_loop():
                     location_data,
                     conversation_history,
                 )
-        else:
+        elif not world_weaver.road_scene(party_tracker_data):  # TABLETOP MODE: Loading never travels.
             # Normal startup - get initial AI response
             # TABLETOP MODE: Name the party in the opening scene (this call only).
             party_names = [

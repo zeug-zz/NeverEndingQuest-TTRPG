@@ -225,12 +225,13 @@ a room, and SHALL NOT introduce combat.
 - **WHEN** a one-PC or four-PC party requests an available adventure
 - **THEN** the party sets out without switching modules or waiting for the weaver
 - **AND** one background job is charged to the existing campaign cap and uses the party's deeds and both adventures' objectives
-- **AND** it may return one optional stop grounded in those deeds, loose ends, promises or the next adventure, offering something or someone to deal with without requiring a threat
+- **AND** it may return one optional stop, written from a promise or loose end of the party's in recent play or its location summaries, failing that a deed of theirs seen from outside, and from the next adventure's objective only if neither gives anything; the writer is told they have just left the origin for the destination
 
 #### Scenario: Passing through or arriving
 - **WHEN** the party goes on using the same module-change action
-- **THEN** it shows a ready, unseen stop and remains on the road, or arrives through the existing module-change path if no unseen stop is ready
-- **AND** a stop already shown on an ordinary road turn counts as shown; it does not delay arrival again
+- **THEN** Python uses the same scene snapshot the Narrator received: a ready, unseen stop holds the party on the road; otherwise the note tells the Narrator to narrate arrival at the destination's starting place, with its name and one line of what is seen, and Python commits that place
+- **AND** the Narrator alone tells the stop; Python marks it shown only after accepting a reply that received it and did not end the road
+- **AND** a reply without a new player line cannot start a road, advance it, or arrive, and Load or resume on the road asks for no opening scene
 - **AND** Python adds four hours for the entire journey once through the existing world clock without also applying model-authored travel time
 - **AND** a pending, failed or malformed answer, off switch, spent cap on departure, interrupted job on Load or broken road never prevents normal arrival
 

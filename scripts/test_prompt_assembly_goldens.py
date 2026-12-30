@@ -854,8 +854,8 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
     def tearDown(self):
         _TRIPWIRES.assert_untouched(self)
 
-    def test_road_stop_is_printed_and_saved_after_the_reply(self):
-        lead, stop = "You follow the stream.", "Rain clears at the ford."
+    def test_road_stop_is_only_told_in_the_narrator_reply(self):
+        lead, stop = "Blue sky opens over the crossing.", "Rain clears at the ford."
         for go_on in (False, True):
             with self.subTest(go_on=go_on), _temporary_fixture_directory() as fixture:
                 old_dir = Path.cwd()
@@ -875,19 +875,19 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                         mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
                     ):
                         handler.process_action.return_value = {
-                            "status": "continue", "response_data": {"road_clock": True, "road_stop": stop},
+                            "status": "continue", "response_data": {"road_clock": True},
                         }
                         main.process_ai_response(
-                            json.dumps({"narration": lead, "actions": actions}), tracker, {}, history, road=road,
+                            json.dumps({"narration": lead, "actions": actions}), tracker, {}, history,
+                            road=road, ordinary_player_input="Go on." if go_on else "Look up.",
                         )
-                    expected = f"{lead}\n\n{stop}"
                     printed = output.getvalue()
-                    self.assertEqual(printed.count(stop), 1)
-                    self.assertIn(expected, printed)
+                    self.assertNotIn(stop, printed)
+                    self.assertEqual(printed.count(lead), 1)
                     save.assert_called()
                     persisted = save.call_args.args[0][-1]
-                    self.assertEqual(json.loads(persisted["content"])["narration"], expected)
-                    self.assertEqual(finish.call_count, int(not go_on))
+                    self.assertEqual(json.loads(persisted["content"])["narration"], lead)
+                    finish.assert_called_once_with(tracker, road)
                 finally:
                     os.chdir(old_dir)
 
@@ -906,6 +906,7 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                 for shown in (False, True):
                     note = main.world_weaver.road_note({
                         "from": tracker["module"], "to": "Next", "stop": "Rain clears at the ford.", "shown": shown,
+                        "arrival": "The Mill", "sight": "A wheel is turning",
                     }, tracker)
                     with (
                         self.subTest(shown=shown),

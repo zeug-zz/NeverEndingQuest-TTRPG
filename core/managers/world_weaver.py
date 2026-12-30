@@ -542,7 +542,7 @@ def _road(state: dict, tracker: dict) -> dict:
     road = state.get("road")
     if not isinstance(road, dict) or road.get("from") != tracker.get("module"):
         return {}
-    if not isinstance(road.get("to"), str) or not road["to"] or type(road.get("shown")) is not bool:
+    if not isinstance(road.get("to"), str) or not re.fullmatch(r"[A-Za-z0-9_ -]{1,100}", road["to"]) or type(road.get("shown")) is not bool:
         return {}
     stop = road.get("stop")
     return road if isinstance(stop, str) and len(stop) <= 320 else {}
@@ -556,15 +556,22 @@ def road_scene(tracker: dict) -> dict:
             return {}
         if not _enabled():
             road["stop"] = ""
+        if not road["stop"] or road["shown"]:
+            from core.ai.action_handler import get_module_starting_location
+            location_id, road["arrival"], area_id, _ = get_module_starting_location(road["to"])
+            rooms = (safe_read_json(ModulePathManager(road["to"]).get_area_path(area_id)) or {}).get("locations", [])
+            seen = next((str(r.get("description", "")) for r in rooms if r.get("locationId") == location_id), "")
+            road["sight"] = " ".join(seen.split()).split(". ")[0][:240].rstrip(".")
         return road
 
 
 def road_note(road: dict, tracker: dict) -> str:
     world = tracker["worldConditions"]
-    stage = ("At the stop: " if road["shown"] else "The game adds these words BELOW your reply. "
-             "Do not retell them; only answer the player and lead up to them: ") + road["stop"]
+    stage = ("Whatever they do short of turning back, this reply brings them to this stop and no further; tell it in your own words: " + road["stop"]
+             if road["stop"] and not road["shown"] else
+             f'If they go on, this reply tells the rest of the way and the ARRIVAL at {road["arrival"]}. {road["sight"]}.')
     return (f'On the road between {road["from"]} and {road["to"]}. '
-            f'{stage if road["stop"] else "Setting out; no stop is ready."} Go on: updatePartyTracker module="{road["to"]}". '
+            f'{stage} Go on: updatePartyTracker module="{road["to"]}". '
             f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
             "or another known room in the origin module. No combat or travel updateTime.")
 
@@ -582,9 +589,9 @@ def _make_stop(origin: str, target: str, visit: str) -> None:
                 return
         reply = _decode(llm.call("world_weaver", [
             {"role": "system", "content": 'Return JSON {"stop":"..."}: one player-facing roadside scene, '
-             "at most 320 characters. Use a deed, loose end, promise or the next objective. Give the party "
+             "at most 320 characters. Write from their promise or loose end; failing that, a deed of theirs seen from outside; the next objective only if neither gives anything. Give the party "
              "someone or something to deal with or pass by. A threat is not required; no fight or state changes."},
-            {"role": "user", "content": json.dumps({"objectives": objectives, "visit": visit})},
+            {"role": "user", "content": f"They just left {origin} for {target}.\n" + json.dumps({"objectives": objectives, "visit": visit})},
         ], allow_fallback=False))
         stop = (reply or {}).get("stop")
         if not isinstance(stop, str) or not stop.strip() or len(stop) > 320:
@@ -621,7 +628,7 @@ def finish_road_turn(tracker: dict, shown: dict | None = None) -> str:
         return ""
 
 
-def road_step(tracker: dict, target: str, history: list[dict]) -> tuple[bool, bool, str]:
+def road_step(tracker: dict, target: str, history: list[dict], scene: dict | None = None) -> tuple[bool, bool, str]:
     """Return (hold module change, road owns the clock, stop to present)."""
     global _waiting, _road_job
     with _lock:
@@ -629,11 +636,8 @@ def road_step(tracker: dict, target: str, history: list[dict]) -> tuple[bool, bo
         if state is None:
             return False, False, ""
         if "road" in state:
-            road = _road(state, tracker)
-            if _enabled() and road and road["to"] == target and road["stop"] and not road["shown"]:
-                road["shown"] = True
-                if _save_state(state):
-                    return True, True, road["stop"]
+            if scene and scene["to"] == target and scene["stop"] and not scene["shown"]:
+                return True, True, scene["stop"]
             _clear_road(state)
             return False, True, ""
         origin = tracker.get("module", "")
@@ -643,7 +647,8 @@ def road_step(tracker: dict, target: str, history: list[dict]) -> tuple[bool, bo
         state["road"] = {"from": origin, "to": target, "stop": "", "shown": False}
         if not _save_state(state):
             return False, False, ""
-        visit = _visit_text(history, tracker.get("worldConditions", {}).get("currentLocationId", ""))
+        past = "\n".join(t for m in history if (t := str(m.get("content"))).startswith("=== LOCATION SUMMARY ==="))
+        visit = past[-24000:] + "\n" + _visit_text(history, "")  # Promises live in the summaries.
         _road_job = threading.Thread(target=_make_stop, args=(origin, target, visit), daemon=True)
         _waiting = (state["campaignId"], "", _road_job)
         _start_waiting(state)
