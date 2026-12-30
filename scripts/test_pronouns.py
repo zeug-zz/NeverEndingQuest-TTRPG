@@ -140,6 +140,14 @@ class PronounTests(unittest.TestCase):
         sentence = pronoun_sentence(tracker)
 
         narrator, fight, journal, memory = self._outbound_prompts(tracker, history)
+        system_prompt = (ROOT / "prompts" / "system_prompt_compressed.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "Use a character's pronouns only as stated on their sheet; if none are stated, "
+            "use their name or 'they'.",
+            system_prompt,
+        )
         narrator_user = next(message for message in reversed(narrator) if message["role"] == "user")
         fight_user = next(message for message in reversed(fight) if message["role"] == "user")
         for request in (narrator_user["content"], fight_user["content"]):
