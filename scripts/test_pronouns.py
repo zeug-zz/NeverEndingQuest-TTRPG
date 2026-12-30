@@ -144,8 +144,9 @@ class PronounTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn(
-            "Use a character's pronouns only as stated on their sheet; if none are stated, "
-            "use their name or 'they'.",
+            "For PLAYER characters only: use sheet pronouns; if none, use the pronouns "
+            "their players use for them; if none, the name or 'they'. For others, keep "
+            "pronouns consistent from scene to scene.",
             system_prompt,
         )
         narrator_user = next(message for message in reversed(narrator) if message["role"] == "user")

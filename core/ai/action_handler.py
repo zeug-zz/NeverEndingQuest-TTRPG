@@ -3356,6 +3356,8 @@ Please use a valid location that exists in the current area ({current_area_id}) 
         debug("STATE_CHANGE: Processing rest action", category="character_updates")
 
         try:
+            # TABLETOP MODE: Earlier actions in this response may have changed party state.
+            party_tracker_data = safe_json_load("party_tracker.json")
             rest_type = parameters.get("type", "short")
             target_characters = parameters.get("characters", [])
             # TABLETOP MODE: Persist the player's Hit Dice opportunity independently of narration.
