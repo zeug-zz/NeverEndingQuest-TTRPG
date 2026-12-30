@@ -596,7 +596,7 @@ def _make_stop(origin: str, target: str, visit: str, roster: dict) -> None:
         reply = _decode(llm.call("world_weaver", [
             {"role": "system", "content": 'Return JSON {"stop":"..."}: one player-facing roadside scene, '
              "at most 320 characters, between the two places on the open road, never at or in a known place. A known person in the scene has come out to the road. Write from their promise or loose end; failing that, a deed of theirs seen from outside; the next objective only if neither gives anything. Give the party "
-             "someone or something to deal with or pass by. The roster is authoritative: only these PCs, party NPCs, and traveling scene followers are on the road; an absent person's promise still counts for the party. A threat is not required; no fight or state changes."},
+             "someone or something to deal with or pass by. The roster is the whole party: speak to or name nobody else as one of them. Whoever they meet is someone outside it. A promise made by an absent companion still counts. A threat is not required; no fight or state changes."},
             {"role": "user", "content": f"They just left {origin} for {target}.\n" + json.dumps({"objectives": objectives, "visit": visit, "roster": roster})},
         ], allow_fallback=False))
         stop = (reply or {}).get("stop")

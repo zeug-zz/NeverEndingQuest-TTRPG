@@ -137,7 +137,10 @@ class RoadTests(_TempCampaign):
                 self.assertNotIn("Watcher", str(request["roster"]))
                 system = call.call_args.args[1][0]["content"]
                 for text in ("open road", "never at or in a known place", "come out to the road",
-                             "only these PCs", "absent person's promise still counts"):
+                             "The roster is the whole party",
+                             "speak to or name nobody else as one of them",
+                             "Whoever they meet is someone outside it",
+                             "A promise made by an absent companion still counts"):
                     self.assertIn(text, system)
                 road = world_weaver.road_scene(party)
                 with mock.patch("utils.multi_pc_dm_note.load_followers", return_value={"followers": records}):
