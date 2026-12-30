@@ -1376,7 +1376,7 @@ def _settle_departures_before_move(
     return None
 
 
-def process_action(action, party_tracker_data, location_data, conversation_history):
+def process_action(action, party_tracker_data, location_data, conversation_history, *, allow_missing_inventory: bool = False):
     """Process an action based on its type
 
     Returns:
@@ -2490,7 +2490,9 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                     f"STATE_CHANGE: Calling update_character_info for {character_name}",
                     category="character_updates",
                 )
-                success = update_character_info(character_name, changes, ops=ops)
+                success = update_character_info(
+                    character_name, changes, ops=ops, allow_missing_inventory=allow_missing_inventory,
+                )
                 ops_route = {}
                 try:
                     ops_route = get_last_ops_routing_marker()
@@ -2504,6 +2506,8 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                     f"STATE_CHANGE: update_character_info returned {success}",
                     category="character_updates",
                 )
+                if success and ops_route.get("mode") == "structured_noop":
+                    return create_return()
                 if success:
                     info(
                         "SUCCESS: Character info updated successfully",

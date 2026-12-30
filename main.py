@@ -4055,6 +4055,10 @@ def process_ai_response(
             if npc_name:
                 party_character_names.append(npc_name)
 
+        # TABLETOP MODE: Do not waive missing debits for transfers or multi-sheet turns.
+        standalone_inventory = len(char_update_actions) == 1 and not any(
+            action.get("action") == "storageInteraction" for action in other_actions
+        )
         transfer_pairs, char_update_actions = extract_atomic_tracked_transfer_pairs(
             char_update_actions,
             party_character_names,
@@ -4239,7 +4243,9 @@ def process_ai_response(
             # Single character update - process normally
             for action in char_update_actions:
                 result = action_handler.process_action(
-                    action, party_tracker_data, location_data, conversation_history
+                    action, party_tracker_data, location_data, conversation_history,
+                    **({"allow_missing_inventory": True}
+                       if standalone_inventory and (action.get("parameters") or {}).get("ops") else {}),
                 )
                 actions_processed = True
                 if record_failure(action, result):  # TABLETOP MODE:

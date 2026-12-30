@@ -1899,7 +1899,9 @@ def _write_feature_usage(
         usage["refreshOn"] = refresh_on
 
 
-def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List[Dict[str, Any]]) -> Tuple[bool, Dict[str, Any], str, List[str]]:
+def _apply_character_ops_deterministic(
+    character_data: Dict[str, Any], ops: List[Dict[str, Any]], *, skipped_removals: list[int] | None = None,
+) -> Tuple[bool, Dict[str, Any], str, List[str]]:
     """Apply supported structured ops directly to character data.
 
     Returns:
@@ -1921,7 +1923,7 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
     updated_data = copy.deepcopy(character_data)
 
     try:
-        for op in ops:
+        for index, op in enumerate(ops):
             op_type = _resolve_op_type(op)
 
             if op_type == "xp_delta":
@@ -1983,6 +1985,15 @@ def _apply_character_ops_deterministic(character_data: Dict[str, Any], ops: List
 
                 container = str(op.get("container", "equipment")).strip().lower()
                 is_ammo = container == "ammunition" or str(op.get("item_type", "")).strip().lower() == "ammunition"
+                # TABLETOP MODE: An absent item is distinct from a bad amount, container or ambiguous name.
+                buckets = (("equipment", ("item_name", "name")), ("ammunition", ("name",)))
+                if (skipped_removals is not None and op_type == "inventory_remove"
+                        and container in {"equipment", "ammunition"} and all(
+                            isinstance(items := data.get(bucket, []), list)
+                            and _resolve_named_entry(items, item_name, keys)[1] == "missing"
+                            for data in (character_data, updated_data) for bucket, keys in buckets)):
+                    skipped_removals.append(index)
+                    continue
 
                 if is_ammo:
                     ammunition = updated_data.get("ammunition", [])
@@ -2231,6 +2242,7 @@ def update_character_info(
     _stage_only=False,
     _stage_data=None,
     _accepted_resurrection=False,
+    allow_missing_inventory: bool = False,
 ):
     """
     Unified function to update character information for both players and NPCs
@@ -2360,9 +2372,11 @@ def update_character_info(
                 error_message="Invalid structured ops payload; using prose fallback.",
             )
         else:
+            skipped = [] if allow_missing_inventory and not _stage_only else None
             ops_success, ops_updated_data, ops_error, unsupported_ops = _apply_character_ops_deterministic(
                 character_data,
                 normalized_ops,
+                skipped_removals=skipped,
             )
 
             if unsupported_ops:
@@ -2382,7 +2396,7 @@ def update_character_info(
                     error_message=f"Unsupported ops: {unsupported_ops}",
                 )
             elif not ops_success:
-                failure_route = _resolve_apply_failure_route(changes_text, ops_error)
+                failure_route = _resolve_apply_failure_route("" if skipped else changes_text, ops_error)
                 _set_last_ops_routing_marker(
                     failure_route["mode"],
                     failure_route["reason"],
@@ -2401,6 +2415,12 @@ def update_character_info(
                     )
                     return False
             else:
+                if skipped:
+                    ignored = set(skipped)
+                    normalized_ops = [op for index, op in enumerate(normalized_ops) if index not in ignored]
+                    if not normalized_ops:
+                        _set_last_ops_routing_marker("structured_noop", "inventory_already_absent")
+                        return True
                 _set_last_ops_routing_marker("structured_applied", "ops_applied")
                 updated_data = normalize_status_and_condition(ops_updated_data, character_role)
                 updated_data = repair_character_data(updated_data)
