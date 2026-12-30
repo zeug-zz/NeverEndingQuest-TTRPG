@@ -372,8 +372,10 @@ def _publish(generation: int, key: str, departed_at: str,
 
 def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict,
             visit: str, departed: dict, rooms: dict) -> None:
-    held = [p["line"] for k, p in snapshot.get("places", {}).items() if k.startswith(area)]
-    content = call("world_weaver", weaver_forces.assessment(visit, departed, rooms, held),
+    held = [{"line": p["line"], "kind": p["kind"], "status": p["status"],
+             "deed": p.get("deed", "")} for k, p in snapshot.get("places", {}).items() if k.startswith(area)]
+    content = call("world_weaver", weaver_forces.assessment(
+        visit, departed, rooms, held, snapshot.get("forces", {}).get(area, {})),
                    allow_fallback=False)
     reply = _decode(content) if isinstance(content, str) and len(content) <= 16000 else None
     with _lock:

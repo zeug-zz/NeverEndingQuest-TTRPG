@@ -194,6 +194,7 @@ one assessment for the departed area, using the visit, places and held changes.
 - **THEN** Python clamps each movement to -2 through 2 and each resulting standing to 0 through 10, starting at 5
 - **AND** malformed answers and failed calls leave previous wants and standings unchanged
 - **AND** Save and Load include the wants, standings, day and attribution history in the weaver file, reset clears them, and stale workers cannot publish
+- **AND** assessment context preserves earlier area wants and standings and held kind/status/deed, dropping whole rooms or held changes to stay valid JSON within its limit
 
 ### Requirement: The weaver may use unnamed leanings
 The next weave for an area SHALL receive at most its two highest-standing

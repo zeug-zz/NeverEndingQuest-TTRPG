@@ -118,6 +118,45 @@ class ForcesTests(fixture._TempCampaign):
                     self.assertEqual(self._leave("A02", members, 8).call_count, 0)
                 self.assertEqual(self._state()["jobsUsed"], cap)
 
+    def test_assessment_carries_forces_and_stopped_deed(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh()
+                self._turn("A01", members, 3)
+                self._leave("A02", members, 3, weave={"threads": [], "place": PLACE})
+                stopped = {"threads": [], "places": [
+                    {"id": "A01", "is": "stopped", "deed": "Moved the kitchen under shelter."}]}
+                day_two = self._leave("A03", members, 4, weave=stopped)
+                messages = day_two.call_args_list[1].args[1]
+                request = messages[1]["content"]
+                context = json.loads(request.split("Area context:\n", 1)[1])
+                self.assertEqual(context["earlier forces"], {
+                    "Good": {"want": WANTS["Good"]["want"], "standing": 7},
+                    "Evil": {"want": WANTS["Evil"]["want"], "standing": 3},
+                    "Order": {"want": WANTS["Order"]["want"], "standing": 6},
+                    "Chaos": {"want": WANTS["Chaos"]["want"], "standing": 5},
+                    "Balance": {"want": WANTS["Balance"]["want"], "standing": 5},
+                })
+                self.assertEqual(len(context["held changes"]), 1)
+                self.assertEqual({key: context["held changes"][0][key]
+                                  for key in ("kind", "status", "deed")}, {
+                    "kind": "good", "status": "stopped",
+                    "deed": "Moved the kitchen under shelter.",
+                })
+                self.assertIn("Carry an earlier want on", messages[0]["content"])
+
+    def test_long_room_context_keeps_forces_and_valid_json(self) -> None:
+        previous = {axis: {"want": record["want"], "standing": 5}
+                    for axis, record in WANTS.items()}
+        rooms = {"A%03d" % index: "Room " + "x" * 120 for index in range(100)}
+        messages = weaver.weaver_forces.assessment(
+            "The party helped.", {"area": "R01", "place": "Ferry Steps"}, rooms, [], previous)
+        context_text = messages[1]["content"].split("Area context:\n", 1)[1]
+        context = json.loads(context_text)
+        self.assertLessEqual(len(context_text), weaver.weaver_forces.CONTEXT_LIMIT)
+        self.assertEqual(context["earlier forces"], previous)
+        self.assertLess(len(context["nearby places"]), len(rooms))
+
     def test_only_accepted_changes_count_and_two_displace_the_leader(self) -> None:
         for members in (fixture.SOLO, fixture.FOUR):
             with self.subTest(members=members):
