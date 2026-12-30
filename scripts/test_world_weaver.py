@@ -570,23 +570,26 @@ class WeaveTests(_TempCampaign):
 
     def test_invalidation_fences_running_and_waiting_departures(self) -> None:
         for abandon in (world_weaver.discard, world_weaver.invalidate):
-            release = threading.Event()
+            started, release = threading.Event(), threading.Event()
 
             def blocked(*_args: Any, **_kwargs: Any) -> str:
+                started.set()
                 release.wait(5)
                 return json.dumps({"threads": [GOOD]})
 
             with mock.patch.object(llm_router.llm, "call", side_effect=blocked) as fake:
                 world_weaver.on_turn_end(_party("A01"), _history())
                 world_weaver.on_turn_end(_party("A02"), _history())
+                job = world_weaver._job
                 try:
+                    self.assertTrue(started.wait(5))
                     world_weaver.on_turn_end(_party("A03"), _history())
                     self.assertIsNotNone(world_weaver._waiting)
                     abandon()
                     self.assertIsNone(world_weaver._waiting)
                 finally:
                     release.set()
-                    world_weaver._job.join(5)
+                    job.join(5)
                 world_weaver.on_turn_end(_party("A03"), [])
                 fake.assert_called_once()
             self.assertIsNone(world_weaver.outbound_block(_party("A01")))
