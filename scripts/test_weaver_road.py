@@ -237,12 +237,18 @@ class RoadTests(_TempCampaign):
                     followers = format_present_scene_followers("A01", module_name="Origin", traveling_only=True)
                 self.assertEqual(len(followers), 1)
                 self.assertIn("Guide", followers[0])
-                note = "\n".join([world_weaver.road_note(road, party), *followers])
-                self.assertIn("this reply brings them to this stop and no further", note)
-                self.assertTrue(note.startswith(
-                    "On the road between Origin and Next. If they turn back, they have met nobody; "
-                    "do not mention or hint at this stop. Otherwise,"))
-                self.assertIn("tell it in your own words:", note)
+                note = world_weaver.road_note(road, party)
+                world = party["worldConditions"]
+                self.assertEqual(
+                    note,
+                    "On the road between Origin and Next. "
+                    "If they turn back, they have met nobody; do not mention or hint at this stop. "
+                    "Otherwise, this reply brings them to this stop and no further; tell it in your own words: "
+                    "Rain clears at the ford. Go on: updatePartyTracker module=\"Next\". "
+                    f"Turn back: transitionLocation to {world['currentLocation']} ({world['currentLocationId']}), "
+                    "or another known room in the origin module. No combat or travel updateTime.",
+                )
+                note = "\n".join([note, *followers])
                 messages, _ = prompt_assembly.compose_narrator_prompt([
                     {"role": "system", "content": 'Current Location:\n{"npcs":["Watcher"]}'},
                     {"role": "user", "content": "I watch the rain."},
@@ -252,12 +258,50 @@ class RoadTests(_TempCampaign):
                     self.assertIn(text, wire)
                 self.assertNotIn("Watcher", wire)
                 world_weaver.finish_road_turn(party, road)
-                shown = world_weaver.road_note(world_weaver.road_scene(party), party)
-                self.assertIn("If they go on, this reply tells the rest of the way and the ARRIVAL", shown)
-                self.assertIn("anyone waiting at the stop stays there", shown)
-                self.assertIn("what they asked stays open unless a player's own words accept it", shown)
-                self.assertIn("if they do, narrate that accepted action", shown)
-                self.assertNotIn("Rain clears at the ford.", shown)
+                shown = world_weaver.road_note(
+                    {"from": "Origin", "to": "Next", "stop": "Rain clears at the ford.", "shown": True,
+                     "arrival": "Mill", "sight": "A wheel turns."},
+                    party,
+                )
+                no_stop = world_weaver.road_note(
+                    {"from": "Origin", "to": "Next", "stop": "", "shown": False,
+                     "arrival": "Mill", "sight": "A wheel turns."},
+                    party,
+                )
+                choices = (
+                    "Stay here (default):",
+                    "Go on (only if the player explicitly says to go on):",
+                    "Turn back:",
+                )
+                for stage, stage_note in (("shown stop", shown), ("no stop", no_stop)):
+                    with self.subTest(stage=stage):
+                        self.assertTrue(stage_note.startswith("On the road between Origin and Next."))
+                        positions = [stage_note.index(choice) for choice in choices]
+                        self.assertEqual(positions, sorted(positions))
+                        stay, remainder = stage_note.split(choices[1], 1)
+                        go_on, turn_back = remainder.split(choices[2], 1)
+                        self.assertIn("anything but an explicit choice to go on or turn back", stay)
+                        self.assertIn("answer here by whoever is here. No travel action.", stay)
+                        self.assertNotIn("updatePartyTracker", stay)
+                        self.assertNotIn("transitionLocation", stay)
+                        self.assertIn("updatePartyTracker module=\"Next\" only in this choice.", go_on)
+                        self.assertNotIn("transitionLocation", go_on)
+                        self.assertIn("transitionLocation to ", turn_back)
+                        self.assertNotIn("updatePartyTracker", turn_back)
+                self.assertIn("The party is at this stop: Rain clears at the ford.", shown)
+                self.assertIn("ARRIVAL at Mill", shown)
+                self.assertIn("tell the time of day in words, never the digits.", shown)
+                self.assertIn("A wheel turns.", shown)
+                self.assertIn(
+                    "Whoever waits at the stop stays, and what they asked stays open; do not imply an escort",
+                    shown,
+                )
+                self.assertIn(
+                    "unless the player's own words explicitly accept it or bring them along.", shown,
+                )
+                self.assertNotIn("The party is at this stop:", no_stop)
+                for text in ("Rain clears", "what they asked", "Whoever waits", "escort"):
+                    self.assertNotIn(text, no_stop)
                 self.assertEqual(self._step(party), (False, True))
         for time, expected in (("10:00:00", "14:00"), ("22:30:00", "02:30")):
             with self.subTest(time=time):

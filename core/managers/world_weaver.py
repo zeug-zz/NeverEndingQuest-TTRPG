@@ -576,15 +576,25 @@ def road_note(road: dict, tracker: dict) -> str:
     if road["stop"] and not road["shown"]:
         stage = ("If they turn back, they have met nobody; do not mention or hint at this stop. Otherwise, "
                  "this reply brings them to this stop and no further; tell it in your own words: " + road["stop"])
-    else:
-        arrival_minutes = (int(world["time"][:2]) * 60 + int(world["time"][3:5]) + int(ROAD_TRAVEL_MINUTES)) % 1440
-        stage = (f'If they go on, this reply tells the rest of the way and the ARRIVAL at {road["arrival"]}. '
-                 f'The clock then reads {arrival_minutes // 60:02d}:{arrival_minutes % 60:02d}; '
-                 f'tell the time of day in words, never the digits. {road["sight"]}.')
-        if road["stop"]:
-            stage += " Going on settles nothing: anyone waiting at the stop stays there, and what they asked stays open unless a player's own words accept it, offer help, or bring them along; if they do, narrate that accepted action."
-    return (f'On the road between {road["from"]} and {road["to"]}. '
-            f'{stage} Go on: updatePartyTracker module="{road["to"]}". '
+        return (f'On the road between {road["from"]} and {road["to"]}. '
+                f'{stage} Go on: updatePartyTracker module="{road["to"]}". '
+                f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
+                "or another known room in the origin module. No combat or travel updateTime.")
+
+    arrival_minutes = (int(world["time"][:2]) * 60 + int(world["time"][3:5]) + int(ROAD_TRAVEL_MINUTES)) % 1440
+    stage = f'The party is at this stop: {road["stop"]}\n' if road["stop"] else ""
+    go_on = (f'Go on (only if the player explicitly says to go on): this reply tells the rest of the way '
+             f'and the ARRIVAL at {road["arrival"]}. The clock then reads '
+             f'{arrival_minutes // 60:02d}:{arrival_minutes % 60:02d}; '
+             f'tell the time of day in words, never the digits. {road["sight"]}.')
+    if road["stop"]:
+        go_on += (" Whoever waits at the stop stays, and what they asked stays open; do not imply an "
+                  "escort or close a request unless the player's own words explicitly accept it or bring "
+                  "them along.")
+    return (f'On the road between {road["from"]} and {road["to"]}. {stage}'
+            "Stay here (default): anything but an explicit choice to go on or turn back means they stay here; "
+            "answer here by whoever is here. No travel action.\n"
+            f'{go_on} updatePartyTracker module="{road["to"]}" only in this choice.\n'
             f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
             "or another known room in the origin module. No combat or travel updateTime.")
 
