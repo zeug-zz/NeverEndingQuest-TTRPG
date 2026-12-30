@@ -194,7 +194,10 @@ class TestCombatStructuredOpsRuntimeSourceContracts(unittest.TestCase):
         source = self.content["action_handler"]
         self.assertIn("CHAR_OPS_ROUTE", source)
         self.assertIn("get_last_ops_routing_marker", source)
-        self.assertIn("update_character_info(character_name, changes, ops=ops)", source)
+        self.assertRegex(
+            source,
+            r"update_character_info\(\s*character_name\s*,\s*changes\s*,[^)]*ops\s*=\s*ops\b",
+        )
 
     def test_update_character_info_has_deterministic_ops_engine(self):
         source = self.content["update_character_info"]
