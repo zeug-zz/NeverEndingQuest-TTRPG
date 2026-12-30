@@ -109,7 +109,7 @@ class MoveTests(_TempCampaign):
                 authored = BU.read_bytes()
                 vera = next(n for n in self._room("RO02")["npcs"] if n["name"] == "Merchant Vera")
                 call = self._leave("RO02", "Vera", members=members)
-                system, request = [m["content"] for m in call.call_args[0][1]]
+                system, request = [m["content"] for m in call.call_args_list[0].args[1]]
                 self.assertIn("promised to meet, asked to wait, or left with a task", system)
                 self.assertIn('"RO03": "Trader\'s Rest"', request)
                 self.assertNotIn('"RO02":', request)
@@ -175,7 +175,7 @@ class MoveTests(_TempCampaign):
 
                     call = self._leave("RO01", name, "RO03" if agreed else NO_DESTINATION,
                                        members, history=history)
-                    system, body = [m["content"] for m in call.call_args.args[1]]
+                    system, body = [m["content"] for m in call.call_args_list[0].args[1]]
                     self.assertIn("that person is the one who goes there", system)
                     self.assertIn("A person who refused stays.", system)
                     self.assertIn('"RO03": "Trader\'s Rest"', body)
@@ -479,7 +479,7 @@ class MoveTests(_TempCampaign):
                 self._save(members)
                 vera = next(n for n in self._room("RO02")["npcs"] if n["name"] == vera_name)
                 call = self._leave("RO02", vera_name, "RO04", members, sign)
-                self.assertIn("visible in the room they left", call.call_args.args[1][0]["content"])
+                self.assertIn("visible in the room they left", call.call_args_list[0].args[1][0]["content"])
                 self._turn("RO01", members=members)
                 depot = _at("RO02", members, "11:00:00")
                 old_block = world_weaver.outbound_block(depot)
@@ -537,12 +537,12 @@ class MoveTests(_TempCampaign):
                 self._fresh()
                 self._edit("RO02", lambda room: restrict(room, {"Merchant Vera"}))
                 call = self._leave("RO02", "Vera", members=members)
-                request = call.call_args.args[1][1]["content"]
+                request = call.call_args_list[0].args[1][1]["content"]
                 self.assertIn('People who may walk: ["Merchant Vera"]', request)
                 self._fresh()
                 self._edit("RO02", lambda room: restrict(room, set()))
                 call = self._leave("RO02", "Vera", members=members)
-                system, request = [m["content"] for m in call.call_args.args[1]]
+                system, request = [m["content"] for m in call.call_args_list[0].args[1]]
                 self.assertNotIn("goes_to", system)
                 self.assertNotIn("People who may walk", request)
 

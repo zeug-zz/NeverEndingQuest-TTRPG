@@ -177,3 +177,39 @@ prices, a player character or a companion (ADR-0035).
 #### Scenario: Load, reset and abandoned timelines
 - **WHEN** an earlier save is loaded or the campaign is reset
 - **THEN** held changes are as that timeline had them and no answer from the abandoned one lands
+
+### Requirement: Private forces follow the party's deeds
+Good, Evil, Order, Chaos and Balance SHALL be private tendencies, not
+characters. After a departure weave finishes, its background worker MAY make
+one assessment for the departed area, using the visit, places and held changes.
+
+#### Scenario: At most one assessment per day
+- **WHEN** a one-PC or four-PC party leaves a room and the departure weave finishes
+- **THEN** a parseable departure day can be assessed at most once per campaign timeline, across all areas
+- **AND** the worker persists the attempt and charges the existing campaign job cap before calling, even if the assessment fails
+- **AND** the assessment has no retry, fallback or turn-path wait
+
+#### Scenario: A bounded answer or no update
+- **WHEN** a reply gives each force a short one-line local want of at most 200 characters and an integer for how the party's deeds moved it
+- **THEN** Python clamps each movement to -2 through 2 and each resulting standing to 0 through 10, starting at 5
+- **AND** malformed answers and failed calls leave previous wants and standings unchanged
+- **AND** Save and Load include the wants, standings, day and attribution history in the weaver file, reset clears them, and stale workers cannot publish
+- **AND** assessment context preserves earlier area wants and standings and held kind/status/deed, dropping whole rooms or held changes to stay valid JSON within its limit
+
+### Requirement: The weaver may use unnamed leanings
+The next weave for an area SHALL receive at most its two highest-standing
+eligible wants, named only leaning A and leaning B. They MAY inform proposed
+threads, walks or held changes, but MUST NOT override any existing limit.
+
+#### Scenario: Players see consequences, not axes
+- **WHEN** later weaves follow a tendency across rooms and days
+- **THEN** only the private assessment request identifies the five forces by name; the weave request supplies wants only as leaning A and B
+- **AND** the Narrator receives ordinary signs and reasons, not the private force names, leaning labels, or want fields
+- **AND** prose is not rejected for ordinary uses of words that also name a force or leaning
+- **AND** no wants in the area means an unchanged weaver request
+- **AND** the four safety limits, one news item per turn, two held changes per area with at most one threat, and the ability to stop a change by a deed still apply
+
+#### Scenario: Give another tendency a turn
+- **WHEN** the same force is credited for two consecutive new held changes in one area
+- **THEN** it is excluded from that area's leanings until a different force is credited
+- **AND** only a newly accepted held change counts, using leaning A as the attribution proxy without requiring a model-supplied tag

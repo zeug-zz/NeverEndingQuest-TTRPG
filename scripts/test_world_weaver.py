@@ -372,8 +372,8 @@ class WeaveTests(_TempCampaign):
             fake = self._fake_call(
                 "```json\n" + json.dumps({"threads": [GOOD]}) + "\n```")
             self._depart(members)
-            fake.assert_called_once()
-            args, kwargs = fake.call_args
+            self.assertEqual(fake.call_count, 2)
+            args, kwargs = fake.call_args_list[0]
             self.assertEqual(args[0], "world_weaver")
             self.assertEqual(kwargs, {"allow_fallback": False})
             request = args[1][1]["content"]
@@ -382,7 +382,7 @@ class WeaveTests(_TempCampaign):
                 self.assertNotIn(hidden, request)
             record = self._state()["records"]["Test_Module:R01:A01"]
             self.assertEqual(record["threads"], [GOOD])
-            self.assertEqual(self._state()["jobsUsed"], 1)
+            self.assertEqual(self._state()["jobsUsed"], 2)
             self.assertIn("a new notice", world_weaver.outbound_block(_party("A01", members)))
             self.assertIsNone(world_weaver.outbound_block(_party("A02", members)))
             os.remove("modules/world_weaver.json")
@@ -394,7 +394,7 @@ class WeaveTests(_TempCampaign):
             world_weaver.on_turn_end(_party("A01", members), _history())
             world_weaver.on_turn_end(other, _history())
             world_weaver._job.join(5)
-            fake.assert_called_once()
+            self.assertEqual(fake.call_count, 2)
             self.assertEqual(list(self._state()["records"]), ["Test_Module:R01:A01"])
             self.assertIsNone(world_weaver.outbound_block(other))
             self.assertIn("a new notice",
@@ -436,10 +436,10 @@ class WeaveTests(_TempCampaign):
             finally:
                 release.set()
                 job.join(5)
-            fake.assert_called_once()
+            self.assertEqual(fake.call_count, 2)
             world_weaver.on_turn_end(_party("A04"), [])
             world_weaver._job.join(5)
-            self.assertEqual(fake.call_count, 2)
+            self.assertEqual(fake.call_count, 3)
             self.assertEqual(set(self._state()["records"]), {
                 "Test_Module:R01:A01", "Test_Module:R01:A03",
             })
@@ -469,24 +469,25 @@ class WeaveTests(_TempCampaign):
 
         self._seed()
         with mock.patch.object(llm_router.llm, "call", side_effect=[
-            APITimeoutError(request=mock.Mock()), json.dumps({"threads": []}),
+            APITimeoutError(request=mock.Mock()), json.dumps({"threads": []}), "{}",
         ]) as fake:
             world_weaver.on_turn_end(_party("A02"), _history())
             world_weaver._job.join(5)
-        self.assertEqual(fake.call_count, 2)
+        self.assertEqual(fake.call_count, 3)
         self.assertEqual(fake.call_args_list[0], fake.call_args_list[1])
         self.assertEqual(self._state()["records"], {})
-        self.assertEqual(self._state()["jobsUsed"], 1)
+        self.assertEqual(self._state()["jobsUsed"], 2)
 
     def test_earlier_threads_are_sent_and_empty_reply_drops_them(self) -> None:
         self._seed()
         fake = self._fake_call('{"threads": []}')
         world_weaver.on_turn_end(_party("A02"), _history())
         world_weaver._job.join(5)
-        self.assertIn(json.dumps([GOOD]), fake.call_args[0][1][1]["content"])
+        first_call = fake.call_args_list[0]
+        self.assertIn(json.dumps([GOOD]), first_call[0][1][1]["content"])
         self.assertIn(
             "Avoid repeating the same kind of sign or word twice in a row.",
-            fake.call_args[0][1][0]["content"],
+            first_call[0][1][0]["content"],
         )
         self.assertEqual(self._state()["records"], {})
 
@@ -510,7 +511,7 @@ class WeaveTests(_TempCampaign):
             {"role": "user", "content": transition % (inn, yard)},
         ]
         for members in (SOLO, FOUR):
-            replies = [json.dumps({"threads": [first]}),
+            replies = [json.dumps({"threads": [first]}), "{}",
                        json.dumps({"threads": [second]}), "not json"]
             with mock.patch.object(llm_router.llm, "call",
                                    side_effect=replies) as fake:
@@ -520,8 +521,8 @@ class WeaveTests(_TempCampaign):
                     world_weaver.on_turn_end(_party("A01", members), [])
                     world_weaver.on_turn_end(_party("A02", members), revisit)
                     world_weaver._job.join(5)
-            self.assertEqual(fake.call_count, 3)
-            for call, earlier in zip(fake.call_args_list[1:], (first, second)):
+            self.assertEqual(fake.call_count, 4)
+            for call, earlier in zip(fake.call_args_list[2:], (first, second)):
                 request = call[0][1][1]["content"]
                 self.assertIn("Earlier threads: " + json.dumps([earlier]), request)
                 self.assertIn("Players: Biscuit hates rain.\nNarrator: Rain starts.",
@@ -1015,13 +1016,13 @@ class HeardTests(_TempCampaign):
     def _sent(self, members: list[str]) -> list[dict[str, str]]:
         fake = self._fake_call(json.dumps({"threads": [GOOD]}))
         self._depart(members)
-        fake.assert_called_once()
+        self.assertEqual(fake.call_count, 2)
         self.assertEqual(
             self._state()["records"]["Test_Module:R01:A01"]["threads"], [GOOD])
         os.remove("modules/world_weaver.json")
         mock.patch.stopall()
         mock.patch.object(model_config, "ENABLE_WORLD_WEAVER", True).start()
-        return fake.call_args[0][1]
+        return fake.call_args_list[0][0][1]
 
     def test_only_departed_residents_who_heard_are_reported(self) -> None:
         self._room()
