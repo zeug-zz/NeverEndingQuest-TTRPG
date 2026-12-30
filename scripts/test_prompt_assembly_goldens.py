@@ -534,7 +534,9 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
             os.chdir(original_cwd)
 
 
-def _run_narrator_case(party_size: int, kind: str, setup=None) -> Dict[str, Any]:
+def _run_narrator_case(
+    party_size: int, kind: str, setup=None, *, use_production_prompt: bool = False,
+) -> Dict[str, Any]:
     original_cwd = os.getcwd()
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
@@ -543,6 +545,10 @@ def _run_narrator_case(party_size: int, kind: str, setup=None) -> Dict[str, Any]
             tracker, plot, history, system_prompt, location_id = (
                 _write_narrator_fixture(party_size, location_transition)
             )
+            if use_production_prompt:
+                system_prompt = (REPO_ROOT / "prompts/system_prompt_compressed.txt").read_text(
+                    encoding="utf-8",
+                )
             if setup is not None:
                 setup(tracker)
             plot_file = json.loads(
@@ -847,6 +853,20 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
 
     def tearDown(self):
         _TRIPWIRES.assert_untouched(self)
+
+    def test_companion_guidance_reaches_solo_and_group_narrators(self):
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                messages = _run_narrator_case(
+                    party_size, "ordinary", use_production_prompt=True,
+                )["messages"]
+                (prompt,) = (m["content"] for m in messages
+                             if m["role"] == "system" and "@PARTY_HANDLING={" in m["content"])
+                rules = prompt.split("@PARTY_HANDLING={\n", 1)[1].split("\n}", 1)[0]
+                self.assertIn("speak or act on their own", rules)
+                self.assertIn("act, speak, are spoken to, or matter to this moment", rules)
+                self.assertIn("usually no more than one per reply", rules)
+                self.assertIn("Mention a captive's bonds only when they change", rules)
 
     def test_live_dm_note_goldens(self):
         fixture = REPO_ROOT / "scripts/fixtures/prompt_assembly_goldens.json"
