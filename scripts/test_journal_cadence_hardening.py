@@ -5,6 +5,7 @@
 
 """Regression tests for journal cadence hardening (transition + long rest)."""
 
+import copy
 import json
 import os
 import shutil
@@ -268,6 +269,69 @@ class TestJournalCadenceHardening(unittest.TestCase):
         self.assertEqual(len(conversation_history), 1)
         self.assertEqual(conversation_history[0].get("role"), "system")
         self.assertIn("Long rest completed", conversation_history[0].get("content", ""))
+
+    def _checkpoint_after_move(self, party_size: int) -> dict:
+        from core.ai import action_handler
+
+        names = ["Acheron", "Faye", "Merisiel", "Rose"]
+        stale_tracker = copy.deepcopy(self.party_tracker)
+        stale_tracker["partyMembers"] = names[:party_size]
+        stale_tracker["active_character"] = names[0]
+        moved_tracker = copy.deepcopy(stale_tracker)
+        moved_tracker["worldConditions"]["currentLocation"] = "Brother Lintar's Place"
+        moved_tracker["worldConditions"]["currentLocationId"] = "NIG08"
+
+        # The move commits the new tracker before the rest action runs.
+        self._write_json("party_tracker.json", moved_tracker)
+        checkpoint_trackers = []
+        rest_result = {
+            "character": names[0],
+            "name": names[0],
+            "rest_type": "long",
+            "hp_restored": 0,
+            "spell_slots_restored": 0,
+            "features_reset": [],
+            "exhaustion_reduced": False,
+        }
+        with (
+            mock.patch.object(
+                action_handler, "_process_character_rest", return_value=rest_result
+            ),
+            mock.patch("core.ai.hit_dice.set_rest_window"),
+            mock.patch(
+                "core.ai.cumulative_summary.maybe_create_long_rest_journal_checkpoint",
+                side_effect=lambda _history, tracker: checkpoint_trackers.append(
+                    copy.deepcopy(tracker)
+                ),
+            ),
+            mock.patch(
+                "updates.update_character_info.find_character_file_fuzzy",
+                return_value=None,
+            ),
+        ):
+            action_handler.process_action(
+                {"action": "rest", "parameters": {"type": "long"}},
+                stale_tracker,
+                {},
+                [],
+            )
+
+        self.assertEqual(len(checkpoint_trackers), 1)
+        return checkpoint_trackers[0]
+
+    def test_move_then_long_rest_checkpoint_uses_post_move_tracker_for_one_and_four_pcs(
+        self,
+    ) -> None:
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                tracker = self._checkpoint_after_move(party_size)
+                self.assertEqual(
+                    tracker["worldConditions"]["currentLocationId"], "NIG08"
+                )
+                self.assertEqual(
+                    tracker["partyMembers"],
+                    ["Acheron", "Faye", "Merisiel", "Rose"][:party_size],
+                )
 
 
 if __name__ == "__main__":

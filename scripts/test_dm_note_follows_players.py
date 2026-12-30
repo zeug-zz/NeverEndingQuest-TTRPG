@@ -35,9 +35,9 @@ def _published(module: str, name: str):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _write_module_fixture(party_size, module, location_id, started_quests):
+def _write_module_fixture(party_size, module, location_id, started_quests, **kwargs):
     """Replace the golden fixture's module with published start-of-game data."""
-    names = _write_base_fixture(party_size)
+    names = _write_base_fixture(party_size, **kwargs)
     area_id = STARTS[module][0]
     area = _published(module, f"areas/{area_id}_BU.json")
     room = next(r for r in area["locations"] if r["locationId"] == location_id)
@@ -68,8 +68,10 @@ def _write_module_fixture(party_size, module, location_id, started_quests):
 
 @lru_cache(maxsize=None)
 def _note(party_size, module, location_id, started_quests=()):
-    def write(size):
-        return _write_module_fixture(size, module, location_id, started_quests)
+    def write(size, **kwargs):
+        return _write_module_fixture(
+            size, module, location_id, started_quests, **kwargs
+        )
 
     # Repeated live cases can hold another copy of the path finder; silence the
     # debug writer in the one main uses.

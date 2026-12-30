@@ -57,7 +57,7 @@ class TestSceneFollowerTransitionSync(unittest.TestCase):
     """Validate conservative follower sync after party transition."""
 
     def setUp(self):
-        self.temp_dir = tempfile.mkdtemp(prefix="scene_follower_sync_")
+        self.temp_dir = self.enterContext(tempfile.TemporaryDirectory(prefix="scene_follower_sync_"))
         self.original_store_path = follower_state.FOLLOWER_STORE_PATH
         self.temp_store_path = os.path.join(self.temp_dir, "scene_followers.json")
         follower_state.FOLLOWER_STORE_PATH = self.temp_store_path
@@ -90,6 +90,20 @@ class TestSceneFollowerTransitionSync(unittest.TestCase):
         store = follower_state.load_followers()
         record = follower_state.find_follower(store, "corrupted_ranger_thane")
         self.assertEqual(record.get("current_location"), "NC05")
+
+    def test_present_following_npc_moves_on_departure(self):
+        self._write_store([{
+            "entity_id": "road_guide",
+            "display_name": "Road Guide",
+            "entity_type": "npc",
+            "disposition": "following",
+            "lifecycle_state": "present",
+            "current_location": "NC02",
+        }])
+        result = follower_state.sync_traveling_followers_to_location("NC02", "NC05")
+        self.assertEqual(result["moved"], ["road_guide"])
+        record = follower_state.find_follower(follower_state.load_followers(), "road_guide")
+        self.assertEqual(record["current_location"], "NC05")
 
     def test_location_bound_follower_does_not_move(self):
         self._write_store(
@@ -217,7 +231,7 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
     """Validate DM Note projection of present scene followers."""
 
     def setUp(self):
-        self.temp_dir = tempfile.mkdtemp(prefix="scene_follower_dm_note_")
+        self.temp_dir = self.enterContext(tempfile.TemporaryDirectory(prefix="scene_follower_dm_note_"))
         self.original_store_path = follower_state.FOLLOWER_STORE_PATH
         self.temp_store_path = os.path.join(self.temp_dir, "scene_followers.json")
         follower_state.FOLLOWER_STORE_PATH = self.temp_store_path
@@ -433,7 +447,7 @@ class TestAuthoritativePacketSceneFollowers(unittest.TestCase):
     """Validate scene followers appear in the authoritative state packet."""
 
     def setUp(self):
-        self.temp_dir = tempfile.mkdtemp(prefix="scene_follower_packet_")
+        self.temp_dir = self.enterContext(tempfile.TemporaryDirectory(prefix="scene_follower_packet_"))
         self.original_store_path = follower_state.FOLLOWER_STORE_PATH
         self.temp_store_path = os.path.join(self.temp_dir, "scene_followers.json")
         follower_state.FOLLOWER_STORE_PATH = self.temp_store_path

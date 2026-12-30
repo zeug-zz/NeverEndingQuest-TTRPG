@@ -292,11 +292,39 @@ class GiftTurnLoopTests(unittest.TestCase):
                 self.assertEqual(self._held("Acheron"), {"Hand Crossbow": 1})
                 self.assertEqual(self._held("Vitreol"), {ROPE: 1})
 
+    def test_absent_inventory_removal_does_not_interrupt_the_turn(self):
+        for size in (1, 4):
+            for outcome in ("absent", "mixed", "underflow", "duplicate_debit"):
+                with self.subTest(size=size, outcome=outcome), _scene(size), \
+                        mock.patch.dict(sys.modules, {"config": _make_config_stub()}), \
+                        mock.patch.object(main, "show_failed_action", wraps=main.show_failed_action) as notice:
+                    _party(size)
+                    before = _sheet_path("Acheron").read_bytes()
+                    action = _update("Acheron", "inventory_remove", "Copper whistle")
+                    ops = action["parameters"]["ops"]
+                    if outcome == "mixed":
+                        ops.append({"op": "inventory_add", "item": "Silver comb"})
+                    if outcome == "underflow":
+                        ops.append({"op": "inventory_remove", "item": ROPE, "quantity": 2})
+                    if outcome == "duplicate_debit":
+                        ops[:] = [{"op": "inventory_remove", "item": ROPE}] * 2
+                    reply = _reply("You turn out the pouch.", action)
+                    self._run_loop([reply], line="I look in the pouch.")
+                    self.assertIn(reply, [m["content"] for m in json.loads(Path(main.json_file).read_text())])
+                    if outcome in ("underflow", "duplicate_debit"):
+                        notice.assert_called_once_with("updateCharacterInfo", "Acheron", "")
+                    else:
+                        notice.assert_not_called()
+                    if outcome == "mixed":
+                        self.assertEqual(self._held("Acheron"), {ROPE: 1, "Hand Crossbow": 1, "Silver comb": 1})
+                    else:
+                        self.assertEqual(_sheet_path("Acheron").read_bytes(), before)
+
     def _held(self, name):
         data = json.loads(_sheet_path(name).read_text(encoding="utf-8"))
         return {item["item_name"]: item["quantity"] for item in data["equipment"]}
 
-    def _run_loop(self, replies):
+    def _run_loop(self, replies, *, line=LINE):
         from core.managers.campaign_manager import CampaignManager
         from core.memories import initialize_memories
 
@@ -334,7 +362,7 @@ class GiftTurnLoopTests(unittest.TestCase):
                 mock.patch.object(main.llm, "call", return_value='{"valid": true, "reason": "ok"}'), \
                 mock.patch.object(main, "show_gift_not_moved") as shown, \
                 mock.patch.object(sys, "stdin", types.SimpleNamespace(isatty=lambda: True)), \
-                mock.patch("builtins.input", side_effect=[f"[Acheron]: {LINE}", _TurnFinished]), \
+                mock.patch("builtins.input", side_effect=[f"[Acheron]: {line}", _TurnFinished]), \
                 mock.patch("builtins.print"):
             with self.assertRaises(_TurnFinished):
                 main.main_game_loop()

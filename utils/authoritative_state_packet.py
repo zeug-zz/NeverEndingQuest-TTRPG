@@ -22,6 +22,7 @@ from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import debug
 from utils.location_path_finder import is_authored_concealed, query_authored_exits
 from utils.module_path_manager import ModulePathManager
+from utils.path_encounter_analyzer import has_gameplay_encounter
 
 
 def _safe_string(value: Any) -> str:
@@ -279,6 +280,22 @@ def build_authoritative_state_packet(
         "landmarks": _extract_landmarks(place_location),
         "exits": query_authored_exits(module_slug, current_area_id, place_location, module_areas, tracker=party_tracker_data),
     }
+    # TABLETOP MODE: Offer recorded visits, not the raw authored room catalog.
+    excluded = {current_location_id, *_extract_adjacent_location_ids(place_location)}
+    excluded.update(exit_fact["destination_id"].rsplit(":", 1)[-1]
+                    for exit_fact in place["exits"] if exit_fact["destination_id"])
+    farther = []
+    for room in (resolved_area_data or {}).get("locations", []):
+        if not isinstance(room, dict) or not has_gameplay_encounter(room.get("encounters")):
+            continue
+        room_id, name = _safe_string(room.get("locationId")), _safe_string(room.get("name"))
+        if room_id and name and room_id not in excluded:
+            farther.append({"id": room_id, "name": name})
+            excluded.add(room_id)
+        if len(farther) == 12:
+            break
+    if farther:
+        place["farther_visited"] = farther
     adjacent_location_ids = _extract_adjacent_location_ids(resolved_location_data)
     if not adjacent_location_ids and current_location_id:
         for location in module_locations:
