@@ -26,12 +26,12 @@ import json
 import os
 import re
 import threading
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import model_config
 from core.managers import after_move
 from core.memory.narrator_continuity import build_people_heard_block, word_exclusions
-from utils import weaver_moves, weaver_places
+from utils import weaver_forces, weaver_moves, weaver_places
 from utils.campaign_identity import get_campaign_instance_id
 from utils.combat_summary_history import HISTORICAL_COMBAT_PREFIX, historical_combat_summary
 from utils.enhanced_logger import debug
@@ -316,13 +316,15 @@ def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = No
 
 def _publish(generation: int, key: str, departed_at: str,
              threads: Optional[list[dict[str, str]]], departed: dict[str, Any], people: dict,
-             reply: dict, party_names: set[str], residents: Optional[set]) -> None:
+             reply: dict, party_names: set[str], residents: Optional[set],
+             campaign: str, area: str, wants: dict) -> Optional[dict]:
+    """Publish the weave and, when eligible, atomically reserve its assessment."""
     with _lock:
         if generation != _generation:
-            return
+            return None
         state = _load_state()
-        if state is None:
-            return
+        if state is None or state["campaignId"] != campaign:
+            return None
         # TABLETOP MODE: no new change on a room the party has been back in.
         seen = state.get("lastSeen") or {}
         here = _key(seen.get("module"), seen.get("areaId"), seen.get("locationId"))
@@ -330,14 +332,24 @@ def _publish(generation: int, key: str, departed_at: str,
             now = _clock(departed_at)
         except (ValueError, TypeError, AttributeError):
             now = None
+        places = state.setdefault("places", {})
+        before = places.get(key)
         placed = now is not None and weaver_places.apply(
-            state.setdefault("places", {}), departed["module"], departed["area"],
+            places, departed["module"], departed["area"],
             departed["location"], reply, party_names,
             None if key == here or key in _left_again else residents, now)
+        # TABLETOP MODE: a verdict mutates in place; only insertion credits a leaning.
+        if placed and wants and places.get(key) is not before and key in places:
+            weaver_forces.credit(state, area, next(iter(wants)))
+        day = now // 86400 if now is not None else None
+        reserved = ((threads is not None or placed) and day is not None and _enabled()
+                    and day > state.get("forceDay", day - 1)
+                    and state["jobsUsed"] < int(getattr(model_config, "WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN", 0)))
+        if reserved:
+            state["forceDay"] = day
+            state["jobsUsed"] += 1
         if threads is None:
-            if placed:
-                _save_state(state)
-            return
+            return state if placed and _save_state(state) and reserved else None
         records = state["records"]
         previous = records.pop(key, {})
         # TABLETOP MODE: a goes_to thread waits apart, unseen, until the person moves.
@@ -356,13 +368,31 @@ def _publish(generation: int, key: str, departed_at: str,
             }
         while len(records) > _MAX_RECORDS:
             del records[next(iter(records))]
-        _save_state(state)
+        return state if _save_state(state) and reserved else None
+
+
+def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict,
+            visit: str, departed: dict, rooms: dict) -> None:
+    held = [{"line": p["line"], "kind": p["kind"], "status": p["status"],
+             "deed": p.get("deed", "")} for k, p in snapshot.get("places", {}).items() if k.startswith(area)]
+    content = call("world_weaver", weaver_forces.assessment(
+        visit, departed, rooms, held, snapshot.get("forces", {}).get(area, {})),
+                   allow_fallback=False)
+    reply = _decode(content) if isinstance(content, str) and len(content) <= 16000 else None
+    with _lock:
+        state = _load_state() if generation == _generation else None
+        if state is None or state["campaignId"] != snapshot["campaignId"]:
+            return
+        forces = state.setdefault("forces", {})
+        if (updated := weaver_forces.standings(reply, forces.get(area, {}))) is not None:
+            forces[area] = updated
+            _save_state(state)
 
 
 def _weave(generation: int, key: str, departed_at: str, request: str,
            party_names: set[str], departed: dict[str, Any],
            roster: dict[str, Any], rooms: dict[str, str], people: dict,
-           held: tuple[str, str, Optional[set]]) -> None:
+           held: tuple[str, str, Optional[set]], visit: str, campaign: str) -> None:
     """Worker body: retry only a timeout, at most once."""
     try:
         from openai import APITimeoutError
@@ -379,6 +409,15 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
             request += "\n\nRooms a person could go to: %s" % json.dumps(rooms)
         instructions += held[0]
         request += held[1]
+        area = _key(departed["module"], departed["area"], "")
+        with _lock:
+            state = _load_state() if generation == _generation else None
+            if state is None or state["campaignId"] != campaign:
+                return
+            wants = weaver_forces.leanings(state, area)
+        if wants:
+            instructions += weaver_forces.GUIDE
+            request += "".join("\n\nleaning %s: %s" % pair for pair in zip("AB", wants.values()))
         messages = [{"role": "system", "content": instructions}, {"role": "user", "content": request}]
         try:
             content = llm.call("world_weaver", messages, allow_fallback=False)
@@ -389,9 +428,12 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
             content = llm.call("world_weaver", messages, allow_fallback=False)
         threads = _parse_reply(content, party_names, rooms)
         reply = _decode(content)
-        if reply is not None:
-            _publish(generation, key, departed_at, threads, departed, people,
-                     reply, party_names, held[2])
+        if reply is None:
+            return
+        snapshot = _publish(generation, key, departed_at, threads, departed, people,
+                            reply, party_names, held[2], campaign, area, wants)
+        if snapshot is not None:
+            _assess(llm.call, generation, area, snapshot, visit, departed, rooms)
     except Exception as exc:
         # Background boundary: players must see nothing, whatever failed.
         debug("WORLD_WEAVER: job skipped (%s)" % type(exc).__name__,
@@ -603,7 +645,8 @@ def _start_if_departed(party_tracker_data: dict[str, Any],
         _waiting = state["campaignId"], key, threading.Thread(
             target=_weave,
             args=(_generation, key, departed_at, request,
-                  _party_names(party_tracker_data), departed, roster, rooms, people, held),
+                  _party_names(party_tracker_data), departed, roster, rooms, people, held, visit,
+                  state["campaignId"]),
             name="world-weaver",
             daemon=True,
         )

@@ -502,12 +502,14 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
             with mock.patch.dict(sys.modules, {"config": _make_config_stub()}):
                 from core.managers.campaign_manager import CampaignManager
                 from core.memories import initialize_memories
-                from utils import location_path_finder
 
                 with (
                     mock.patch.object(CampaignManager, "_module_scan_attempted", True),
                     mock.patch.object(initialize_memories, "check_and_initialize_on_startup"),
-                    mock.patch.object(location_path_finder, "write_debug"),
+                    mock.patch.dict(
+                        main.LocationGraph.load_module_data.__globals__,
+                        {"write_debug": lambda *_args: None},
+                    ),
                     mock.patch.object(main, "recover_poisoned_creation_session_on_startup", return_value={}),
                     mock.patch.object(main, "apply_turn_time_sync", new=fixed_time_sync),
                     mock.patch.object(main, "process_ai_response", new=lambda *_args: None),

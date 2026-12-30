@@ -102,7 +102,7 @@ class PlaceTests(_TempCampaign):
                 self._fresh_world()
                 areas = self._areas()
                 call = self._leave("RO06", {"place": THREAT}, members=members)
-                system = call.call_args[0][1][0]["content"]
+                system = call.call_args_list[0].args[1][0]["content"]
                 self.assertIn('add "place"', system)
                 self.assertNotIn("already has its threat", system)
                 seen = []
@@ -145,7 +145,7 @@ class PlaceTests(_TempCampaign):
                 self._turn("RO04", 4, members)
                 call = self._leave("RO06", self._verdict("RO06", "stopped", "broke the mirror"),
                                    4, members=members)
-                request = call.call_args[0][1][1]["content"]
+                request = call.call_args_list[0].args[1][1]["content"]
                 self.assertIn('"id": "RO06"', request)
                 for day in range(4, 14):
                     self._turn("RO04", day, members)
@@ -182,12 +182,12 @@ class PlaceTests(_TempCampaign):
     def test_two_held_in_an_area_and_only_one_threat(self) -> None:
         self._leave("RO06", {"place": THREAT})
         call = self._leave("RO05", {"place": THREAT})
-        self.assertIn("already has its threat", call.call_args[0][1][0]["content"])
+        self.assertIn("already has its threat", call.call_args_list[0].args[1][0]["content"])
         self.assertEqual(len(self._places()), 1)
         self._leave("RO05", {"place": GOOD_PLACE})
         self.assertEqual(sorted(p["kind"] for p in self._places().values()), ["good", "threat"])
         call = self._leave("RO02", {"place": GOOD_PLACE})
-        self.assertNotIn('add "place"', call.call_args[0][1][0]["content"])
+        self.assertNotIn('add "place"', call.call_args_list[0].args[1][0]["content"])
         self.assertEqual(len(self._places()), 2)
         # A stopped one frees the area, and its own room takes a new one.
         self._leave("RO02", self._verdict("RO06", "stopped", "broke the mirror"))

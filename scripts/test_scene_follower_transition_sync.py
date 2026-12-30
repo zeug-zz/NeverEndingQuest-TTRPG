@@ -404,33 +404,18 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
                     "display_name": "Thorn-Touched Dryad Sylara",
                     "entity_type": "npc",
                     "source_entity_slug": "thorn_touched_dryad_sylara",
-                    "current_location": "NC05",
+                    "current_location": "LOC01",
                     "visible_in_strip": True,
                 }
             ]
         )
 
+        from scripts.test_prompt_assembly_goldens import _run_live_note_case
+
         projected_lines = []
-        for party_members in (
-            ["Acheron"],
-            ["Acheron", "Merisiel", "Kira", "Vitreol"],
-        ):
-            party_state = self._base_party_state()
-            party_state["partyMembers"] = party_members
-            dm_note = build_multi_pc_dm_note(
-                party_tracker_data=party_state,
-                location_data=None,
-                world_conditions=party_state["worldConditions"],
-                date_time_str="1492 Ches 20 08:00",
-                current_season="Spring",
-                current_module_name="Nexus",
-                current_location_id="NC05",
-                plot_points_str="None",
-                side_quests_str="None",
-                monsters_str="None",
-                traps_str="None",
-                travel_hints="",
-            )
+        for party_size in (1, 4):
+            dm_note = _run_live_note_case(party_size, self)
+            self.assertIn("--- SCENE FOLLOWERS PRESENT HERE ---", dm_note)
             projected_lines.append(
                 [
                     line
@@ -441,6 +426,12 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
 
         self.assertEqual(projected_lines[0], projected_lines[1])
         self.assertEqual(len(projected_lines[0]), 1)
+
+        self._write_store([])
+        solo_note_without_followers = _run_live_note_case(1, self)
+        self.assertNotIn(
+            "--- SCENE FOLLOWERS PRESENT HERE ---", solo_note_without_followers
+        )
 
 
 class TestAuthoritativePacketSceneFollowers(unittest.TestCase):
