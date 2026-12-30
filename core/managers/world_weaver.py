@@ -43,6 +43,7 @@ from utils.person_names import person_name  # TABLETOP MODE
 from utils.player_lines import player_line, split_player_block
 
 STATE_FILE = "modules/world_weaver.json"
+ROAD_TRAVEL_MINUTES = "240"  # TABLETOP MODE: shared road duration for narration and Python.
 _MAX_RECORDS = 20
 _MAX_THREADS = 3
 _MAX_FIELD_CHARS = 200
@@ -537,7 +538,7 @@ def _start_waiting(state: dict[str, Any]) -> None:
         job.start()
 
 
-# TABLETOP MODE: The road is a scene overlay, never a RoomRef.
+# TABLETOP MODE: The road is a scene overlay, never a RoomRef; its note and clock stay aligned.
 def _road(state: dict, tracker: dict) -> dict:
     road = state.get("road")
     if not isinstance(road, dict) or road.get("from") != tracker.get("module"):
@@ -567,16 +568,21 @@ def road_scene(tracker: dict) -> dict:
 
 def road_note(road: dict, tracker: dict) -> str:
     world = tracker["worldConditions"]
-    stage = ("Whatever they do short of turning back, this reply brings them to this stop and no further; tell it in your own words: " + road["stop"]
-             if road["stop"] and not road["shown"] else
-             f'If they go on, this reply tells the rest of the way and the ARRIVAL at {road["arrival"]}. {road["sight"]}.')
+    if road["stop"] and not road["shown"]:
+        stage = ("If they turn back, they have met nobody; do not mention or hint at this stop. Otherwise, "
+                 "this reply brings them to this stop and no further; tell it in your own words: " + road["stop"])
+    else:
+        arrival_minutes = (int(world["time"][:2]) * 60 + int(world["time"][3:5]) + int(ROAD_TRAVEL_MINUTES)) % 1440
+        stage = f'If they go on, this reply tells the rest of the way and the ARRIVAL at {road["arrival"]} at {arrival_minutes // 60:02d}:{arrival_minutes % 60:02d}. {road["sight"]}.'
+        if road["stop"]:
+            stage += " Going on settles nothing: anyone waiting at the stop stays there, and what they asked stays open unless a player's own words accept it, offer help, or bring them along; if they do, narrate that accepted action."
     return (f'On the road between {road["from"]} and {road["to"]}. '
             f'{stage} Go on: updatePartyTracker module="{road["to"]}". '
             f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
             "or another known room in the origin module. No combat or travel updateTime.")
 
 
-def _make_stop(origin: str, target: str, visit: str) -> None:
+def _make_stop(origin: str, target: str, visit: str, roster: dict) -> None:
     from utils.llm_router import llm
     try:
         objectives = {}
@@ -589,9 +595,9 @@ def _make_stop(origin: str, target: str, visit: str) -> None:
                 return
         reply = _decode(llm.call("world_weaver", [
             {"role": "system", "content": 'Return JSON {"stop":"..."}: one player-facing roadside scene, '
-             "at most 320 characters. Write from their promise or loose end; failing that, a deed of theirs seen from outside; the next objective only if neither gives anything. Give the party "
-             "someone or something to deal with or pass by. A threat is not required; no fight or state changes."},
-            {"role": "user", "content": f"They just left {origin} for {target}.\n" + json.dumps({"objectives": objectives, "visit": visit})},
+             "at most 320 characters, between the two places on the open road, never at or in a known place. A known person in the scene has come out to the road. Write from their promise or loose end; failing that, a deed of theirs seen from outside; the next objective only if neither gives anything. Give the party "
+             "someone or something to deal with or pass by. The roster is authoritative: only these PCs, party NPCs, and traveling scene followers are on the road; an absent person's promise still counts for the party. A threat is not required; no fight or state changes."},
+            {"role": "user", "content": f"They just left {origin} for {target}.\n" + json.dumps({"objectives": objectives, "visit": visit, "roster": roster})},
         ], allow_fallback=False))
         stop = (reply or {}).get("stop")
         if not isinstance(stop, str) or not stop.strip() or len(stop) > 320:
@@ -646,7 +652,13 @@ def road_step(tracker: dict, target: str, history: list[dict], scene: dict | Non
             return False, False
         past = "\n".join(t for m in history if (t := str(m.get("content"))).startswith("=== LOCATION SUMMARY ==="))
         visit = past[-24000:] + "\n" + _visit_text(history, "")  # Promises live in the summaries.
-        _road_job = threading.Thread(target=_make_stop, args=(origin, target, visit), daemon=True)
+        from utils.multi_pc_dm_note import format_present_scene_followers
+        roster = {key: [member.get("name") if isinstance(member, dict) else member for member in tracker.get(key, [])]
+                  for key in ("partyMembers", "partyNPCs")}
+        roster["traveling scene followers"] = format_present_scene_followers(
+            (tracker.get("worldConditions") or {}).get("currentLocationId", ""),
+            module_name=origin, traveling_only=True)
+        _road_job = threading.Thread(target=_make_stop, args=(origin, target, visit, roster), daemon=True)
         _waiting = (state["campaignId"], "", _road_job)
         _start_waiting(state)
         return True, True

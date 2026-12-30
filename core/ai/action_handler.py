@@ -3156,7 +3156,7 @@ Please use a valid location that exists in the current area ({current_area_id}) 
             # TABLETOP MODE: Move followers only after the new module and room are committed.
             if new_module and new_module != current_module and current_module != "Unknown":
                 if road_clock:
-                    update_world_time("240")
+                    update_world_time(world_weaver.ROAD_TRAVEL_MINUTES)
                 from utils.scene_follower_state import sync_traveling_followers_to_location
 
                 follower_sync = sync_traveling_followers_to_location(

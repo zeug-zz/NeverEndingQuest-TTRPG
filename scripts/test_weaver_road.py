@@ -119,21 +119,36 @@ class RoadTests(_TempCampaign):
             with self.subTest(members=members):
                 world_weaver.discard()
                 party = _party("A01", members, "Origin")
-                with mock.patch.object(llm, "call", return_value='{"stop":"Rain clears at the ford."}'):
-                    self._step(party)
-                    self._wait()
-                road = world_weaver.road_scene(party)
                 records = [
                     {"entity_id": name.lower(), "display_name": name, "disposition": disposition,
                      "source_module": "Origin", "current_location": "A01", "lifecycle_state": "present"}
                     for name, disposition in (("Guide", "following"), ("Watcher", "present"))
                 ]
+                with (
+                    mock.patch("utils.multi_pc_dm_note.load_followers", return_value={"followers": records}),
+                    mock.patch.object(llm, "call", return_value='{"stop":"Rain clears at the ford."}') as call,
+                ):
+                    self._step(party)
+                    self._wait()
+                request = json.loads(call.call_args.args[1][1]["content"].split("\n", 1)[1])
+                self.assertEqual(request["roster"]["partyMembers"], members)
+                self.assertEqual(request["roster"]["partyNPCs"], ["Old Kessa"])
+                self.assertIn("Guide", str(request["roster"]["traveling scene followers"]))
+                self.assertNotIn("Watcher", str(request["roster"]))
+                system = call.call_args.args[1][0]["content"]
+                for text in ("open road", "never at or in a known place", "come out to the road",
+                             "only these PCs", "absent person's promise still counts"):
+                    self.assertIn(text, system)
+                road = world_weaver.road_scene(party)
                 with mock.patch("utils.multi_pc_dm_note.load_followers", return_value={"followers": records}):
                     followers = format_present_scene_followers("A01", module_name="Origin", traveling_only=True)
                 self.assertEqual(len(followers), 1)
                 self.assertIn("Guide", followers[0])
                 note = "\n".join([world_weaver.road_note(road, party), *followers])
                 self.assertIn("this reply brings them to this stop and no further", note)
+                self.assertTrue(note.startswith(
+                    "On the road between Origin and Next. If they turn back, they have met nobody; "
+                    "do not mention or hint at this stop. Otherwise,"))
                 self.assertIn("tell it in your own words:", note)
                 messages, _ = prompt_assembly.compose_narrator_prompt([
                     {"role": "system", "content": 'Current Location:\n{"npcs":["Watcher"]}'},
@@ -146,8 +161,20 @@ class RoadTests(_TempCampaign):
                 world_weaver.finish_road_turn(party, road)
                 shown = world_weaver.road_note(world_weaver.road_scene(party), party)
                 self.assertIn("If they go on, this reply tells the rest of the way and the ARRIVAL", shown)
+                self.assertIn("anyone waiting at the stop stays there", shown)
+                self.assertIn("what they asked stays open unless a player's own words accept it", shown)
+                self.assertIn("if they do, narrate that accepted action", shown)
                 self.assertNotIn("Rain clears at the ford.", shown)
                 self.assertEqual(self._step(party), (False, True))
+        for time, expected in (("10:00:00", "14:00"), ("22:30:00", "02:30")):
+            with self.subTest(time=time):
+                party = _party("A01", SOLO, "Origin", time)
+                note = world_weaver.road_note(
+                    {"from": "Origin", "to": "Next", "stop": "", "shown": False,
+                     "arrival": "Mill", "sight": "A wheel turns."},
+                    party,
+                )
+                self.assertIn(f"ARRIVAL at Mill at {expected}. A wheel turns.", note)
 
     def _dispatch_modules(self):
         config = types.ModuleType("config")
@@ -331,7 +358,7 @@ class RoadReturnTests(unittest.TestCase):
                                 self.assertTrue(shown["shown"])
                                 frames.append((shown, world_weaver.road_note(shown, tracker), "arrival"))
                             else:
-                                self.assertIn("ARRIVAL at The Mill. A wheel turns in the stream.", turn_note)
+                                self.assertIn("ARRIVAL at The Mill at ", turn_note)
                         self.assertNotIn("A cart waits at the ford.", output.getvalue())
                         self.assertEqual(json.loads(path.read_text())["worldConditions"]["currentLocationId"], "N02")
                         self.assertFalse(world_weaver.road_scene(tracker))
