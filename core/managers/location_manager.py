@@ -324,8 +324,9 @@ def _apply_departure_area(path: str, module: str, area_id: str,
             continue
         if occupied == RoomRef(module.replace(" ", "_"), area_id, room_id):
             continue
-        current["locations"][index] = dict(changed[room_id])
-        block_traveling_additions(room, current["locations"][index], travelers, live_rooms)
+        rewritten_room = dict(changed[room_id])
+        block_traveling_additions(room, rewritten_room, travelers, live_rooms)
+        current["locations"][index] = rewritten_room
         applied = True
     if applied and not safe_write_json(path, current):
         raise OSError(f"Could not apply departure to {path}")

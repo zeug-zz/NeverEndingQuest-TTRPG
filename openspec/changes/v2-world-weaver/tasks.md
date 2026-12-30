@@ -63,3 +63,21 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
       `neq-a-frozen-word-travels-20261228`. Verify: stubbed 1-PC/four-PC tests in
       `scripts/test_world_weaver.py`, importing test modules, ASCII, diff check
       and `openspec validate v2-world-weaver --strict`; no live/model call.
+
+## 5. People walk
+
+- [x] 5.1 Optional `goes_to` on one thread, the stay rule, the game-thread move,
+      and Save/Load/reset undo (ADR-0035; ruling
+      `neq-a-people-move-reading-20261229`). Verify:
+      `scripts/test_weaver_moves.py` (core, real Thornwood copies, 1-PC and
+      four-PC), `scripts/test_world_weaver.py`, ASCII, diff check and
+      `openspec validate v2-world-weaver --strict`; no live/model call.
+
+## 6. Places change (TITAN step 4)
+
+- [x] 6.1 Held room changes: two per area with one threat, two game-day steps,
+      deed to ease or stop, neighbour sign, news once, Save/Load/reset undo, no
+      area write. Verify: `scripts/test_weaver_places.py` (core, real Thornwood
+      copies, 1-PC and four-PC), `scripts/test_weaver_moves.py`,
+      `scripts/test_world_weaver.py`, ASCII, diff check and
+      `openspec validate v2-world-weaver --strict`; no live/model call.

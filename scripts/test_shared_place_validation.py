@@ -247,7 +247,7 @@ class SharedPlaceValidationTests(unittest.TestCase):
                 (call,) = calls
                 context = "\n".join(msg["content"] for msg in call.kwargs["messages"][:-1])
                 self.assertIn("LOC02: Merchant Vera, Father Aldric, Jeb", context)
-                self.assertIn('"arrival_npcs": ["Merchant Vera", "Jeb"', context)
+                self.assertIn('"arrival_npcs": ["Fifth Visitor", "Merchant Vera", "Jeb", "Enid"]', context)
                 self.assertIn("already at that destination, not arriving from elsewhere", context)
 
     def test_unrepeated_place_text_is_kept(self):

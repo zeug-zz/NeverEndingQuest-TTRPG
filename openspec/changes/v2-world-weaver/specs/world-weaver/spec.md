@@ -8,12 +8,12 @@ Narrator-only possibilities that never alter canon or mechanics.
 ### Requirement: Places the party leaves can change
 The system SHALL, when the party's location changes, derive in the background at
 most three conditional threads from the departed visit and any earlier threads,
-and SHALL offer their full away-thread block to the Narrator only while the party is at that location.
+and SHALL offer their bounded away-thread block to the Narrator only while the party is at that location.
 
 #### Scenario: Return to a left place
 - **WHEN** a party of one or four leaves a location and later returns
-- **THEN** on arrival the Narrator request carries that location's threads, each with who, what they want, a sign, and a way to discover the reason
-- **AND** after the first turn ends with the party still there, requests keep who, what they want, and how to discover the reason, but omit the sign
+- **THEN** the Narrator request can carry that location's threads, each with who, what they want, a sign, and a way to discover the reason
+- **AND** after a turn that carried the signs ends with the party still there, requests can keep who, what they want, and how to discover the reason, but omit the sign
 - **AND** leaving and returning makes the signs available again
 - **AND** no other location's full away-thread block is included
 
@@ -28,7 +28,7 @@ and SHALL offer their full away-thread block to the Narrator only while the part
 - **AND** plain-text replies told during the visit count as narration; technical and retrospective records do not
 
 ### Requirement: Derived and Narrator-only
-Threads MUST NOT change canonical state, mechanics, history or spatial facts
+Apart from the move in "A person may walk to another room" and the held changes in "Places change with game time", threads MUST NOT change canonical state, mechanics, history or spatial facts
 (layout, exits, routes, open facts), MUST be marked
 as possibilities that yield to player statements and game state, and MUST NOT
 be written to player-visible records or cross campaigns or restored timelines.
@@ -93,9 +93,87 @@ evidence SHALL yield no word.
 - **AND** movement counters are neither stored nor used
 
 ### Requirement: One piece of news a turn
-The Narrator SHALL receive at most one of: weaver signs (a room's away threads not yet noticed), a word from elsewhere, or a weather change, in that priority order. A piece that waits SHALL stay pending for a later turn and SHALL NOT be marked delivered. A held weather change SHALL remain in the saved party tracker.
+The Narrator SHALL receive at most one of: a held change not yet told, local away signs not yet shown, a word from elsewhere, or weather, in that order. Deferred news SHALL stay pending, not appear as known, and not be marked told, shown, offered or delivered. Held weather SHALL remain in the saved party tracker.
+
+#### Scenario: The weaver block is full
+- **WHEN** news and background together would exceed 2400 characters
+- **THEN** the block keeps the news and omits whole background lines or sections to fit, without recording omitted material as shown or offered
 
 #### Scenario: Signs hold back the word and the weather
 - **WHEN** a room has fresh signs and a pending word for that room, and the weather has just changed, on the same turn
 - **THEN** only the signs reach the Narrator; the word is neither offered nor marked delivered, and the weather change stays on disk
 - **AND** the word is offered on the next turn after the signs are noticed, and the weather change on a turn with no other news
+
+### Requirement: A person may walk to another room
+The same weaver call MAY add `goes_to` to one thread, naming a room Python
+listed (same area, at most twelve, with names). Python SHALL move that person
+only when every condition below holds, SHALL write only on the game thread at a
+turn boundary with the canonical writer, SHALL try each departure's proposal at
+most once, and MUST NOT change authored `*_BU` files. Any doubt means no move.
+
+#### Scenario: The person walks
+- **WHEN** one game hour has passed since departure, the party (one or four) is in neither room, and the name matches exactly one person in the room left
+- **THEN** that whole record moves unchanged to the listed room in one atomic write
+- **AND** the move prompt offers only people allowed to leave, and omits move instructions if none qualify
+- **AND** the prompt prioritizes the eligible person the party asked or advised to go to a listed room who agreed or set off; it excludes those who refused, were asked to wait, were promised a meeting, or have a task to do here
+- **AND** a proposed sign describes what is visible from the room left; move-thread signs are not surfaced there
+- **AND** while the area roster and weaver state confirm the walk, the old room names the departure as standing context, not news
+- **AND** in the new room the Narrator is told who came, from where and why, as background that does not count as the turn's news
+- **AND** when more than four people qualify for an exit's arrival list, the last eligible roster entry (where a walk appends the new arrival) is named first, followed by the first three
+- **AND** a narrative room rewrite cannot re-list that exact name from another room in the same area; an explicit return moves the record
+
+#### Scenario: The person stays
+- **WHEN** the person is a party member, companion, follower, monster, dead, hostile, hidden or captive, or a word of their name (trades and ranks aside) is in an authored room plot hook or an unfinished plot point or side quest
+- **OR** the name matches none or several, or someone so named is already in the destination
+- **OR** who is listed in either room changed since the job started, or required evidence cannot be read
+- **THEN** nothing moves and the thread that asked is not shown
+- **AND** only live hooks also present in the area's `_BU` room are treated as authored; if the file or room is absent, all live hooks still count
+
+#### Scenario: Waiting or dropped
+- **WHEN** under an hour has passed, the party is in the destination or another module, or a departure cleanup of either room is pending
+- **THEN** the proposal waits
+- **AND** it is dropped if the party returns to or leaves the old room again first
+
+#### Scenario: Missing or bad goes_to
+- **WHEN** `goes_to` is absent or is not a listed room
+- **THEN** the thread behaves exactly as without the field
+
+#### Scenario: Load and reset undo
+- **WHEN** an earlier save of the module is loaded or the campaign is reset
+- **THEN** people are where that timeline had them, and no proposal from the abandoned timeline lands
+
+### Requirement: Places change with game time
+The same weaver call MAY hold one change on the room just left: a kind
+(`threat` or `good`), a short line of state on top of the authored text, who
+caused it, a sign, how it could be stopped or turned, and the next two step
+lines with their signs. It SHALL live only in the weaver state file, never in an
+area file. It MUST NOT concern doors, exits, quests, monster numbers, items,
+prices, a player character or a companion (ADR-0035).
+
+#### Scenario: Two steps, then it holds
+- **WHEN** a party of one or four is out of the room and a game day has passed
+- **THEN** the change takes its next step at turn end with no model call, chance or job
+- **AND** at most one step is taken per turn, the next no sooner than a game day later, and after the second it holds
+
+#### Scenario: The party is there
+- **WHEN** the party is in the room
+- **THEN** no step happens, the day starts again, and the Narrator is told the line, sign, cause and way to stop it on top of the authored text
+
+#### Scenario: Neighbour sign and one piece of news
+- **WHEN** the party is in a connected room of the same area
+- **THEN** the Narrator gets only the sign
+- **AND** a new or stepped change is news for one turn and background after, at most one held change is news a turn, and another neighbour's unheard sign waits
+
+#### Scenario: Stopped or eased by a deed
+- **WHEN** the weaver, reading a visit to any room of the area, answers `stopped` or `eased` for a listed change and names the deed
+- **THEN** it takes no further step, shows the outcome in its own room for three game days and then no longer
+- **AND** `holds`, a missing or empty deed, or a bad answer leaves it unchanged
+
+#### Scenario: Limits
+- **WHEN** an area already holds two changes, or a second threat, an unlisted kind, a party or companion name, a named resident's death or a malformed step is proposed
+- **THEN** that proposal is refused and nothing else changes
+- **AND** no change is proposed onto a room the party is back in
+
+#### Scenario: Load, reset and abandoned timelines
+- **WHEN** an earlier save is loaded or the campaign is reset
+- **THEN** held changes are as that timeline had them and no answer from the abandoned one lands

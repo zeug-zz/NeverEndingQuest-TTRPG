@@ -236,7 +236,7 @@ PROMPT_ASSEMBLY_BASELINES = {
 }
 PROMPT_ASSET_BASELINES = {
     "prompts/combat/combat_sim_prompt.txt": "148d4211474c9189ec54b43ee5fa39eb505a3d1a8d284d7d42581e25ccc7e54b",
-    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "a991177e144022fbf453996db52502eeeea8a57a1ebc654039bafe9f24758c8c",
+    "prompts/combat/combat_sim_prompt_multipc_compressed.txt": "d49299b81c10928ee58b101957b89c1663456368e083734b938d2e4065bcdd46",
     "prompts/initiative_tracker_compressed.txt": "de4692d2cbaa6d9dbe0cb252a1f5554582888ac0cbfd13dbca3fcec3f21bad1d",
     "prompts/combat/combat_validation_prompt.txt": "71b50257e5571068dd2fd23d5b8aa8397f4f92c2c0b9e90ca0c40c18fd43fea6",
     "prompts/combat/combat_validation_prompt_compressed.txt": "0710ac705f4181ccc654a83f8d75c0ec4d2a046cc37765cc99f59288e7cf423b",

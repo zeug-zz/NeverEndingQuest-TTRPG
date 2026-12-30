@@ -849,14 +849,14 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                 self.assertIn("Place: Quiet Gallery in Fixture Harbor.", note)
                 self.assertIn("Doors: Copper Door.", note)
                 self.assertIn(
-                    "Exits: Blue Room [LOC02] (there: Merchant Vera, Jeb, Enid, Nella); "
+                    "Exits: Blue Room [LOC02] (there: Fifth Visitor, Merchant Vera, Jeb, Enid); "
                     "Chart Room [LOC03]; Salt Landing [LOC04] (there: Ferryman); "
                     "Unmapped Stair (unexplored).",
                     note,
                 )
                 self.assertIn("Established hubs: Lantern House (inn, party).", note)
                 self.assertNotIn("MISSING_EXIT", note)
-                for name in ("Father Aldric", "Masked Agent", "Fifth Visitor", "Rust Monster"):
+                for name in ("Father Aldric", "Masked Agent", "Nella", "Rust Monster"):
                     self.assertNotIn(name, note)
                 self.assertIn("only on arrival; the party does not know them before then", note)
                 self.assertEqual(
