@@ -18,25 +18,44 @@ ASSESS = (
     'Return a JSON object keyed by all five names with {"want": "", "movement": 0} for each.'
 )
 GUIDE = "\nPrivate leanings may inform threads, walks or changes if they fit. Never quote or label them."
+AIM_GUIDE = (
+    "\nPrivate aims belong to people, not forces. Use only their observable consequences through existing "
+    "threads, changes or walks. Credit the person only when the party could know. Never tell the Narrator "
+    "the aim or next step, even in wants or discover. A party deed can stop it."
+)
 
 
-def assessment(visit: str, departed: dict, rooms: dict, held: list[dict], previous: dict) -> list[dict]:
+def assessment(visit: str, departed: dict, rooms: dict, held: list[dict], previous: dict,
+               candidates: tuple[str, ...] | list[str] = (), earlier: tuple | list[dict] = ()) -> list[dict]:
     facts = {"area": departed["area"], "left": departed["place"],
              "earlier forces": previous, "held changes": list(held), "nearby places": dict(rooms)}
+    instruction = ASSESS
+    if candidates or earlier:
+        instruction += (
+            '\nAlso return "aims": up to two objects {"who":"","wants":"","next":"","over":false}. '
+            "Use only exact eligible names. Prefer people the party invented or befriended. Forces only colour aims. "
+            "Keep wants and next to 100 characters each; carry on one step only. Turn it if the party helped; "
+            "mark over if done, answered or the party got there first."
+        )
+        facts.update({"earlier aims": list(earlier), "eligible names": list(candidates)})
     encoded = json.dumps(facts, ensure_ascii=False)
     while len(encoded) > CONTEXT_LIMIT:
         if facts["nearby places"]:
             facts["nearby places"].popitem()
         elif facts["held changes"]:
             facts["held changes"].pop()
+        elif facts.get("eligible names"):
+            facts["eligible names"].pop()
         else:
             break
         encoded = json.dumps(facts, ensure_ascii=False)
-    return [{"role": "system", "content": ASSESS}, {"role": "user", "content":
+    return [{"role": "system", "content": instruction}, {"role": "user", "content":
             "The visit:\n" + visit + "\n\nArea context:\n" + encoded}]
 
 
 def standings(reply: dict | None, previous: dict) -> dict | None:
+    if reply is not None and "aims" in reply:
+        reply = {key: value for key, value in reply.items() if key != "aims"}
     if reply is None or set(reply) != set(AXES):
         return None
     updated = {}
@@ -48,6 +67,28 @@ def standings(reply: dict | None, previous: dict) -> dict | None:
         score = previous.get(axis, {}).get("standing", 5) + max(-2, min(2, movement))
         updated[axis] = {"want": " ".join(want.split()), "standing": max(0, min(10, score))}
     return updated
+
+
+def update_aims(state: dict, area: str, reply: dict, offered: list[str], earlier: list[dict]) -> bool:
+    aims, day = reply.get("aims"), state["forceDay"]
+    if not isinstance(aims, list) or len(aims) > 2:
+        return False
+    selected = {}
+    for aim in aims:
+        if (not isinstance(aim, dict) or set(aim) != {"who", "wants", "next", "over"}
+                or aim["who"] not in offered or aim["who"] in selected or type(aim["over"]) is not bool
+                or not all(isinstance(aim[k], str) and 0 < len(aim[k]) <= 100
+                           and aim[k].isprintable() and aim[k].strip() for k in ("wants", "next"))):
+            return False
+        selected[aim["who"]] = aim
+    carried = [a for a in earlier if not a["over"] and a["who"] not in selected]
+    if len(carried) + len(selected) > 2:
+        return False
+    state.setdefault("aims", {})[area] = carried + list(selected.values())
+    resting = {name: until for name, until in state.get("aimRest", {}).items() if until >= day}
+    resting.update({name.casefold(): day + 2 for name, aim in selected.items() if aim["over"]})
+    state["aimRest"] = resting
+    return True
 
 
 def leanings(state: dict, area: str) -> dict[str, str]:

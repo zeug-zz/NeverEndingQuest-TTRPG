@@ -15,11 +15,11 @@ import sqlite3
 from typing import Any, Optional
 
 from core.ai.build_npc_context import extract_hidden_npcs_from_location
-from core.memory.narrator_continuity import word_exclusions
+from core.memory.narrator_continuity import known_dead_names, word_exclusions
 from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
-from utils.person_names import person_name, same_person, words
+from utils.person_names import person_name, same_person, traveling_names, words
 from utils.scene_follower_state import FOLLOWER_STORE_PATH
 
 _MAX_ROOMS = 12
@@ -47,7 +47,7 @@ def _people(room: dict[str, Any]) -> list[str]:
     return sorted(name for npc in room.get("npcs", []) if (name := person_name(npc)))
 
 
-def _blocking_hooks(path: str, room: dict[str, Any]) -> list[str]:
+def _blocking_hooks(path: str, room: dict[str, Any], *, all_authored: bool = False) -> list[str]:
     live = room.get("plotHooks") or []
     backup = os.path.splitext(path)[0] + "_BU.json"
     try:
@@ -58,6 +58,8 @@ def _blocking_hooks(path: str, room: dict[str, Any]) -> list[str]:
     if not isinstance(authored, dict) or not isinstance(authored.get("locations"), list):
         raise ValueError("Unreadable authored area")
     original = next((r for r in authored["locations"] if r["locationId"] == room["locationId"]), None)
+    if all_authored and original is not None:
+        return original.get("plotHooks") or []
     return list(live) if original is None else [h for h in live if h in (original.get("plotHooks") or [])]
 
 
@@ -100,12 +102,44 @@ def _may_leave(person: dict[str, Any], room: dict[str, Any], area_rooms: dict[st
             or str(person.get("disposition") or "").lower() == "hostile"):
         return False
     # Authored hooks and unfinished plot points or side quests still hold people.
-    text = list(hooks)
+    text = hooks + _unfinished_plot_text(module)
+    return not (set(words(name)) - TITLES) & set(words(" ".join(map(str, text))))
+
+
+def _unfinished_plot_text(module: str) -> list:
+    text = []
     for point in safe_read_json(ModulePathManager(module).get_plot_path())["plotPoints"]:
         for quest in [point] + list(point.get("sideQuests") or []):
             if quest.get("status") != "completed":
                 text += [quest.get(k) for k in ("title", "description", "impact", "plotImpact")]
-    return not (set(words(name)) - TITLES) & set(words(" ".join(map(str, text))))
+    return text
+
+
+def aim_people(departed: dict, tracker: dict, visit: str, carry: set[str]) -> tuple[list[str], set[str]]:
+    """Mentioned candidates and eligible carry-over names, with no word-subset matching."""
+    try:
+        path, _, rooms = _area(departed["module"], departed["area"])
+        npcs = [npc for room in rooms.values() for npc in room.get("npcs") or []]
+        monsters = [person_name(m) for room in rooms.values() for m in room.get("monsters") or []]
+        names = {person_name(n).casefold() for n in npcs} | {m.casefold() for m in monsters}
+        if not (names - {""}):
+            return [], set()
+        pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(names - {""}, key=len, reverse=True))) + r")(?!\w)")
+        mentioned = {m.group() for m in pattern.finditer(visit.casefold())}
+        if not (mentioned or carry) or (travelers := traveling_names(tracker)) is None:
+            return [], set()
+        authored = _unfinished_plot_text(departed["module"])
+        authored += [h for room in rooms.values() for h in _blocking_hooks(path, room, all_authored=True)]
+        blocked = {m.group() for m in pattern.finditer("\n".join(map(str, authored)).casefold())}
+        blocked.update(n.casefold() for n in monsters + travelers + known_dead_names())
+        blocked.update(person_name(n).casefold() for n in tracker.get("partyMembers") or [])
+        blocked.update(person_name(n).casefold() for n in npcs if isinstance(n, dict)
+                       and (str(n.get("disposition", "")).casefold() == "hostile" or _UNFIT.search(json.dumps(n))))
+        eligible = {name for n in npcs if (name := person_name(n)) and name.casefold() not in blocked}
+        return sorted(n for n in eligible if n.casefold() in mentioned), eligible & carry
+    except (KeyError, TypeError, AttributeError, OSError, ValueError, sqlite3.Error) as exc:
+        debug(f"WORLD_WEAVER: aim evidence unavailable ({type(exc).__name__})", category="world_weaver")
+        return [], set()
 
 
 def move(module: str, area_id: str, source: str, target: str, who: str,

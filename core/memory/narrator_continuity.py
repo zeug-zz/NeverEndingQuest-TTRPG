@@ -547,6 +547,11 @@ def _room_people(place: dict[str, str]) -> list[list[str]]:
 def word_exclusions(tracker: dict) -> tuple[list[str], list[str]]:
     """Current residents and known dead; lookup errors suppress travelling word."""
     present = [name for group in _room_people(scene_place(tracker)) for name in group]
+    return present, known_dead_names()
+
+
+def known_dead_names() -> list[str]:
+    """Read committed deaths and current mechanical state."""
     owners = CharacterOwners()
     dead = []
     with closing(_open_snapshot(DEFAULT_MEMORY_DB_PATH)) as conn:
@@ -566,7 +571,7 @@ def word_exclusions(tracker: dict) -> tuple[list[str], list[str]]:
             raise ValueError("unreadable character sheet")
         if is_mechanically_dead(sheet):
             dead.append(sheet["name"])
-    return present, dead
+    return dead
 
 
 def _spoken_hearing(

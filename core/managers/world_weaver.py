@@ -375,20 +375,28 @@ def _publish(generation: int, key: str, departed_at: str,
 
 
 def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict,
-            visit: str, departed: dict, rooms: dict) -> None:
+             visit: str, departed: dict, rooms: dict, candidates: list[str]) -> None:
     held = [{"line": p["line"], "kind": p["kind"], "status": p["status"],
              "deed": p.get("deed", "")} for k, p in snapshot.get("places", {}).items() if k.startswith(area)]
-    content = call("world_weaver", weaver_forces.assessment(
-        visit, departed, rooms, held, snapshot.get("forces", {}).get(area, {})),
-                   allow_fallback=False)
+    # TABLETOP MODE: validate against exactly the names that survive context trimming.
+    earlier = snapshot.get("aims", {}).get(area, [])
+    rest = snapshot.get("aimRest", {})
+    messages = weaver_forces.assessment(visit, departed, rooms, held,
+        snapshot.get("forces", {}).get(area, {}), [
+            n for n in candidates if rest.get(n.casefold(), -1) < snapshot["forceDay"]], earlier)
+    offered = json.loads(messages[1]["content"].rsplit("\n\nArea context:\n", 1)[1]).get("eligible names", [])
+    content = call("world_weaver", messages, allow_fallback=False)
     reply = _decode(content) if isinstance(content, str) and len(content) <= 16000 else None
     with _lock:
         state = _load_state() if generation == _generation else None
         if state is None or state["campaignId"] != snapshot["campaignId"]:
             return
-        forces = state.setdefault("forces", {})
-        if (updated := weaver_forces.standings(reply, forces.get(area, {}))) is not None:
-            forces[area] = updated
+        force_area = state.get("forces", {}).get(area, {})
+        updated = weaver_forces.standings(reply, force_area)
+        aimed = reply is not None and weaver_forces.update_aims(state, area, reply, offered, earlier)
+        if updated is not None:
+            state.setdefault("forces", {})[area] = updated
+        if updated is not None or aimed:
             _save_state(state)
 
 
@@ -418,6 +426,11 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
             if state is None or state["campaignId"] != campaign:
                 return
             wants = weaver_forces.leanings(state, area)
+            aims = [a for a in state.get("aims", {}).get(area, []) if not a["over"]]
+        candidates, active = weaver_moves.aim_people(departed, roster, visit, {a["who"] for a in aims})
+        if private := [a for a in aims if a["who"] in active]:
+            instructions += weaver_forces.AIM_GUIDE
+            request += "\n\nPrivate aims: " + json.dumps(private, ensure_ascii=False)
         if wants:
             instructions += weaver_forces.GUIDE
             request += "".join("\n\nleaning %s: %s" % pair for pair in zip("AB", wants.values()))
@@ -436,7 +449,7 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         snapshot = _publish(generation, key, departed_at, threads, departed, people,
                             reply, party_names, held[2], campaign, area, wants)
         if snapshot is not None:
-            _assess(llm.call, generation, area, snapshot, visit, departed, rooms)
+            _assess(llm.call, generation, area, snapshot, visit, departed, rooms, candidates)
     except Exception as exc:
         # Background boundary: players must see nothing, whatever failed.
         debug("WORLD_WEAVER: job skipped (%s)" % type(exc).__name__,

@@ -245,3 +245,35 @@ a room, and SHALL NOT introduce combat.
 - **WHEN** play is saved on the road and restored
 - **THEN** completed stop data and progress return with the weaver file, but an abandoned job cannot publish into the restored timeline
 - **AND** reset clears the road with the weaver file
+
+### Requirement: People have private aims of their own
+The existing once-per-game-day forces assessment SHALL also be able to return
+up to two local aims, each with `who`, `wants`, `next` and boolean `over`.
+The aim belongs to the person; a force may colour it but cannot own it.
+Python SHALL supply the exact eligible names and persist aims beside the forces
+in the existing weaver file. No new call, task or store is needed.
+
+#### Scenario: The party knows the person
+- **WHEN** the visit mentions named area NPCs
+- **THEN** only eligible NPCs mentioned by their full names may own aims
+- **AND** hostile NPCs, party members, companions, followers and dead people are ineligible
+- **AND** authored foes are omitted entirely: a full name listed as a monster or found as a whole phrase in an unfinished plot point, unfinished side quest or authored hook is not offered
+
+#### Scenario: Gareth's axle over three game days
+- **WHEN** Gareth starts the axle work, the party helps, and later the party finishes it before him
+- **THEN** the assessment sees the earlier aim intact in valid JSON, carries it forward, turns it to reflect the help, and marks it over when the party gets there first
+- **AND** no aim advances more than one step per game day and that person rests for at least two game days after it ends
+- **AND** context trimming drops other material before dropping or truncating any earlier aim
+
+#### Scenario: Consequences without revealing a private aim
+- **WHEN** a later departure weave reads the area's aims
+- **THEN** it may make ordinary signs through existing changes, threads and walks, without changing walk rules
+- **AND** signs attribute the hand only when the party could know it, and the Narrator receives no aim
+- **AND** existing limits still apply: no death, property, quest or rules effect; the party's deed can stop the change
+
+#### Scenario: Bad output and timeline isolation
+- **WHEN** an aim answer is missing or malformed
+- **THEN** old aims remain unchanged
+- **AND** independently valid force fields still update as before; invalid force fields leave earlier forces unchanged
+- **WHEN** a one-PC or four-PC campaign loads or resets while a worker is in flight
+- **THEN** aims follow the restored or cleared weaver file and the stale worker publishes nothing
