@@ -854,6 +854,75 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
     def tearDown(self):
         _TRIPWIRES.assert_untouched(self)
 
+    def test_road_stop_is_printed_and_saved_after_the_reply(self):
+        lead, stop = "You follow the stream.", "Rain clears at the ford."
+        for go_on in (False, True):
+            with self.subTest(go_on=go_on), _temporary_fixture_directory() as fixture:
+                old_dir = Path.cwd()
+                try:
+                    os.chdir(fixture)
+                    _write_live_note_fixture(1)
+                    tracker = main.load_json_file("party_tracker.json")
+                    road = {"from": tracker["module"], "to": "Next", "stop": stop, "shown": False}
+                    actions = ([{"action": "updatePartyTracker", "parameters": {"module": "Next"}}]
+                               if go_on else [])
+                    history = []
+                    with (
+                        mock.patch.object(main, "is_creation_mode_active", return_value=False),
+                        mock.patch.object(main, "action_handler") as handler,
+                        mock.patch.object(main.world_weaver, "finish_road_turn", return_value=stop) as finish,
+                        mock.patch.object(main, "save_conversation_history", return_value=True) as save,
+                        mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
+                    ):
+                        handler.process_action.return_value = {
+                            "status": "continue", "response_data": {"road_clock": True, "road_stop": stop},
+                        }
+                        main.process_ai_response(
+                            json.dumps({"narration": lead, "actions": actions}), tracker, {}, history, road=road,
+                        )
+                    expected = f"{lead}\n\n{stop}"
+                    printed = output.getvalue()
+                    self.assertEqual(printed.count(stop), 1)
+                    self.assertIn(expected, printed)
+                    save.assert_called()
+                    persisted = save.call_args.args[0][-1]
+                    self.assertEqual(json.loads(persisted["content"])["narration"], expected)
+                    self.assertEqual(finish.call_count, int(not go_on))
+                finally:
+                    os.chdir(old_dir)
+
+    def test_validator_receives_the_same_road_note(self):
+        with _temporary_fixture_directory() as fixture:
+            old_dir = Path.cwd()
+            try:
+                os.chdir(fixture)
+                _write_live_note_fixture(1)
+                tracker = main.load_json_file("party_tracker.json")
+                area_path = Path("modules/Prompt_Assembly_Golden/areas/AREA01.json")
+                area = json.loads(area_path.read_text(encoding="utf-8"))
+                for room in area["locations"]:
+                    room.setdefault("description", "A fixture room, not the road.")
+                _write_json(area_path, area)
+                for shown in (False, True):
+                    note = main.world_weaver.road_note({
+                        "from": tracker["module"], "to": "Next", "stop": "Rain clears at the ford.", "shown": shown,
+                    })
+                    with (
+                        self.subTest(shown=shown),
+                        mock.patch("utils.validation_routing.should_skip_llm_validation", return_value=(False, "test")),
+                        mock.patch.object(main.llm, "call", return_value='{"valid":true}') as call,
+                        mock.patch.object(sys, "stdout", new_callable=io.StringIO),
+                    ):
+                        valid, reason = main.validate_ai_response(
+                            json.dumps({"narration": "You follow the stream.", "actions": []}),
+                            "I follow the stream.", "Validate this turn.", [], tracker, road_note=note,
+                        )
+                        self.assertTrue(valid, reason)
+                        self.assertEqual(call.call_count, 1)
+                        self.assertIn({"role": "system", "content": note}, call.call_args.kwargs["messages"])
+            finally:
+                os.chdir(old_dir)
+
     def test_companion_guidance_reaches_solo_and_group_narrators(self):
         for party_size in (1, 4):
             with self.subTest(party_size=party_size):

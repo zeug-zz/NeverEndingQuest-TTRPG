@@ -38,6 +38,7 @@ from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
 from utils.location_path_finder import RoomRef
+from utils.module_path_manager import ModulePathManager
 from utils.person_names import person_name  # TABLETOP MODE
 from utils.player_lines import player_line, split_player_block
 
@@ -95,6 +96,7 @@ _lock = threading.RLock()
 _generation = 0
 _job: Optional[threading.Thread] = None
 _waiting: Optional[tuple[str, str, threading.Thread]] = None
+_road_job: Optional[threading.Thread] = None
 # TABLETOP MODE: transient hearsay is never restored from a saved timeline.
 _pending_word: Optional[dict[str, Any]] = None
 # TABLETOP MODE: rooms left again while their job ran; its move is out of date.
@@ -196,11 +198,12 @@ def _save_state(state: dict[str, Any]) -> bool:
 
 def invalidate() -> None:
     """Stop any job already running from publishing."""
-    global _generation, _pending_word, _waiting, _offered_signs
+    global _generation, _pending_word, _waiting, _offered_signs, _road_job
     with _lock:
         _generation += 1
         _pending_word = None
         _waiting = None
+        _road_job = None
         _offered_signs = None
         _offered_places.clear()
 
@@ -515,6 +518,117 @@ def _start_waiting(state: dict[str, Any]) -> None:
         _left_again.discard(key)
         _job = job
         job.start()
+
+
+# TABLETOP MODE: The road is a scene overlay, never a RoomRef.
+def _road(state: dict, tracker: dict) -> dict:
+    road = state.get("road")
+    if not isinstance(road, dict) or road.get("from") != tracker.get("module"):
+        return {}
+    if not isinstance(road.get("to"), str) or not road["to"] or type(road.get("shown")) is not bool:
+        return {}
+    stop = road.get("stop")
+    return road if isinstance(stop, str) and len(stop) <= 320 else {}
+
+
+def road_scene(tracker: dict) -> dict:
+    """Single road projection for the Narrator and validator."""
+    with _lock:
+        road = _road(_load_state() or {}, tracker)
+        if not road:
+            return {}
+        if not _enabled():
+            road["stop"] = ""
+        return road
+
+
+def road_note(road: dict) -> str:
+    stage = ("At the stop: " if road["shown"] else "The game adds these words BELOW your reply. "
+             "Do not retell them; only answer the player and lead up to them: ") + road["stop"]
+    return (f'On the road between {road["from"]} and {road["to"]}. '
+            f'{stage if road["stop"] else "Setting out; no stop is ready."} Go on: updatePartyTracker module="{road["to"]}". '
+            "Turn back: transitionLocation to a valid origin-module room. No combat or travel updateTime.")
+
+
+def _make_stop(origin: str, target: str, visit: str) -> None:
+    from utils.llm_router import llm
+    try:
+        objectives = {}
+        for module in (origin, target):
+            path = ModulePathManager(module.replace(" ", "_")).get_plot_path()
+            plot = safe_read_json(path if os.path.isfile(path) else path.replace(".json", "_BU.json")) or {}
+            objectives[module] = str(plot.get("mainObjective", ""))[:1600]
+        with _lock:
+            if _road_job is not threading.current_thread():
+                return
+        reply = _decode(llm.call("world_weaver", [
+            {"role": "system", "content": 'Return JSON {"stop":"..."}: one player-facing roadside scene, '
+             "at most 320 characters. Use a deed, loose end, promise or the next objective. Give the party "
+             "someone or something to deal with or pass by. A threat is not required; no fight or state changes."},
+            {"role": "user", "content": json.dumps({"objectives": objectives, "visit": visit})},
+        ], allow_fallback=False))
+        stop = (reply or {}).get("stop")
+        if not isinstance(stop, str) or not stop.strip() or len(stop) > 320:
+            return
+        with _lock:
+            state = _load_state() if _road_job is threading.current_thread() else None
+            if state and (road := _road(state, {"module": origin})) and road["to"] == target:
+                road["stop"] = " ".join(stop.split())
+                _save_state(state)
+    except Exception as exc:
+        debug("WORLD_WEAVER: road job skipped (%s)" % type(exc).__name__, category="world_weaver")
+
+
+def _clear_road(state: dict) -> None:
+    global _waiting, _road_job
+    if _waiting and _waiting[2] is _road_job:
+        _waiting = None
+    _road_job = None
+    state.pop("road", None)
+    _save_state(state)
+
+
+def finish_road_turn(tracker: dict, shown: dict | None = None) -> str:
+    """Cancel after an existing move, or mark the projected stop as shown."""
+    with _lock:
+        state = _load_state() or {}
+        road = _road(state, tracker)
+        if road and shown is None:
+            _clear_road(state)
+        elif road and road == shown and road["stop"] and not road["shown"]:
+            road["shown"] = True
+            if _save_state(state):
+                return road["stop"]
+        return ""
+
+
+def road_step(tracker: dict, target: str, history: list[dict]) -> tuple[bool, bool, str]:
+    """Return (hold module change, road owns the clock, stop to present)."""
+    global _waiting, _road_job
+    with _lock:
+        state = _load_state()
+        if state is None:
+            return False, False, ""
+        if "road" in state:
+            road = _road(state, tracker)
+            if _enabled() and road and road["to"] == target and road["stop"] and not road["shown"]:
+                road["shown"] = True
+                if _save_state(state):
+                    return True, True, road["stop"]
+            _clear_road(state)
+            return False, True, ""
+        origin = tracker.get("module", "")
+        if (not _enabled() or state["jobsUsed"] >= model_config.WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN
+                or not all(isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9_ -]{1,100}", s) for s in (origin, target))):
+            return False, False, ""
+        state["road"] = {"from": origin, "to": target, "stop": "", "shown": False}
+        if not _save_state(state):
+            return False, False, ""
+        visit = _visit_text(history, tracker.get("worldConditions", {}).get("currentLocationId", ""))
+        _road_job = threading.Thread(target=_make_stop, args=(origin, target, visit), daemon=True)
+        _waiting = (state["campaignId"], "", _road_job)
+        _start_waiting(state)
+        return True, True, ""
 
 
 # TABLETOP MODE: game thread, between turns. One game hour, party in neither room;

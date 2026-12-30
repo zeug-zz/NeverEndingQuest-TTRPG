@@ -217,7 +217,8 @@ PROMPT_ASSEMBLY_BASELINES = {
     # v2-people-aims 1.1: the composer adds an optional hearing block.
     # perf: a player's line reads the compression cache only (one added line).
     # Pronouns: the outbound composer appends the stated player sentence before retry.
-    ("main.py", "get_ai_response"): "c9cf71c3350a140e2de3262149af8ac34963458600f6a6e25244d46e53e1951c",
+    # The opt-in road scene is passed through the existing outbound prompt seam.
+    ("main.py", "get_ai_response"): "015e89e13049dde0ab10c11cf366ff684ccc329c4269adef9cda804ebec82dc6",
     # Task 3.2: resume prompt history is sent uncompressed.
     ("core/combat/bootstrap.py", "_run_resume_narrative"): "8599645af39894308592f8b25e6dd63d05be3c271be30d54f96394a94b5b3edd",
     # Task 3.2: initial-scene prompt history is sent uncompressed.
@@ -1202,6 +1203,8 @@ class CoreChatSelectedRequestContracts(unittest.TestCase):
                             "validation_prompt_text": "fixture validation",
                             "gift_turn": None,
                             "retry_correction_note": None,
+                            "road": {},
+                            "road_note": "",
                             "retry_count": 0,
                             "terminal_llm_failure": False,
                             "valid_response_received": False,

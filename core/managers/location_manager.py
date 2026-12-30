@@ -515,7 +515,7 @@ def finish_leftover_departures() -> None:
 
 def handle_location_transition(
     origin: RoomRef, destination: RoomRef, *, defer_departure: bool = False,
-    last_heard: str = "",
+    last_heard: str = "", skip_departure: bool = False,
 ) -> str | None:
     """Commit the room selected by travel authority, never re-resolve a bare ID."""
     # TABLETOP MODE: Validate the tracker origin and load the exact resolved room.
@@ -547,7 +547,7 @@ def handle_location_transition(
         error(f"VALIDATION: Origin or resolved destination '{new_location}' not found in its area", category="location_transitions")
         return None
 
-    if current_location_info:
+    if current_location_info and not skip_departure:  # TABLETOP MODE: road talk is not a room visit.
         # TABLETOP MODE: written before the departure rewrite reads the area.
         if last_heard:
             current_location_info[LAST_HEARD_KEY] = last_heard

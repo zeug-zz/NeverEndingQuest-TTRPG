@@ -1639,7 +1639,7 @@ def validate_ai_response(
     validation_prompt_text,
     conversation_history,
     party_tracker_data,
-    gift_turn=None,
+    gift_turn=None, *, road_note="",
 ):
     print("DEBUG: NPC validation running...")
     status_validating()
@@ -1766,6 +1766,9 @@ def validate_ai_response(
             print(f"ERROR: {error_msg}")
             return (False, error_msg)
 
+        road_only = road_note and not any(a.get("action") == "transitionLocation" for a in response_json["actions"])
+        if road_only:
+            location_data = {}  # TABLETOP MODE: No origin-room residents on the road.
         # TABLETOP MODE: Build authoritative packet as soon as strict location
         # context is loaded so travel and NPC validation read shared truth.
         authoritative_state_packet = build_authoritative_state_packet(
@@ -1908,7 +1911,7 @@ def validate_ai_response(
 
             travel_sync_decision = evaluate_travel_state_sync_decision(
                 response_json=response_json,
-                is_travel_intent=is_travel_intent,
+                is_travel_intent=is_travel_intent and not road_only,
                 current_location_name=packet_world.get("current_location_name")
                 or party_tracker_data["worldConditions"].get("currentLocation", ""),
                 current_location_id=packet_world.get("current_location_id")
@@ -1927,7 +1930,7 @@ def validate_ai_response(
                 print(f"ERROR: Travel state sync guard failed - {travel_sync_reason}")
                 return (False, travel_sync_reason)
 
-            narrated_arrival_sync = evaluate_narrated_location_arrival_decision(
+            narrated_arrival_sync = {} if road_only else evaluate_narrated_location_arrival_decision(
                 response_json=response_json,
                 user_input=user_input or "",
                 current_location_id=packet_world.get("current_location_id")
@@ -2034,7 +2037,7 @@ def validate_ai_response(
                     destination_token = ""
                     if action_type == "transitionLocation":
                         destination_token = parameters.get("newLocation", "")
-                    elif action_type == "updatePartyTracker":
+                    elif action_type == "updatePartyTracker" and not road_only:
                         destination_token = parameters.get("currentLocationId", "")
 
                     if not destination_token:
@@ -2532,7 +2535,7 @@ def validate_ai_response(
             ]
 
         # Build compressed NPC context
-        npc_validation_context = build_npc_validation_context(
+        npc_validation_context = "" if road_note else build_npc_validation_context(
             current_module=packet_module.get("name")
             or party_tracker_data.get("module", "Unknown"),
             current_location=packet_world.get("current_location_id")
@@ -2554,6 +2557,9 @@ def validate_ai_response(
     validator_packet, location_details, module_data_context = trim_validator_place_context(
         authoritative_state_packet, location_details, module_data_context
     )
+    if road_note:  # TABLETOP MODE: Only the party and its road scene are current.
+        validator_packet = {"party": authoritative_state_packet["party"]}
+        location_details, module_data_context = road_note, ""
     state_packet_msg = json.dumps(validator_packet, ensure_ascii=True)
 
     validation_conversation = [
@@ -3733,7 +3739,7 @@ def handle_character_creation_response(
 
 def process_ai_response(
     response, party_tracker_data, location_data, conversation_history,
-    *, ordinary_player_input=None,
+    *, ordinary_player_input=None, road=None,
 ):
     global needs_conversation_history_update
 
@@ -3855,6 +3861,9 @@ def process_ai_response(
             return True
 
         def time_after_move(actions: list[dict]) -> list[dict]:
+            if any(a.get("action") == "updatePartyTracker" and (a.get("parameters") or {}).get("module")
+                   not in (None, "", party_tracker_data.get("module")) for a in actions):
+                return sorted(actions, key=lambda a: a.get("action") == "updateTime")  # TABLETOP MODE
             for i, action in enumerate(actions):
                 if action.get("action") == "transitionLocation":
                     before = actions[:i]
@@ -4260,9 +4269,12 @@ def process_ai_response(
 
         # Track pending archive info for delayed processing
         pending_archive_info = None
+        road_clock, roadside_narration = False, ""
 
         # Process all other actions sequentially
         for action in time_after_move(other_actions):  # TABLETOP MODE:
+            if road_clock and action.get("action") == "updateTime":
+                continue
             # TABLETOP MODE: Restore the single combat intro beat before initiative.
             # The fast-lane combat manager intentionally skips its own duplicate
             # opening narration, so createEncounter must emit the LLM's existing
@@ -4295,6 +4307,9 @@ def process_ai_response(
                     break
                 continue
 
+            road_result = result.get("response_data", {}) if isinstance(result, dict) else {}
+            road_clock = road_clock or road_result.get("road_clock", False)
+            roadside_narration = roadside_narration or road_result.get("road_stop", "")
             # Check for pending archive flag from module transitions
             if isinstance(result, dict) and result.get("response_data", {}).get(
                 "pending_archive"
@@ -4417,6 +4432,12 @@ def process_ai_response(
             needs_conversation_history_update = True
             info(f"MEMORY_LOOKUP: Injected {len(_pending_memory_contexts)} memory contexts", category="narrator_memory")
 
+        if road and not road_clock:  # TABLETOP MODE: An ordinary turn can reveal the stop.
+            roadside_narration = world_weaver.finish_road_turn(party_tracker_data, road)
+        if roadside_narration:
+            narration_deferred = f"{narration_deferred}\n\n{sanitize_text(roadside_narration)}".strip()
+            parsed_response["narration"] = narration_deferred
+            response = json.dumps(parsed_response)
         # TABLETOP MODE: Emit deferred narration even when an action failed.
         if not narration_emitted and narration_deferred:
             print(
@@ -4654,7 +4675,7 @@ def save_conversation_history(history, *, compress: bool = True) -> bool:
 
 @reports_unreachable_storyteller  # TABLETOP MODE: returns None if unreachable
 def get_ai_response(
-    conversation_history, validation_retry_count=0, transient_correction=None
+    conversation_history, validation_retry_count=0, transient_correction=None, *, road_note=""
 ):
     global should_inject_creation_prompt
     status_processing_ai()
@@ -4765,7 +4786,8 @@ def get_ai_response(
 
     # TABLETOP MODE: Compose after compression, before exporting or sending.
     messages_to_send, prompt_boundaries = prompt_assembly.compose_narrator_prompt(
-        messages_to_send, party_tracker_data, validation_retry_count, transient_correction
+        messages_to_send, party_tracker_data, validation_retry_count, transient_correction,
+        **({"road_note": road_note} if road_note else {}),
     )
 
     # Export main conversation messages for debugging
@@ -5906,7 +5928,7 @@ def main_game_loop():
             False  # Initialize to track if we generated a response for return message
         )
         recap_unanswered = False  # TABLETOP MODE
-        if not combat_was_resumed:
+        if not combat_was_resumed and not world_weaver.road_scene(party_tracker_data):
             conversation_history, was_injected = check_and_inject_return_message(
                 conversation_history,
                 is_combat_active=False,
@@ -6896,8 +6918,15 @@ def main_game_loop():
         # TABLETOP MODE: one piece of news a turn. Weaver signs or a word from
         # elsewhere take it; a held weather change is only dropped in memory, so
         # it stays on disk for a later turn.
+        road = world_weaver.road_scene(party_tracker_data)  # TABLETOP MODE: Resolve scene once per turn.
+        road_note = world_weaver.road_note(road) if road else ""
+        if road:
+            from utils.multi_pc_dm_note import format_present_scene_followers
+            road_note = "\n".join([road_note, *format_present_scene_followers(
+                party_tracker_data["worldConditions"]["currentLocationId"],
+                module_name=party_tracker_data["module"], traveling_only=True)])
         weather_held = False
-        if world_weaver.has_news(party_tracker_data):
+        if not road and world_weaver.has_news(party_tracker_data):
             weather_held = bool(party_tracker_data["worldConditions"].pop("weatherNews", None))
 
         if party_members_stats:
@@ -7304,6 +7333,8 @@ def main_game_loop():
 
             # TABLETOP MODE: Keep transfer and hub hints separate from local exits.
             travel_hints = available_modules_str + established_hubs_str
+            if road:
+                travel_hints = plot_points_str = side_quests_str = monsters_str = traps_str = threat_guidance = ""
             # TABLETOP MODE: Python's weather, in a few words.
             weather_line = weather.weather_note(world_conditions)
             weather_part = f"{weather_line} " if weather_line else ""
@@ -7331,6 +7362,7 @@ def main_game_loop():
                     travel_hints=travel_hints,
                     module_creation_prompt=module_creation_prompt,
                     should_inject_creation_prompt=should_inject_creation_prompt,
+                    road_note=road_note,
                 )
                 debug(
                     f"STATE_CHANGE: Using multi-PC DM Note format for {len(party_members_list)} party members",
@@ -7338,7 +7370,7 @@ def main_game_loop():
                 )
             else:
                 # TABLETOP MODE: Use the same place facts as the roster note and validator.
-                place_note = format_dm_note_place(
+                place_note = road_note or format_dm_note_place(
                     build_authoritative_state_packet(party_tracker_data)["place"]
                 )
                 # Format party members and NPCs for standard single-PC DM note
@@ -7459,6 +7491,7 @@ def main_game_loop():
                     conversation_history,
                     validation_retry_count=retry_count,
                     transient_correction=retry_correction_note,
+                    **({"road_note": road_note} if road else {}),
                 )
             except GameLLMTerminalError as exc:
                 error(
@@ -7614,6 +7647,7 @@ def main_game_loop():
                     conversation_history,
                     party_tracker_data,
                     gift_turn=gift_turn,
+                    **({"road_note": road_note} if road else {}),
                 )
             except GameLLMTerminalError as exc:
                 error(
@@ -7681,6 +7715,7 @@ def main_game_loop():
                     ordinary_player_input=(
                         user_input_text if not should_inject_creation_prompt else None
                     ),
+                    **({"road": road} if road else {}),
                 )
 
                 # TABLETOP MODE: Say plainly that a gift did not move.

@@ -90,9 +90,14 @@ def compose_narrator_prompt(
     party_tracker_data: dict[str, Any],
     validation_retry_count: int,
     transient_correction: str | None,
+    *, road_note: str = "",
 ) -> tuple[Messages, Boundaries]:
     """Assemble outgoing messages and keep diagnostics boundaries out of band."""
     messages = supplied_history
+    if road_note:  # TABLETOP MODE: Substitute the road for today's authored room.
+        messages = [m for m in messages if not (
+            m.get("role") == "system" and m.get("content", "").startswith("Current Location:")
+        )]
     boundaries: Boundaries = {}
     steps = (
         ("hygiene", partial(_apply_hygiene, party_tracker_data=party_tracker_data)),
@@ -117,9 +122,13 @@ def compose_narrator_prompt(
         )),
     )
     for name, step in steps:
+        if road_note and name in {"committed_continuity", "people_heard", "world_threads"}:
+            continue
         messages, boundary = step(messages)
         if boundary is not None:
             boundaries[name] = boundary
+    if road_note:
+        messages, _ = _insert_system_block(messages, text="Current Location:\n" + road_note)
     return messages, boundaries
 
 

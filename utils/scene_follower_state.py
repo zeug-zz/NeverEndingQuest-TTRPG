@@ -427,7 +427,7 @@ def move_follower_to_location(
     return False
 
 
-def _is_traveling_follower_record(
+def is_traveling_follower_record(
     record: Dict[str, Any],
     old_location_id: str,
 ) -> bool:
@@ -505,7 +505,7 @@ def sync_traveling_followers_to_location(
                 summary["skipped"].append("unknown_entity")
                 continue
 
-            if _is_traveling_follower_record(normalized, old_location):
+            if is_traveling_follower_record(normalized, old_location):
                 record["current_location"] = new_location
                 if new_module or old_module:
                     record["current_module"] = new_module or old_module
