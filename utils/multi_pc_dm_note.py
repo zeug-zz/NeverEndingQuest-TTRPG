@@ -406,6 +406,7 @@ def format_party_npcs(party_npcs: List[Dict[str, Any]]) -> str:
 def format_present_scene_followers(
     current_location_id: str,
     *,
+    module_name: str = "",
     limit: int = 8,
 ) -> List[str]:
     """Return compact lines for present scene followers at location."""
@@ -415,7 +416,7 @@ def format_present_scene_followers(
 
     try:
         store = load_followers()
-        records = get_follower_records(store)
+        records = get_follower_records(store, module_name=module_name)
     except Exception as e:
         warning(
             f"Could not load scene followers for DM Note projection: {e}",
@@ -672,7 +673,7 @@ def build_multi_pc_dm_note(
         dm_note_parts.append("")
 
     # --- SCENE FOLLOWERS SECTION ---
-    scene_follower_lines = format_present_scene_followers(effective_location_id)
+    scene_follower_lines = format_present_scene_followers(effective_location_id, module_name=effective_module_name)
     if scene_follower_lines:
         dm_note_parts.append("--- SCENE FOLLOWERS PRESENT HERE ---")
         dm_note_parts.extend(scene_follower_lines)

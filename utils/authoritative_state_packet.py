@@ -347,7 +347,7 @@ def build_authoritative_state_packet(
 
         follower_limit = 8
         follower_store = load_followers()
-        for record in get_follower_records(follower_store):
+        for record in get_follower_records(follower_store, module_name=module_name):
             normalized = dict(record)
             if not follower_is_scene_present(normalized):
                 continue

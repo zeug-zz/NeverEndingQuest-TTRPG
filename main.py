@@ -2122,7 +2122,8 @@ def validate_ai_response(
             # authorized present-scene anchor references at their tracked location.
             follower_records = None
             follower_store = load_followers()
-            follower_list = get_follower_records(follower_store)
+            # TABLETOP MODE: A room ID is only unique within its module.
+            follower_list = get_follower_records(follower_store, module_name=packet_module.get("name") or module_name)
             if follower_list:
                 follower_records = {}
                 for r in follower_list:
