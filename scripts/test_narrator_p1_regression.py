@@ -1318,7 +1318,8 @@ class TestStoryMoments(unittest.TestCase):
         self.assertEqual(
             {keyword.arg: ast.unparse(keyword.value) for keyword in calls[0].keywords},
             {"ordinary_player_input":
-             "user_input_text if not should_inject_creation_prompt else None"},
+             "user_input_text if not should_inject_creation_prompt else None",
+             None: "{'road': road} if road else {}"},
         )
 
     def test_ordinary_host_delivery_requires_confirmed_write(self):
