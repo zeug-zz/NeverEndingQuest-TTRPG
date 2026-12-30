@@ -68,6 +68,7 @@ _INSTRUCTIONS = (
     "notice. Every change has a discoverable reason.\n"
     "Earlier threads for this place are given: develop, pay off or drop them "
     "rather than reinventing them.\n"
+    "Avoid repeating the same kind of sign or word twice in a row.\n"
     "Optionally name a carrier who could plausibly carry word elsewhere; omit "
     "carrier if nobody would, and never name a party member or companion.\n"
     'Reply with JSON only: {"threads": [{"who": "", "wants": "", "sign": "", '
@@ -793,8 +794,8 @@ def _outbound(party_tracker_data: dict[str, Any], offer: bool) -> tuple[Optional
         word = (
             "=== WORD FROM ELSEWHERE (Narrator-only; unconfirmed) ===\n"
             "Place: {place}; carrier: {carrier}; who: {who}; sign: {sign}\n"
-            "Answer the player first, then in THIS reply have one person present say it in one sentence "
-            "as unconfirmed hearsay they heard from the carrier, who need not be here. "
+            "Answer the player first, then in THIS reply have one person present share what they heard from the carrier "
+            "as unconfirmed hearsay in a brief sentence in their own voice, not as a report. The carrier need not be here. "
             "If nobody is present, leave it unsaid. It is not fact. Player statements and game state win. "
             "Take no game action because of it."
         ).format(**pending)

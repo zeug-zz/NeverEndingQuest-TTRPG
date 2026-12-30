@@ -71,6 +71,21 @@ class TestTransitionTimeFailOpen(unittest.TestCase):
         log = next((message for message in logs if "Scheduled updateTime=" in message), None)
         return dispatched, injected, minutes, log
 
+    def test_move_and_followup_long_rest_dispatch_in_reply_order(self):
+        actions = [
+            {"action": "transitionLocation", "parameters": {"newLocation": "V05"}},
+            {"action": "updateTime", "parameters": {"timeEstimate": 15}},
+            {"action": "rest", "parameters": {"type": "long"}},
+            {"action": "updateTime", "parameters": {"timeEstimate": 480}},
+        ]
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                tracker = dict(self.party_tracker_data, partyMembers=[
+                    f"Adventurer {i}" for i in range(party_size)
+                ])
+                dispatched, _, _, _ = self._simulate_fallback_logic(actions, tracker, self.location_graph)
+                self.assertEqual(dispatched, actions)
+
     def test_injects_update_time_when_transition_missing_time_same_area(self):
         """Test: Same-area transition without updateTime gets 10-minute fallback."""
         actions = [

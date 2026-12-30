@@ -494,6 +494,18 @@ class TestPromptSingularityContracts(unittest.TestCase):
 class TestNarratorContractSourceGuards(unittest.TestCase):
     """Source-level guard tests for narrator contract wiring."""
 
+    def test_npc_rules_distinguish_traveling_with_party_from_being_sent_ahead(self):
+        prompt_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "prompts", "system_prompt_compressed.txt",
+        )
+        with open(prompt_path, encoding="utf-8") as handle:
+            npc_rules = handle.read().split("@NPCS={\n", 1)[1].split("\n}", 1)[0]
+
+        self.assertRegex(npc_rules, r"moveBackgroundNPC:.*sent ahead")
+        self.assertRegex(npc_rules, r'updateSceneFollower:.*WITH the party.*disposition="following"')
+        self.assertRegex(npc_rules, r"updateSceneFollower:.*before transitionLocation.*retreat")
+
     def test_system_prompt_has_umpire_direct_answer_block(self):
         """Compressed system prompt should include direct adjudication guidance."""
         prompt_path = os.path.join(

@@ -408,7 +408,7 @@ class _LiveNoteCaptured(BaseException):
     """Stop the game loop before it can process a response or accept a second turn."""
 
 
-def _write_live_note_fixture(party_size: int) -> list[str]:
+def _write_live_note_fixture(party_size: int, *, farther_rooms: bool = False) -> list[str]:
     tracker, _, _, system_prompt, _ = _write_narrator_fixture(party_size, False)
     tracker["worldConditions"].update(
         currentLocation="Quiet Gallery", year=1492, month=3, day=12,
@@ -451,6 +451,14 @@ def _write_live_note_fixture(party_size: int) -> list[str]:
     blue_room["connectivity"] = ["LOC01"]
     chart_room = dict(blue_room, locationId="LOC03", name="Chart Room")
     area["locations"].append(chart_room)
+    if farther_rooms:
+        chart_room["connectivity"] = ["LOC01", "LOC05", "LOC06"]
+        area["locations"].extend([
+            dict(chart_room, locationId="LOC05", name="Watch House", connectivity=["LOC03"],
+                 encounters=[{"encounterId": "VISIT01"}], npcs=["Offstage Sentry"]),
+            dict(chart_room, locationId="LOC06", name="Unvisited Loft", connectivity=["LOC03"],
+                 encounters=[{"description": "Authored encounter only"}]),
+        ])
     blue_room.update(
         npcs=[
             {"name": "Merchant Vera"}, {"name": "Father Aldric"}, {"name": "Jeb"},
@@ -480,7 +488,7 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
         try:
-            names = _write_live_note_fixture(party_size)
+            names = _write_live_note_fixture(party_size, farther_rooms=True)
             captured = []
             fixed_time_sync = partial(main.apply_turn_time_sync, now_ts=DateTime(2025, 1, 1))
 
@@ -526,7 +534,9 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
             os.chdir(original_cwd)
 
 
-def _run_narrator_case(party_size: int, kind: str, setup=None) -> Dict[str, Any]:
+def _run_narrator_case(
+    party_size: int, kind: str, setup=None, *, use_production_prompt: bool = False,
+) -> Dict[str, Any]:
     original_cwd = os.getcwd()
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
@@ -535,6 +545,10 @@ def _run_narrator_case(party_size: int, kind: str, setup=None) -> Dict[str, Any]
             tracker, plot, history, system_prompt, location_id = (
                 _write_narrator_fixture(party_size, location_transition)
             )
+            if use_production_prompt:
+                system_prompt = (REPO_ROOT / "prompts/system_prompt_compressed.txt").read_text(
+                    encoding="utf-8",
+                )
             if setup is not None:
                 setup(tracker)
             plot_file = json.loads(
@@ -840,6 +854,20 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
     def tearDown(self):
         _TRIPWIRES.assert_untouched(self)
 
+    def test_companion_guidance_reaches_solo_and_group_narrators(self):
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                messages = _run_narrator_case(
+                    party_size, "ordinary", use_production_prompt=True,
+                )["messages"]
+                (prompt,) = (m["content"] for m in messages
+                             if m["role"] == "system" and "@PARTY_HANDLING={" in m["content"])
+                rules = prompt.split("@PARTY_HANDLING={\n", 1)[1].split("\n}", 1)[0]
+                self.assertIn("speak or act on their own", rules)
+                self.assertIn("act, speak, are spoken to, or matter to this moment", rules)
+                self.assertIn("usually no more than one per reply", rules)
+                self.assertIn("Mention a captive's bonds only when they change", rules)
+
     def test_live_dm_note_goldens(self):
         fixture = REPO_ROOT / "scripts/fixtures/prompt_assembly_goldens.json"
         expected = json.loads(fixture.read_text(encoding="utf-8"))["live_dm_notes"]
@@ -855,8 +883,12 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
                     note,
                 )
                 self.assertIn("Established hubs: Lantern House (inn, party).", note)
+                self.assertIn("Farther visited places: Watch House [LOC05].", note)
+                self.assertIn("go there in one move and account for the whole route", note)
+                self.assertIn("in the same reply, or say what prevents it", note)
                 self.assertNotIn("MISSING_EXIT", note)
-                for name in ("Father Aldric", "Masked Agent", "Nella", "Rust Monster"):
+                for name in ("Father Aldric", "Masked Agent", "Nella", "Rust Monster",
+                             "Unvisited Loft", "Offstage Sentry"):
                     self.assertNotIn(name, note)
                 self.assertIn("only on arrival; the party does not know them before then", note)
                 self.assertEqual(

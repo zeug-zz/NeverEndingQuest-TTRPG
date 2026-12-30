@@ -42,7 +42,7 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         other_action = {"action": "updateTime", "parameters": {"timeEstimate": 5}}
         game = _Game([*updates, other_action])
 
-        def process_action(action, *_args):
+        def process_action(action, *_args, **_kwargs):
             if action["action"] == "updateTime":
                 return {"status": other_status, "error_message": "Time update failed."}
             name = action["parameters"]["characterName"]
@@ -67,10 +67,10 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         return game, names[0]
 
     def assert_refusal(self, game, name, *, narrated=True, changed=None):
-        notices = [i for i, line in enumerate(game.printed) if "sheet was not changed" in line]
+        notices = [i for i, line in enumerate(game.printed) if "I couldn't change the sheet" in line]
         self.assertEqual(len(notices), 1)
         self.assertIn(name, game.printed[notices[0]])
-        self.assertIn("tell me only what is missing, or check the sheet", game.printed[notices[0]])
+        self.assertNotIn(REFUSAL, game.printed[notices[0]])
         history = harness._history()
         notes = [(i, entry["content"]) for i, entry in enumerate(history)
                  if entry["role"] == "system" and REFUSAL in entry["content"]]
@@ -79,7 +79,7 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         self.assertIn("sheet was NOT changed", note)
         self.assertIn("Do not repeat applied changes; re-send only the missing change.", note)
         if changed:
-            self.assertIn(f"Changes were applied to the sheets for {changed}.", game.printed[notices[0]])
+            self.assertIn(f"The sheets for {changed} did change.", game.printed[notices[0]])
             self.assertIn(f"Confirmed sheet changes: {changed}.", note)
         else:
             self.assertNotIn("Confirmed sheet changes:", note)
@@ -108,7 +108,7 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
             other = json.loads(Path("party_tracker.json").read_text())["partyMembers"][1]
             game, name = self.play_turn(2, failure="both")
             self.assert_refusal(game, name)
-            notice, = [line for line in game.printed if "sheet was not changed" in line]
+            notice, = [line for line in game.printed if "I couldn't change the sheet" in line]
             self.assertIn(other, notice)
             note, = [line for line in harness._contents("system") if REFUSAL in line]
             self.assertIn(f"Could not update {other}.", note)
@@ -160,7 +160,7 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
         for size in (1, 4):
             for kind, notice in (
                 ("createEncounter", "The fight did not go ahead as planned."),
-                ("updatePlot", "Part of that did not happen. The changes that went through stand; tell me only what is missing."),
+                ("updatePlot", "Part of that did not happen."),
             ):
                 with self.subTest(size=size, kind=kind), harness._campaign(size, resumed=False):
                     actions = [{"action": kind}, {"action": kind}, {"action": "updateTime"}]
@@ -256,7 +256,7 @@ class RefusedCharacterUpdateTests(unittest.TestCase):
             self.assertIn(REFUSAL, history[-1]["content"])
             output = [" ".join(map(str, call.args)) for call in printed.call_args_list]
             intro, = [i for i, line in enumerate(output) if NARRATION in line]
-            notice, = [i for i, line in enumerate(output) if "sheet was not changed" in line]
+            notice, = [i for i, line in enumerate(output) if "I couldn't change the sheet" in line]
             self.assertLess(intro, notice)
             game = mock.Mock(printed=output)
             self.assert_refusal(game, name, narrated=False)

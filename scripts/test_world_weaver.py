@@ -483,7 +483,12 @@ class WeaveTests(_TempCampaign):
         fake = self._fake_call('{"threads": []}')
         world_weaver.on_turn_end(_party("A02"), _history())
         world_weaver._job.join(5)
-        self.assertIn(json.dumps([GOOD]), fake.call_args_list[0][0][1][1]["content"])
+        first_call = fake.call_args_list[0]
+        self.assertIn(json.dumps([GOOD]), first_call[0][1][1]["content"])
+        self.assertIn(
+            "Avoid repeating the same kind of sign or word twice in a row.",
+            first_call[0][1][0]["content"],
+        )
         self.assertEqual(self._state()["records"], {})
 
     def test_threads_develop_across_a_return(self) -> None:
@@ -612,8 +617,9 @@ class WordTravelsTests(_TempCampaign):
             self.assertNotIn(self.HEADER, self._move("A03", members, time="10:59:59"))
             block = self._move("A04", members, time="12:00:00")
             for text in (self.HEADER, "Place A01", "A passing peddler", GOOD["who"],
-                         GOOD["sign"], "unconfirmed", "heard from the carrier", "not fact",
-                         "Answer the player first", "in THIS reply", "in one sentence",
+                         GOOD["sign"], "unconfirmed hearsay", "heard from the carrier", "not fact",
+                         "Answer the player first", "in THIS reply", "brief sentence",
+                         "in their own voice", "not as a report",
                          "If nobody is present, leave it unsaid",
                          "Player statements and game state win", "Take no game action"):
                 self.assertIn(text, block)

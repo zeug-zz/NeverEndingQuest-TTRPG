@@ -79,6 +79,23 @@ class TestMainLocationConnectivityNoteFix(unittest.TestCase):
                 self.assertIn("Place: Lonely Hill in Fixture Area.", note)
                 self.assertIn("Exits: None listed.", note)
 
+    def test_farther_visited_places_exclude_here_and_exits_and_cap_at_twelve(self):
+        rooms = [
+            {"locationId": f"L{i:02}", "name": f"Room {i}: Place {i}",
+             "encounters": [{"encounterId": f"E{i}"}]}
+            for i in range(1, 17)
+        ]
+        rooms[0].update(connectivity=["L02"], doors=[{"locationId": "L03", "type": "secret"}])
+        for members in PARTIES:
+            with self.subTest(party_size=len(members)):
+                packet = build_authoritative_state_packet(
+                    _party_tracker(members), area_data={"locations": rooms},
+                )
+                note = format_dm_note_place(packet["place"])
+                (line,) = (line for line in note.splitlines() if line.startswith("Farther visited places:"))
+                expected = "; ".join(f"Place {i} [L{i:02}]" for i in range(4, 16))
+                self.assertEqual(line, f"Farther visited places: {expected}.")
+
     def test_concealed_entries_are_retained_separately_in_both_notes(self):
         location = {
             "locationId": "L01", "name": "Lonely Hill",

@@ -80,15 +80,14 @@ def show_gift_not_moved(line: str) -> None:
 
 def show_failed_action(kind: str, subjects: str, changed: str) -> None:
     """Report the outcome without exposing internal error details."""
-    applied = f" Changes were applied to the sheets for {changed}." if changed else ""
-    stands = "The changes that went through stand; tell me only what is missing"
+    applied = f" The sheets for {changed} did change." if changed else ""
     lines = {
-        "updateCharacterInfo": f"The sheet was not changed by the failed update for {subjects}.{applied} {stands}, or check the sheet.",
+        "updateCharacterInfo": f"I couldn't change the sheet for {subjects}.{applied}",
         "transfer": f"The item did not change hands: {subjects}.",
         "createEncounter": ENCOUNTER_FAILED_LINE,
         "transitionLocation": "The attempted move did not happen.",
     }
-    _print_dm(lines.get(kind, f"Part of that did not happen. {stands}."))
+    _print_dm(lines.get(kind, "Part of that did not happen."))
 
 
 def show_storyteller_unreachable() -> None:
