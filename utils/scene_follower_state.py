@@ -28,6 +28,7 @@ _FOLLOWER_OPTIONAL_STRING_KEYS = {
     "monster_type",
     "disposition",
     "source_module",
+    "current_module",
     "source_npc_name",
     "source_entity_slug",
     "character_file_ref",
@@ -342,10 +343,25 @@ def save_followers(store: Dict[str, Any]) -> bool:
         return False
 
 
-def get_follower_records(store: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _module_key(value: Any) -> str:
+    return str(value or "").strip().replace(" ", "_").casefold()
+
+
+def _follower_module(record: Dict[str, Any]) -> str:
+    # Source identity remains the origin for authored NPCs and assets.
+    return _module_key(record.get("current_module") or record.get("source_module"))
+
+
+def get_follower_records(
+    store: Dict[str, Any], *, module_name: str = "",
+) -> List[Dict[str, Any]]:
+    """Read followers, optionally excluding ones known to be in another module."""
     raw = store.get("followers")
     if not isinstance(raw, list):
         return []
+    module = _module_key(module_name)
+    if module:
+        return [rec for rec in raw if isinstance(rec, dict) and _follower_module(rec) in {"", module}]
     return raw
 
 
@@ -398,6 +414,7 @@ def create_follower_record(
 def move_follower_to_location(
     store: Dict[str, Any], entity_id: str, new_location: str
 ) -> bool:
+    """Move within the follower's already recorded module."""
     entity_key = str(entity_id or "").strip().lower()
     if not entity_key:
         return False
@@ -444,6 +461,8 @@ def sync_traveling_followers_to_location(
     new_location_id: str,
     *,
     reason: str = "transitionLocation",
+    old_module: str = "",
+    new_module: str = "",
 ) -> Dict[str, Any]:
     """Move conservative traveling followers after successful party transition.
 
@@ -463,14 +482,16 @@ def sync_traveling_followers_to_location(
     old_location = summary["old_location_id"]
     new_location = summary["new_location_id"]
 
-    if not old_location or not new_location or old_location == new_location:
+    destination_module = _module_key(new_module)
+    module_changed = bool(destination_module) and destination_module != _module_key(old_module)
+    if not old_location or not new_location or (old_location == new_location and not module_changed):
         summary["ok"] = False
         summary["errors"].append("invalid_transition_locations")
         return summary
 
     try:
         store = load_followers()
-        records = get_follower_records(store)
+        records = get_follower_records(store, module_name=old_module)
         if not records:
             return summary
 
@@ -486,10 +507,16 @@ def sync_traveling_followers_to_location(
 
             if _is_traveling_follower_record(normalized, old_location):
                 record["current_location"] = new_location
+                if new_module or old_module:
+                    record["current_module"] = new_module or old_module
                 changed = True
                 summary["moved"].append(entity_id)
                 continue
 
+            # A legacy record at the departure room must not appear at a matching ID in the new module.
+            if module_changed and not _follower_module(record) and normalized.get("current_location") == old_location:
+                record["current_module"] = old_module
+                changed = True
             summary["skipped"].append(entity_id)
 
         if changed:
@@ -501,7 +528,7 @@ def sync_traveling_followers_to_location(
                     "STATE_SYNC: Scene follower sync could not persist updated locations",
                     category="scene_followers",
                 )
-            else:
+            elif summary["moved"]:
                 info(
                     f"STATE_SYNC: Scene follower sync moved={len(summary['moved'])} old={old_location} new={new_location}",
                     category="scene_followers",
