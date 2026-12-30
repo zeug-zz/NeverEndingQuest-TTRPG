@@ -483,7 +483,7 @@ def _write_live_note_fixture(party_size: int, *, farther_rooms: bool = False) ->
     return tracker["partyMembers"]
 
 
-def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
+def _run_live_note_case(party_size: int, test: unittest.TestCase, *, on_road: bool = False) -> str:
     original_cwd = Path.cwd()
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
@@ -525,7 +525,7 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
                     main.main_game_loop()
 
             player_input.assert_called_once()
-            test.assertEqual(response.call_count, 2)
+            test.assertEqual(response.call_count, 1 if on_road else 2)
             (message,) = captured
             test.assertEqual(message["role"], "user")
             test.assertEqual(message["active_pc"], names[-1])

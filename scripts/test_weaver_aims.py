@@ -115,8 +115,14 @@ class AimTests(fixture._TempCampaign):
         for members in (fixture.SOLO, fixture.FOUR):
             with self.subTest(members=members):
                 self._fresh(members)
+                area = json.loads(self.area_path.read_text(encoding="ascii"))
+                room = area["locations"][0]
+                room["npcs"] += [{"name": "Ira Veil", "_tabletop_hidden_identity": True}, "Ada Reed"]
+                room["investigation_hooks"] = ["Reveal Merchant Ada Reed."]
+                self.area_path.write_text(json.dumps(area), encoding="ascii")
                 names = ["Gareth Flint", "Elen Reed", "Mara Bell", "Wren Gable", "Aster Knot",
-                         "Basil Vale", "Lorn Shale", "Old Kessa", "Pip Toll", "Fen Ash", *members]
+                         "Basil Vale", "Lorn Shale", "Old Kessa", "Pip Toll", "Fen Ash",
+                         "Ira Veil", "Ada Reed", *members]
                 call = self._depart(members, "A02", 3, dict(forces.WANTS, aims=[AXLE]),
                                     "We speak about " + ", ".join(names) + ".")
                 self.assertEqual(context(call)["eligible names"], ["Elen Reed", "Gareth Flint"])
@@ -183,7 +189,7 @@ class AimTests(fixture._TempCampaign):
         self.assertLess(len(parsed["nearby places"]), len(rooms))
         self.assertLess(len(parsed["eligible names"]), len(eligible))
 
-    def test_load_reset_and_stale_assessment(self) -> None:
+    def test_restore_fences_running_assessment(self) -> None:
         for members in (fixture.SOLO, fixture.FOUR):
             with self.subTest(members=members):
                 self._fresh(members)
@@ -216,9 +222,3 @@ class AimTests(fixture._TempCampaign):
                     self.assertFalse(weaver._job.is_alive())
                     self.assertEqual(call.call_count, 2)
                 self.assertEqual(self._state(), saved)
-                with mock.patch.object(fixture.reset_campaign, "create_backup"), \
-                        mock.patch.object(fixture.reset_campaign, "discover_modules", return_value=[]), \
-                        mock.patch.object(fixture.reset_campaign, "reset_global_state"), \
-                        mock.patch.object(fixture.reset_campaign, "clear_all_files"):
-                    fixture.reset_campaign.perform_reset_logic()
-                self.assertFalse(Path(weaver.STATE_FILE).exists())

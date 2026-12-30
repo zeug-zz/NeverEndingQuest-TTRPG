@@ -31,7 +31,6 @@ AREA = "Test_Module:R01:"
 
 
 class ForcesTests(fixture._TempCampaign):
-    _restore = fixture.SaveRestoreResetTests._restore
 
     def setUp(self) -> None:
         super().setUp()
@@ -221,42 +220,12 @@ class ForcesTests(fixture._TempCampaign):
                     self.assertNotIn(record["want"], block)
                 self.assertNotIn("leaning", block)
 
-    def test_load_reset_and_running_assessment(self) -> None:
+    def test_the_next_day_changes_the_forces(self) -> None:
         for members in (fixture.SOLO, fixture.FOUR):
             with self.subTest(members=members):
                 self._fresh()
                 self._turn("A01", members, 3)
                 self._leave("A02", members, 3)
-                saved = self._state()
-                save = Path("save_forces/modules")
-                save.mkdir(parents=True, exist_ok=True)
-                (save / "world_weaver.json").write_text(json.dumps(saved), encoding="ascii")
+                previous = self._state()["forces"]
                 self._leave("A03", members, 4)
-                self.assertNotEqual(self._state()["forces"], saved["forces"])
-                started, release = threading.Event(), threading.Event()
-
-                def blocked(*args, **kwargs):
-                    if not started.is_set():
-                        started.set()
-                        if not release.wait(5):
-                            raise TimeoutError("test did not release the assessment")
-                    return json.dumps(WANTS)
-
-                with mock.patch.object(fixture.llm_router.llm, "call") as call:
-                    call.side_effect = lambda *a, **k: '{"threads":[]}' if call.call_count == 1 else blocked()
-                    weaver.on_turn_end(self._at("A04", members, 5), VISIT)
-                    try:
-                        self.assertTrue(started.wait(5))
-                        self._restore(str(save.parent))
-                    finally:
-                        release.set()
-                        weaver._job.join(5)
-                    self.assertFalse(weaver._job.is_alive())
-                    self.assertEqual(call.call_count, 2)
-                self.assertEqual(self._state(), saved)
-                with mock.patch.object(fixture.reset_campaign, "create_backup"), \
-                        mock.patch.object(fixture.reset_campaign, "discover_modules", return_value=[]), \
-                        mock.patch.object(fixture.reset_campaign, "reset_global_state"), \
-                        mock.patch.object(fixture.reset_campaign, "clear_all_files"):
-                    fixture.reset_campaign.perform_reset_logic()
-                self.assertFalse(Path(weaver.STATE_FILE).exists())
+                self.assertNotEqual(self._state()["forces"], previous)

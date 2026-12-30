@@ -3002,7 +3002,7 @@ Please use a valid location that exists in the current area ({current_area_id}) 
             new_module = parameters.get("module")
             if new_module and new_module != current_module:
                 # TABLETOP MODE: Road turns leave the module and room tracker untouched.
-                hold, road_clock, _ = world_weaver.road_step(current_party_data, new_module, conversation_history, road)
+                hold, road_clock = world_weaver.road_step(current_party_data, new_module, conversation_history, road)
                 if hold:
                     return create_return(response_data={"road_clock": True})
                 if road and road["to"] == new_module:  # Arrive where the note said.

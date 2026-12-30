@@ -405,12 +405,13 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
                     "entity_type": "npc",
                     "source_entity_slug": "thorn_touched_dryad_sylara",
                     "current_location": "LOC01",
+                    "disposition": "following",
                     "visible_in_strip": True,
                 }
             ]
         )
 
-        from scripts.test_prompt_assembly_goldens import _run_live_note_case
+        from scripts.test_prompt_assembly_goldens import _run_live_note_case, main
 
         projected_lines = []
         for party_size in (1, 4):
@@ -426,6 +427,13 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
 
         self.assertEqual(projected_lines[0], projected_lines[1])
         self.assertEqual(len(projected_lines[0]), 1)
+
+        road = {"from": "Prompt_Assembly_Golden", "to": "Next", "stop": "A cart waits.", "shown": False}
+        with patch.object(main.world_weaver, "road_scene", return_value=road):
+            for party_size in (1, 4):
+                dm_note = _run_live_note_case(party_size, self, on_road=True)
+                self.assertIn("On the road between", dm_note)
+                self.assertEqual(dm_note.count("Thorn-Touched Dryad Sylara"), 1)
 
         self._write_store([])
         solo_note_without_followers = _run_live_note_case(1, self)

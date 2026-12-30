@@ -4274,7 +4274,7 @@ def process_ai_response(
 
         # Track pending archive info for delayed processing
         pending_archive_info = None
-        road_clock, road_back = False, False
+        road_clock = False  # TABLETOP MODE
 
         # Process all other actions sequentially
         for action in time_after_move(other_actions):  # TABLETOP MODE:
@@ -4309,12 +4309,12 @@ def process_ai_response(
 
             if record_failure(action, result):  # TABLETOP MODE:
                 if action.get("action") == "transitionLocation":
+                    road = None  # The failed move did not show the projected stop.
                     break
                 continue
 
-            road_result = result.get("response_data", {}) if isinstance(result, dict) else {}
-            road_clock = road_clock or road_result.get("road_clock", False)
-            road_back = road_back or bool(road and action.get("action") == "transitionLocation")
+            if isinstance(result, dict) and result.get("response_data", {}).get("road_clock"):
+                road_clock = True
             # Check for pending archive flag from module transitions
             if isinstance(result, dict) and result.get("response_data", {}).get(
                 "pending_archive"
@@ -4437,7 +4437,7 @@ def process_ai_response(
             needs_conversation_history_update = True
             info(f"MEMORY_LOOKUP: Injected {len(_pending_memory_contexts)} memory contexts", category="narrator_memory")
 
-        if road and not road_back:  # TABLETOP MODE
+        if road:  # TABLETOP MODE
             world_weaver.finish_road_turn(party_tracker_data, road)
         # TABLETOP MODE: Emit deferred narration even when an action failed.
         if not narration_emitted and narration_deferred:
@@ -6919,11 +6919,12 @@ def main_game_loop():
         # TABLETOP MODE: one piece of news a turn. Weaver signs or a word from
         # elsewhere take it; a held weather change is only dropped in memory, so
         # it stays on disk for a later turn.
+        from utils.multi_pc_dm_note import build_multi_pc_dm_note, format_present_scene_followers
+
         road = world_weaver.road_scene(party_tracker_data)  # TABLETOP MODE: Resolve scene once per turn.
-        road_note = world_weaver.road_note(road, party_tracker_data) if road else ""
+        road_note = ""
         if road:
-            from utils.multi_pc_dm_note import format_present_scene_followers
-            road_note = "\n".join([road_note, *format_present_scene_followers(
+            road_note = "\n".join([world_weaver.road_note(road, party_tracker_data), *format_present_scene_followers(
                 party_tracker_data["worldConditions"]["currentLocationId"],
                 module_name=party_tracker_data["module"], traveling_only=True)])
         weather_held = False
@@ -7346,7 +7347,6 @@ def main_game_loop():
 
             if use_roster_dm_note_layout:
                 # Use enhanced multi-PC DM Note with [>] marker and sections
-                from utils.multi_pc_dm_note import build_multi_pc_dm_note
 
                 dm_note = build_multi_pc_dm_note(
                     party_tracker_data=party_tracker_data,
@@ -7416,9 +7416,7 @@ def main_game_loop():
                         f"{threat_guidance}"
                     )
 
-            if not use_roster_dm_note_layout:
-                from utils.multi_pc_dm_note import format_present_scene_followers
-
+            if not use_roster_dm_note_layout and not road:  # TABLETOP MODE: Road note has followers.
                 scene_follower_lines = format_present_scene_followers(
                     current_location_id_note, module_name=current_module_name
                 )

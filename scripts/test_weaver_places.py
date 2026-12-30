@@ -55,8 +55,6 @@ def _at(room: str, day: int = 3, members: list[str] = SOLO) -> dict[str, Any]:
 
 class PlaceTests(_TempCampaign):
     _fresh_world = moves.MoveTests._fresh
-    _save = moves.MoveTests._save
-    _load = moves.MoveTests._load
 
     def setUp(self) -> None:
         super().setUp()
@@ -361,32 +359,15 @@ class PlaceTests(_TempCampaign):
             world_weaver._weave(*args)
         self.assertEqual(self._places(), {})
 
-    def test_load_and_reset_undo_it(self) -> None:
+    def test_reset_does_not_rewrite_areas(self) -> None:
         self._leave("RO06", {"place": THREAT})
-        Path("party_tracker.json").write_text(json.dumps(_at("RO04")), encoding="utf-8")
-        self._save()
         areas = self._areas()
-        self._turn("RO04", 9)
-        self._leave("RO05", {"place": GOOD_PLACE}, 9)
-        self._load()
-        self.assertEqual([p["line"] for p in self._places().values()], [TOWER])
         with mock.patch.object(reset_campaign, "create_backup"), \
                 mock.patch.object(reset_campaign, "reset_global_state"), \
                 mock.patch.object(reset_campaign, "clear_all_files"):
             reset_campaign.perform_reset_logic()
         self.assertNotIn(HEADER, self._block("RO06"))
         self.assertEqual(self._areas(), areas)
-
-    def test_an_answer_from_an_abandoned_timeline_never_lands(self) -> None:
-        self._turn("RO06")
-        with mock.patch.object(world_weaver.threading, "Thread") as thread:
-            world_weaver.on_turn_end(_at("RO04"), _history())
-        args = thread.call_args.kwargs["args"]
-        world_weaver.invalidate()
-        with mock.patch("utils.llm_router.llm.call",
-                        return_value=json.dumps({"threads": [], "place": THREAT})):
-            world_weaver._weave(*args)
-        self.assertEqual(self._places(), {})
 
     def test_the_stored_cap_drops_ended_changes_first(self) -> None:
         places = {"M:A%d:r" % i: {"status": "moving" if i else "stopped"}

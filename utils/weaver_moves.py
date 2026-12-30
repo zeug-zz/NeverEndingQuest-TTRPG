@@ -133,8 +133,12 @@ def aim_people(departed: dict, tracker: dict, visit: str, carry: set[str]) -> tu
         blocked = {m.group() for m in pattern.finditer("\n".join(map(str, authored)).casefold())}
         blocked.update(n.casefold() for n in monsters + travelers + known_dead_names())
         blocked.update(person_name(n).casefold() for n in tracker.get("partyMembers") or [])
-        blocked.update(person_name(n).casefold() for n in npcs if isinstance(n, dict)
-                       and (str(n.get("disposition", "")).casefold() == "hostile" or _UNFIT.search(json.dumps(n))))
+        for room in rooms.values():
+            hidden = extract_hidden_npcs_from_location(room)
+            blocked.update(person_name(n).casefold() for n in room.get("npcs") or []
+                           if any(same_person(person_name(n), h) for h in hidden)
+                           or isinstance(n, dict) and (n.get("_tabletop_hidden_identity")
+                               or str(n.get("disposition", "")).casefold() == "hostile" or _UNFIT.search(json.dumps(n))))
         eligible = {name for n in npcs if (name := person_name(n)).isprintable()
                     and len(name) <= 80 and name.casefold() not in blocked}
         return sorted(n for n in eligible if n.casefold() in mentioned), eligible & carry

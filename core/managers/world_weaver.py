@@ -614,45 +614,42 @@ def _clear_road(state: dict) -> None:
     _save_state(state)
 
 
-def finish_road_turn(tracker: dict, shown: dict | None = None) -> str:
+def finish_road_turn(tracker: dict, shown: dict | None = None) -> None:
     """Cancel after an existing move, or mark the projected stop as shown."""
     with _lock:
-        state = _load_state() or {}
-        road = _road(state, tracker)
+        road = _road(state := _load_state() or {}, tracker)
         if road and shown is None:
             _clear_road(state)
         elif road and road == shown and road["stop"] and not road["shown"]:
             road["shown"] = True
-            if _save_state(state):
-                return road["stop"]
-        return ""
+            _save_state(state)
 
 
-def road_step(tracker: dict, target: str, history: list[dict], scene: dict | None = None) -> tuple[bool, bool, str]:
-    """Return (hold module change, road owns the clock, stop to present)."""
+def road_step(tracker: dict, target: str, history: list[dict], scene: dict | None = None) -> tuple[bool, bool]:
+    """Return (hold module change, road owns the clock)."""
     global _waiting, _road_job
     with _lock:
         state = _load_state()
         if state is None:
-            return False, False, ""
+            return False, False
         if "road" in state:
             if scene and scene["to"] == target and scene["stop"] and not scene["shown"]:
-                return True, True, scene["stop"]
+                return True, True
             _clear_road(state)
-            return False, True, ""
+            return False, True
         origin = tracker.get("module", "")
         if (not _enabled() or state["jobsUsed"] >= model_config.WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN
                 or not all(isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9_ -]{1,100}", s) for s in (origin, target))):
-            return False, False, ""
+            return False, False
         state["road"] = {"from": origin, "to": target, "stop": "", "shown": False}
         if not _save_state(state):
-            return False, False, ""
+            return False, False
         past = "\n".join(t for m in history if (t := str(m.get("content"))).startswith("=== LOCATION SUMMARY ==="))
         visit = past[-24000:] + "\n" + _visit_text(history, "")  # Promises live in the summaries.
         _road_job = threading.Thread(target=_make_stop, args=(origin, target, visit), daemon=True)
         _waiting = (state["campaignId"], "", _road_job)
         _start_waiting(state)
-        return True, True, ""
+        return True, True
 
 
 # TABLETOP MODE: game thread, between turns. One game hour, party in neither room;

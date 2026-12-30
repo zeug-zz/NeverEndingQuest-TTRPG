@@ -258,7 +258,7 @@ in the existing weaver file. No new call, task or store is needed.
 #### Scenario: The party knows the person
 - **WHEN** the visit mentions named area NPCs
 - **THEN** only eligible NPCs mentioned by their full names may own aims
-- **AND** hostile NPCs, party members, companions, followers and dead people are ineligible
+- **AND** hostile NPCs, people with hidden identities, party members, companions, followers and dead people are ineligible
 - **AND** authored foes are omitted entirely: a full name listed as a monster or found as a whole phrase in an unfinished plot point, unfinished side quest or authored hook is not offered
 
 #### Scenario: Gareth's axle over three game days

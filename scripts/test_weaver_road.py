@@ -56,11 +56,11 @@ class RoadTests(_TempCampaign):
                 world_weaver.discard()
                 party = _party("A01", members, "Origin")
                 with mock.patch.object(llm, "call", return_value='{"stop":"A peddler offers to carry the seal."}') as call:
-                    self.assertEqual(self._step(party), (True, True, ""))
+                    self.assertEqual(self._step(party), (True, True))
                     self._wait()
-                    self.assertEqual(self._step(party), (True, True, "A peddler offers to carry the seal."))
+                    self.assertEqual(self._step(party), (True, True))
                     world_weaver.finish_road_turn(party, world_weaver.road_scene(party))
-                    self.assertEqual(self._step(party), (False, True, ""))
+                    self.assertEqual(self._step(party), (False, True))
                 self.assertEqual(self._state()["jobsUsed"], 1)
                 self.assertNotIn("road", self._state())
                 for text in ("Honor the promise", "Aid the mill", "promised to return the seal", "They just left Origin for Next"):
@@ -76,9 +76,9 @@ class RoadTests(_TempCampaign):
                         llm, "call", side_effect=outcome if isinstance(outcome, Exception) else None,
                         return_value=outcome,
                     ):
-                        self.assertEqual(self._step(party), (True, True, ""))
+                        self.assertEqual(self._step(party), (True, True))
                         self._wait()
-                    self.assertEqual(self._step(party), (False, True, ""))
+                    self.assertEqual(self._step(party), (False, True))
 
     def test_pending_and_restore_fence(self):
         for members in (SOLO, FOUR):
@@ -92,7 +92,7 @@ class RoadTests(_TempCampaign):
                         return '{"stop":"Rain clears at the ford."}'
                     with mock.patch.object(llm, "call", side_effect=call):
                         try:
-                            self.assertEqual(self._step(party), (True, True, ""))
+                            self.assertEqual(self._step(party), (True, True))
                             if restore:
                                 saved = Path("save/modules/world_weaver.json")
                                 saved.parent.mkdir(parents=True, exist_ok=True)
@@ -105,10 +105,13 @@ class RoadTests(_TempCampaign):
                                 ):
                                     ok, message = manager._execute_restore_core("save", {})
                                 self.assertTrue(ok, message)
-                            self.assertEqual(self._step(party), (False, True, ""))
+                            else:
+                                self.assertEqual(self._step(party), (False, True))
                         finally:
                             release.set()
                             self._wait()
+                    if restore:
+                        self.assertEqual(self._step(party), (False, True))
                     self.assertNotIn("road", self._state())
 
     def test_ordinary_turn_counts_and_only_traveling_followers_are_present(self):
@@ -140,11 +143,11 @@ class RoadTests(_TempCampaign):
                 for text in ("Origin", "Next", "ford", "Guide", "updatePartyTracker", "transitionLocation"):
                     self.assertIn(text, wire)
                 self.assertNotIn("Watcher", wire)
-                self.assertEqual(world_weaver.finish_road_turn(party, road), "Rain clears at the ford.")
+                world_weaver.finish_road_turn(party, road)
                 shown = world_weaver.road_note(world_weaver.road_scene(party), party)
                 self.assertIn("If they go on, this reply tells the rest of the way and the ARRIVAL", shown)
                 self.assertNotIn("Rain clears at the ford.", shown)
-                self.assertEqual(self._step(party), (False, True, ""))
+                self.assertEqual(self._step(party), (False, True))
 
     def _dispatch_modules(self):
         config = types.ModuleType("config")
@@ -384,6 +387,10 @@ class RoadReturnTests(unittest.TestCase):
                             reply, f"Go back to {room_name}.", "Fixture validator.", history, tracker, road_note=note,
                         )
                         self.assertTrue(valid, accepted)
+                        with mock.patch.object(action_handler, "process_action", return_value={"status": "error"}):
+                            main.process_ai_response(accepted, tracker, {}, history.copy(), road=road,
+                                                     ordinary_player_input="Turn back.")
+                        self.assertFalse(world_weaver.road_scene(tracker)["shown"])
                         main.process_ai_response(accepted, tracker, {}, history, road=road, ordinary_player_input="Turn back.")
                         returned = json.loads(path.read_text())
                         self.assertEqual(returned["worldConditions"]["currentLocationId"], room_id, output.getvalue()[-2400:])
