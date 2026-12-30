@@ -201,12 +201,13 @@ class PronounTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             normalize_pronouns(None)
 
-    def test_blank_slash_command_clears_but_incomplete_natural_phrase_does_not(self):
+    def test_blank_slash_command_and_incomplete_natural_phrase_show_usage(self):
         self.make_party(1, pronouns={"Acheron": "she/her"})
-        self.assertEqual(handle_pronouns("my pronouns are"), "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only).")
-        self.assertEqual(get_character_state("Acheron")["pronouns"], "she/her")
-        self.assertEqual(handle_pronouns("/pronouns"), "Cleared pronouns for Acheron.")
-        self.assertEqual(get_character_state("Acheron")["pronouns"], "")
+        usage = "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
+        for command in ("/pronouns", "  /pronouns  \t", "my pronouns are"):
+            with self.subTest(command=command):
+                self.assertEqual(handle_pronouns(command), usage)
+                self.assertEqual(get_character_state("Acheron")["pronouns"], "she/her")
 
     def test_tagged_four_pc_command_updates_the_selected_sheet(self):
         self.make_party(4, pronouns={"Acheron": "he/him", "Faye": "they/them"})

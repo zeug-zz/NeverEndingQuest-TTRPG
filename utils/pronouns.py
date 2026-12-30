@@ -56,14 +56,11 @@ def handle_pronouns(raw_input: str) -> Optional[str]:  # TABLETOP MODE: Store st
     match = re.fullmatch(r"/pronouns(?:\s+(.*))?|my pronouns are(?:\s+(.*?))?[.!]?", command_text, re.I)
     if not match: return None
     raw_value = match.group(1) if match.group(1) is not None else match.group(2)
-    if raw_value is None and not command_text.lower().startswith("/pronouns"):
-        return "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
     try: value = normalize_pronouns(raw_value or "")
-    except (TypeError, ValueError): return "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
+    except (TypeError, ValueError): value = ""
+    if not value: return "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
     members = (tracker := get_party_tracker() or {}).get("partyMembers", [])
     actor = party_name(tag.group(1) if tag else tracker.get("active_character") or (members[0] if len(members) == 1 else ""), members)
     if not (sheet := get_character_state(actor) if actor in members else None):
         return "Select a party character to set pronouns."
-    if not value:
-        return f"Cleared pronouns for {sheet.get('name', actor)}." if update_character_state(actor, {"pronouns": ""}) else f"Could not save pronouns for {actor}."
     return f"Noted: {sheet.get('name', actor)} is {value}." if update_character_state(actor, {"pronouns": value}) else f"Could not save pronouns for {actor}."
