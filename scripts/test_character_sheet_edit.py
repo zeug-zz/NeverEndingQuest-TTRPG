@@ -935,6 +935,9 @@ class TestPronounsManualRoutes(unittest.TestCase):
             self.assertEqual(write.call_args.args[1]["pronouns"], "they/them")
 
     def test_invalid_create_and_update_pronouns_have_no_audit_or_write(self):
+        expected = {
+            "error": "Use up to 40 characters: letters, spaces, slashes, apostrophes, commas, and hyphens."
+        }
         with patch.object(self.routes, "audit_character_creation") as audit, patch.object(
             self.routes, "safe_write_json"
         ) as write, patch.object(
@@ -950,11 +953,29 @@ class TestPronounsManualRoutes(unittest.TestCase):
                 "/api/party/update_manual",
                 json={"character_name": "Acheron", "pronouns": 42},
             )
+            with patch.object(
+                self.routes,
+                "normalize_pronouns",
+                side_effect=[ValueError("private create detail"), TypeError("private update detail")],
+            ):
+                injected_create = self.client.post(
+                    "/api/party/create_manual",
+                    json={"name": "Acheron", "pronouns": "xe/xem"},
+                )
+                injected_update = self.client.post(
+                    "/api/party/update_manual",
+                    json={"character_name": "Acheron", "pronouns": "xe/xem"},
+                )
 
-        self.assertEqual(created.status_code, 400)
-        self.assertIn("pronoun", created.get_json()["error"].lower())
-        self.assertEqual(updated.status_code, 400)
-        self.assertIn("pronoun", updated.get_json()["error"].lower())
+        for case, response in {
+            "create": created,
+            "update": updated,
+            "create with internal detail": injected_create,
+            "update with internal detail": injected_update,
+        }.items():
+            with self.subTest(case=case):
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json(), expected)
         audit.assert_not_called()
         write.assert_not_called()
         add_pc.assert_not_called()
