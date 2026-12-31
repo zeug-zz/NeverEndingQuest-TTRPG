@@ -579,6 +579,28 @@ def _party_npc_update_error(message: str, reason: str) -> Dict[str, Any]:
     }
 
 
+def _recent_fight_foe_name(wanted: str, world: Dict[str, Any], module_name: str) -> str:
+    from core.validation.character_effects_validator import AICharacterEffectsValidator
+    to_time = AICharacterEffectsValidator.game_time_to_datetime
+    paths = ModulePathManager(module_name.replace(" ", "_"))
+    try:
+        records = (
+            rec for loc in safe_json_load(paths.get_area_path(world["currentAreaId"]))["locations"]
+            if loc["locationId"] == world["currentLocationId"] for rec in loc.get("encounters", [])
+        )
+        for rec in records:
+            age = (to_time(None, world) - to_time(None, rec["worldConditions"])).total_seconds()
+            if 0 <= age <= 86400 and wanted in rec["summary"].casefold():
+                roster = safe_json_load(paths.get_encounter_path_from_id(rec["encounterId"]))["creatures"]
+                foes = [c["name"] for c in roster if c.get("type") == "enemy"
+                        and c.get("status") != "dead" and c["name"].casefold() == wanted]
+                if len(foes) == 1:
+                    return foes[0]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    return ""
+
+
 def _resolve_scene_follower_grounding(
     requested_name: str,
     party_tracker_data: Dict[str, Any],
@@ -674,7 +696,12 @@ def _resolve_scene_follower_grounding(
         module_npc_authored = True
 
     if not module_resolved:
-        return {"ok": False, "reason": "unresolved_entity"}
+        # TABLETOP MODE: A foe this module recorded fighting here just now is known to Python.
+        world = party_tracker_data.get("worldConditions") or {}
+        normalized_name = module_name and _recent_fight_foe_name(normalized_name.casefold(), world, module_name)
+        if not normalized_name:
+            return {"ok": False, "reason": "unresolved_entity"}
+        module_monster_authored = True
 
     matched_name = find_character_file_fuzzy(requested_name)
     exact_character_file_ref = ""
