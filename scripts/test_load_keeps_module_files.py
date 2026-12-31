@@ -5,12 +5,13 @@
 
 """TABLETOP MODE: Loading a save overlays, rather than erases, module files."""
 
+import json
 import shutil
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.test_save_file_selection_and_diary import BASE, SaveFixtureCase, _files_under, _write
+from scripts.test_save_file_selection_and_diary import BASE, SaveFixtureCase, _files_under, _read, _write
 from updates import save_game_manager
 
 MONSTER = f"{BASE}/monsters/rat.json"
@@ -93,6 +94,78 @@ class LoadKeepsModuleFilesTests(SaveFixtureCase):
         self.assertEqual(len(interrupted), 1)
         self.assertNotEqual(interrupted[0].suffix, ".json")
         self._assert_files({**INSTALLED, AREA: SAVED[AREA]})
+
+
+OTHER = "modules/Other_Mod"
+PLOT = f"{OTHER}/module_plot.json"
+ROOMS = f"{OTHER}/areas/b1.json"
+QUEST_LIST = f"{OTHER}/player_quests_Other_Mod.json"
+# What a visit never changes: neither copied into a save nor touched by a load.
+UNTOUCHED = tuple(f"{OTHER}/{name}" for name in (
+    "module_plot_BU.json", "areas/b1_BU.json", "module_context.json", "map_b1.json",
+    "monsters/bat.json", "media/hall.jpg", "saved_games/save_old/module_plot.json",
+))
+
+
+class LoadUndoesOtherAdventureTests(SaveFixtureCase):
+    PCS = ("aria",)
+
+    def _save(self, quests: str | None = None) -> tuple[str, Path]:
+        self.build(pcs=self.PCS)
+        for path in (PLOT, ROOMS, *UNTOUCHED):
+            _write(path, "saved")
+        if quests:
+            _write(QUEST_LIST, quests)
+        folder, files = self.save()
+        self.assertLessEqual({PLOT, ROOMS}, files)
+        self.assertFalse(files & set(UNTOUCHED))
+        return folder, Path(BASE, "saved_games", folder)
+
+    def _play_and_load(self, folder: str) -> str:
+        for path in (PLOT, ROOMS, QUEST_LIST, *UNTOUCHED):
+            _write(path, "played")
+        ok, message = save_game_manager.SaveGameManager().restore_save_game(folder)
+        self.assertTrue(ok, message)
+        for path in UNTOUCHED:
+            self.assertEqual(_read(path), "played", path)
+        return message
+
+    def _assert_backed_up(self) -> None:
+        kept = list(Path("modules/backups").glob(f"restore_backup_*/{QUEST_LIST}"))
+        self.assertEqual([path.read_text(encoding="utf-8") for path in kept], ["played"])
+
+    def test_load_undoes_play_and_removes_a_later_quest_list(self) -> None:
+        folder, _ = self._save()
+
+        self._play_and_load(folder)
+
+        self.assertEqual((_read(PLOT), _read(ROOMS)), ("saved", "saved"))
+        self.assertFalse(Path(QUEST_LIST).exists())
+        self._assert_backed_up()
+
+    def test_load_restores_a_quest_list_the_save_has(self) -> None:
+        folder, _ = self._save(quests="saved")
+
+        self._play_and_load(folder)
+
+        self.assertEqual(_read(QUEST_LIST), "saved")
+        self._assert_backed_up()
+
+    def test_older_save_leaves_the_other_adventure_alone(self) -> None:
+        folder, snapshot = self._save()
+        shutil.rmtree(snapshot / OTHER)
+        metadata_path = snapshot / "save_metadata.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        del metadata["module_states"]
+        metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+
+        self._play_and_load(folder)
+
+        self.assertEqual({_read(PLOT), _read(ROOMS), _read(QUEST_LIST)}, {"played"})
+
+
+class LoadUndoesOtherAdventureFourPCTests(LoadUndoesOtherAdventureTests):
+    PCS = ("aria", "bram", "cass", "dov")
 
 
 class LoadKeepsModuleFilesFourPCTests(LoadKeepsModuleFilesTests):
