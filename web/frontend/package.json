@@ -21,7 +21,7 @@
     "socket.io-client": "4.8.4"
   },
   "overrides": {
-    "ws": "8.23.2"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@types/react": "19.3.0",
