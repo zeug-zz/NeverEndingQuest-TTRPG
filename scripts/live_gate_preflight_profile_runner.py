@@ -6020,6 +6020,7 @@ def _characterization_stub_responses(fixture_id: str) -> dict[str, str]:
         ),
         "dm_validation": json.dumps(
             {
+                "valid": True,
                 "locationId": location_id,
                 "locationName": location_name,
                 "areaId": area_id,

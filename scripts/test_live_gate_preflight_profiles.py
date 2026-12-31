@@ -10490,7 +10490,13 @@ class TestCheckedInProfileDeclarations(unittest.TestCase):
             # TABLETOP MODE: b563c978 removed the other-module starting-location call.
             # TABLETOP MODE: db38f46a removed the action prediction call (2 per start).
             # TABLETOP MODE: a0e2e3d3 removed the travel narration call (2 per start).
-            expected = 2 if profile["fixture_id"] == self.COMBAT_FIXTURE else 4
+            # TABLETOP MODE: interior_tavern adds one validator call at the named place.
+            if profile["fixture_id"] == self.COMBAT_FIXTURE:
+                expected = 2
+            elif profile["fixture_id"] == "interior_tavern":
+                expected = 5
+            else:
+                expected = 4
             with self.subTest(profile=profile["profile_id"]):
                 self.assertEqual(startup["status"], "measured-under-stub")
                 self.assertEqual(startup["call_count"], expected)
@@ -10505,7 +10511,9 @@ class TestCheckedInProfileDeclarations(unittest.TestCase):
             with self.subTest(profile=profile["profile_id"]):
                 self.assertNotEqual(profile["fixture_id"], self.COMBAT_FIXTURE)
                 # TABLETOP MODE: a0e2e3d3 removed the travel narration call (2 per start).
-                self.assertEqual(profile["resume"]["call_count"], 4)
+                # TABLETOP MODE: interior_tavern adds one validator call at the named place.
+                expected = 5 if profile["fixture_id"] == "interior_tavern" else 4
+                self.assertEqual(profile["resume"]["call_count"], expected)
         for profile in missing:
             with self.subTest(profile=profile["profile_id"]):
                 self.assertEqual(profile["fixture_id"], self.COMBAT_FIXTURE)
