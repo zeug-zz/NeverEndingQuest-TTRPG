@@ -268,9 +268,22 @@ def format_quests_for_player(module_name, plot_data=None, write=None):
         
         debug(f"Found {len(quests_to_format)} quests to format", category="quest_formatting")
         
+        # TABLETOP MODE: keep the wording of quests whose text has not changed.
+        all_reformatted = {}
+        player_quests_path = _get_player_quests_path(normalized_module)
+        stored = safe_read_json(player_quests_path) if os.path.exists(player_quests_path) else None
+        known = dict((stored or {}).get("quests", {}))
+        for entry in list(known.values()):
+            known.update(entry.get("sideQuests", {}))
+        for qid, quest in list(quests_to_format.items()):
+            old = known.get(qid, {})
+            source, wording = old.get("originalDescription"), old.get("playerDescription")
+            if wording and wording != source and source == sanitize_text(quest.get("description", "")):
+                all_reformatted[qid] = wording
+                del quests_to_format[qid]
+
         # Send to AI for reformatting in batches (to handle large modules)
         batch_size = 10
-        all_reformatted = {}
         
         quest_ids = list(quests_to_format.keys())
         for i in range(0, len(quest_ids), batch_size):
@@ -312,6 +325,7 @@ def format_quests_for_player(module_name, plot_data=None, write=None):
                             "id": sq_id,
                             "title": sanitize_text(side_quest.get('title', '')),
                             "playerDescription": sanitize_text(all_reformatted.get(sq_id, side_quest.get('description', ''))),
+                            "originalDescription": sanitize_text(side_quest.get('description', '')),
                             "status": side_quest.get('status', 'not started'),
                             "type": "side"
                         }
