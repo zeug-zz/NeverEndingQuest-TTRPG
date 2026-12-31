@@ -138,6 +138,95 @@ class TestValidationSkipRoutingBehavior(unittest.TestCase):
         self.assertTrue(decision)
         self.assertEqual(reason, "narration_only")
 
+    def test_named_setout_without_move_cannot_skip(self):
+        from utils.validation_routing import should_skip_llm_validation
+
+        decision, reason = should_skip_llm_validation(
+            response_json={
+                "narration": "The road winds on through the hills.",
+                "actions": [{"action": "updateTime", "parameters": {"timeEstimate": 60}}],
+            },
+            deterministic_passed=True,
+            user_input="The party sets out for the Old Mill.",
+            known_location_names=["Old Mill", "Village Square"],
+        )
+        self.assertFalse(decision)
+        self.assertEqual(reason, "setting_out_without_move")
+
+    def test_asks_to_go_without_move_cannot_skip(self):
+        from utils.validation_routing import should_skip_llm_validation
+
+        decision, reason = should_skip_llm_validation(
+            response_json={
+                "narration": "You reach the Old Mill before noon.",
+                "actions": [{"action": "updateTime", "parameters": {"timeEstimate": 60}}],
+            },
+            deterministic_passed=True,
+            user_input="Let's go.",
+            known_location_names=["Old Mill", "Village Square"],
+        )
+        self.assertFalse(decision)
+        self.assertEqual(reason, "setting_out_without_move")
+
+    def test_setout_with_transition_keeps_existing_result(self):
+        from utils.validation_routing import should_skip_llm_validation
+
+        response_json = {
+            "narration": "You arrive at the Old Mill.",
+            "actions": [{"action": "transitionLocation", "parameters": {"locationName": "Old Mill"}}],
+        }
+        with_names = should_skip_llm_validation(
+            response_json=response_json,
+            deterministic_passed=True,
+            user_input="The party sets out for the Old Mill.",
+            known_location_names=["Old Mill", "Village Square"],
+        )
+        without_names = should_skip_llm_validation(
+            response_json=response_json,
+            deterministic_passed=True,
+            user_input="The party sets out for the Old Mill.",
+        )
+        self.assertEqual(with_names, without_names)
+        self.assertEqual(with_names, (False, "high_risk_action:transitionLocation"))
+
+    def test_ordinary_talk_still_skips_with_names(self):
+        from utils.validation_routing import should_skip_llm_validation
+
+        decision, reason = should_skip_llm_validation(
+            response_json={"narration": "The innkeeper shrugs.", "actions": []},
+            deterministic_passed=True,
+            user_input="We ask the innkeeper about the Old Mill.",
+            known_location_names=["Old Mill", "Village Square"],
+        )
+        self.assertTrue(decision)
+        self.assertEqual(reason, "narration_only")
+
+    def test_quiet_setout_free_reply_still_skips_with_names(self):
+        from utils.validation_routing import should_skip_llm_validation
+
+        decision, reason = should_skip_llm_validation(
+            response_json={
+                "narration": "Nothing changes.",
+                "actions": [{"action": "updateTime", "parameters": {"timeEstimate": 10}}],
+            },
+            deterministic_passed=True,
+            user_input="We rest by the fire for a while.",
+            known_location_names=["Old Mill", "Village Square"],
+        )
+        self.assertTrue(decision)
+        self.assertEqual(reason, "low_risk_actions_only")
+
+    def test_setout_without_known_names_keeps_default_behaviour(self):
+        from utils.validation_routing import should_skip_llm_validation
+
+        decision, reason = should_skip_llm_validation(
+            response_json={"narration": "The road winds on.", "actions": []},
+            deterministic_passed=True,
+            user_input="The party sets out for the Old Mill.",
+        )
+        self.assertTrue(decision)
+        self.assertEqual(reason, "narration_only")
+
 
 class TestValidationSkipRoutingSourceContract(unittest.TestCase):
     """Source-contract checks for pipeline integration."""
@@ -150,6 +239,11 @@ class TestValidationSkipRoutingSourceContract(unittest.TestCase):
     def test_main_invokes_skip_helper(self):
         self.assertIn("should_skip_llm_validation", self.main_source)
         self.assertIn("skip_llm_validation", self.main_source)
+
+    def test_main_passes_known_location_names_to_skip_helper(self):
+        start = self.main_source.index("skip_llm_validation, skip_reason = should_skip_llm_validation(")
+        end = self.main_source.index("validation_routing_telemetry = build_validation_routing_telemetry(", start)
+        self.assertIn("known_location_names=intent_location_names", self.main_source[start:end])
 
 
 if __name__ == "__main__":

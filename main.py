@@ -2312,6 +2312,7 @@ def validate_ai_response(
             ),
             user_input=user_input or "",
             possession_checked=possession_checked,
+            known_location_names=intent_location_names,
         )
         validation_routing_telemetry = build_validation_routing_telemetry(
             skip_llm_validation=skip_llm_validation,
