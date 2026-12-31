@@ -58,6 +58,11 @@ from core.memory.party_transition_memory import (
 )
 
 
+_PRONOUNS_VALIDATION_ERROR = (
+    "Use up to 40 characters: letters, spaces, slashes, apostrophes, commas, and hyphens."
+)
+
+
 def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
     """Register TABLETOP MODE party and character creation API routes."""
 
@@ -1024,8 +1029,10 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
         try:
             data = request.get_json(silent=True) or {}
             # TABLETOP MODE: Validate before auditing or writing a new sheet.
-            try: pronouns = normalize_pronouns(data.get('pronouns', ''))
-            except (TypeError, ValueError) as invalid_pronouns: return jsonify({'error': f'Invalid pronouns: {invalid_pronouns}'}), 400
+            try:
+                pronouns = normalize_pronouns(data.get('pronouns', ''))
+            except (TypeError, ValueError):
+                return jsonify({'error': _PRONOUNS_VALIDATION_ERROR}), 400
             name = data.get('name')
             if not name:
                 return jsonify({'error': 'Character name is required'}), 400
@@ -1203,8 +1210,10 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
         try:
             data = request.get_json(silent=True) or {}
             # TABLETOP MODE: Validate supplied pronouns before loading or auditing the sheet.
-            try: pronouns = normalize_pronouns(data['pronouns']) if 'pronouns' in data else None
-            except (TypeError, ValueError) as invalid_pronouns: return jsonify({'error': f'Invalid pronouns: {invalid_pronouns}'}), 400
+            try:
+                pronouns = normalize_pronouns(data['pronouns']) if 'pronouns' in data else None
+            except (TypeError, ValueError):
+                return jsonify({'error': _PRONOUNS_VALIDATION_ERROR}), 400
             character_name = data.get('character_name')
             if not character_name:
                 return jsonify({'error': 'Character name is required'}), 400
