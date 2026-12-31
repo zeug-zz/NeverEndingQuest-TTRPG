@@ -229,3 +229,210 @@ class ForcesTests(fixture._TempCampaign):
                 previous = self._state()["forces"]
                 self._leave("A03", members, 4)
                 self.assertNotEqual(self._state()["forces"], previous)
+
+
+NAME = "Malarok the Corruptor"
+FOE = {"want": "Bind the old ford to the stone.", "step": "Buy up the ferry rope.", "over": False}
+NEXT = dict(FOE, step="Close the ferry house doors.")
+ROPE = dict(fixture.GOOD, sign="Every coil on the ropewalk carries a sold tag.")
+
+
+class FoeTests(fixture._TempCampaign):
+    """The adventure's enemy: picked by Python, one step a day, told once."""
+
+    _restore = fixture.SaveRestoreResetTests._restore
+
+    def _fresh(self, members: list[str], description: str = "") -> None:
+        weaver.discard()
+        weaver._job = None
+        self.module = Path("modules/Test_Module")
+        for part in ("areas", "monsters"):
+            (self.module / part).mkdir(parents=True, exist_ok=True)
+        self.rooms = [{"locationId": f"A{i:02d}", "name": f"Room {i}", "npcs": [], "monsters": []}
+                      for i in range(1, 17)]
+        self._write("areas/R01.json", {"locations": self.rooms})
+        for slug, name in (("malarok", NAME), ("gorvek", "Bandit Captain Gorvek"), ("wolf", "Wolf")):
+            self._write(f"monsters/{slug}.json", {"name": name})
+        self.points = [
+            {"title": "The ford", "status": "pending", "description": "Bandit Captain Gorvek holds it."},
+            {"title": "The end", "status": "pending", "description": description or f"Find {NAME} below."},
+        ]
+        self._write("module_plot.json", {"plotPoints": self.points})
+        self.members, self.here = members, 1
+        weaver.on_turn_end(self._at(1, 3), [])
+
+    def _write(self, part: str, value: dict) -> None:
+        (self.module / part).write_text(json.dumps(value), encoding="ascii")
+
+    def _at(self, room: int, day: int) -> dict:
+        tracker = fixture._party(f"A{room:02d}", self.members)
+        tracker["worldConditions"]["day"] = day
+        return tracker
+
+    def _go(self, day: int, answer: dict | None = None, weave: dict | str | None = None,
+            line: str = "We rest a while.") -> mock.Mock:
+        self.left, self.here = self.here, self.here + 1
+        assessment = WANTS if answer is None else dict(WANTS, foe=answer)
+        replies = [weave if isinstance(weave, str) else json.dumps(weave or {"threads": []}),
+                   json.dumps(assessment)]
+        with mock.patch.object(fixture.llm_router.llm, "call", side_effect=replies) as call:
+            weaver.on_turn_end(self._at(self.here, day), [{"role": "user", "content": "Player: " + line}])
+            weaver._job.join(5)
+            self.assertFalse(weaver._job.is_alive())
+        return call
+
+    def _sent(self, call: mock.Mock, index: int = 0) -> str:
+        return "\n".join(message["content"] for message in call.call_args_list[index].args[1])
+
+    def _facts(self, call: mock.Mock) -> dict:
+        return json.loads(call.call_args_list[1].args[1][1]["content"].rsplit("\n\nArea context:\n", 1)[1])
+
+    def _published(self) -> bool:
+        return f"{AREA}A{self.left:02d}" in self._state()["records"]
+
+    def _find(self, tracker: dict | None = None) -> str:
+        return weaver.weaver_forces.find_foe(
+            "Test_Module", tracker or self._at(1, 3), {}).get("name", "")
+
+    def test_one_call_a_day_and_a_step_goes_until_one_publication(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh(members)
+                first = self._go(3, FOE)
+                self.assertEqual(first.call_count, 2)
+                self.assertNotIn("Enemy's step", self._sent(first))
+                self.assertEqual(self._facts(first)["foe"]["name"], NAME)
+                self.assertIn('return "foe"', self._sent(first, 1))
+                self.assertEqual(self._state()["foes"]["Test_Module"], dict(FOE, told=False))
+                unused = (
+                    {"threads": []}, "not JSON", {"threads": "bad"},
+                    {"threads": [dict(ROPE, sign=FOE["step"])]},
+                    {"threads": [dict(ROPE, wants=FOE["want"])]},
+                    {"threads": [dict(ROPE, sign="Malarok's mark is on the coils.")]},
+                )
+                for weave in unused:
+                    call = self._go(3, weave=weave)
+                    self.assertEqual(call.call_count, 1)
+                    self.assertIn(FOE["step"], self._sent(call))
+                    self.assertNotIn(FOE["want"], self._sent(call))
+                    self.assertFalse(self._published())
+                    self.assertFalse(self._state()["foes"]["Test_Module"]["told"])
+                self.assertIn(FOE["step"], self._sent(self._go(3, weave={"threads": [ROPE]})))
+                self.assertTrue(self._published())
+                self.assertEqual(self._state()["foes"]["Test_Module"], dict(FOE, told=True))
+                block = weaver.outbound_block(self._at(self.left, 3))
+                self.assertIn(ROPE["sign"], block)
+                for secret in (FOE["want"], FOE["step"], "Malarok"):
+                    self.assertNotIn(secret, block)
+                self.assertNotIn("Enemy's step", self._sent(self._go(3)))
+                second = self._go(4, NEXT)
+                self.assertNotIn("Enemy's step", self._sent(second))
+                self.assertEqual({k: self._facts(second)["foe"][k] for k in ("want", "step")},
+                                 {k: FOE[k] for k in ("want", "step")})
+                self.assertEqual(self._state()["foes"]["Test_Module"], dict(NEXT, told=False))
+                third = self._go(5, FOE, {"threads": [ROPE]})
+                self.assertIn(NEXT["step"], self._sent(third))
+                self.assertEqual(self._state()["foes"]["Test_Module"], dict(FOE, told=False))
+
+    def test_a_published_place_alone_uses_the_step(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh(members)
+                self._go(3, FOE)
+                self._go(3, weave={"place": PLACE})
+                self.assertEqual(len(self._state()["places"]), 1)
+                self.assertTrue(self._state()["foes"]["Test_Module"]["told"])
+
+    def test_bad_replies_spare_the_rest_and_over_is_permanent(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh(members)
+                self._go(3, FOE)
+                stored = self._state()["foes"]
+                bad = ("no", {"want": "a", "step": "b"}, dict(FOE, step="x" * 101),
+                       dict(FOE, want=""), dict(FOE, over="yes"), dict(FOE, step="two\nlines"))
+                for day, answer in enumerate(bad, 4):
+                    before = self._state()["forces"][AREA]["Good"]["standing"]
+                    self._go(day, answer)
+                    self.assertEqual(self._state()["foes"], stored)
+                    self.assertEqual(self._state()["forces"][AREA]["Good"]["standing"], min(10, before + 2))
+                self._go(10, {"want": "", "step": "", "over": True})
+                self.assertTrue(self._state()["foes"]["Test_Module"]["over"])
+                for day in (11, 12):
+                    call = self._go(day, NEXT)
+                    self.assertNotIn("Enemy's step", self._sent(call))
+                    self.assertNotIn("foe", self._facts(call))
+                    self.assertNotIn('return "foe"', self._sent(call, 1))
+                    self.assertTrue(self._state()["foes"]["Test_Module"]["over"])
+
+    def test_a_learnt_name_is_allowed_and_remembered(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh(members)
+                named = {"threads": [dict(ROPE, sign="Malarok's mark is on the coils.")]}
+                call = self._go(3, weave=named)
+                self.assertFalse(self._published())  # Withheld even before the first foe reply.
+                self.assertEqual(call.call_count, 1)
+                self._go(3, FOE)
+                self._go(3, weave=named, line="Who is Malarok?")
+                self.assertTrue(self._published())
+                self.assertTrue(self._state()["foes"]["Test_Module"]["known"])
+                self._go(3, weave=named)
+                self.assertTrue(self._published())
+
+    def test_python_holds_the_line_and_promotes_nobody(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh(members)
+                self.assertEqual(self._find(), NAME)
+                for companion in ({"partyNPCs": [{"name": NAME}]},):
+                    self.assertEqual(self._find(dict(self._at(1, 3), **companion)), "")
+                followers = Path("data/runtime/scene_followers.json")
+                followers.parent.mkdir(parents=True, exist_ok=True)
+                followers.write_text(json.dumps({"followers": [{"name": NAME}]}), encoding="ascii")
+                self.assertEqual(self._find(), "")
+                followers.unlink()
+                Path("modules/encounters").mkdir(exist_ok=True)
+                self.rooms[4]["encounters"] = [{"encounterId": "A05-E1"}]
+                self._write("areas/R01.json", {"locations": self.rooms})
+                self.assertEqual(self._find(), NAME)  # A missing fight file says nothing.
+                for status in ("alive", "dead", "defeated", "unconscious", "surrendered"):
+                    Path("modules/encounters/encounter_A05-E1.json").write_text(json.dumps(
+                        {"creatures": [{"name": NAME + "_1", "status": status}]}), encoding="ascii")
+                    self.assertEqual(self._find(), NAME if status == "alive" else "", status)
+                call = self._go(3, FOE)
+                self.assertNotIn("foe", self._facts(call))
+                self.assertNotIn("foes", self._state())
+                Path("modules/encounters/encounter_A05-E1.json").unlink()
+                self.points[1]["status"] = "completed"
+                self._write("module_plot.json", {"plotPoints": self.points})
+                self.assertEqual(self._find(), "")
+                (self.module / "module_plot.json").unlink()
+                self.points[1]["status"] = "not started"
+                self._write("module_plot_BU.json", {"plotPoints": self.points})
+                self.assertEqual(self._find(), NAME)
+                (self.module / "module_plot_BU.json").unlink()
+
+    def test_older_state_loads_and_load_undoes_the_step(self) -> None:
+        for members in (fixture.SOLO, fixture.FOUR):
+            with self.subTest(members=members):
+                self._fresh(members)
+                self._seed()  # A state file from before foes existed.
+                self.assertNotIn("foes", self._state())
+                self._go(3, FOE)
+                saved = self._state()
+                self.assertEqual(saved["foes"]["Test_Module"], dict(FOE, told=False))
+                save = Path("save_foe/modules")
+                save.mkdir(parents=True, exist_ok=True)
+                (save / "world_weaver.json").write_text(json.dumps(saved), encoding="ascii")
+                self._go(3, weave={"threads": [ROPE]})
+                self.assertTrue(self._state()["foes"]["Test_Module"]["told"])
+                self._restore(str(save.parent))
+                self.assertEqual(self._state(), saved)
+
+    def test_a_long_plot_point_is_trimmed_to_the_context_limit(self) -> None:
+        self._fresh(fixture.SOLO, f"Find {NAME}. " + "Old lore. " * 600)
+        call = self._go(3, FOE)
+        text = call.call_args_list[1].args[1][1]["content"].rsplit("\n\nArea context:\n", 1)[1]
+        self.assertLessEqual(len(text), weaver.weaver_forces.CONTEXT_LIMIT)
+        self.assertEqual(self._facts(call)["foe"]["name"], NAME)

@@ -4,6 +4,13 @@
 # This software is subject to the terms of the Fair Source License.
 
 import json
+import re
+from pathlib import Path
+
+from utils.file_operations import safe_read_json
+from utils.module_path_manager import ModulePathManager
+from utils.person_names import same_person, traveling_names, words
+from utils.weaver_moves import TITLES
 
 # TABLETOP MODE: private standings and unnamed weaver leanings.
 AXES = ("Good", "Evil", "Order", "Chaos", "Balance")
@@ -23,10 +30,76 @@ AIM_GUIDE = (
     "threads, changes or walks. Credit the person only when the party could know. Never tell the Narrator "
     "the aim itself; show the next step through its visible effects. A party deed can stop it."
 )
+FOE_ASK = (
+    '\nAlso return "foe": {"want":"","step":"","over":false} for the enemy under "foe": one private want and '
+    "the one next step of this day towards it, answering what the party has done; 100 characters each. The foe "
+    "never appears, moves, speaks, learns a party secret without cause, wins or changes a plot point; the authored "
+    "place and ending stay. Set over if the foe is defeated, captured, dead or won over."
+)
+FOE_GUIDE = (
+    "\nThe enemy's private step may lean ONE change of the places left behind, carried by the enemy's people, "
+    "letters, prices, fear or closed doors. It leaves a sign the party can find, talk about, use or spoil. It never "
+    "touches the characters, their belongings, health or finished quests; no named person dies out of sight. "
+    "Never quote the step, and do not name the enemy unless the visit already did."
+)
+
+
+# TABLETOP MODE: Python picks the adventure's enemy, never the model; any doubt is none.
+def find_foe(module: str, tracker: dict, state: dict) -> dict:
+    record = state.get("foes", {}).get(module, {})
+    if record.get("over"):
+        return {}
+    try:
+        paths = ModulePathManager(module)
+        root, plot = Path(paths.module_dir), Path(paths.get_plot_path())
+        points = safe_read_json(str(plot if plot.is_file() else root / "module_plot_BU.json"))["plotPoints"]
+        names = [n for f in (root / "monsters").glob("*.json") if " " in (n := safe_read_json(str(f))["name"].strip())]
+        for point in reversed(points):
+            text = " ".join(str(q.get(k, "")) for q in [point, *(point.get("sideQuests") or [])]
+                            for k in ("title", "description"))
+            if found := [(m.start(), n) for n in names if (m := re.search(rf"(?<!\w){re.escape(n)}(?!\w)", text))]:
+                break
+        else:
+            return {}
+        name, travelers = min(found)[1], traveling_names(tracker)
+        terms = [w for w in words(name.split(" the ")[0]) if w not in TITLES]
+        if (not terms or point.get("status") == "completed" or travelers is None
+                or any(same_person(name, t) for t in travelers) or _beaten(paths, name)):
+            return {}
+    except (KeyError, TypeError, AttributeError, OSError, ValueError):
+        return {}
+    return {**record, "name": name, "terms": terms,
+            "open plot point": f"{point.get('title', '')}: {point.get('description', '')}"}
+
+
+def _beaten(paths: ModulePathManager, name: str) -> bool:
+    for area in Path(paths.module_dir, "areas").glob("*.json"):
+        if area.stem.endswith("_BU"):
+            continue
+        for room in safe_read_json(str(area))["locations"]:
+            for fight in room.get("encounters") or []:
+                record = paths.get_encounter_path_from_id(fight.get("encounterId"))
+                roster = (safe_read_json(record) if Path(record).is_file() else None) or {}
+                if any(re.sub(r"_\d+$", "", c["name"]).casefold() == name.casefold()
+                       and str(c.get("status")).casefold() in ("dead", "defeated", "unconscious", "surrendered")
+                       for c in roster.get("creatures", [])):
+                    return True
+    return False
+
+
+def update_foe(state: dict, module: str, reply: dict | None) -> bool:
+    foe = (reply or {}).get("foe")
+    if (not isinstance(foe, dict) or set(foe) != {"want", "step", "over"} or type(foe["over"]) is not bool
+            or not (foe["over"] or all(isinstance(foe[k], str) and len(foe[k]) <= 100 and foe[k].isprintable()
+                                       and foe[k].strip() for k in ("want", "step")))):
+        return False
+    state.setdefault("foes", {}).setdefault(module, {}).update(foe, told=False)
+    return True
 
 
 def assessment(visit: str, departed: dict, rooms: dict, held: list[dict], previous: dict,
-               candidates: tuple[str, ...] | list[str] = (), earlier: tuple | list[dict] = ()) -> list[dict]:
+               candidates: tuple[str, ...] | list[str] = (), earlier: tuple | list[dict] = (),
+               foe: dict | None = None) -> list[dict]:
     facts = {"area": departed["area"], "left": departed["place"],
              "earlier forces": previous, "held changes": list(held), "nearby places": dict(rooms)}
     instruction = ASSESS
@@ -38,6 +111,9 @@ def assessment(visit: str, departed: dict, rooms: dict, held: list[dict], previo
             "mark over if done, answered or the party got there first."
         )
         facts.update({"earlier aims": list(earlier), "eligible names": list(candidates)})
+    if foe:
+        instruction += FOE_ASK
+        facts["foe"] = {k: foe[k] for k in ("name", "want", "step", "open plot point") if k in foe}
     encoded = json.dumps(facts, ensure_ascii=False)
     while len(encoded) > CONTEXT_LIMIT:
         if facts["nearby places"]:
@@ -46,6 +122,8 @@ def assessment(visit: str, departed: dict, rooms: dict, held: list[dict], previo
             facts["held changes"].pop()
         elif facts.get("eligible names"):
             facts["eligible names"].pop()
+        elif facts.get("foe", {}).get("open plot point"):
+            facts["foe"]["open plot point"] = facts["foe"]["open plot point"][:-100]
         else:
             break
         encoded = json.dumps(facts, ensure_ascii=False)
@@ -54,8 +132,8 @@ def assessment(visit: str, departed: dict, rooms: dict, held: list[dict], previo
 
 
 def standings(reply: dict | None, previous: dict) -> dict | None:
-    if reply is not None and "aims" in reply:
-        reply = {key: value for key, value in reply.items() if key != "aims"}
+    if reply is not None:
+        reply = {key: value for key, value in reply.items() if key not in ("aims", "foe")}
     if reply is None or set(reply) != set(AXES):
         return None
     updated = {}

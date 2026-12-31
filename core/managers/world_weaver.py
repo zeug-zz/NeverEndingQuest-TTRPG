@@ -322,7 +322,7 @@ def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = No
 def _publish(generation: int, key: str, departed_at: str,
              threads: Optional[list[dict[str, str]]], departed: dict[str, Any], people: dict,
              reply: dict, party_names: set[str], residents: Optional[set],
-             campaign: str, area: str, wants: dict) -> Optional[dict]:
+             campaign: str, area: str, wants: dict, stepped: bool) -> Optional[dict]:
     """Publish the weave and, when eligible, atomically reserve its assessment."""
     with _lock:
         if generation != _generation:
@@ -344,8 +344,12 @@ def _publish(generation: int, key: str, departed_at: str,
             departed["location"], reply, party_names,
             None if key == here or key in _left_again else residents, now)
         # TABLETOP MODE: a verdict mutates in place; only insertion credits a leaning.
-        if placed and wants and places.get(key) is not before and key in places:
+        inserted = placed and places.get(key) is not before and key in places
+        if inserted and wants:
             weaver_forces.credit(state, area, next(iter(wants)))
+        # TABLETOP MODE: one published proposal uses the foe's step up; saved with that publication.
+        if stepped and (inserted or any("goes_to" not in t or key not in _left_again for t in threads or [])):
+            state.setdefault("foes", {}).setdefault(departed["module"], {})["told"] = True
         day = now // 86400 if now is not None else None
         reserved = ((threads is not None or placed) and day is not None and _enabled()
                     and day > state.get("forceDay", day - 1)
@@ -377,7 +381,7 @@ def _publish(generation: int, key: str, departed_at: str,
 
 
 def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict,
-             visit: str, departed: dict, rooms: dict, candidates: list[str]) -> None:
+             visit: str, departed: dict, rooms: dict, candidates: list[str], foe: dict) -> None:
     held = [{"line": p["line"], "kind": p["kind"], "status": p["status"],
              "deed": p.get("deed", "")} for k, p in snapshot.get("places", {}).items() if k.startswith(area)]
     # TABLETOP MODE: validate against exactly the names that survive context trimming.
@@ -385,7 +389,7 @@ def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict
     rest = snapshot.get("aimRest", {})
     messages = weaver_forces.assessment(visit, departed, rooms, held,
         snapshot.get("forces", {}).get(area, {}), [
-            n for n in candidates if rest.get(n.casefold(), -1) < snapshot["forceDay"]], earlier)
+            n for n in candidates if rest.get(n.casefold(), -1) < snapshot["forceDay"]], earlier, foe)
     offered = json.loads(messages[1]["content"].rsplit("\n\nArea context:\n", 1)[1]).get("eligible names", [])
     content = call("world_weaver", messages, allow_fallback=False)
     reply = _decode(content) if isinstance(content, str) and len(content) <= 16000 else None
@@ -398,7 +402,8 @@ def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict
         aimed = reply is not None and weaver_forces.update_aims(state, area, reply, offered, earlier)
         if updated is not None:
             state.setdefault("forces", {})[area] = updated
-        if updated is not None or aimed:
+        plotted = bool(foe) and weaver_forces.update_foe(state, departed["module"], reply)
+        if updated is not None or aimed or plotted:
             _save_state(state)
 
 
@@ -433,6 +438,18 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         if private := [a for a in aims if a["who"] in active]:
             instructions += weaver_forces.AIM_GUIDE
             request += "\n\nPrivate aims: " + json.dumps(private, ensure_ascii=False)
+        # TABLETOP MODE: the foe's step, and whether the party has heard the name at the table.
+        foe = weaver_forces.find_foe(departed["module"], roster, state)
+        if foe and not foe.get("known") and foe["terms"][-1] in _words(visit).split():
+            with _lock:
+                state = _load_state() if generation == _generation else None
+                if state is None or state["campaignId"] != campaign:
+                    return
+                state.setdefault("foes", {}).setdefault(departed["module"], {})["known"] = foe["known"] = True
+                _save_state(state)
+        if stepped := "step" in foe and not foe.get("told"):
+            instructions += weaver_forces.FOE_GUIDE
+            request += "\n\nEnemy's step: " + json.dumps(foe["step"], ensure_ascii=False)
         if wants:
             instructions += weaver_forces.GUIDE
             request += "".join("\n\nleaning %s: %s" % pair for pair in zip("AB", wants.values()))
@@ -448,14 +465,17 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         reply = _decode(content)
         if reply is None:
             return
-        rendered = json.dumps(reply, ensure_ascii=False).casefold() if private else ""
-        if any(json.dumps(a["wants"].casefold(), ensure_ascii=False)[1:-1] in rendered for a in private):
-            debug("WORLD_WEAVER: skipped proposal that repeated a private aim", category="world_weaver")
+        rendered = json.dumps(reply, ensure_ascii=False).casefold() if private or foe else ""
+        secrets = [a["wants"] for a in private] + [foe[k] for k in ("want", "step") if k in foe]
+        unlearnt = set(foe["terms"]) if foe and not foe.get("known") else set()
+        if (any(json.dumps(s.casefold(), ensure_ascii=False)[1:-1] in rendered for s in secrets)
+                or unlearnt & set(_words(re.sub(r"\\[nrt]", " ", rendered)).split())):
+            debug("WORLD_WEAVER: skipped proposal that told a private aim or name", category="world_weaver")
             return
         snapshot = _publish(generation, key, departed_at, threads, departed, people,
-                            reply, party_names, held[2], campaign, area, wants)
+                            reply, party_names, held[2], campaign, area, wants, stepped)
         if snapshot is not None:
-            _assess(llm.call, generation, area, snapshot, visit, departed, rooms, candidates)
+            _assess(llm.call, generation, area, snapshot, visit, departed, rooms, candidates, foe)
     except Exception as exc:
         # Background boundary: players must see nothing, whatever failed.
         debug("WORLD_WEAVER: job skipped (%s)" % type(exc).__name__,

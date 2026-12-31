@@ -279,3 +279,33 @@ in the existing weaver file. No new call, task or store is needed.
 - **AND** independently valid force fields still update as before; invalid force fields leave earlier forces unchanged
 - **WHEN** a one-PC or four-PC campaign loads or resets while a worker is in flight
 - **THEN** aims follow the restored or cleared weaver file and the stale worker publishes nothing
+
+### Requirement: The adventure's enemy takes one step a day
+Python SHALL name the current adventure's foe, never the model: among authored
+module monster names of at least two words found verbatim in the plot's points,
+the one named in the latest point. The same daily assessment call SHALL then
+also ask for `foe` with `want`, `step` (100 characters each) and boolean `over`,
+kept per module in the existing weaver file. No new call, task or store.
+
+#### Scenario: Played history outranks authored text
+- **WHEN** that point is completed, or a fight recorded in the module's areas has the creature dead, defeated, unconscious or surrendered, or it is a party NPC or follower, or a reply marked it over, or the evidence is unreadable
+- **THEN** there is no foe, no other name is promoted, and no foe or step is sent
+- **AND** `over` stays for that module until the weaver state is restored or cleared
+
+#### Scenario: One step, told once
+- **WHEN** a step is stored
+- **THEN** departure weaves receive the step, never the want, until one proposal that carried it is published
+- **AND** a skipped, failed, empty or unpublished proposal does not use it up, and after publication no weave receives it until a new daily reply replaces it
+- **AND** the next assessment still sees the earlier want and step
+- **AND** it may lean one change of places left behind through a discoverable sign, without touching characters, belongings, health or finished quests, and no named person dies out of sight
+- **AND** the foe never appears, moves, speaks, learns a party secret without cause, wins or changes a plot point
+
+#### Scenario: Names and aims stay secret
+- **WHEN** a proposal repeats the want or step, or uses a proper word of a foe name that no visit has yet spoken
+- **THEN** the whole proposal is skipped and the Narrator receives neither want nor step
+- **AND** once a visit speaks the name, later proposals may use it
+
+#### Scenario: Bad output and older state
+- **WHEN** the `foe` answer is missing or malformed
+- **THEN** the stored foe is unchanged and valid forces and aims still update
+- **AND** a state file without `foes` loads, and restoring a save restores the foe's step, for one and four player characters
