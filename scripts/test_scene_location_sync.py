@@ -398,6 +398,75 @@ class TestOneMovementRule(unittest.TestCase):
                 self.assertEqual(self._decide(line, narration)["inferred_actions"], [])
 
 
+class TestNamedDepartureArrival(unittest.TestCase):
+    LOCATIONS = [
+        {"id": "A01", "name": "Hilltop", "connectivity": ["A02", "A04"]},
+        {"id": "A02", "name": "Stone Bridge", "connectivity": ["A01", "A03"]},
+        {"id": "A03", "name": "Room 3: Archer's Keep", "connectivity": ["A02"]},
+        {"id": "A04", "name": "Mill Yard", "connectivity": ["A01"]},
+        {"id": "A05", "name": "Lost Shrine", "connectivity": []},
+    ]
+    LINE = '[Rook]: Rook puts away the map and says, "I know the road." The party sets out for Archer\u2019s Keep.'
+    STOP = "Mara drives the wagon up the lane to Archer's Keep gate and brings it to a stop in the courtyard."
+
+    def _moves(self, narration, line=LINE, actions=()):
+        decision = evaluate_narrated_location_arrival_decision(
+            {"narration": narration, "actions": list(actions)}, line, "A01",
+            module_locations=self.LOCATIONS,
+        )
+        return [
+            a["parameters"]["currentLocationId"] for a in decision["inferred_actions"]
+            if a["action"] == "updatePartyTracker"
+        ]
+
+    def test_named_setout_can_arrive_or_reach_an_adjacent_step_on_the_route(self):
+        for narration, location_id in (
+            (self.STOP, "A03"),
+            ("You arrive at Archer's Keep.", "A03"),
+            ("The party arrives at Stone Bridge.", "A02"),
+        ):
+            with self.subTest(narration=narration):
+                self.assertEqual(self._moves(narration), [location_id])
+        self.assertEqual(self._moves(
+            self.STOP, "We move out making for Archer's Keep at once."
+        ), ["A03"])
+
+    def test_named_setout_does_not_turn_mentions_or_detours_into_arrivals(self):
+        for narration in (
+            "Mara drives the wagon toward Archer's Keep gate and stops short.",
+            "Archer's Keep gate is visible ahead; the wagon stops on the road.",
+            "Mara talks about driving the wagon to Archer's Keep gate.",
+            f'Mara says, "{self.STOP}"',
+            f"\u2018{self.STOP}\u2019",
+            f"Perhaps {self.STOP}",
+            self.STOP.replace("drives", "never drives"),
+            "You arrive at Archer's Keep?",
+            "You arrive at Mill Yard.",
+            "You arrive at Archer's Keep or Stone Bridge.",
+        ):
+            with self.subTest(narration=narration):
+                self.assertEqual(self._moves(narration), [])
+        for line in (
+            'Rook says, "The party sets out for Archer\'s Keep."',
+            "The party does not set out for Archer's Keep.",
+            "The party sets out for Archer's Keep or Mill Yard.",
+            "The party sets out for Archer's Keep?",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(self._moves(self.STOP, line), [])
+        self.assertEqual(self._moves(
+            "You arrive at Lost Shrine.", "The party sets out for Lost Shrine."
+        ), [])
+
+    def test_explicit_location_actions_win_over_named_setout(self):
+        for action in (
+            {"action": "transitionLocation", "parameters": {"newLocation": "A02"}},
+            {"action": "updatePartyTracker", "parameters": {"currentLocationId": "A02"}},
+        ):
+            with self.subTest(action=action):
+                self.assertEqual(self._moves(self.STOP, actions=[action]), [])
+
+
 class TestSceneLocationSyncSourceContract(unittest.TestCase):
     """Source-contract checks for validator wiring."""
 

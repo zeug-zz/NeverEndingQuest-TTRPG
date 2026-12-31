@@ -5379,6 +5379,8 @@
         const MISSING_IMAGE_CACHE_TTL_SECONDS = 30;  // Retry missing images after 30 seconds
         const missingImageCache = new Map();  // url -> timestamp
         const existingImageCache = new Set();
+        const PARTY_STRIP_DEFAULT_NPC_PORTRAIT = '/static/media/class_portraits/default_npc.png';
+        const partyStripMissingNpcPortraitUrls = new Set();
 
         // TABLETOP MODE: Portrait cache coherence helpers (Step 10.3)
         // These helpers standardize portrait identity normalization and versioned URL construction
@@ -5526,7 +5528,11 @@
          * @param {function} onSuccess - Callback when image exists.
          * @param {function} onError - Callback when image is missing.
          */
-        function tryLoadImage(url, onSuccess, onError) {
+        function tryLoadImage(url, onSuccess, onError, permanentMissCache = null) {
+            if (permanentMissCache && permanentMissCache.has(url)) {
+                if (onError) onError();
+                return;
+            }
             // Check missing image cache with TTL expiry
             if (missingImageCache.has(url)) {
                 const cachedTime = missingImageCache.get(url);
@@ -5553,6 +5559,7 @@
             img.onerror = () => {
                 // Store timestamp for TTL-based expiry
                 missingImageCache.set(url, Date.now() / 1000);
+                if (permanentMissCache) permanentMissCache.add(url);
                 if (onError) onError();
             };
             img.src = url;
@@ -8783,7 +8790,7 @@
                     item.style.textShadow = '1px 1px 2px black, -1px -1px 2px black';
                     item.style.cursor = 'pointer';
 
-                    const applyFirstAvailableImage = (urls, onDone) => {
+                    function applyFirstAvailableImage(urls, onDone, permanentMissCache = null) {
                         if (!urls.length) {
                             onDone(false, '');
                             return;
@@ -8792,13 +8799,29 @@
                         tryLoadImage(
                             first,
                             () => onDone(true, first),
-                            () => applyFirstAvailableImage(rest, onDone)
+                            () => applyFirstAvailableImage(rest, onDone, permanentMissCache),
+                            permanentMissCache
                         );
-                    };
+                    }
 
-                    applyFirstAvailableImage(tileImageCandidates, (hasImage, selectedImage) => {
-                        item.style.backgroundImage = hasImage ? `url('${selectedImage}')` : '';
-                    });
+                    const isNpcStripMember = member.type === 'npc' && !isLocationHostile;
+                    if (isNpcStripMember) {
+                        const npcStripImageCandidates = [
+                            ...tileImageCandidates,
+                            PARTY_STRIP_DEFAULT_NPC_PORTRAIT,
+                        ];
+                        applyFirstAvailableImage(
+                            npcStripImageCandidates,
+                            (hasImage, selectedImage) => {
+                                item.style.backgroundImage = hasImage ? `url('${selectedImage}')` : '';
+                            },
+                            partyStripMissingNpcPortraitUrls
+                        );
+                    } else {
+                        applyFirstAvailableImage(tileImageCandidates, (hasImage, selectedImage) => {
+                            item.style.backgroundImage = hasImage ? `url('${selectedImage}')` : '';
+                        });
+                    }
 
                     const isPartyCompanion = member.type === 'npc' && !isLocationNpc && !isLocationHostile;
 

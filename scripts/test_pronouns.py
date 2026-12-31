@@ -16,7 +16,7 @@ from core.combat.turn import run_input_phase_gate
 from scripts.test_rest_action import create_test_character
 from utils.file_operations import safe_write_json
 from utils.pc_manager import get_character_state, replace_party_tracker_data
-from utils.pronouns import handle_pronouns, pronoun_sentence
+from utils.pronouns import handle_pronouns, normalize_pronouns, pronoun_sentence
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -186,6 +186,34 @@ class PronounTests(unittest.TestCase):
         self.assertEqual(handle_pronouns("MY PRONOUNS ARE they/them!"), "Noted: Acheron is they/them.")
         self.assertIsNone(handle_pronouns("Could you explain pronouns?"))
         self.assertIn("Usage:", handle_pronouns("/pronouns xe$"))
+
+    def test_normalize_pronouns_strips_checks_and_clears_blank_values(self):
+        self.assertEqual(normalize_pronouns(" she/her "), "she/her")
+        self.assertEqual(normalize_pronouns(""), "")
+        self.assertEqual(normalize_pronouns(" " * 40), "")
+        self.assertEqual(normalize_pronouns("a" * 40), "a" * 40)
+        self.assertEqual(normalize_pronouns(f" {'a' * 40} "), "a" * 40)
+        self.assertEqual(normalize_pronouns(" " * 100), "")
+        for value in ("a" * 41, "xe$"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    normalize_pronouns(value)
+        with self.assertRaises(TypeError):
+            normalize_pronouns(None)
+
+    def test_blank_slash_command_and_incomplete_natural_phrase_show_usage(self):
+        self.make_party(1, pronouns={"Acheron": "she/her"})
+        usage = "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
+        for command in ("/pronouns", "  /pronouns  \t", "my pronouns are"):
+            with self.subTest(command=command):
+                self.assertEqual(handle_pronouns(command), usage)
+                self.assertEqual(get_character_state("Acheron")["pronouns"], "she/her")
+
+    def test_tagged_four_pc_command_updates_the_selected_sheet(self):
+        self.make_party(4, pronouns={"Acheron": "he/him", "Faye": "they/them"})
+        self.assertEqual(handle_pronouns("[Faye]: /pronouns xe/xem"), "Noted: Faye is xe/xem.")
+        self.assertEqual(get_character_state("Faye")["pronouns"], "xe/xem")
+        self.assertEqual(get_character_state("Acheron")["pronouns"], "he/him")
 
     def test_combat_gate_consumes_pronouns_before_death_saves(self):
         self.make_party(4)

@@ -34,11 +34,15 @@ def _read_template() -> str:
 
 
 def _extract_function(source: str, name: str) -> str:
-    pattern = rf"function {re.escape(name)}\([^)]*\) \{{.*?\n\s*\}}"
-    match = re.search(pattern, source, re.DOTALL)
+    pattern = rf"(?m)^(?P<indent>[ \t]*)function {re.escape(name)}\([^)]*\) \{{"
+    match = re.search(pattern, source)
     if not match:
         raise AssertionError(f"Could not extract JavaScript helper: {name}")
-    return match.group(0)
+    closing_pattern = rf"(?m)^{re.escape(match.group('indent'))}\}}"
+    closing = re.search(closing_pattern, source[match.end():])
+    if not closing:
+        raise AssertionError(f"Could not find JavaScript helper end: {name}")
+    return source[match.start():match.end() + closing.end()]
 
 
 def _run_node_helpers(source: str, values):
@@ -264,6 +268,121 @@ class TestTabletopPortraitAndPartyStripContracts(unittest.TestCase):
             with self.subTest(identifier=identifier):
                 self.assertIn(identifier, self.source)
         self.assertIn("All member types use unified video-first path", self.source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is unavailable")
+    def test_npc_party_strip_fallback_caches_misses_until_reload(self):
+        image_loader = _extract_function(self.source, "tryLoadImage")
+        image_resolver = _extract_function(self.source, "applyFirstAvailableImage")
+        script = f"""
+const MISSING_IMAGE_CACHE_TTL_SECONDS = 30;
+const missingImageCache = new Map();
+const partyStripMissingNpcPortraitUrls = new Set();
+const existingImageCache = new Set();
+const availableImageUrls = new Set([
+  '/static/media/class_portraits/default_npc.png',
+  '/media/npcs/collector_thumb.jpg'
+]);
+const attempts = new Map();
+let currentTimeMs = 0;
+Date.now = () => currentTimeMs;
+class Image {{
+  set src(url) {{
+    attempts.set(url, (attempts.get(url) || 0) + 1);
+    if (availableImageUrls.has(url)) {{
+      this.onload();
+    }} else {{
+      this.onerror();
+    }}
+  }}
+}}
+{image_loader}
+{image_resolver}
+const candidates = [
+  '/media/npcs/captured_bandit_thumb.jpg',
+  '/media/npcs/captured_bandit.jpg',
+  '/media/npcs/captured_bandit.png',
+  '/static/media/class_portraits/default_npc.png'
+];
+function resolvePortrait() {{
+  let selected = '';
+  applyFirstAvailableImage(
+    candidates,
+    (hasImage, url) => {{ selected = hasImage ? url : ''; }},
+    partyStripMissingNpcPortraitUrls
+  );
+  return selected;
+}}
+const partySizes = [1, 4];
+const initial = partySizes.map((pcCount) => ({{ pcCount, selected: resolvePortrait() }}));
+currentTimeMs = 60000;
+const refreshed = partySizes.map((pcCount) => ({{ pcCount, selected: resolvePortrait() }}));
+const missingAttemptsAfterRefresh = attempts.get(candidates[0]) || 0;
+const defaultAttemptsAfterRefresh = attempts.get(candidates[3]) || 0;
+const ttlExpired =
+  (Date.now() / 1000) - missingImageCache.get(candidates[0]) >
+  MISSING_IMAGE_CACHE_TTL_SECONDS;
+
+// A page reload creates fresh document-lifetime caches.
+availableImageUrls.add(candidates[0]);
+partyStripMissingNpcPortraitUrls.clear();
+missingImageCache.clear();
+existingImageCache.clear();
+const afterReload = resolvePortrait();
+const missingAttemptsAfterReload = attempts.get(candidates[0]) || 0;
+
+let validSelected = '';
+applyFirstAvailableImage(
+  ['/media/npcs/collector_thumb.jpg', candidates[3]],
+  (hasImage, url) => {{ validSelected = hasImage ? url : ''; }},
+  partyStripMissingNpcPortraitUrls
+);
+process.stdout.write(JSON.stringify({{
+  initial,
+  refreshed,
+  missingAttemptsAfterRefresh,
+  defaultAttemptsAfterRefresh,
+  ttlExpired,
+  afterReload,
+  missingAttemptsAfterReload,
+  validSelected
+}}));
+"""
+        result = json.loads(run_node(script))
+        fallback = "/static/media/class_portraits/default_npc.png"
+        self.assertEqual(
+            [entry["pcCount"] for entry in result["initial"]], [1, 4]
+        )
+        self.assertEqual(
+            [entry["selected"] for entry in result["initial"]],
+            [fallback, fallback],
+        )
+        self.assertEqual(
+            [entry["selected"] for entry in result["refreshed"]],
+            [fallback, fallback],
+        )
+        self.assertEqual(result["missingAttemptsAfterRefresh"], 1)
+        self.assertEqual(result["defaultAttemptsAfterRefresh"], 1)
+        self.assertTrue(result["ttlExpired"])
+        self.assertEqual(result["afterReload"], "/media/npcs/captured_bandit_thumb.jpg")
+        self.assertEqual(result["missingAttemptsAfterReload"], 2)
+        self.assertEqual(result["validSelected"], "/media/npcs/collector_thumb.jpg")
+
+    def test_npc_strip_fallback_does_not_change_player_or_popup_paths(self):
+        self.assertIn(
+            "const isNpcStripMember = member.type === 'npc' && !isLocationHostile;",
+            self.source,
+        )
+        self.assertIn("partyStripMissingNpcPortraitUrls", self.source)
+        self.assertNotIn("applyFirstAvailableNpcStripImage", self.source)
+        self.assertIn(
+            "applyFirstAvailableImage(tileImageCandidates, (hasImage, selectedImage) => {",
+            self.source,
+        )
+        self.assertIn("const videoCandidates = [`${mediaBasePath}_video.mp4`];", self.source)
+        self.assertIn(
+            "const imageFallback = isPartyCompanion ? companionPopupImageCandidates : popupImageCandidates;",
+            self.source,
+        )
 
 
 if __name__ == "__main__":

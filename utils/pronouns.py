@@ -9,6 +9,15 @@ from utils.pc_manager import get_character_state, get_party_tracker, update_char
 from utils.player_lines import party_name
 
 
+# TABLETOP MODE: Share sheet-pronoun validation between commands and forms.
+def normalize_pronouns(value: str) -> str:
+    if not isinstance(value, str): raise TypeError("Pronouns must be text.")
+    value = value.strip()
+    if len(value) > 40 or any(not (char.isalpha() or char in " /',-") for char in value):
+        raise ValueError("Pronouns must be 1-40 letters; spaces, /, apostrophes, commas, and hyphens only.")
+    return value
+
+
 # TABLETOP MODE: Share only stated player pronouns with outbound prompts.
 def pronoun_sentence(tracker: Optional[dict] = None) -> str:
     if tracker is None:
@@ -43,10 +52,13 @@ def pronoun_sentence(tracker: Optional[dict] = None) -> str:
 def handle_pronouns(raw_input: str) -> Optional[str]:  # TABLETOP MODE: Store stated pronouns only.
     text = raw_input.strip()
     tag = re.match(r"^\[([^\]\n]*)\]:\s*", text)
-    match = re.fullmatch(r"/pronouns(?:\s+(.*))?|my pronouns are(?:\s+(.*?))?[.!]?", text[tag.end():] if tag else text, re.I)
+    command_text = text[tag.end():] if tag else text
+    match = re.fullmatch(r"/pronouns(?:\s+(.*))?|my pronouns are(?:\s+(.*?))?[.!]?", command_text, re.I)
     if not match: return None
-    value = (match.group(1) or match.group(2) or "").strip()
-    if not value or len(value) > 40 or any(not (char.isalpha() or char in " /',-") for char in value): return "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
+    raw_value = match.group(1) if match.group(1) is not None else match.group(2)
+    try: value = normalize_pronouns(raw_value or "")
+    except (TypeError, ValueError): value = ""
+    if not value: return "Usage: /pronouns <value> (1-40 letters; spaces, /, apostrophes, commas, and hyphens only)."
     members = (tracker := get_party_tracker() or {}).get("partyMembers", [])
     actor = party_name(tag.group(1) if tag else tracker.get("active_character") or (members[0] if len(members) == 1 else ""), members)
     if not (sheet := get_character_state(actor) if actor in members else None):

@@ -313,6 +313,8 @@ def _is_module_graph_reachable(
     destination_id: str,
     current_location_id: str,
     known_locations: List[Dict[str, Any]],
+    *,
+    avoid_id: str = "",
 ) -> bool:
     """Return True when destination is reachable via authored module topology graph."""
     if not destination_id or not current_location_id or not known_locations:
@@ -334,7 +336,7 @@ def _is_module_graph_reachable(
     if current_location_id not in adjacency or destination_id not in adjacency:
         return False
 
-    visited: Set[str] = {current_location_id}
+    visited: Set[str] = {current_location_id, avoid_id}
     queue: List[str] = [current_location_id]
     while queue:
         current = queue.pop(0)
@@ -639,14 +641,18 @@ def _has_explicit_update_time_action(response_json: Dict[str, Any]) -> bool:
 _QUOTED_SPEECH = r'"[^"]*(?:"|$)|\u201c[^\u201d]*(?:\u201d|$)|\u2018.*?(?:\u2019(?![a-z])|$)'
 
 
-def _narrates_arrival_at(narration: str, location_name: str) -> bool:
-    """Return True when one unquoted sentence has a non-negated arrival verb before the name."""
-    unquoted = re.sub(
+def _without_quoted_speech(text: str) -> str:
+    return re.sub(
         _QUOTED_SPEECH,
         lambda quote: ". " if quote.group(0)[-2:-1] in (".", "!", "?") else " ",
-        narration,
+        text,
         flags=re.IGNORECASE | re.DOTALL,
     )
+
+
+def _narrates_arrival_at(narration: str, location_name: str) -> bool:
+    """Return True when one unquoted sentence has a non-negated arrival verb before the name."""
+    unquoted = _without_quoted_speech(narration)
     moved = False  # "You step into a clearing. Before the <name>, ..." is also an arrival.
     for sentence in re.split(r"[.!?]+(?=\s|$)|\n+", unquoted):
         expanded = re.sub(r"n['\u2019]t\b", " not", sentence, flags=re.IGNORECASE)
@@ -709,6 +715,60 @@ def _asks_to_go(user_input: str, known_location_names: List[str]) -> bool:
     )
 
 
+def _named_setout_destination(user_input: str, catalog: Dict[str, Dict[str, str]]) -> str:
+    """Resolve a final, unquoted party departure declaration, even after dialogue."""
+    words = str(user_input or "").split("\n[Inventory Context:", 1)[0].strip()
+    words = re.sub(r"^\[[^\]\n]*\]:\s*", "", words)
+    unquoted = _without_quoted_speech(words).rstrip()
+    if unquoted.endswith("?"):
+        return ""
+    final_clause = re.split(r"[.!?]+(?=\s|$)|\n+", unquoted.rstrip(".!"))[-1]
+    match = re.fullmatch(
+        r"(?:the party|we) (?:moves? out making for|sets? out for) "
+        r"(?:the )?(.+?)(?: (?:at once|immediately|post haste|quickly))?",
+        _normalize_text(final_clause),
+    )
+    return catalog.get(match[1], {}).get("id", "") if match else ""
+
+
+def _narrates_named_setout_arrival(narration: str, location_name: str) -> bool:
+    """Require direct arrival or a vehicle brought to a stop inside the named gate."""
+    name = re.escape(location_name)
+    arrival = (
+        rf"(?:you|we|the party) (?:arrives? at|reaches|reach|enters?|steps? into) (?:the )?{name}"
+    )
+    vehicle_stop = (
+        r"(?:\w+ ){1,3}drives? the (?:wagon|cart|carriage|coach|team) up (?:\w+ ){0,6}"
+        rf"to (?:the )?{name}(?: s)? gate and (?:hauls?|brings?|pulls?) (?:it|them) "
+        r"to a stop in (?:an?|the) (?:\w+ ){0,3}(?:yard|courtyard)"
+    )
+    for sentence in re.split(r"(?<=[.!?])(?=\s|$)|\n+", _without_quoted_speech(narration)):
+        words = _normalize_text(sentence)
+        if sentence.rstrip().endswith("?") or re.search(
+            r"\b(?:if|unless|maybe|perhaps|never|not|cannot)\b", words
+        ):
+            continue
+        if re.fullmatch(rf"(?:{arrival}|{vehicle_stop})", words):
+            return True
+    return False
+
+
+def _is_named_route_step(
+    origin_id: str, reached_id: str, requested_id: str, locations: List[Dict[str, Any]],
+) -> bool:
+    """A next stop must be adjacent and lead onward without backtracking to origin."""
+    if reached_id == requested_id:
+        return _is_module_graph_reachable(requested_id, origin_id, locations)
+    origin = next(
+        (room for room in locations if isinstance(room, dict) and room.get("id") == origin_id),
+        {},
+    )
+    neighbors = origin.get("connectivity")
+    return isinstance(neighbors, list) and reached_id in neighbors and _is_module_graph_reachable(
+        requested_id, reached_id, locations, avoid_id=origin_id,
+    )
+
+
 def evaluate_narrated_location_arrival_decision(
     response_json: Dict[str, Any],
     user_input: str,
@@ -730,11 +790,13 @@ def evaluate_narrated_location_arrival_decision(
     if not location_catalog:
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
-    if not _asks_to_go(user_input, list(location_catalog.keys())):
+    requested_id = _named_setout_destination(user_input, location_catalog)
+    if not requested_id and not _asks_to_go(user_input, list(location_catalog.keys())):
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     mentions = _extract_location_mentions(normalized_narration, list(location_catalog.keys()))
-    if len(mentions) != 1 or not _narrates_arrival_at(narration, next(iter(mentions))):
+    arrival_check = _narrates_named_setout_arrival if requested_id else _narrates_arrival_at
+    if len(mentions) != 1 or not arrival_check(narration, next(iter(mentions))):
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     candidate_ids: List[str] = []
@@ -750,6 +812,11 @@ def evaluate_narrated_location_arrival_decision(
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     destination_id = unique_ids[0]
+    if requested_id and not _is_named_route_step(
+        current_location_id, destination_id, requested_id, module_locations or [],
+    ):
+        return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
+
     destination_entry = None
     for _, entry in location_catalog.items():
         if str(entry.get("id", "") or "").strip() == destination_id:
