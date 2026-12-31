@@ -639,14 +639,18 @@ def _has_explicit_update_time_action(response_json: Dict[str, Any]) -> bool:
 _QUOTED_SPEECH = r'"[^"]*(?:"|$)|\u201c[^\u201d]*(?:\u201d|$)|\u2018.*?(?:\u2019(?![a-z])|$)'
 
 
-def _narrates_arrival_at(narration: str, location_name: str) -> bool:
-    """Return True when one unquoted sentence has a non-negated arrival verb before the name."""
-    unquoted = re.sub(
+def _without_quoted_speech(text: str) -> str:
+    return re.sub(
         _QUOTED_SPEECH,
         lambda quote: ". " if quote.group(0)[-2:-1] in (".", "!", "?") else " ",
-        narration,
+        text,
         flags=re.IGNORECASE | re.DOTALL,
     )
+
+
+def _narrates_arrival_at(narration: str, location_name: str) -> bool:
+    """Return True when one unquoted sentence has a non-negated arrival verb before the name."""
+    unquoted = _without_quoted_speech(narration)
     moved = False  # "You step into a clearing. Before the <name>, ..." is also an arrival.
     for sentence in re.split(r"[.!?]+(?=\s|$)|\n+", unquoted):
         expanded = re.sub(r"n['\u2019]t\b", " not", sentence, flags=re.IGNORECASE)
@@ -709,6 +713,22 @@ def _asks_to_go(user_input: str, known_location_names: List[str]) -> bool:
     )
 
 
+def _named_setout_destination(user_input: str, catalog: Dict[str, Dict[str, str]]) -> str:
+    """Resolve a final, unquoted party departure declaration, even after dialogue."""
+    words = str(user_input or "").split("\n[Inventory Context:", 1)[0].strip()
+    words = re.sub(r"^\[[^\]\n]*\]:\s*", "", words)
+    unquoted = _without_quoted_speech(words).rstrip()
+    if unquoted.endswith("?"):
+        return ""
+    final_clause = re.split(r"[.!?]+(?=\s|$)|\n+", unquoted.rstrip(".!"))[-1]
+    match = re.fullmatch(
+        r"(?:the party|we) (?:moves? out making for|sets? out for) "
+        r"(?:the )?(.+?)(?: (?:at once|immediately|post haste|quickly))?",
+        _normalize_text(final_clause),
+    )
+    return catalog.get(match[1], {}).get("id", "") if match else ""
+
+
 def evaluate_narrated_location_arrival_decision(
     response_json: Dict[str, Any],
     user_input: str,
@@ -730,7 +750,8 @@ def evaluate_narrated_location_arrival_decision(
     if not location_catalog:
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
-    if not _asks_to_go(user_input, list(location_catalog.keys())):
+    requested_id = _named_setout_destination(user_input, location_catalog)
+    if not requested_id and not _asks_to_go(user_input, list(location_catalog.keys())):
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     mentions = _extract_location_mentions(normalized_narration, list(location_catalog.keys()))

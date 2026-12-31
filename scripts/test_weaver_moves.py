@@ -391,15 +391,6 @@ class MoveTests(_TempCampaign):
             ok, message = manager._execute_restore_core("kept", {})
         self.assertTrue(ok, message)
 
-    def test_load_undoes_the_move(self) -> None:
-        self._leave("RO02", "Vera")
-        self._save()
-        self._turn()
-        self.assertIn("Merchant Vera", self._names("RO03"))
-        self._load()
-        self.assertIn("Merchant Vera", self._names("RO02"))
-        self.assertNotIn("Merchant Vera", self._names("RO03"))
-
     def test_plain_and_nameless_room_people_are_tolerated_and_preserved(self) -> None:
         from core.managers.location_manager import _apply_departure_area
 

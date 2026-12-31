@@ -24,9 +24,13 @@ from scripts.core_chat_test_safety import arm_process_tripwires
 
 _TRIPWIRES = arm_process_tripwires()
 
+from utils.action_normalization import normalize_action_list_for_authority
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.travel_intent_cues import classify_travel_intent
-from utils.travel_state_sync_guard import evaluate_travel_state_sync_decision
+from utils.travel_state_sync_guard import (
+    evaluate_narrated_location_arrival_decision,
+    evaluate_travel_state_sync_decision,
+)
 
 
 def _make_logger_stub():
@@ -272,6 +276,30 @@ class NarratorTravelTransitionReliabilityTests(unittest.TestCase):
                     {"action": "transitionLocation", "parameters": {"newLocation": "L001"}},
                     party_size, linked_area=True,
                 )
+
+    def test_narrated_setout_uses_canonical_transition_for_one_and_four_pcs(self):
+        decision = evaluate_narrated_location_arrival_decision(
+            {"narration": "The party arrives at North Gate.", "actions": []},
+            "We set out for North Gate.",
+            "CA02",
+            current_area_id="CTR001",
+            module_locations=_KNOWN_LOCATIONS,
+        )
+        self.enterContext(mock.patch.dict(
+            sys.modules, {"config": _make_config_stub(), "utils.enhanced_logger": _LOGGER_STUB},
+        ))
+        from core.ai import action_handler
+        from core.managers import location_manager
+
+        for party_size in (1, 4):
+            with self.subTest(party_size=party_size):
+                actions, _ = normalize_action_list_for_authority(
+                    decision["inferred_actions"], _make_party_tracker(party_size),
+                )
+                self.assertEqual([action["action"] for action in actions], [
+                    "updateTime", "transitionLocation",
+                ])
+                self._apply_transition(action_handler, location_manager, actions[1], party_size)
 
     def test_ambiguous_exit_rejects_without_moving_one_or_four_pcs(self):
         self.enterContext(mock.patch.dict(

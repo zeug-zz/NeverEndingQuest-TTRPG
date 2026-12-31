@@ -213,3 +213,99 @@ threads, walks or held changes, but MUST NOT override any existing limit.
 - **WHEN** the same force is credited for two consecutive new held changes in one area
 - **THEN** it is excluded from that area's leanings until a different force is credited
 - **AND** only a newly accepted held change counts, using leaning A as the attribution proxy without requiring a model-supplied tag
+
+### Requirement: The road between adventures
+The system SHALL offer a short optional road when `updatePartyTracker` requests
+a new module and the enabled weaver can accept a job. The road SHALL live in
+the existing weaver state as origin, destination, one optional stop and whether
+it was shown, not as
+a room, and SHALL NOT introduce combat.
+
+#### Scenario: Setting out
+- **WHEN** a one-PC or four-PC party requests an available adventure
+- **THEN** the party sets out without switching modules or waiting for the weaver
+- **AND** one background job is charged to the existing campaign cap and uses the party's deeds and both adventures' objectives
+- **AND** it may return one optional stop, written from a promise or loose end of the party's in recent play or its location summaries, failing that a deed of theirs seen from outside, and from the next adventure's objective only if neither gives anything; the writer is told they have just left the origin for the destination
+
+#### Scenario: Passing through or arriving
+- **WHEN** the party goes on using the same module-change action
+- **THEN** Python uses the same scene snapshot the Narrator received: a ready, unseen stop holds the party on the road; otherwise the note tells the Narrator to narrate arrival at the destination's starting place, with its name and one line of what is seen, and Python commits that place
+- **AND** the Narrator alone tells the stop; Python marks it shown only after accepting a reply that received it and did not end the road
+- **AND** a reply without a new player line cannot start a road, advance it, or arrive, and Load or resume on the road asks for no opening scene
+- **AND** Python adds four hours for the entire journey once through the existing world clock without also applying model-authored travel time
+- **AND** a pending, failed or malformed answer, off switch, spent cap on departure, interrupted job on Load or broken road never prevents normal arrival
+
+#### Scenario: Playing or turning back on the road
+- **WHEN** either DM note builder renders an on-road turn
+- **THEN** it identifies the origin, destination, current road stage, and how to go on or turn back
+- **AND** companions and followers remain present, but the origin room's exits, residents, changes, signs and hearsay are not presented as current
+- **AND** the note names the room left and its ID; returning to it clears the road without moving or adding time, while a valid move to another origin-module room follows existing travel behavior
+- **AND** no roadside stop is shown on a turn that cancels the road
+- **AND** road replies require no stop ID and belong to the outgoing adventure's history and chronicle; they do not cause a rewrite of the room left behind
+
+#### Scenario: Save, Load and reset
+- **WHEN** play is saved on the road and restored
+- **THEN** completed stop data and progress return with the weaver file, but an abandoned job cannot publish into the restored timeline
+- **AND** reset clears the road with the weaver file
+
+### Requirement: People have private aims of their own
+The existing once-per-game-day forces assessment SHALL also be able to return
+up to two local aims, each with `who`, `wants`, `next` and boolean `over`.
+The aim belongs to the person; a force may colour it but cannot own it.
+Python SHALL supply the exact eligible names and persist aims beside the forces
+in the existing weaver file. No new call, task or store is needed.
+
+#### Scenario: The party knows the person
+- **WHEN** the visit mentions named area NPCs
+- **THEN** only eligible NPCs mentioned by their full names may own aims
+- **AND** hostile NPCs, people with hidden identities, party members, companions, followers and dead people are ineligible
+- **AND** authored foes are omitted entirely: a full name listed as a monster or found as a whole phrase in an unfinished plot point, unfinished side quest or authored hook is not offered
+
+#### Scenario: Gareth's axle over three game days
+- **WHEN** Gareth starts the axle work, the party helps, and later the party finishes it before him
+- **THEN** the assessment sees the earlier aim intact in valid JSON, carries it forward, turns it to reflect the help, and marks it over when the party gets there first
+- **AND** no aim advances more than one step per game day and that person rests for at least two game days after it ends
+- **AND** context trimming drops other material before dropping or truncating any earlier aim
+
+#### Scenario: Consequences without revealing a private aim
+- **WHEN** a later departure weave reads the area's aims
+- **THEN** it may make ordinary signs through existing changes, threads and walks, without changing walk rules
+- **AND** signs attribute the hand only when the party could know it, and the Narrator receives no aim
+- **AND** existing limits still apply: no death, property, quest or rules effect; the party's deed can stop the change
+
+#### Scenario: Bad output and timeline isolation
+- **WHEN** an aim answer is missing or malformed
+- **THEN** old aims remain unchanged
+- **AND** independently valid force fields still update as before; invalid force fields leave earlier forces unchanged
+- **WHEN** a one-PC or four-PC campaign loads or resets while a worker is in flight
+- **THEN** aims follow the restored or cleared weaver file and the stale worker publishes nothing
+
+### Requirement: The adventure's enemy takes one step a day
+Python SHALL name the current adventure's foe, never the model: among authored
+module monster names of at least two words found verbatim in the plot's points,
+the one named in the latest point. The same daily assessment call SHALL then
+also ask for `foe` with `want`, `step` (100 characters each) and boolean `over`,
+kept per module in the existing weaver file. No new call, task or store.
+
+#### Scenario: Played history outranks authored text
+- **WHEN** that point is completed, or a fight recorded in the module's areas has the creature dead, defeated, unconscious or surrendered, or it is a party NPC or follower, or a reply marked it over, or the evidence is unreadable
+- **THEN** there is no foe, no other name is promoted, and no foe or step is sent
+- **AND** `over` stays for that module until the weaver state is restored or cleared
+
+#### Scenario: One step, told once
+- **WHEN** a step is stored
+- **THEN** departure weaves receive the step, never the want, until one proposal that carried it is published
+- **AND** a skipped, failed, empty or unpublished proposal does not use it up, and after publication no weave receives it until a new daily reply replaces it
+- **AND** the next assessment still sees the earlier want and step
+- **AND** it may lean one change of places left behind through a discoverable sign, without touching characters, belongings, health or finished quests, and no named person dies out of sight
+- **AND** the foe never appears, moves, speaks, learns a party secret without cause, wins or changes a plot point
+
+#### Scenario: Names and aims stay secret
+- **WHEN** a proposal repeats the want or step, or uses a proper word of a foe name that no visit has yet spoken
+- **THEN** the whole proposal is skipped and the Narrator receives neither want nor step
+- **AND** once a visit speaks the name, later proposals may use it
+
+#### Scenario: Bad output and older state
+- **WHEN** the `foe` answer is missing or malformed
+- **THEN** the stored foe is unchanged and valid forces and aims still update
+- **AND** a state file without `foes` loads, and restoring a save restores the foe's step, for one and four player characters

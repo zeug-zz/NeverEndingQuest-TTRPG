@@ -483,7 +483,7 @@ def _write_live_note_fixture(party_size: int, *, farther_rooms: bool = False) ->
     return tracker["partyMembers"]
 
 
-def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
+def _run_live_note_case(party_size: int, test: unittest.TestCase, *, on_road: bool = False) -> str:
     original_cwd = Path.cwd()
     with _temporary_fixture_directory() as fixture_dir:
         os.chdir(fixture_dir)
@@ -525,7 +525,7 @@ def _run_live_note_case(party_size: int, test: unittest.TestCase) -> str:
                     main.main_game_loop()
 
             player_input.assert_called_once()
-            test.assertEqual(response.call_count, 2)
+            test.assertEqual(response.call_count, 1 if on_road else 2)
             (message,) = captured
             test.assertEqual(message["role"], "user")
             test.assertEqual(message["active_pc"], names[-1])
@@ -855,6 +855,76 @@ class PromptAssemblyGoldenTests(unittest.TestCase):
 
     def tearDown(self):
         _TRIPWIRES.assert_untouched(self)
+
+    def test_road_stop_is_only_told_in_the_narrator_reply(self):
+        lead, stop = "Blue sky opens over the crossing.", "Rain clears at the ford."
+        for go_on in (False, True):
+            with self.subTest(go_on=go_on), _temporary_fixture_directory() as fixture:
+                old_dir = Path.cwd()
+                try:
+                    os.chdir(fixture)
+                    _write_live_note_fixture(1)
+                    tracker = main.load_json_file("party_tracker.json")
+                    road = {"from": tracker["module"], "to": "Next", "stop": stop, "shown": False}
+                    actions = ([{"action": "updatePartyTracker", "parameters": {"module": "Next"}}]
+                               if go_on else [])
+                    history = []
+                    with (
+                        mock.patch.object(main, "is_creation_mode_active", return_value=False),
+                        mock.patch.object(main, "action_handler") as handler,
+                        mock.patch.object(main.world_weaver, "finish_road_turn", return_value=stop) as finish,
+                        mock.patch.object(main, "save_conversation_history", return_value=True) as save,
+                        mock.patch.object(sys, "stdout", new_callable=io.StringIO) as output,
+                    ):
+                        handler.process_action.return_value = {
+                            "status": "continue", "response_data": {"road_clock": True},
+                        }
+                        main.process_ai_response(
+                            json.dumps({"narration": lead, "actions": actions}), tracker, {}, history,
+                            road=road, ordinary_player_input="Go on." if go_on else "Look up.",
+                        )
+                    printed = output.getvalue()
+                    self.assertNotIn(stop, printed)
+                    self.assertEqual(printed.count(lead), 1)
+                    save.assert_called()
+                    persisted = save.call_args.args[0][-1]
+                    self.assertEqual(json.loads(persisted["content"])["narration"], lead)
+                    finish.assert_called_once_with(tracker, road)
+                finally:
+                    os.chdir(old_dir)
+
+    def test_validator_receives_the_same_road_note(self):
+        with _temporary_fixture_directory() as fixture:
+            old_dir = Path.cwd()
+            try:
+                os.chdir(fixture)
+                _write_live_note_fixture(1)
+                tracker = main.load_json_file("party_tracker.json")
+                area_path = Path("modules/Prompt_Assembly_Golden/areas/AREA01.json")
+                area = json.loads(area_path.read_text(encoding="utf-8"))
+                for room in area["locations"]:
+                    room.setdefault("description", "A fixture room, not the road.")
+                _write_json(area_path, area)
+                for shown in (False, True):
+                    note = main.world_weaver.road_note({
+                        "from": tracker["module"], "to": "Next", "stop": "Rain clears at the ford.", "shown": shown,
+                        "arrival": "The Mill", "sight": "A wheel is turning",
+                    }, tracker)
+                    with (
+                        self.subTest(shown=shown),
+                        mock.patch("utils.validation_routing.should_skip_llm_validation", return_value=(False, "test")),
+                        mock.patch.object(main.llm, "call", return_value='{"valid":true}') as call,
+                        mock.patch.object(sys, "stdout", new_callable=io.StringIO),
+                    ):
+                        valid, reason = main.validate_ai_response(
+                            json.dumps({"narration": "You follow the stream.", "actions": []}),
+                            "I follow the stream.", "Validate this turn.", [], tracker, road_note=note,
+                        )
+                        self.assertTrue(valid, reason)
+                        self.assertEqual(call.call_count, 1)
+                        self.assertIn({"role": "system", "content": note}, call.call_args.kwargs["messages"])
+            finally:
+                os.chdir(old_dir)
 
     def test_companion_guidance_reaches_solo_and_group_narrators(self):
         for party_size in (1, 4):

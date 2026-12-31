@@ -34,6 +34,7 @@ from utils.scene_follower_state import (
     normalize_scene_follower_disposition,
     normalize_scene_follower_record,
     follower_is_scene_present,
+    is_traveling_follower_record,
 )
 
 
@@ -407,6 +408,7 @@ def format_present_scene_followers(
     current_location_id: str,
     *,
     module_name: str = "",
+    traveling_only: bool = False,
     limit: int = 8,
 ) -> List[str]:
     """Return compact lines for present scene followers at location."""
@@ -430,6 +432,8 @@ def format_present_scene_followers(
     lines: List[str] = []
     for record in records:
         normalized = normalize_scene_follower_record(record)
+        if traveling_only and not is_traveling_follower_record(normalized, location_id):
+            continue
         if not follower_is_scene_present(normalized):
             continue
 
@@ -454,6 +458,8 @@ def format_present_scene_followers(
         # Build compact info: include lifecycle when not simple "present"
         lifecycle_info = f", {lifecycle_state}" if lifecycle_state and lifecycle_state != "present" else ""
         lines.append(
+            f"{display_name} ({entity_type}, {disposition}{lifecycle_info}): present with party; not a PC."
+            if traveling_only else
             f"{display_name} ({entity_type}, {disposition}{lifecycle_info}, currentLocation={location_id}): present with party; not a PC."
         )
         if len(lines) >= max(1, int(limit)):
@@ -533,7 +539,8 @@ def build_multi_pc_dm_note(
     traps_str: str,
     travel_hints: str,
     module_creation_prompt: str = "",
-    should_inject_creation_prompt: bool = False
+    should_inject_creation_prompt: bool = False,
+    *, road_note: str = "",
 ) -> str:
     """
     Build enhanced DM Note for multi-PC tabletop mode.
@@ -607,7 +614,7 @@ def build_multi_pc_dm_note(
     weather_line = weather_note(party_tracker_data.get("worldConditions", {}))  # TABLETOP MODE
     if weather_line:
         dm_note_parts.append(weather_line)
-    dm_note_parts.append(format_dm_note_place(authoritative_state_packet["place"]) + travel_hints)
+    dm_note_parts.append(road_note or format_dm_note_place(authoritative_state_packet["place"]) + travel_hints)
     dm_note_parts.append("")  # Blank line
     
     # --- MECHANICAL STATE SECTION ---
@@ -673,7 +680,7 @@ def build_multi_pc_dm_note(
         dm_note_parts.append("")
 
     # --- SCENE FOLLOWERS SECTION ---
-    scene_follower_lines = format_present_scene_followers(effective_location_id, module_name=effective_module_name)
+    scene_follower_lines = [] if road_note else format_present_scene_followers(effective_location_id, module_name=effective_module_name)
     if scene_follower_lines:
         dm_note_parts.append("--- SCENE FOLLOWERS PRESENT HERE ---")
         dm_note_parts.extend(scene_follower_lines)
@@ -700,7 +707,7 @@ def build_multi_pc_dm_note(
     resolved_map = world_conditions.get("resolvedHostilesByLocation", {})
     is_resolved_here = resolved_map.get(effective_location_id, False) if isinstance(resolved_map, dict) else False
     
-    if is_resolved_here:
+    if is_resolved_here and not road_note:
         dm_note_parts.append("Resolved Hostile State: Hostile guardian at this location has been appeased. Do not re-initiate this threat unless the party provokes it.")
     elif _room_lists_monsters(monsters_str):
         dm_note_parts.append("Monsters should be active threats per engagement rules.")

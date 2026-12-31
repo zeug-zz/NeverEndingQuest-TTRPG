@@ -556,6 +556,34 @@ class TestNarratorContractSourceGuards(unittest.TestCase):
         self.assertIn("committed bookkeeping correction narrated as already applied while actions are empty", content)
         self.assertIn("EXCEPT committed bookkeeping corrections", content)
 
+    def test_arrival_by_meaning_reason_survives_deconfliction(self):
+        """The arrival rule's reason wording must not be suppressed as a passed travel domain."""
+        from utils.validation_routing import (
+            apply_authoritative_domain_deconfliction,
+            build_authoritative_domain_handoff,
+        )
+
+        prompt_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "prompts", "validation", "validation_prompt_compressed.txt"
+        )
+        with open(prompt_path, "r") as f:
+            content = f.read()
+
+        advice = (
+            "add the transition action with newLocation set to that ID, "
+            "or leave the party here or on the way there."
+        )
+        self.assertIn("@ARRIVAL_BY_MEANING={", content)
+        self.assertIn(advice, content)
+        handoff = build_authoritative_domain_handoff(
+            {"valid": True, "reconciliation": "none"}, {"valid": True}, True
+        )
+        reason = "The reply leaves the party at Tern Chapel (A03): " + advice
+        outcome = apply_authoritative_domain_deconfliction(False, reason, handoff)
+        self.assertFalse(outcome["is_valid"])
+        self.assertEqual(outcome["reason"], reason)
+
     def test_validation_prompt_has_domain_scoped_deterministic_handoff(self):
         """Compressed validation prompt should define domain-scoped handoff fields."""
         prompt_path = os.path.join(

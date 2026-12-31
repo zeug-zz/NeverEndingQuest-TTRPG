@@ -81,3 +81,14 @@ Evidence goes in PR descriptions. The orchestrator owns the live verdict.
       copies, 1-PC and four-PC), `scripts/test_weaver_moves.py`,
       `scripts/test_world_weaver.py`, ASCII, diff check and
       `openspec validate v2-world-weaver --strict`; no live/model call.
+
+## 7. The enemy has a plan
+
+- [x] 7.1 Python-picked foe in the daily assessment, one step told until one
+      published proposal carries it, name and aim secrecy, Load/reset undo
+      (rulings `neq-b-the-foe-has-a-plan-20261231`,
+      `neq-b-foe-as-played-20261231`,
+      `neq-b-arrival-by-meaning-20261231` point 2). Verify:
+      `scripts/test_weaver_forces.py` (1-PC and four-PC), the other weaver test
+      files, ASCII, diff check and `openspec validate v2-world-weaver`; no
+      live/model call.

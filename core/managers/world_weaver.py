@@ -38,10 +38,13 @@ from utils.enhanced_logger import debug
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.location_context_hygiene import is_derived_location_context_message
 from utils.location_path_finder import RoomRef
+from utils.module_path_manager import ModulePathManager
 from utils.person_names import person_name  # TABLETOP MODE
 from utils.player_lines import player_line, split_player_block
 
 STATE_FILE = "modules/world_weaver.json"
+ROAD_TRAVEL_MINUTES = "240"  # TABLETOP MODE: shared road duration for narration and Python.
+_ROAD_WAIT_SECONDS = 5
 _MAX_RECORDS = 20
 _MAX_THREADS = 3
 _MAX_FIELD_CHARS = 200
@@ -95,6 +98,7 @@ _lock = threading.RLock()
 _generation = 0
 _job: Optional[threading.Thread] = None
 _waiting: Optional[tuple[str, str, threading.Thread]] = None
+_road_job: Optional[threading.Thread] = None
 # TABLETOP MODE: transient hearsay is never restored from a saved timeline.
 _pending_word: Optional[dict[str, Any]] = None
 # TABLETOP MODE: rooms left again while their job ran; its move is out of date.
@@ -196,11 +200,12 @@ def _save_state(state: dict[str, Any]) -> bool:
 
 def invalidate() -> None:
     """Stop any job already running from publishing."""
-    global _generation, _pending_word, _waiting, _offered_signs
+    global _generation, _pending_word, _waiting, _offered_signs, _road_job
     with _lock:
         _generation += 1
         _pending_word = None
         _waiting = None
+        _road_job = None
         _offered_signs = None
         _offered_places.clear()
 
@@ -317,7 +322,7 @@ def _parse_reply(content: Any, party_names: set[str], rooms: Optional[dict] = No
 def _publish(generation: int, key: str, departed_at: str,
              threads: Optional[list[dict[str, str]]], departed: dict[str, Any], people: dict,
              reply: dict, party_names: set[str], residents: Optional[set],
-             campaign: str, area: str, wants: dict) -> Optional[dict]:
+             campaign: str, area: str, wants: dict, stepped: bool) -> Optional[dict]:
     """Publish the weave and, when eligible, atomically reserve its assessment."""
     with _lock:
         if generation != _generation:
@@ -339,8 +344,12 @@ def _publish(generation: int, key: str, departed_at: str,
             departed["location"], reply, party_names,
             None if key == here or key in _left_again else residents, now)
         # TABLETOP MODE: a verdict mutates in place; only insertion credits a leaning.
-        if placed and wants and places.get(key) is not before and key in places:
+        inserted = placed and places.get(key) is not before and key in places
+        if inserted and wants:
             weaver_forces.credit(state, area, next(iter(wants)))
+        # TABLETOP MODE: one published proposal uses the foe's step up; saved with that publication.
+        if stepped and (inserted or any("goes_to" not in t or key not in _left_again for t in threads or [])):
+            state.setdefault("foes", {}).setdefault(departed["module"], {})["told"] = True
         day = now // 86400 if now is not None else None
         reserved = ((threads is not None or placed) and day is not None and _enabled()
                     and day > state.get("forceDay", day - 1)
@@ -372,20 +381,29 @@ def _publish(generation: int, key: str, departed_at: str,
 
 
 def _assess(call: Callable[..., Any], generation: int, area: str, snapshot: dict,
-            visit: str, departed: dict, rooms: dict) -> None:
+             visit: str, departed: dict, rooms: dict, candidates: list[str], foe: dict) -> None:
     held = [{"line": p["line"], "kind": p["kind"], "status": p["status"],
              "deed": p.get("deed", "")} for k, p in snapshot.get("places", {}).items() if k.startswith(area)]
-    content = call("world_weaver", weaver_forces.assessment(
-        visit, departed, rooms, held, snapshot.get("forces", {}).get(area, {})),
-                   allow_fallback=False)
+    # TABLETOP MODE: validate against exactly the names that survive context trimming.
+    earlier = snapshot.get("aims", {}).get(area, [])
+    rest = snapshot.get("aimRest", {})
+    messages = weaver_forces.assessment(visit, departed, rooms, held,
+        snapshot.get("forces", {}).get(area, {}), [
+            n for n in candidates if rest.get(n.casefold(), -1) < snapshot["forceDay"]], earlier, foe)
+    offered = json.loads(messages[1]["content"].rsplit("\n\nArea context:\n", 1)[1]).get("eligible names", [])
+    content = call("world_weaver", messages, allow_fallback=False)
     reply = _decode(content) if isinstance(content, str) and len(content) <= 16000 else None
     with _lock:
         state = _load_state() if generation == _generation else None
         if state is None or state["campaignId"] != snapshot["campaignId"]:
             return
-        forces = state.setdefault("forces", {})
-        if (updated := weaver_forces.standings(reply, forces.get(area, {}))) is not None:
-            forces[area] = updated
+        force_area = state.get("forces", {}).get(area, {})
+        updated = weaver_forces.standings(reply, force_area)
+        aimed = reply is not None and weaver_forces.update_aims(state, area, reply, offered, earlier)
+        if updated is not None:
+            state.setdefault("forces", {})[area] = updated
+        plotted = bool(foe) and weaver_forces.update_foe(state, departed["module"], reply)
+        if updated is not None or aimed or plotted:
             _save_state(state)
 
 
@@ -415,6 +433,23 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
             if state is None or state["campaignId"] != campaign:
                 return
             wants = weaver_forces.leanings(state, area)
+            aims = [a for a in state.get("aims", {}).get(area, []) if not a["over"]]
+        candidates, active = weaver_moves.aim_people(departed, roster, visit, {a["who"] for a in aims})
+        if private := [a for a in aims if a["who"] in active]:
+            instructions += weaver_forces.AIM_GUIDE
+            request += "\n\nPrivate aims: " + json.dumps(private, ensure_ascii=False)
+        # TABLETOP MODE: the foe's step, and whether the party has heard the name at the table.
+        foe = weaver_forces.find_foe(departed["module"], roster, state)
+        if foe and not foe.get("known") and foe["terms"][-1] in _words(visit).split():
+            with _lock:
+                state = _load_state() if generation == _generation else None
+                if state is None or state["campaignId"] != campaign:
+                    return
+                state.setdefault("foes", {}).setdefault(departed["module"], {})["known"] = foe["known"] = True
+                _save_state(state)
+        if stepped := "step" in foe and not foe.get("told"):
+            instructions += weaver_forces.FOE_GUIDE
+            request += "\n\nEnemy's step: " + json.dumps(foe["step"], ensure_ascii=False)
         if wants:
             instructions += weaver_forces.GUIDE
             request += "".join("\n\nleaning %s: %s" % pair for pair in zip("AB", wants.values()))
@@ -430,10 +465,17 @@ def _weave(generation: int, key: str, departed_at: str, request: str,
         reply = _decode(content)
         if reply is None:
             return
+        rendered = json.dumps(reply, ensure_ascii=False).casefold() if private or foe else ""
+        secrets = [a["wants"] for a in private] + [foe[k] for k in ("want", "step") if k in foe]
+        unlearnt = set(foe["terms"]) if foe and not foe.get("known") else set()
+        if (any(json.dumps(s.casefold(), ensure_ascii=False)[1:-1] in rendered for s in secrets)
+                or unlearnt & set(_words(re.sub(r"\\[nrt]", " ", rendered)).split())):
+            debug("WORLD_WEAVER: skipped proposal that told a private aim or name", category="world_weaver")
+            return
         snapshot = _publish(generation, key, departed_at, threads, departed, people,
-                            reply, party_names, held[2], campaign, area, wants)
+                            reply, party_names, held[2], campaign, area, wants, stepped)
         if snapshot is not None:
-            _assess(llm.call, generation, area, snapshot, visit, departed, rooms)
+            _assess(llm.call, generation, area, snapshot, visit, departed, rooms, candidates, foe)
     except Exception as exc:
         # Background boundary: players must see nothing, whatever failed.
         debug("WORLD_WEAVER: job skipped (%s)" % type(exc).__name__,
@@ -515,6 +557,148 @@ def _start_waiting(state: dict[str, Any]) -> None:
         _left_again.discard(key)
         _job = job
         job.start()
+
+
+# TABLETOP MODE: The road is a scene overlay, never a RoomRef; its note and clock stay aligned.
+def _road(state: dict, tracker: dict) -> dict:
+    road = state.get("road")
+    if not isinstance(road, dict) or road.get("from") != tracker.get("module"):
+        return {}
+    if not isinstance(road.get("to"), str) or not re.fullmatch(r"[A-Za-z0-9_ -]{1,100}", road["to"]) or type(road.get("shown")) is not bool:
+        return {}
+    stop = road.get("stop")
+    return road if isinstance(stop, str) and len(stop) <= 320 else {}
+
+
+def road_scene(tracker: dict) -> dict:
+    """Single road projection for the Narrator and validator."""
+    # TABLETOP MODE: wait before locking so _make_stop can publish.
+    job = _road_job
+    if job is not None and job.is_alive():
+        job.join(_ROAD_WAIT_SECONDS)
+    with _lock:
+        road = _road(_load_state() or {}, tracker)
+        if not road:
+            return {}
+        if not _enabled():
+            road["stop"] = ""
+        if not road["stop"] or road["shown"]:
+            from core.ai.action_handler import get_module_starting_location
+            location_id, road["arrival"], area_id, _ = get_module_starting_location(road["to"])
+            rooms = (safe_read_json(ModulePathManager(road["to"]).get_area_path(area_id)) or {}).get("locations", [])
+            seen = next((str(r.get("description", "")) for r in rooms if r.get("locationId") == location_id), "")
+            road["sight"] = " ".join(seen.split()).split(". ")[0][:240].rstrip(".")
+        return road
+
+
+def road_note(road: dict, tracker: dict) -> str:
+    world = tracker["worldConditions"]
+    if road["stop"] and not road["shown"]:
+        stage = ("If they turn back, they have met nobody; do not mention or hint at this stop. Otherwise, "
+                 "this reply brings them to this stop and no further; tell it in your own words: " + road["stop"])
+        return (f'On the road between {road["from"]} and {road["to"]}. '
+                f'{stage} Go on: updatePartyTracker module="{road["to"]}". '
+                f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
+                "or another known room in the origin module. No combat or travel updateTime.")
+
+    arrival_minutes = (int(world["time"][:2]) * 60 + int(world["time"][3:5]) + int(ROAD_TRAVEL_MINUTES)) % 1440
+    stage = f'The party is at this stop: {road["stop"]}\n' if road["stop"] else ""
+    go_on = (f'Go on (only if the player explicitly says to go on): this reply tells the rest of the way '
+             f'and the ARRIVAL at {road["arrival"]}. The clock then reads '
+             f'{arrival_minutes // 60:02d}:{arrival_minutes % 60:02d}; '
+             f'tell the time of day in words, never the digits. {road["sight"]}.')
+    if road["stop"]:
+        go_on += (" Whoever waits at the stop stays, and what they asked stays open; do not imply an "
+                  "escort or close a request unless the player's own words explicitly accept it or bring "
+                  "them along.")
+    return (f'On the road between {road["from"]} and {road["to"]}. {stage}'
+            "Stay here (default): anything but an explicit choice to go on or turn back means they stay here; "
+            "answer here by whoever is here. No travel action.\n"
+            f'{go_on} updatePartyTracker module="{road["to"]}" only in this choice.\n'
+            f'Turn back: transitionLocation to {world["currentLocation"]} ({world["currentLocationId"]}), '
+            "or another known room in the origin module. No combat or travel updateTime.")
+
+
+def _make_stop(origin: str, target: str, visit: str, roster: dict) -> None:
+    from utils.llm_router import llm
+    try:
+        objectives = {}
+        for module in (origin, target):
+            path = ModulePathManager(module.replace(" ", "_")).get_plot_path()
+            plot = safe_read_json(path if os.path.isfile(path) else path.replace(".json", "_BU.json")) or {}
+            objectives[module] = str(plot.get("mainObjective", ""))[:1600]
+        with _lock:
+            if _road_job is not threading.current_thread():
+                return
+        reply = _decode(llm.call("world_weaver", [
+            {"role": "system", "content": 'Return JSON {"stop":"..."}: one player-facing roadside scene, '
+             "at most 320 characters, between the two places on the open road, never at or in a known place. A known person in the scene has come out to the road. Write from their promise or loose end; failing that, a deed of theirs seen from outside; the next objective only if neither gives anything. Give the party "
+             "someone or something to deal with or pass by. The roster is the whole party: speak to or name nobody else as one of them. Whoever they meet is someone outside it. A promise made by an absent companion still counts. A threat is not required; no fight or state changes."},
+            {"role": "user", "content": f"They just left {origin} for {target}.\n" + json.dumps({"objectives": objectives, "visit": visit, "roster": roster})},
+        ], allow_fallback=False))
+        stop = (reply or {}).get("stop")
+        if not isinstance(stop, str) or not stop.strip() or len(stop) > 320:
+            return
+        with _lock:
+            state = _load_state() if _road_job is threading.current_thread() else None
+            if state and (road := _road(state, {"module": origin})) and road["to"] == target:
+                road["stop"] = " ".join(stop.split())
+                _save_state(state)
+    except Exception as exc:
+        debug("WORLD_WEAVER: road job skipped (%s)" % type(exc).__name__, category="world_weaver")
+
+
+def _clear_road(state: dict) -> None:
+    global _waiting, _road_job
+    if _waiting and _waiting[2] is _road_job:
+        _waiting = None
+    _road_job = None
+    state.pop("road", None)
+    _save_state(state)
+
+
+def finish_road_turn(tracker: dict, shown: dict | None = None) -> None:
+    """Cancel after an existing move, or mark the projected stop as shown."""
+    with _lock:
+        road = _road(state := _load_state() or {}, tracker)
+        if road and shown is None:
+            _clear_road(state)
+        elif road and road == shown and road["stop"] and not road["shown"]:
+            road["shown"] = True
+            _save_state(state)
+
+
+def road_step(tracker: dict, target: str, history: list[dict], scene: dict | None = None) -> tuple[bool, bool]:
+    """Return (hold module change, road owns the clock)."""
+    global _waiting, _road_job
+    with _lock:
+        state = _load_state()
+        if state is None:
+            return False, False
+        if "road" in state:
+            if scene and scene["to"] == target and scene["stop"] and not scene["shown"]:
+                return True, True
+            _clear_road(state)
+            return False, True
+        origin = tracker.get("module", "")
+        if (not _enabled() or state["jobsUsed"] >= model_config.WORLD_WEAVER_MAX_JOBS_PER_CAMPAIGN
+                or not all(isinstance(s, str) and re.fullmatch(r"[A-Za-z0-9_ -]{1,100}", s) for s in (origin, target))):
+            return False, False
+        state["road"] = {"from": origin, "to": target, "stop": "", "shown": False}
+        if not _save_state(state):
+            return False, False
+        past = "\n".join(t for m in history if (t := str(m.get("content"))).startswith("=== LOCATION SUMMARY ==="))
+        visit = past[-24000:] + "\n" + _visit_text(history, "")  # Promises live in the summaries.
+        from utils.multi_pc_dm_note import format_present_scene_followers
+        roster = {key: [member.get("name") if isinstance(member, dict) else member for member in tracker.get(key, [])]
+                  for key in ("partyMembers", "partyNPCs")}
+        roster["traveling scene followers"] = format_present_scene_followers(
+            (tracker.get("worldConditions") or {}).get("currentLocationId", ""),
+            module_name=origin, traveling_only=True)
+        _road_job = threading.Thread(target=_make_stop, args=(origin, target, visit, roster), daemon=True)
+        _waiting = (state["campaignId"], "", _road_job)
+        _start_waiting(state)
+        return True, True
 
 
 # TABLETOP MODE: game thread, between turns. One game hour, party in neither room;

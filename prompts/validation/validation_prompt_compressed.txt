@@ -19,6 +19,14 @@ CRITICAL: Actually PARSE the JSON in the assistant response. Do NOT hallucinate 
   7:combat_initiation: createEncounter IMMEDIATELY at commitment point
 }
 
+@ARRIVAL_BY_MEANING={
+  check: Part of priority 3. Compare where the assistant reply leaves the party with the current location. If the reply has the party at or in another known place and that same reply has no transitionLocation: INVALID.
+  fail_reason: Name that place and its ID (only if the context gives one), then say: add the transition action with newLocation set to that ID, or leave the party here or on the way there. Do not write the words transitionLocation or updateTime in this reason; a code filter would discard the failure.
+  valid_stay: A place only named, planned, seen or heard from afar, or approached; one person sent ahead; a spot within the current place; a stop on the road between places.
+  invalid_example: Current location Millbrook Ford. "The party ducks under the lintel of Tern Chapel and drops their packs beside the font." No move action -> INVALID.
+  valid_example: Current location Millbrook Ford. "The roof of Tern Chapel shows above the alders. The party halts short of it to share bread." No move action -> VALID.
+}
+
 @PEOPLE={
   rule: Invention comes first. Accept people the players mention or introduce, unnamed or newly named minor people, townsfolk, rumours and memories. A name missing from the character lists is not an error. When in doubt, accept.
   flag_only: A clear contradiction: a known NPC with a changed identity; a known NPC present where the state says they cannot be; a dead character acting alive; or an invented person treated as a party member, a combatant or a holder of authored quest facts without the required action.
@@ -28,7 +36,7 @@ CRITICAL: Actually PARSE the JSON in the assistant response. Do NOT hallucinate 
 @TRANSITION_NOTE={
   prevalidation: Travel requests checked by transition intelligence agent BEFORE your response
   handled_by_agent: Path validation and encounter blocking handled by transition intelligence agent
-  validator_role: Only check action format correctness, not path validity
+  validator_role: Only check action format correctness, not path validity; a missing move is still judged by @ARRIVAL_BY_MEANING
   keep_checking: Same-location transitions (X01->X01) still invalid
 }
 
@@ -204,7 +212,7 @@ CRITICAL: Actually PARSE the JSON in the assistant response. Do NOT hallucinate 
    payload_v1_domains: [travel_state_sync, npc_state_sync, mechanics_precheck]
    domain_fields: [passed, authoritative, reconciled, mode, reason, required_action]
    summary_fields: [all_authoritative_domains_passed, authoritative_failures, reconciled_domains]
-   pass_rule: If an authoritative domain has passed, LLM validator MUST NOT fail solely on that domain.
+   pass_rule: If an authoritative domain has passed, LLM validator MUST NOT fail solely on that domain. A passed travel_state_sync does not cover @ARRIVAL_BY_MEANING.
    mixed_rule: If validator complaint includes unreconciled domain(s), keep failure for remaining domain(s).
    fail_rule: If authoritative domain failed deterministically, validator MUST keep failure and not override to valid.
 }

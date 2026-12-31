@@ -515,7 +515,7 @@ def finish_leftover_departures() -> None:
 
 def handle_location_transition(
     origin: RoomRef, destination: RoomRef, *, defer_departure: bool = False,
-    last_heard: str = "",
+    last_heard: str = "", skip_departure: bool = False,
 ) -> str | None:
     """Commit the room selected by travel authority, never re-resolve a bare ID."""
     # TABLETOP MODE: Validate the tracker origin and load the exact resolved room.
@@ -549,7 +549,7 @@ def handle_location_transition(
 
     if current_location_info:
         # TABLETOP MODE: written before the departure rewrite reads the area.
-        if last_heard:
+        if last_heard and not skip_departure:  # TABLETOP MODE: Road talk is not a room visit.
             current_location_info[LAST_HEARD_KEY] = last_heard
             if not safe_write_json(path_manager.get_area_path(current_area_id), current_area_data):
                 warning("FILE_OP: Could not record what was last heard here", category="location_transitions")
@@ -562,7 +562,7 @@ def handle_location_transition(
 
         # TABLETOP MODE: reconcile and summarize the place being LEFT, now or
         # behind the arrival text.
-        _clean_up_departure(
+        if not skip_departure: _clean_up_departure(
             current_area_id, current_location_info, origin.module,
             current_location, new_location, defer_departure,
         )

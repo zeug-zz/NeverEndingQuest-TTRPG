@@ -405,12 +405,13 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
                     "entity_type": "npc",
                     "source_entity_slug": "thorn_touched_dryad_sylara",
                     "current_location": "LOC01",
+                    "disposition": "following",
                     "visible_in_strip": True,
                 }
             ]
         )
 
-        from scripts.test_prompt_assembly_goldens import _run_live_note_case
+        from scripts.test_prompt_assembly_goldens import _run_live_note_case, main
 
         projected_lines = []
         for party_size in (1, 4):
@@ -426,6 +427,13 @@ class TestSceneFollowerDMNoteProjection(unittest.TestCase):
 
         self.assertEqual(projected_lines[0], projected_lines[1])
         self.assertEqual(len(projected_lines[0]), 1)
+
+        road = {"from": "Prompt_Assembly_Golden", "to": "Next", "stop": "A cart waits.", "shown": False}
+        with patch.object(main.world_weaver, "road_scene", return_value=road):
+            for party_size in (1, 4):
+                dm_note = _run_live_note_case(party_size, self, on_road=True)
+                self.assertIn("On the road between", dm_note)
+                self.assertEqual(dm_note.count("Thorn-Touched Dryad Sylara"), 1)
 
         self._write_store([])
         solo_note_without_followers = _run_live_note_case(1, self)
@@ -593,6 +601,82 @@ class TestAuthoritativePacketSceneFollowers(unittest.TestCase):
             projected_followers[0][0]["entity_id"],
             "thorn_touched_dryad_sylara",
         )
+
+
+class _chdir:
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        self.old = os.getcwd()
+        os.chdir(self.path)
+
+    def __exit__(self, *exc):
+        os.chdir(self.old)
+
+
+class TestRecentFightGrounding(unittest.TestCase):
+    """A foe this module recorded fighting here within 24 game hours is grounded."""
+
+    SUMMARY = "The party beat the Collector and bound him."
+
+    def setUp(self):
+        from core.ai import action_handler
+
+        self.resolve = action_handler._resolve_scene_follower_grounding
+        temp = self.enterContext(tempfile.TemporaryDirectory(prefix="fight_ground_", dir=os.path.join(REPO_ROOT, "tmp")))
+        self.enterContext(_chdir(temp))
+        store_path = follower_state.FOLLOWER_STORE_PATH
+        follower_state.FOLLOWER_STORE_PATH = os.path.join(temp, "scene_followers.json")
+        self.addCleanup(setattr, follower_state, "FOLLOWER_STORE_PATH", store_path)
+
+    def _setup(self, creatures=None, encounter_id="RO06-E6", day=6, room="RO06", summary=None, module="Mod_A"):
+        if creatures is None:
+            creatures = [{"name": "Collector", "type": "enemy", "status": "unconscious"}]
+        loc = {"locationId": room, "encounters": [{
+            "encounterId": encounter_id, "summary": self.SUMMARY if summary is None else summary,
+            "worldConditions": {"year": 1492, "month": "Springmonth", "day": day, "time": "16:01:00"}}]}
+        os.makedirs(f"modules/{module}/areas", exist_ok=True)
+        os.makedirs("modules/encounters", exist_ok=True)
+        safe_write_json(f"modules/{module}/areas/RO001.json", {"locations": [loc]})
+        safe_write_json("modules/encounters/encounter_RO06-E6.json", {"encounterId": "RO06-E6", "creatures": creatures})
+
+    def _ground(self, name="Collector", pcs=1, module="Mod_A", location="RO06", params=None):
+        tracker = {"module": module, "partyMembers": [{"name": f"Pc{i}"} for i in range(pcs)], "partyNPCs": [],
+                   "worldConditions": {"currentAreaId": "RO001", "currentLocationId": location,
+                                       "year": 1492, "month": "Springmonth", "day": 6, "time": "18:00:00"}}
+        return self.resolve(name, tracker, {}, params or {})
+
+    def test_recent_fight_foe_is_grounded_for_one_and_four_pcs(self):
+        self._setup()
+        for pcs in (1, 4):
+            result = self._ground(pcs=pcs, name="collector")
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((result["entity_name"], result["entity_type"], result["source"]),
+                             ("Collector", "monster", "module_monster"))
+
+    def test_unknown_other_module_other_room_and_parameters_are_refused(self):
+        self._setup()
+        for pcs in (1, 4):
+            self.assertFalse(self._ground(name="Stranger", pcs=pcs)["ok"])
+            self.assertFalse(self._ground(pcs=pcs, module="Mod_B")["ok"])
+            self.assertFalse(self._ground(pcs=pcs, location="RO07")["ok"])
+        self.assertFalse(self._ground(name="Stranger", params={"encounterId": "RO06-E6"})["ok"])
+
+    def test_old_dead_unrecorded_unmentioned_and_inexact_are_refused(self):
+        cases = [
+            {"day": 4},
+            {"creatures": [{"name": "Collector", "type": "enemy", "status": "dead"}]},
+            {"encounter_id": "RO06-E9"},
+            {"summary": "Someone else was beaten."},
+            {"creatures": [{"name": "Collector_1", "type": "enemy", "status": "alive"}]},
+            {"creatures": [{"name": "Collector", "type": "npc", "status": "alive"}]},
+            {"creatures": [{"name": "Collector", "type": "enemy", "status": "alive"}] * 2},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                self._setup(**case)
+                self.assertFalse(self._ground()["ok"])
 
 
 class TestFollowerImportSafety(unittest.TestCase):

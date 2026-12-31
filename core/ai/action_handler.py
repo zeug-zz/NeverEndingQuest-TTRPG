@@ -61,7 +61,7 @@ from datetime import datetime
 from typing import Dict, Any
 from openai import OpenAI
 import config
-from core.managers import after_move  # TABLETOP MODE: travel publication barrier
+from core.managers import after_move, world_weaver  # TABLETOP MODE: travel
 from core.managers.location_manager import get_location_data
 from utils.module_path_manager import ModulePathManager
 from updates.plot_update import normalize_plot_status, update_plot
@@ -579,6 +579,28 @@ def _party_npc_update_error(message: str, reason: str) -> Dict[str, Any]:
     }
 
 
+def _recent_fight_foe_name(wanted: str, world: Dict[str, Any], module_name: str) -> str:
+    from core.validation.character_effects_validator import AICharacterEffectsValidator
+    to_time = AICharacterEffectsValidator.game_time_to_datetime
+    paths = ModulePathManager(module_name.replace(" ", "_"))
+    try:
+        records = (
+            rec for loc in safe_json_load(paths.get_area_path(world["currentAreaId"]))["locations"]
+            if loc["locationId"] == world["currentLocationId"] for rec in loc.get("encounters", [])
+        )
+        for rec in records:
+            age = (to_time(None, world) - to_time(None, rec["worldConditions"])).total_seconds()
+            if 0 <= age <= 86400 and wanted in rec["summary"].casefold():
+                roster = safe_json_load(paths.get_encounter_path_from_id(rec["encounterId"]))["creatures"]
+                foes = [c["name"] for c in roster if c.get("type") == "enemy"
+                        and c.get("status") != "dead" and c["name"].casefold() == wanted]
+                if len(foes) == 1:
+                    return foes[0]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    return ""
+
+
 def _resolve_scene_follower_grounding(
     requested_name: str,
     party_tracker_data: Dict[str, Any],
@@ -674,7 +696,12 @@ def _resolve_scene_follower_grounding(
         module_npc_authored = True
 
     if not module_resolved:
-        return {"ok": False, "reason": "unresolved_entity"}
+        # TABLETOP MODE: A foe this module recorded fighting here just now is known to Python.
+        world = party_tracker_data.get("worldConditions") or {}
+        normalized_name = module_name and _recent_fight_foe_name(normalized_name.casefold(), world, module_name)
+        if not normalized_name:
+            return {"ok": False, "reason": "unresolved_entity"}
+        module_monster_authored = True
 
     matched_name = find_character_file_fuzzy(requested_name)
     exact_character_file_ref = ""
@@ -1387,7 +1414,7 @@ def _settle_departures_before_move(
     return None
 
 
-def process_action(action, party_tracker_data, location_data, conversation_history, *, allow_missing_inventory: bool = False):
+def process_action(action, party_tracker_data, location_data, conversation_history, *, allow_missing_inventory: bool = False, road=None):
     """Process an action based on its type
 
     Returns:
@@ -2137,6 +2164,9 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
         origin = RoomRef.from_tracker(party_tracker_data)
         current_location_id = origin.location_id
         current_area_id = origin.area_id
+        if new_location_name_or_id == current_location_id and world_weaver.road_scene(party_tracker_data):
+            world_weaver.finish_road_turn(party_tracker_data)
+            return create_return(response_data={"road_clock": True})
 
         # Use the global location graph for validation fallbacks.
         from main import location_graph
@@ -2256,13 +2286,17 @@ def process_action(action, party_tracker_data, location_data, conversation_histo
                     status="error", needs_update=False, response_data={"error_message": barrier_error},
                 )
 
+        road_departure = bool(world_weaver.road_scene(party_tracker_data))  # TABLETOP MODE
         transition_prompt = location_manager.handle_location_transition(
             # TABLETOP MODE: the place left is cleaned up behind the arrival.
             origin, destination, defer_departure=True,
             last_heard=location_manager.last_heard_narration(conversation_history),
+            **({"skip_departure": True} if road_departure else {}),
         )
 
         if transition_prompt:
+            if road_departure:
+                world_weaver.finish_road_turn(party_tracker_data)
             # Get the new location ID from party tracker after transition
             # The location manager updates party_tracker.json before we get here
             try:
@@ -2994,6 +3028,12 @@ Please use a valid location that exists in the current area ({current_area_id}) 
             # Check if module is being changed
             new_module = parameters.get("module")
             if new_module and new_module != current_module:
+                # TABLETOP MODE: Road turns leave the module and room tracker untouched.
+                hold, road_clock = world_weaver.road_step(current_party_data, new_module, conversation_history, road)
+                if hold:
+                    return create_return(response_data={"road_clock": True})
+                if road and road["to"] == new_module:  # Arrive where the note said.
+                    parameters = {k: v for k, v in parameters.items() if k not in ("currentLocationId", "currentLocation", "currentAreaId", "currentArea")}
                 # TABLETOP MODE: Commit outgoing work before the module archive replaces history.
                 barrier_error = _settle_departures_before_move(conversation_history)
                 if barrier_error:
@@ -3142,6 +3182,8 @@ Please use a valid location that exists in the current area ({current_area_id}) 
 
             # TABLETOP MODE: Move followers only after the new module and room are committed.
             if new_module and new_module != current_module and current_module != "Unknown":
+                if road_clock:
+                    update_world_time(world_weaver.ROAD_TRAVEL_MINUTES)
                 from utils.scene_follower_state import sync_traveling_followers_to_location
 
                 follower_sync = sync_traveling_followers_to_location(
@@ -3173,7 +3215,7 @@ Please use a valid location that exists in the current area ({current_area_id}) 
                 print(f"DEBUG: [Module Transition] Returning with pending_archive flag")
                 return create_return(
                     needs_update=needs_conversation_history_update,
-                    response_data={"pending_archive": pending_archive},
+                    response_data={"pending_archive": pending_archive, **({"road_clock": True} if road_clock else {})},
                 )
 
         except Exception as e:
