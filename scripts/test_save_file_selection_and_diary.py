@@ -55,6 +55,7 @@ SAVED_ESSENTIAL = {
     f"{BASE}/encounters/e1.json",
     f"{BASE}/portraits/aria.png",
     "modules/Other_Mod/portraits/old_friend.png",
+    "modules/Other_Mod/areas/b1.json",
     "modules/campaign.json",
     "modules/world_registry.json",
     "modules/effects_tracker.json",
@@ -82,7 +83,6 @@ NEVER_SAVED = {
     f"{BASE}/saved_games/save_old/characters/aria.json",
     "characters/test_scratch/x.json",
     "characters/aria.json.bak",
-    "modules/Other_Mod/areas/b1.json",
     "data/unrelated.json",
     "notes.md",
 }

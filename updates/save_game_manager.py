@@ -299,6 +299,11 @@ class SaveGameManager:
         # Add active encounter files using glob
         encounter_files = glob.glob("modules/encounters/encounter_*.json")
         essential_files.extend(encounter_files)
+
+        # TABLETOP MODE: what play changes in any installed module belongs to the timeline
+        module_states = glob.glob("modules/*/module_plot.json") + glob.glob("modules/*/player_quests_*.json")
+        module_states += [p for p in glob.glob("modules/*/areas/*.json") if not p.endswith("_BU.json")]
+        essential_files.extend(p.replace("\\", "/") for p in module_states)
         
         return essential_files
     
@@ -517,6 +522,7 @@ class SaveGameManager:
             "description": description,
             "save_mode": save_mode,
             "module": self.current_module or "Unknown",
+            "module_states": True,  # TABLETOP MODE: every module's live state is in the save
             # TABLETOP MODE: Worldline lineage fields
             "save_id": save_id,
             "worldline_id": lineage_info["worldline_id"],
@@ -1815,6 +1821,13 @@ class SaveGameManager:
             # TABLETOP MODE: a save from before the store was saved has none; keep the running one.
             if not os.path.isfile(os.path.join(save_path, FOLLOWER_STORE_PATH)):
                 info("FILE_OP: Save has no scene follower store; keeping the current one", category="save_game")
+
+            # TABLETOP MODE: a quest list made after the save goes; it is rebuilt from the plot.
+            if metadata.get("module_states"):
+                for plot in Path(save_path).glob("modules/*/module_plot.json"):
+                    for quests in Path("modules", plot.parent.name).glob("player_quests_*.json"):
+                        if not Path(save_path, quests).is_file():
+                            quests.unlink()
 
             # Now restore files from save
             restored_files = []
