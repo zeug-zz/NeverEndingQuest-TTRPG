@@ -400,11 +400,12 @@ class TestOneMovementRule(unittest.TestCase):
 
 class TestNamedDepartureArrival(unittest.TestCase):
     LOCATIONS = [
-        {"id": "A01", "name": "Hilltop", "connectivity": ["A02", "A04"]},
+        {"id": "A01", "name": "Hilltop", "connectivity": ["A02", "A04", "A06"]},
         {"id": "A02", "name": "Stone Bridge", "connectivity": ["A01", "A03"]},
         {"id": "A03", "name": "Room 3: Archer's Keep", "connectivity": ["A02"]},
         {"id": "A04", "name": "Mill Yard", "connectivity": ["A01"]},
         {"id": "A05", "name": "Lost Shrine", "connectivity": []},
+        {"id": "A06", "name": "Scout's Watch", "connectivity": ["A01"]},
     ]
     LINE = '[Rook]: Rook puts away the map and says, "I know the road." The party sets out for Archer\u2019s Keep.'
     STOP = "Mara drives the wagon up the lane to Archer's Keep gate and brings it to a stop in the courtyard."
@@ -419,17 +420,12 @@ class TestNamedDepartureArrival(unittest.TestCase):
             if a["action"] == "updatePartyTracker"
         ]
 
-    def test_named_setout_can_arrive_or_reach_an_adjacent_step_on_the_route(self):
-        for narration, location_id in (
-            (self.STOP, "A03"),
-            ("You arrive at Archer's Keep.", "A03"),
-            ("The party arrives at Stone Bridge.", "A02"),
-        ):
-            with self.subTest(narration=narration):
-                self.assertEqual(self._moves(narration), [location_id])
+    def test_named_setout_moves_on_direct_arrival_like_any_go_line(self):
+        self.assertEqual(self._moves("You arrive at Archer's Keep."), ["A03"])
         self.assertEqual(self._moves(
-            self.STOP, "We move out making for Archer's Keep at once."
+            "You arrive at Archer's Keep.", "We move out making for Archer's Keep at once."
         ), ["A03"])
+        self.assertEqual(self._moves(self.STOP), [])
 
     def test_named_setout_does_not_turn_mentions_or_detours_into_arrivals(self):
         for narration in (
@@ -440,8 +436,6 @@ class TestNamedDepartureArrival(unittest.TestCase):
             f"\u2018{self.STOP}\u2019",
             f"Perhaps {self.STOP}",
             self.STOP.replace("drives", "never drives"),
-            "You arrive at Archer's Keep?",
-            "You arrive at Mill Yard.",
             "You arrive at Archer's Keep or Stone Bridge.",
         ):
             with self.subTest(narration=narration):
@@ -454,9 +448,15 @@ class TestNamedDepartureArrival(unittest.TestCase):
         ):
             with self.subTest(line=line):
                 self.assertEqual(self._moves(self.STOP, line), [])
+
+    def test_go_line_then_named_setout_moves_on_any_arrival_wording(self):
         self.assertEqual(self._moves(
-            "You arrive at Lost Shrine.", "The party sets out for Lost Shrine."
-        ), [])
+            "You arrive in the Scout's Watch courtyard as the lamps are lit.",
+            "Let's go to Scout's Watch. We set out for Scout's Watch",
+        ), ["A06"])
+        self.assertEqual(self._moves(
+            "You reach Scout's Watch.", "The party sets out for Scout's Watch."
+        ), ["A06"])
 
     def test_explicit_location_actions_win_over_named_setout(self):
         for action in (

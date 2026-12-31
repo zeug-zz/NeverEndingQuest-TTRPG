@@ -313,8 +313,6 @@ def _is_module_graph_reachable(
     destination_id: str,
     current_location_id: str,
     known_locations: List[Dict[str, Any]],
-    *,
-    avoid_id: str = "",
 ) -> bool:
     """Return True when destination is reachable via authored module topology graph."""
     if not destination_id or not current_location_id or not known_locations:
@@ -336,7 +334,7 @@ def _is_module_graph_reachable(
     if current_location_id not in adjacency or destination_id not in adjacency:
         return False
 
-    visited: Set[str] = {current_location_id, avoid_id}
+    visited: Set[str] = {current_location_id}
     queue: List[str] = [current_location_id]
     while queue:
         current = queue.pop(0)
@@ -731,44 +729,6 @@ def _named_setout_destination(user_input: str, catalog: Dict[str, Dict[str, str]
     return catalog.get(match[1], {}).get("id", "") if match else ""
 
 
-def _narrates_named_setout_arrival(narration: str, location_name: str) -> bool:
-    """Require direct arrival or a vehicle brought to a stop inside the named gate."""
-    name = re.escape(location_name)
-    arrival = (
-        rf"(?:you|we|the party) (?:arrives? at|reaches|reach|enters?|steps? into) (?:the )?{name}"
-    )
-    vehicle_stop = (
-        r"(?:\w+ ){1,3}drives? the (?:wagon|cart|carriage|coach|team) up (?:\w+ ){0,6}"
-        rf"to (?:the )?{name}(?: s)? gate and (?:hauls?|brings?|pulls?) (?:it|them) "
-        r"to a stop in (?:an?|the) (?:\w+ ){0,3}(?:yard|courtyard)"
-    )
-    for sentence in re.split(r"(?<=[.!?])(?=\s|$)|\n+", _without_quoted_speech(narration)):
-        words = _normalize_text(sentence)
-        if sentence.rstrip().endswith("?") or re.search(
-            r"\b(?:if|unless|maybe|perhaps|never|not|cannot)\b", words
-        ):
-            continue
-        if re.fullmatch(rf"(?:{arrival}|{vehicle_stop})", words):
-            return True
-    return False
-
-
-def _is_named_route_step(
-    origin_id: str, reached_id: str, requested_id: str, locations: List[Dict[str, Any]],
-) -> bool:
-    """A next stop must be adjacent and lead onward without backtracking to origin."""
-    if reached_id == requested_id:
-        return _is_module_graph_reachable(requested_id, origin_id, locations)
-    origin = next(
-        (room for room in locations if isinstance(room, dict) and room.get("id") == origin_id),
-        {},
-    )
-    neighbors = origin.get("connectivity")
-    return isinstance(neighbors, list) and reached_id in neighbors and _is_module_graph_reachable(
-        requested_id, reached_id, locations, avoid_id=origin_id,
-    )
-
-
 def evaluate_narrated_location_arrival_decision(
     response_json: Dict[str, Any],
     user_input: str,
@@ -795,8 +755,7 @@ def evaluate_narrated_location_arrival_decision(
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     mentions = _extract_location_mentions(normalized_narration, list(location_catalog.keys()))
-    arrival_check = _narrates_named_setout_arrival if requested_id else _narrates_arrival_at
-    if len(mentions) != 1 or not arrival_check(narration, next(iter(mentions))):
+    if len(mentions) != 1 or not _narrates_arrival_at(narration, next(iter(mentions))):
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     candidate_ids: List[str] = []
@@ -812,11 +771,6 @@ def evaluate_narrated_location_arrival_decision(
         return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
 
     destination_id = unique_ids[0]
-    if requested_id and not _is_named_route_step(
-        current_location_id, destination_id, requested_id, module_locations or [],
-    ):
-        return {"valid": True, "inferred_actions": [], "reconciliation": "none"}
-
     destination_entry = None
     for _, entry in location_catalog.items():
         if str(entry.get("id", "") or "").strip() == destination_id:
