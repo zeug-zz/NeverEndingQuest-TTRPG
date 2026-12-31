@@ -15,6 +15,7 @@ from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from utils.deterministic_mechanics_precheck import has_explicit_bookkeeping_correction_claim
 from utils.inventory_possession_authority import is_possession_query_turn
+from utils.travel_state_sync_guard import _asks_to_go, _build_location_catalog, _named_setout_destination
 
 
 HIGH_RISK_ACTIONS = {
@@ -317,6 +318,7 @@ def should_skip_llm_validation(
     reconciled_domains: Optional[List[str]] = None,
     user_input: str = "",
     possession_checked: bool = False,
+    known_location_names: Optional[List[str]] = None,
 ) -> Tuple[bool, str]:
     """Conservative skip decision for low-risk turns.
 
@@ -331,6 +333,12 @@ def should_skip_llm_validation(
         if not possession_checked:
             return (False, "requires_possession_authority_check")
         return (False, "possession_query_turn")
+
+    # TABLETOP MODE: setting out with no move may narrate an arrival; let the validator judge it.
+    if known_location_names and "transitionLocation" not in _extract_action_names(response_json):
+        catalog = {key: {"id": key} for key in _build_location_catalog(None, known_location_names)}
+        if _named_setout_destination(user_input, catalog) or _asks_to_go(user_input, list(catalog)):
+            return (False, "setting_out_without_move")
 
     if isinstance(reconciled_domains, list) and reconciled_domains:
         action_names = _extract_action_names(response_json)
