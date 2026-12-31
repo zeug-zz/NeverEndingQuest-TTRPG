@@ -47,6 +47,7 @@ from utils.encoding_utils import safe_json_load
 from utils.enhanced_logger import error, info, warning
 from utils.file_operations import safe_read_json, safe_write_json
 from utils.module_path_manager import ModulePathManager
+from utils.pronouns import normalize_pronouns
 from utils.repo_paths import safe_child_name
 
 # TABLETOP MODE: Party transition memory for retirement/return lifecycle
@@ -54,6 +55,11 @@ from core.memory.party_transition_memory import (
     build_return_memory_pack,
     record_pc_retirement,
     record_pc_return,
+)
+
+
+_PRONOUNS_VALIDATION_ERROR = (
+    "Use up to 40 characters: letters, spaces, slashes, apostrophes, commas, and hyphens."
 )
 
 
@@ -1022,6 +1028,11 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
         """Manually create a character from form data and add to party."""
         try:
             data = request.get_json(silent=True) or {}
+            # TABLETOP MODE: Validate before auditing or writing a new sheet.
+            try:
+                pronouns = normalize_pronouns(data.get('pronouns', ''))
+            except (TypeError, ValueError):
+                return jsonify({'error': _PRONOUNS_VALIDATION_ERROR}), 400
             name = data.get('name')
             if not name:
                 return jsonify({'error': 'Character name is required'}), 400
@@ -1037,6 +1048,7 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
                 "class": data.get('class', 'Fighter'),
                 "alignment": str(data.get('alignment', 'neutral')).strip().lower(),
                 "background": data.get('background', 'Adventurer'),
+                "pronouns": pronouns,
                 "status": "alive",
                 "condition": "none",
                 "condition_affected": [],
@@ -1197,6 +1209,11 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
         """Update an existing character from form data (deterministic edit, no LLM)."""
         try:
             data = request.get_json(silent=True) or {}
+            # TABLETOP MODE: Validate supplied pronouns before loading or auditing the sheet.
+            try:
+                pronouns = normalize_pronouns(data['pronouns']) if 'pronouns' in data else None
+            except (TypeError, ValueError):
+                return jsonify({'error': _PRONOUNS_VALIDATION_ERROR}), 400
             character_name = data.get('character_name')
             if not character_name:
                 return jsonify({'error': 'Character name is required'}), 400
@@ -1213,6 +1230,8 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
             # Merge form fields onto existing payload
             # Only update mapped Roll Your Own fields, preserve non-targeted nested structures
             merged_char = deepcopy(existing_char)
+            if pronouns is not None:
+                merged_char['pronouns'] = pronouns
             
             # Identity (except name - keep identity stable)
             merged_char['race'] = data.get('race', merged_char.get('race', 'Human'))

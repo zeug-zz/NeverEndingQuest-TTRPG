@@ -20,7 +20,10 @@ import os
 import re
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
+
+from flask import Flask
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -500,6 +503,39 @@ class TestCharacterSheetEditUIContracts(unittest.TestCase):
         self.assertIn('autocomplete="off"', attacks_section,
                       "quick-create-attacks should have autocomplete=\"off\"")
 
+    def test_pronouns_field_contract_is_present_in_both_forms(self):
+        html_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "web", "templates", "partials", "character_tabs.html"
+        )
+        with open(html_path, 'r', encoding='utf-8') as f:
+            source = f.read()
+
+        for field_id in ("quick-create-pronouns", "manage-pc-pronouns"):
+            with self.subTest(field_id=field_id):
+                self.assertIn(
+                    f'<label for="{field_id}">Pronouns</label>', source
+                )
+                field_pos = source.index(f'id="{field_id}"')
+                input_start = source.rfind("<input", 0, field_pos)
+                input_end = source.index(">", field_pos) + 1
+                input_tag = source[input_start:input_end]
+                self.assertIn('type="text"', input_tag)
+                self.assertIn('name="pronouns"', input_tag)
+                self.assertIn('placeholder="e.g. she/her"', input_tag)
+
+    def test_pronouns_prefill_and_quick_create_residue_clear(self):
+        js_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "web", "static", "js", "tabletop_mode.js"
+        )
+        with open(js_path, 'r', encoding='utf-8') as f:
+            source = f.read()
+
+        self.assertIn('form.querySelector(\'[name="pronouns"]\').value = data.pronouns || \'\';', source)
+        self.assertIn('document.getElementById(\'manage-pc-pronouns\').value = data.pronouns || \'\';', source)
+        self.assertIn("'pronouns',", source)
+
 
 class TestUpdateManualBackendContract(unittest.TestCase):
     """Test suite for /api/party/update_manual endpoint (Step 2 verification)."""
@@ -804,6 +840,146 @@ class TestSingleTabletopWebRendering(unittest.TestCase):
                     references.append(os.path.relpath(source_path, self._project_root()))
 
         self.assertEqual(references, [], "runtime mode references remain: " + ", ".join(references))
+
+
+class TestPronounsManualRoutes(unittest.TestCase):
+    def setUp(self):
+        from web.routes import tabletop_party_routes
+
+        self.routes = tabletop_party_routes
+        self.app = Flask("pronoun_route_tests")
+        self.queue = MagicMock()
+        self.routes.register_tabletop_party_routes(self.app, self.queue)
+        self.client = self.app.test_client()
+
+    def _audit_with_real_normalization(self, character, **kwargs):
+        from utils.character_creation_audit import _normalize_payload
+
+        return SimpleNamespace(
+            result_type=self.routes.AUDIT_RESULT_SUCCESS,
+            normalized_data=_normalize_payload(character),
+            errors=[],
+            missing_paths=[],
+        )
+
+    def test_create_and_update_routes_audit_and_save_pronouns(self):
+        with patch.object(
+            self.routes, "audit_character_creation", side_effect=self._audit_with_real_normalization
+        ) as audit, patch.object(
+            self.routes, "safe_child_name", return_value="acheron.json"
+        ), patch.object(
+            self.routes.os.path, "exists", return_value=False
+        ), patch.object(
+            self.routes, "safe_write_json", return_value=True
+        ) as write, patch.object(
+            self.routes.pc_manager, "add_pc", return_value=True
+        ), patch.object(
+            self.routes.pc_manager, "get_entrance_prompt", return_value="intro"
+        ), patch.object(
+            self.routes.pc_manager, "get_party_tracker", return_value={"partyMembers": ["Acheron"]}
+        ):
+            created = self.client.post(
+                "/api/party/create_manual",
+                json={"name": "Acheron", "pronouns": " she/her "},
+            )
+            self.assertEqual(created.status_code, 200)
+            self.assertEqual(audit.call_args.args[0]["pronouns"], "she/her")
+            self.assertEqual(write.call_args.args[1]["pronouns"], "she/her")
+
+            blank_created = self.client.post(
+                "/api/party/create_manual",
+                json={"name": "Faye", "pronouns": ""},
+            )
+            self.assertEqual(blank_created.status_code, 200)
+            self.assertEqual(write.call_args.args[1]["pronouns"], "")
+
+        existing = {
+            "name": "Acheron",
+            "pronouns": "they/them",
+            "abilities": {},
+            "spellcasting": {"ability": "none", "spells": {}},
+            "equipment": [],
+            "attacksAndSpellcasting": [],
+        }
+        with patch.object(
+            self.routes, "audit_character_creation", side_effect=self._audit_with_real_normalization
+        ) as audit, patch.object(
+            self.routes, "safe_child_name", return_value="Acheron"
+        ), patch.object(
+            self.routes.pc_manager, "get_character_state", return_value=existing
+        ), patch.object(
+            self.routes.pc_manager, "_get_character_path", return_value="characters/acheron.json"
+        ), patch.object(
+            self.routes, "safe_write_json", return_value=True
+        ) as write:
+            updated = self.client.post(
+                "/api/party/update_manual",
+                json={"character_name": "Acheron", "pronouns": " xe/xem "},
+            )
+            self.assertEqual(updated.status_code, 200)
+            self.assertEqual(audit.call_args.args[0]["pronouns"], "xe/xem")
+            self.assertEqual(write.call_args.args[1]["pronouns"], "xe/xem")
+
+            cleared = self.client.post(
+                "/api/party/update_manual",
+                json={"character_name": "Acheron", "pronouns": ""},
+            )
+            self.assertEqual(cleared.status_code, 200)
+            self.assertEqual(write.call_args.args[1]["pronouns"], "")
+
+            omitted = self.client.post(
+                "/api/party/update_manual", json={"character_name": "Acheron"}
+            )
+            self.assertEqual(omitted.status_code, 200)
+            self.assertEqual(audit.call_args.args[0]["pronouns"], "they/them")
+            self.assertEqual(write.call_args.args[1]["pronouns"], "they/them")
+
+    def test_invalid_create_and_update_pronouns_have_no_audit_or_write(self):
+        expected = {
+            "error": "Use up to 40 characters: letters, spaces, slashes, apostrophes, commas, and hyphens."
+        }
+        with patch.object(self.routes, "audit_character_creation") as audit, patch.object(
+            self.routes, "safe_write_json"
+        ) as write, patch.object(
+            self.routes.pc_manager, "add_pc"
+        ) as add_pc, patch.object(
+            self.routes.pc_manager, "get_character_state"
+        ) as get_character:
+            created = self.client.post(
+                "/api/party/create_manual",
+                json={"name": "Acheron", "pronouns": "xe$"},
+            )
+            updated = self.client.post(
+                "/api/party/update_manual",
+                json={"character_name": "Acheron", "pronouns": 42},
+            )
+            with patch.object(
+                self.routes,
+                "normalize_pronouns",
+                side_effect=[ValueError("private create detail"), TypeError("private update detail")],
+            ):
+                injected_create = self.client.post(
+                    "/api/party/create_manual",
+                    json={"name": "Acheron", "pronouns": "xe/xem"},
+                )
+                injected_update = self.client.post(
+                    "/api/party/update_manual",
+                    json={"character_name": "Acheron", "pronouns": "xe/xem"},
+                )
+
+        for case, response in {
+            "create": created,
+            "update": updated,
+            "create with internal detail": injected_create,
+            "update with internal detail": injected_update,
+        }.items():
+            with self.subTest(case=case):
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json(), expected)
+        audit.assert_not_called()
+        write.assert_not_called()
+        add_pc.assert_not_called()
+        get_character.assert_not_called()
 
 
 if __name__ == '__main__':

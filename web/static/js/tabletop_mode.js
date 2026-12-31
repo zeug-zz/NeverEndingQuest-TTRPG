@@ -281,6 +281,7 @@ function _fillManagePcForm(data) {
     document.getElementById('manage-pc-level').value = data.level || '1';
     document.getElementById('manage-pc-alignment').value = data.alignment || '';
     document.getElementById('manage-pc-background').value = data.background || '';
+    document.getElementById('manage-pc-pronouns').value = data.pronouns || '';
     
     // Appearance
     document.getElementById('manage-pc-age').value = data.age || '';
@@ -605,6 +606,7 @@ function _fillQuickCreateForm(data) {
     form.querySelector('[name="level"]').value = data.level || '1';
     form.querySelector('[name="alignment"]').value = data.alignment || '';
     form.querySelector('[name="background"]').value = data.background || '';
+    form.querySelector('[name="pronouns"]').value = data.pronouns || '';
     
     // Appearance
     form.querySelector('[name="age"]').value = data.age || '';
@@ -737,6 +739,7 @@ function clearQuickCreateAutofillResidue() {
     const fieldsToClear = [
         'equipment',
         'attacks',
+        'pronouns',
         'personality_traits',
         'ideals',
         'bonds',
