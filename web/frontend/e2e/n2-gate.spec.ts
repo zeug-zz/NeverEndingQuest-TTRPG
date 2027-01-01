@@ -715,7 +715,7 @@ test("sheets-initiative-combat-busy-state: safe projection matches the visible U
     if (snapshot.projection.busy) {
       await expect(page.getByText("The game is busy. Please wait before submitting input.", { exact: true })).toBeVisible();
     } else {
-      await expect(page.getByText("The game is ready for input.", { exact: true })).toBeVisible();
+      await expect(page.getByText("The game is ready. Send when you are.", { exact: true })).toBeVisible();
     }
   }
 
@@ -758,17 +758,17 @@ test("busy-input: concurrent player inputs surface a busy receipt without append
     `N2_BUSY_INPUT_ONE_${RUN_ID}`,
     `N2_BUSY_INPUT_TWO_${RUN_ID}`,
   ] as const;
-  const busyNotice = /This input was not queued/;
+  const busyNotice = /Your message was not sent/;
   let busyCount = 0;
   let rejectedMarker = markers[1];
   if (playerTwo) {
     const pages = [playerOne, playerTwo] as const;
     for (const page of pages) {
-      await expect(page.getByText("The game is ready for input.", { exact: true })).toBeVisible();
+      await expect(page.getByText("The game is ready. Send when you are.", { exact: true })).toBeVisible();
       await ensureN2Character(page, await readPlayerSnapshot(page));
     }
     await Promise.all(pages.map((page, index) => page.locator("#gameplay-input").fill(markers[index])));
-    await Promise.all(pages.map((page) => page.getByRole("button", { name: "Submit input" }).click()));
+    await Promise.all(pages.map((page) => page.getByRole("button", { name: "Send" }).click()));
 
     const busyPages = await waitForTextOnAnyPage(pages, busyNotice, expect, { timeout: 15_000 });
     busyCount = busyPages.filter(Boolean).length;
@@ -822,11 +822,11 @@ test("busy-input: concurrent player inputs surface a busy receipt without append
     });
     await playerOne.reload({ waitUntil: "domcontentloaded" });
     await loginPlayer(playerOne, { playerUrl: PLAYER_URL, password: PLAYER_PASSWORD, expect, withSetupStage });
-    await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest player" })).toBeVisible();
+    await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest" })).toBeVisible();
     await expect(playerOne.getByText("Connected", { exact: true })).toBeVisible();
     await ensureN2Character(playerOne, await readPlayerSnapshot(playerOne));
     await playerOne.locator("#gameplay-input").fill(markers[0]);
-    await playerOne.getByRole("button", { name: "Submit input" }).click();
+    await playerOne.getByRole("button", { name: "Send" }).click();
     await expect(playerOne.getByText(busyNotice)).toBeVisible({ timeout: 10_000 });
     expect(injectedAdmissionRequest).toBe(true);
     await expect(playerOne.locator(".transcript-message").filter({ hasText: markers[0] })).toHaveCount(0);
@@ -877,7 +877,7 @@ test("refresh-reconnect: refresh and network reconnect never replay a draft", as
   await playerOne.locator("#gameplay-input").fill(marker);
   await playerOne.reload({ waitUntil: "domcontentloaded" });
   await loginPlayer(playerOne, { playerUrl: PLAYER_URL, password: PLAYER_PASSWORD, expect, withSetupStage });
-  await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest player" })).toBeVisible();
+  await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest" })).toBeVisible();
   await expect(playerOne.getByText("Connected", { exact: true })).toBeVisible();
   await expect(playerOne.locator("#gameplay-input")).toHaveValue("");
   await expect(playerOne.locator("#active-pc")).toHaveValue(chromeChoice);
@@ -909,7 +909,7 @@ test("refresh-reconnect: refresh and network reconnect never replay a draft", as
     await playerTwo.locator("#gameplay-input").fill(firefoxMarker);
     await playerTwo.reload({ waitUntil: "domcontentloaded" });
     await loginPlayer(playerTwo, { playerUrl: PLAYER_URL, password: PLAYER_PASSWORD, expect, withSetupStage });
-    await expect(playerTwo.getByRole("heading", { name: "NeverEndingQuest player" })).toBeVisible();
+    await expect(playerTwo.getByRole("heading", { name: "NeverEndingQuest" })).toBeVisible();
     await expect(playerTwo.getByText("Connected", { exact: true })).toBeVisible();
     await expect(playerTwo.locator("#gameplay-input")).toHaveValue("");
     await expect(playerTwo.locator("#active-pc")).toHaveValue(firefoxChoice);
@@ -1071,7 +1071,7 @@ async function observePageSetupState(
       const connected = document.querySelector("[role='status']")?.textContent?.trim();
       const connectionState = connected === "Connected"
         ? "connected"
-        : connected === "Connecting..." || connected === "Loading player snapshot..."
+        : connected === "Connecting..." || connected === "Loading your game..."
           ? "connecting"
           : connected === "Disconnected"
             ? "disconnected"
@@ -1079,7 +1079,7 @@ async function observePageSetupState(
       const build = document.querySelector<HTMLMetaElement>('meta[name="neq-client-build"]')?.content;
       return {
         connection_state: pageRole.startsWith("player-") ? connectionState : "unknown",
-        shell_loaded: pageRole.startsWith("player-") && document.querySelector("h1")?.textContent?.trim() === "NeverEndingQuest player",
+        shell_loaded: pageRole.startsWith("player-") && document.querySelector("h1")?.textContent?.trim() === "NeverEndingQuest",
         host_ui_loaded: pageRole === "host-ui-chrome-context" &&
           Boolean(document.querySelector("#game-output") && document.querySelector("#user-input")),
         client_build_id: typeof build === "string" ? build : null,

@@ -38,6 +38,7 @@ function makeSnapshot(
     busy?: boolean;
     includeBusy?: boolean;
     combat?: NonNullable<PlayerSnapshot["projection"]["combat"]>;
+    world?: PlayerSnapshot["projection"]["party"]["world"];
   }> = {},
 ): PlayerSnapshot {
   const members = options.members ?? [makeMember("Acheron"), makeMember("Merisiel")];
@@ -49,7 +50,7 @@ function makeSnapshot(
       members,
       active_character: activeCharacter,
       active_character_revision: options.activeRevision ?? 3,
-      world: {},
+      world: options.world ?? {},
     },
     transcript,
     combat: options.combat ?? {
@@ -299,7 +300,7 @@ describe("player login and session bootstrap", () => {
     });
     expect(container?.textContent).toContain("Acheron");
     expect(container?.textContent).toContain("Merisiel");
-    expect(container?.textContent).toContain("Active PC: Acheron");
+    expect(container?.querySelector<HTMLSelectElement>("#active-pc")?.value).toBe("Acheron");
     expect(container?.textContent).toContain("Welcome to the table.");
     expect(mocks.io).toHaveBeenCalledWith("/player", {
       path: "/socket.io",
@@ -404,8 +405,8 @@ describe("player login and session bootstrap", () => {
       .mockResolvedValueOnce(jsonResponse(409, { error: "client_version_mismatch" }));
     renderApp(httpFetcher);
     await submitLogin();
-    expect(document.body.textContent).toContain("Reload required");
-    expect(container?.textContent).toContain("out of date");
+    expect(document.body.textContent).toContain("Page update needed");
+    expect(container?.textContent).toContain("needs an update");
     expect(mocks.io).not.toHaveBeenCalled();
 
     act(() => root?.unmount());
@@ -422,7 +423,7 @@ describe("player login and session bootstrap", () => {
     renderApp(socketFetcher, socket);
     await submitLogin();
     act(() => socket.fire("connect_error", new Error("client_version_mismatch")));
-    expect(document.body.textContent).toContain("Reload required");
+    expect(document.body.textContent).toContain("Page update needed");
     expect(socket.socket.disconnect).toHaveBeenCalled();
     expect(socket.socket.connect).toHaveBeenCalledTimes(1);
   });
@@ -435,7 +436,7 @@ describe("player login and session bootstrap", () => {
       .mockResolvedValueOnce(jsonResponse(204, null));
     renderApp(fetcher);
     await submitLogin();
-    expect(container?.textContent).toContain("No transcript yet.");
+    expect(container?.textContent).toContain("The story is quiet for now.");
 
     const logout = [...(container?.querySelectorAll("button") ?? [])].find(
       (button) => button.textContent === "Log out",
@@ -525,12 +526,12 @@ describe("player gameplay projection and interactions", () => {
   });
 
   it.each([
-    ["accepted", "Message received", true],
+    ["accepted", "Your message was received", true],
     ["busy", "The game is busy", false],
-    ["stale", "Input rejected as stale", false],
-    ["rejected", "Input rejected (runtime_admission_rejected)", false],
-    ["uncertain", "The action may or may not have applied", false],
-    ["duplicate", "This request was already received", false],
+    ["stale", "The game changed before your message was sent", false],
+    ["rejected", "The game could not accept your message", false],
+    ["uncertain", "We could not confirm whether your message went through", false],
+    ["duplicate", "Your message was already received", false],
   ] as const)("shows the %s receipt distinctly", async (status, message, clearsText) => {
     const socket = await hydrateGameplay(makeSnapshot());
     changeGameplayInput("I look around.");
@@ -547,6 +548,9 @@ describe("player gameplay projection and interactions", () => {
       makeReceipt(command.request_id, status, status === "rejected" ? "runtime_admission_rejected" : undefined),
     ));
     expect(container?.textContent).toContain(message);
+    if (status === "rejected") {
+      expect(container?.textContent).not.toContain("runtime_admission_rejected");
+    }
     expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.value)
       .toBe(clearsText ? "" : "I look around.");
     if (status === "stale" || status === "uncertain") {
@@ -566,7 +570,7 @@ describe("player gameplay projection and interactions", () => {
     expect(container?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
 
     act(() => socket.fire("player.input.receipt", makeReceipt("unknown-request", "accepted")));
-    expect(container?.textContent).toContain("Sending input for Acheron");
+    expect(container?.textContent).toContain("Sending your message as Acheron");
     expect(container?.textContent).not.toContain("Message received");
     expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.value)
       .toBe("Check the door.");
@@ -582,13 +586,13 @@ describe("player gameplay projection and interactions", () => {
     expect(inputEmitsBeforeDisconnect).toBe(1);
 
     act(() => socket.fire("disconnect", "transport close"));
-    expect(container?.textContent).toContain("The action may or may not have applied");
-    expect(container?.textContent).toContain("it will not be resubmitted");
+    expect(container?.textContent).toContain("We could not confirm whether your message went through");
+    expect(container?.textContent).toContain("It will not be sent again automatically");
     act(() => socket.fire("connect"));
     expect(socket.emit.mock.calls.filter(([event]) => event === "player.input.submit")).toHaveLength(1);
 
     act(() => socket.fire("player.snapshot", makeSnapshot()));
-    expect(container?.textContent).toContain("The connection ended while this input was pending");
+    expect(container?.textContent).toContain("We could not confirm whether your message went through");
     expect(socket.emit.mock.calls.filter(([event]) => event === "player.input.submit")).toHaveLength(1);
   });
 
@@ -669,6 +673,133 @@ describe("player gameplay projection and interactions", () => {
       .toBe('<a href="javascript:alert(2)">input</a>');
   });
 
+  it("mirrors place, exploration party, attributed newest story, and keeps writing during narration", async () => {
+    const socket = await hydrateGameplay(makeSnapshot({
+      available: true,
+      messages: [
+        {
+          id: `transcript-${"a".repeat(32)}`,
+          sequence: 1,
+          role: "assistant",
+          text: "The road bends east.",
+        },
+        {
+          id: `transcript-${"b".repeat(32)}`,
+          sequence: 2,
+          role: "user",
+          text: "I ask about the bridge.",
+        },
+      ],
+    }, {
+      members: [makeMember("Acheron"), makeMember("Merisiel")],
+      busy: true,
+      combat: { available: true, active: false, round: null, phase: null, turn_order: [] },
+      world: { currentLocation: "Moonlit Ford", time: "Evening", season: "Autumn" },
+    }));
+    expect(container?.querySelector(".location-name")?.textContent).toBe("Moonlit Ford");
+    expect(container?.querySelector(".location-details")?.textContent).toBe("Evening");
+    expect(container?.querySelector('[aria-label="Party"]')?.textContent).toContain("Acheron");
+    expect(container?.querySelector('[aria-label="Initiative"]')).toBeNull();
+    const latest = container?.querySelector(".transcript-list li:last-child");
+    expect(latest?.textContent).toContain("Player");
+    const composer = container?.querySelector<HTMLTextAreaElement>("#gameplay-input");
+    if (composer === null || composer === undefined) throw new Error("composer is missing");
+    const storyPane = container?.querySelector<HTMLElement>(".story-panel");
+    if (storyPane === null || storyPane === undefined) throw new Error("story pane is missing");
+    Object.defineProperty(storyPane, "scrollHeight", { configurable: true, value: 480 });
+    storyPane.scrollTop = 0;
+    act(() => composer.focus());
+    changeGameplayInput("I keep writing while the Narrator works.");
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("I keep writing while the Narrator works.");
+    const updated = makeSnapshot({
+      available: true,
+      messages: [
+        {
+          id: `transcript-${"a".repeat(32)}`,
+          sequence: 1,
+          role: "assistant",
+          text: "The road bends east.",
+        },
+        {
+          id: `transcript-${"b".repeat(32)}`,
+          sequence: 2,
+          role: "user",
+          text: "I ask about the bridge.",
+        },
+        {
+          id: `transcript-${"c".repeat(32)}`,
+          sequence: 3,
+          role: "assistant",
+          author: "The Guide",
+          text: "The bridge is still standing.",
+        },
+      ],
+    }, {
+      members: [makeMember("Acheron"), makeMember("Merisiel")],
+      busy: true,
+      combat: { available: true, active: false, round: null, phase: null, turn_order: [] },
+      world: { currentLocation: "Moonlit Ford", time: "Evening", season: "Autumn" },
+    });
+    act(() => socket.fire("player.event", {
+      schema_version: 2,
+      instance_id: "I".repeat(32),
+      session_epoch: "E".repeat(32),
+      event_id: 1,
+      revision: 5,
+      type: "projection.updated",
+      projection: updated.projection,
+    }));
+    expect(container?.querySelector(".transcript-list li:last-child")?.textContent).toContain("The Guide");
+    expect(document.activeElement).toBe(composer);
+    expect(composer.value).toBe("I keep writing while the Narrator works.");
+    expect(storyPane.scrollTop).toBe(480);
+    expect(container?.querySelector<HTMLButtonElement>('button[type="submit"]')?.textContent).toBe("Send");
+    submitGameplayInput();
+    expect(socket.emit.mock.calls.some(([event]) => event === "player.input.submit")).toBe(false);
+  });
+
+  it("shows only available combat initiative in the shared strip", async () => {
+    const snapshot = makeSnapshot(undefined, {
+      members: [makeMember("Acheron")],
+      combat: {
+        available: true,
+        active: true,
+        round: 3,
+        phase: "PC_PHASE",
+        turn_order: [{ name: "Acheron", kind: "pc", initiative: 14, status: "alive" }],
+      },
+    });
+    await hydrateGameplay(snapshot);
+    expect(container?.querySelector('[aria-label="Initiative"]')?.textContent).toContain("ROUND 3");
+    expect(container?.querySelector('[aria-label="Initiative"]')?.textContent).toContain("Acheron");
+    expect(container?.querySelector('[aria-label="Party"]')).toBeNull();
+    expect(container?.textContent).not.toMatch(/start game|save|load|reset|debug|repair/i);
+  });
+
+  it("omits empty place/time and combat initiative projections", async () => {
+    await hydrateGameplay(makeSnapshot(undefined, {
+      members: [makeMember("Acheron")],
+      combat: { available: true, active: true, round: 1, phase: "PC_PHASE", turn_order: [] },
+      world: {},
+    }));
+    expect(container?.querySelector(".location-info")).toBeNull();
+    expect(container?.querySelector('[aria-label="Initiative"]')).toBeNull();
+  });
+
+  it.each([
+    [1, ["Acheron"]],
+    [4, ["Acheron", "Merisiel", "Taldor", "Selene"]],
+  ])("renders an exploration party strip for %i PCs", async (partySize, names) => {
+    await hydrateGameplay(makeSnapshot(undefined, {
+      members: names.map((name) => makeMember(name)),
+      combat: { available: true, active: false, round: null, phase: null, turn_order: [] },
+    }));
+    expect(container?.querySelector('[aria-label="Party"]')?.textContent)
+      .toBe(names.join(""));
+    expect(container?.querySelectorAll('[aria-label="Party"] li')).toHaveLength(partySize);
+  });
+
   it("shows neutral unavailable states for transcript, combat, and busy projections", async () => {
     await hydrateGameplay(makeSnapshot(
       { available: false, messages: [] },
@@ -683,8 +814,8 @@ describe("player gameplay projection and interactions", () => {
         },
       },
     ));
-    expect(container?.textContent).toContain("Transcript unavailable.");
-    expect(container?.textContent).toContain("Combat information unavailable.");
-    expect(container?.textContent).toContain("Busy status unavailable.");
+    expect(container?.textContent).toContain("The story is not available right now.");
+    expect(container?.querySelector('[aria-label="Initiative"]')).toBeNull();
+    expect(container?.querySelector('[aria-label="Party"]')?.textContent).toContain("Acheron");
   });
 });

@@ -282,7 +282,7 @@ export class PlayerStore {
     this.requestSnapshot(true);
   }
 
-  markDisconnected(message = "Disconnected. Reconnect to resynchronize."): void {
+  markDisconnected(message = "Disconnected. Reconnect to load the latest game."): void {
     if (
       this.currentState.status === "reload-required" ||
       this.currentState.status === "logged-out"
@@ -303,7 +303,7 @@ export class PlayerStore {
     this.update({ status, message });
   }
 
-  requireReload(message = "This player build is out of date. Reload this page to continue."): void {
+  requireReload(message = "This player page needs an update. Reload to continue."): void {
     this.snapshotRequestPending = false;
     const pendingInput = this.currentState.pendingInput;
     const inputWasPending = pendingInput?.status === "pending";
@@ -353,8 +353,8 @@ export class PlayerStore {
 }
 
 function messageForPlayerError(error: PlayerError): string | null {
-  if (RESYNC_ERROR_CODES.has(error.code)) return "Resynchronizing player state...";
-  if (error.code === "rate_limited") return "Please wait before requesting another update.";
-  if (error.code === "snapshot_unavailable") return "The player snapshot is temporarily unavailable.";
+  if (RESYNC_ERROR_CODES.has(error.code)) return "The latest game changed. Checking it now...";
+  if (error.code === "rate_limited") return "Please wait before checking the game again.";
+  if (error.code === "snapshot_unavailable") return "The latest game is temporarily unavailable.";
   return null;
 }

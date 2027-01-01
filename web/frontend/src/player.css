@@ -1,50 +1,93 @@
+/* TABLETOP MODE: player-safe mirror values anchored to game_interface.html. */
+* {
+  box-sizing: border-box;
+}
+
 body {
-  font-family: system-ui, sans-serif;
-  margin: 2rem auto;
-  max-width: 44rem;
-  padding: 0 1rem;
+  background: #1a1a1a;
+  color: #e0e0e0;
+  font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  margin: 0;
 }
 
 main {
-  border: 1px solid #888;
-  border-radius: 0.5rem;
-  padding: 1.5rem;
+  margin: 0 auto;
+  max-width: 78rem;
+  padding: 1rem;
 }
 
-header {
+.player-header {
   align-items: center;
+  background: #2c2c2c;
+  border-bottom: 2px solid #444;
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
   justify-content: space-between;
+  padding: 0.75rem 1rem;
 }
 
-label,
-input,
-button {
-  display: block;
-  margin: 0.75rem 0;
-  font: inherit;
+.player-header h1 {
+  color: #50c878;
+  font-family: "Cinzel", Georgia, serif;
+  font-size: 1.5rem;
+  margin: 0;
 }
 
-section {
-  border-top: 1px solid #bbb;
-  margin-top: 1.5rem;
-  padding-top: 0.75rem;
+.location-info {
+  color: #ffa500;
+  flex: 1;
+  font: 14px "Courier New", Courier, monospace;
+  min-width: 12rem;
+  text-align: center;
 }
 
-select,
-textarea {
-  display: block;
-  font: inherit;
-  margin: 0.75rem 0;
-  max-width: 100%;
-  width: 100%;
+.location-name {
+  color: #4caf50;
+  font-weight: bold;
 }
 
-textarea {
-  box-sizing: border-box;
-  resize: vertical;
+.location-details {
+  color: #888;
+  font-size: 12px;
+}
+
+.party-strip,
+.story-panel,
+.input-panel,
+.character-panel {
+  background: #2c2c2c;
+  border: 1px solid #444;
+  margin-top: 1rem;
+  padding: 0.75rem;
+}
+
+.party-strip ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+.party-strip li {
+  background: #1e1e1e;
+  border: 2px solid #555;
+  border-radius: 3px;
+  padding: 0.5rem 0.75rem;
+}
+
+.game-layout {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 2fr) minmax(16rem, 1fr);
+}
+
+.story-panel {
+  max-height: 55vh;
+  min-height: 12rem;
+  overflow-y: auto;
 }
 
 .transcript-list {
@@ -56,24 +99,80 @@ textarea {
 }
 
 .transcript-list article {
-  border-left: 3px solid #888;
+  border-left: 3px solid #4caf50;
   padding-left: 0.75rem;
 }
 
 .transcript-list h3 {
+  color: #ffa500;
   font-size: 1rem;
   margin: 0.25rem 0;
 }
 
 .transcript-message {
   margin: 0.25rem 0;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+label,
+input,
+button,
+select,
+textarea {
+  font: inherit;
+}
+
+label,
+button,
+select,
+textarea {
+  display: block;
+  margin: 0.5rem 0;
+}
+
+select,
+textarea {
+  background: #1a1a1a;
+  border: 1px solid #444;
+  border-radius: 3px;
+  color: #e0e0e0;
+  max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  width: 100%;
+}
+
+textarea {
+  font-family: "Courier New", Courier, monospace;
+  resize: vertical;
+}
+
+button {
+  background: #4caf50;
+  border: 0;
+  border-radius: 3px;
+  color: white;
+  cursor: pointer;
+  padding: 0.5rem 1rem;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.input-panel h2,
+.character-panel h2,
+.story-panel h2 {
+  color: #ffa500;
+  font-family: "Cinzel", Georgia, serif;
 }
 
 dl > div {
   display: grid;
   gap: 0.5rem;
-  grid-template-columns: minmax(8rem, 1fr) 2fr;
+  grid-template-columns: minmax(7rem, 1fr) 2fr;
+  margin: 0.4rem 0;
 }
 
 dt {
@@ -88,4 +187,10 @@ dd {
 img {
   height: auto;
   max-width: min(100%, 16rem);
+}
+
+@media (max-width: 48rem) {
+  .game-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

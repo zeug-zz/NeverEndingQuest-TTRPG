@@ -269,7 +269,7 @@ async function loginPlayer(page, password) {
   await page.getByRole("heading", { name: "Player login" }).waitFor({ state: "visible", timeout: 15_000 });
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Log in" }).click();
-  await page.getByRole("heading", { name: "NeverEndingQuest player" }).waitFor({ state: "visible", timeout: 15_000 });
+  await page.getByRole("heading", { name: "NeverEndingQuest" }).waitFor({ state: "visible", timeout: 15_000 });
   await page.getByText("Connected", { exact: true }).waitFor({ state: "visible", timeout: 15_000 });
 }
 
@@ -430,7 +430,7 @@ async function runServerInstanceScenario({ manager, playerContextOne, playerCont
   const choice = await ensureN2Character(playerPageOne, initialOne);
   const marker = `N2_INSTANCE_CHANGE_${runId}`;
   await playerPageOne.locator("#gameplay-input").fill(marker);
-  await playerPageOne.getByRole("button", { name: "Submit input" }).click();
+  await playerPageOne.getByRole("button", { name: "Send" }).click();
   await waitFor(
     () => tracking.websocketRoutes > 0 && tracking.requestIds.length === 1 && tracking.acceptedReceiptsDropped === 1,
     20_000,
@@ -442,7 +442,7 @@ async function runServerInstanceScenario({ manager, playerContextOne, playerCont
     (await playerPageOne.locator(".transcript-message").filter({ hasText: marker }).count()) === 1,
   20_000,
   "The accepted instance-change probe did not appear exactly once in the player transcript.");
-  await playerPageOne.getByText(`Sending input for ${choice}...`, { exact: true }).waitFor({ state: "visible" });
+  await playerPageOne.getByText(`Sending your message as ${choice}...`, { exact: true }).waitFor({ state: "visible" });
 
   await manager.stop();
   await Promise.all([
