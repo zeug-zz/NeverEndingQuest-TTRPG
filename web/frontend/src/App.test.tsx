@@ -16,7 +16,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const CLIENT_VERSION = {
   clientBuildId: "0123456789abcdef0123456789abcdef",
-  protocolVersion: 1 as const,
+  protocolVersion: 2 as const,
 };
 const PRELOGIN_NONCE = "N".repeat(43);
 const SESSION_CSRF = "S".repeat(43);
@@ -66,7 +66,7 @@ function makeSnapshot(
     ...(options.includeBusy === false ? {} : { busy: options.busy ?? false }),
   };
   return {
-    schema_version: 1,
+    schema_version: 2,
     instance_id: "I".repeat(32),
     session_epoch: "E".repeat(32),
     revision: 4,
@@ -212,7 +212,7 @@ function inputCommand(socket: ReturnType<typeof makeSocketHarness>) {
   return call[1] as {
     request_id: string;
     character_name: string;
-    active_character_revision: number;
+    schema_version: number;
     text: string;
   };
 }
@@ -223,7 +223,7 @@ function makeReceipt(
   code?: string,
 ): PlayerReceipt {
   return {
-    schema_version: 1,
+    schema_version: 2,
     instance_id: "I".repeat(32),
     session_epoch: "E".repeat(32),
     request_id: requestId,
@@ -243,6 +243,8 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.localStorage.clear();
+  window.localStorage.setItem("neq.player.character", "Acheron");
 });
 
 describe("player login and session bootstrap", () => {
@@ -292,7 +294,7 @@ describe("player login and session bootstrap", () => {
       cache: "no-store",
       headers: {
         "X-NEQ-Client-Build": CLIENT_VERSION.clientBuildId,
-        "X-NEQ-Protocol-Version": "1",
+        "X-NEQ-Protocol-Version": "2",
       },
     });
     expect(container?.textContent).toContain("Acheron");
@@ -307,7 +309,7 @@ describe("player login and session bootstrap", () => {
       reconnection: true,
       auth: {
         client_build_id: CLIENT_VERSION.clientBuildId,
-        protocol_version: 1,
+        protocol_version: 2,
       },
     });
     expect(socket.socket.connect).toHaveBeenCalledTimes(1);
@@ -378,7 +380,7 @@ describe("player login and session bootstrap", () => {
     act(() => socket.fire("connect"));
     expect(container?.textContent).toContain("Connected");
     expect(socket.socket.emit).toHaveBeenCalledWith("player.snapshot.request", {
-      schema_version: 1,
+      schema_version: 2,
       instance_id: "I".repeat(32),
       session_epoch: "E".repeat(32),
     });
@@ -490,6 +492,7 @@ describe("player gameplay projection and interactions", () => {
         turn_order: turnOrder,
       },
     });
+    window.localStorage.setItem("neq.player.character", activeCharacter);
     await hydrateGameplay(snapshot);
 
     const selector = container?.querySelector<HTMLSelectElement>("#active-pc");
@@ -506,33 +509,23 @@ describe("player gameplay projection and interactions", () => {
       .toEqual(order);
   });
 
-  it("emits active-PC selection with the observed revision and resynchronizes stale errors", async () => {
+  it("stores an exact local selection without emitting it to the server", async () => {
+    window.localStorage.clear();
     const socket = await hydrateGameplay(makeSnapshot());
     const selector = container?.querySelector<HTMLSelectElement>("#active-pc");
     if (selector === null || selector === undefined) throw new Error("active-PC selector is missing");
+    expect(selector.value).toBe("");
     act(() => {
       selector.value = "Merisiel";
       selector.dispatchEvent(new Event("change", { bubbles: true }));
     });
-    expect(socket.emit).toHaveBeenCalledWith("player.active_pc.select", {
-      schema_version: 1,
-      instance_id: "I".repeat(32),
-      session_epoch: "E".repeat(32),
-      character_name: "Merisiel",
-      expected_revision: 3,
-    });
-
-    act(() => socket.fire("player.error", { schema_version: 1, code: "stale_context" }));
-    expect(socket.emit).toHaveBeenCalledWith("player.snapshot.request", {
-      schema_version: 1,
-      instance_id: "I".repeat(32),
-      session_epoch: "E".repeat(32),
-    });
-    expect(container?.textContent).toContain("selection was stale");
+    expect(socket.emit.mock.calls.some(([event]) => event === "player.active_pc.select")).toBe(false);
+    expect(window.localStorage.getItem("neq.player.character")).toBe("Merisiel");
+    expect(selector.value).toBe("Merisiel");
   });
 
   it.each([
-    ["accepted", "Input accepted for queue admission", true],
+    ["accepted", "Message received", true],
     ["busy", "The game is busy", false],
     ["stale", "Input rejected as stale", false],
     ["rejected", "Input rejected (runtime_admission_rejected)", false],
@@ -545,7 +538,8 @@ describe("player gameplay projection and interactions", () => {
     const command = inputCommand(socket);
     expect(command.request_id).toMatch(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/);
     expect(command.character_name).toBe("Acheron");
-    expect(command.active_character_revision).toBe(3);
+    expect(command.schema_version).toBe(2);
+    expect(command).not.toHaveProperty("active_character_revision");
     expect(command.text).toBe("I look around.");
 
     act(() => socket.fire(
@@ -557,7 +551,7 @@ describe("player gameplay projection and interactions", () => {
       .toBe(clearsText ? "" : "I look around.");
     if (status === "stale" || status === "uncertain") {
       expect(socket.emit).toHaveBeenCalledWith("player.snapshot.request", {
-        schema_version: 1,
+        schema_version: 2,
         instance_id: "I".repeat(32),
         session_epoch: "E".repeat(32),
       });
@@ -572,8 +566,8 @@ describe("player gameplay projection and interactions", () => {
     expect(container?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
 
     act(() => socket.fire("player.input.receipt", makeReceipt("unknown-request", "accepted")));
-    expect(container?.textContent).toContain("Sending input for Acheron at revision 3");
-    expect(container?.textContent).not.toContain("Input accepted for queue admission");
+    expect(container?.textContent).toContain("Sending input for Acheron");
+    expect(container?.textContent).not.toContain("Message received");
     expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.value)
       .toBe("Check the door.");
     expect(command.request_id).not.toBe("unknown-request");
@@ -598,14 +592,14 @@ describe("player gameplay projection and interactions", () => {
     expect(socket.emit.mock.calls.filter(([event]) => event === "player.input.submit")).toHaveLength(1);
   });
 
-  it("disables input while the server projection is busy", async () => {
+  it("allows editing but not sending while the server projection is busy", async () => {
     await hydrateGameplay(makeSnapshot(undefined, { busy: true }));
     expect(container?.textContent).toContain("The game is busy");
-    expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.disabled).toBe(true);
+    expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.disabled).toBe(false);
     expect(container?.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
   });
 
-  it("requires confirmation when the active PC changes while composing", async () => {
+  it("keeps the named draft through host focus and prevents retargeting it", async () => {
     const initial = makeSnapshot();
     const socket = await hydrateGameplay(initial);
     changeGameplayInput("I open the chest.");
@@ -615,7 +609,7 @@ describe("player gameplay projection and interactions", () => {
       activeRevision: 4,
     });
     act(() => socket.fire("player.event", {
-      schema_version: 1,
+      schema_version: 2,
       instance_id: "I".repeat(32),
       session_epoch: "E".repeat(32),
       event_id: 1,
@@ -623,17 +617,37 @@ describe("player gameplay projection and interactions", () => {
       type: "projection.updated",
       projection: refreshed.projection,
     }));
-    expect(container?.textContent).toContain("changed while you were composing");
-    expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.disabled).toBe(true);
-
-    const confirm = [...(container?.querySelectorAll("button") ?? [])]
-      .find((button) => button.textContent?.includes("Confirm refreshed state"));
-    act(() => confirm?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    const selector = container?.querySelector<HTMLSelectElement>("#active-pc");
+    if (!selector) throw new Error("character selector is missing");
+    expect(selector.value).toBe("Acheron");
+    act(() => {
+      selector.value = "Merisiel";
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    submitGameplayInput();
+    expect(socket.emit.mock.calls.some(([event]) => event === "player.input.submit")).toBe(false);
+    expect(container?.textContent).toContain("This draft is for Acheron");
+    act(() => {
+      selector.value = "Acheron";
+      selector.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.disabled).toBe(false);
     submitGameplayInput();
     const command = inputCommand(socket);
-    expect(command.character_name).toBe("Merisiel");
-    expect(command.active_character_revision).toBe(4);
+    expect(command.character_name).toBe("Acheron");
+    expect(command.text).toBe("I open the chest.");
+  });
+
+  it("does not clear edits made while an earlier draft awaits its receipt", async () => {
+    const socket = await hydrateGameplay(makeSnapshot());
+    changeGameplayInput("I wait.");
+    submitGameplayInput();
+    const command = inputCommand(socket);
+    changeGameplayInput("I listen.");
+    // Editing back to the original text must still count as a new draft revision.
+    changeGameplayInput("I wait.");
+    act(() => socket.fire("player.input.receipt", makeReceipt(command.request_id, "accepted")));
+    expect(container?.querySelector<HTMLTextAreaElement>("#gameplay-input")?.value).toBe("I wait.");
   });
 
   it("renders markup-like transcript and input content only as text", async () => {

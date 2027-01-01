@@ -26,6 +26,7 @@ import openai
 import requests
 
 from utils import file_operations, pc_manager
+from utils.host_input import HostInputQueue, PlayerLine
 from web.extensions.player.contracts import PROTOCOL_VERSION
 from web.extensions.player.gateway import (
     PlayerInputAdmission,
@@ -136,7 +137,7 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
     def _make_gateway(
         self,
         *,
-        runtime_queue: queue.Queue[str] | _AlwaysFullQueue | None = None,
+        runtime_queue: queue.Queue[str] | _AlwaysFullQueue | HostInputQueue | None = None,
         busy_probe: object | None = None,
         echo_input: Callable[[Mapping[str, object]], None] | None = None,
     ) -> PlayerRuntimeGateway:
@@ -163,13 +164,15 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
                 },
             )
 
+        slot = runtime_queue if isinstance(runtime_queue, HostInputQueue) else None
         return PlayerRuntimeGateway(
             self.runtime_queue,
             read_party_state=self._read_party_state,
             canonical_state_lock=pc_manager._party_tracker_lock,
-            busy_probe=selected_busy_probe,
+            busy_probe=slot.player_busy if slot is not None else selected_busy_probe,
             echo_input=selected_echo,
             snapshot_reader=read_snapshot,
+            offer_player=slot.offer_player if slot is not None else None,
         )
 
     def _command(
@@ -177,7 +180,6 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
         *,
         request_id: str,
         character_name: str = "Acheron",
-        revision: int = 0,
         text: str = "Move north",
     ) -> dict[str, object]:
         return {
@@ -186,7 +188,6 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
             "session_epoch": self.session_epoch,
             "request_id": request_id,
             "character_name": character_name,
-            "active_character_revision": revision,
             "text": text,
         }
 
@@ -233,7 +234,7 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
                     "content": "Move north",
                     "author": active_character,
                 }])
-                self.assertEqual(self.event_order, ["echo", "enqueue"])
+                self.assertEqual(self.event_order, ["enqueue", "echo"])
                 self.assertEqual(self.runtime_queue.qsize(), 0)
 
     def test_duplicate_and_concurrent_retries_enqueue_and_echo_once(self) -> None:
@@ -254,26 +255,26 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
         self.assertEqual(self.runtime_queue.qsize(), 1)
         self.assertEqual(self.runtime_queue.get_nowait(), "[Acheron]: Move north")
         self.assertEqual(len(self.echoes), 1)
-        self.assertEqual(self.event_order, ["echo", "enqueue"])
+        self.assertEqual(self.event_order, ["enqueue", "echo"])
         self.assertEqual(self.limiters.receipt_count(self.session_id), 1)
 
-    def test_stale_revision_non_active_pc_and_non_member_never_retarget(self) -> None:
+    def test_nonmembers_and_legacy_input_are_rejected_without_retargeting(self) -> None:
         members = PARTY_SIZES["four_pc"]
         self._write_party(members, "Acheron", 7)
 
-        for payload, expected_status in (
-            (self._command(request_id="wrong-active", character_name="Merisiel", revision=7), "stale"),
-            (self._command(request_id="old-revision", character_name="Acheron", revision=6), "stale"),
-            (self._command(request_id="not-member", character_name="Blairen", revision=7), "rejected"),
+        for payload in (
+            self._command(request_id="wrong-case", character_name="merisiel"),
+            dict(self._command(request_id="old-revision"), active_character_revision=6),
+            self._command(request_id="not-member", character_name="Blairen"),
         ):
             with self.subTest(request_id=payload["request_id"]):
                 receipt = self._submit(payload)
-                self.assertEqual(receipt["status"], expected_status)
+                self.assertEqual(receipt["status"], "rejected")
                 self.assertEqual(self.runtime_queue.qsize(), 0)
 
         self.assertEqual(self.echoes, [])
 
-    def test_active_pc_switch_before_admission_returns_stale_without_retargeting(self) -> None:
+    def test_active_pc_switch_before_admission_does_not_retarget(self) -> None:
         members = PARTY_SIZES["four_pc"]
         self._write_party(members, "Acheron", 7)
         underlying_gateway = self.gateway
@@ -298,7 +299,6 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
                     self._command(
                         request_id="active-pc-race",
                         character_name="Acheron",
-                        revision=7,
                     )
                 )
             )
@@ -314,10 +314,10 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
 
         self.assertFalse(worker.is_alive())
         self.assertEqual((selection.active_character, selection.revision), ("Merisiel", 8))
-        self.assertEqual(receipts[0]["status"], "stale")
-        self.assertEqual(self.runtime_queue.qsize(), 0)
-        self.assertEqual(self.echoes, [])
-        self.assertEqual(self.event_order, [])
+        self.assertEqual(receipts[0]["status"], "accepted")
+        self.assertEqual(self.runtime_queue.get_nowait(), "[Acheron]: Move north")
+        self.assertEqual([entry["author"] for entry in self.echoes], ["Acheron"])
+        self.assertEqual(self.event_order, ["enqueue", "echo"])
 
     def test_malformed_stored_revision_rejects_without_queueing(self) -> None:
         for index, revision in enumerate(("bad", True, -1)):
@@ -383,10 +383,10 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
         self.gateway = self._make_gateway(runtime_queue=full_queue)
         full_receipt = self._submit(self._command(request_id="queue-full"))
         self.assertEqual(full_receipt["status"], "busy")
-        self.assertEqual(len(self.echoes), 1)
-        self.assertEqual(self.event_order, ["echo", "enqueue"])
+        self.assertEqual(self.echoes, [])
+        self.assertEqual(self.event_order, ["enqueue"])
 
-    def test_echo_exception_rejects_without_queueing(self) -> None:
+    def test_echo_exception_does_not_reclassify_a_committed_enqueue(self) -> None:
         def fail_echo(message: Mapping[str, object]) -> None:
             del message
             self.event_order.append("echo")
@@ -397,10 +397,181 @@ class PlayerRuntimeIntegrationTests(unittest.TestCase):
         with self.assertLogs("web.extensions.player.runtime_gateway", level="ERROR"):
             receipt = self._submit(self._command(request_id="echo-failure"))
 
-        self.assertEqual(receipt["status"], "rejected")
-        self.assertEqual(self.runtime_queue.qsize(), 0)
-        self.assertEqual(self.event_order, ["echo"])
+        self.assertEqual(receipt["status"], "accepted")
+        self.assertEqual(self.runtime_queue.get_nowait(), "[Acheron]: Move north")
+        self.assertEqual(self.event_order, ["enqueue", "echo"])
         self.assertEqual(self.echoes, [])
+
+    def test_host_slot_rejects_local_commands_before_echo_or_enqueue(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        self.gateway = self._make_gateway(runtime_queue=slot)
+        result = self._submit(self._command(request_id="local", text="/help"))
+        self.assertEqual(result["status"], "rejected")
+        self.assertEqual(slot.qsize(), 0)
+        self.assertEqual(self.echoes, [])
+
+    def test_host_slot_uses_combat_recognition_before_echo_or_enqueue(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        self.gateway = self._make_gateway(runtime_queue=slot)
+        for recognizer, classified in (("split_end_combat", ""), ("match_pronoun_command", mock.sentinel.match)):
+            with self.subTest(recognizer=recognizer):
+                with mock.patch(f"core.combat.commands.{recognizer}", return_value=classified) as recognize:
+                    result = self._submit(self._command(request_id=f"classified-{recognizer}"))
+                recognize.assert_called_once_with("Move north")
+                self.assertEqual(result["status"], "rejected")
+                self.assertEqual(slot.qsize(), 0)
+                self.assertEqual(self.echoes, [])
+
+    def test_host_slot_retains_source_and_reservation_through_host_prompt(self) -> None:
+        slot = HostInputQueue()
+        self.gateway = self._make_gateway(runtime_queue=slot)
+        before = self._submit(self._command(request_id="host-only"))
+        self.assertEqual(before["status"], "busy")
+        self.assertEqual(self.echoes, [])
+
+        slot.begin_gameplay_read()
+        accepted = self._submit(self._command(request_id="gameplay"))
+        self.assertEqual(accepted["status"], "accepted")
+        self.assertEqual(slot.get_nowait(), PlayerLine("Move north", "Acheron"))
+
+        # The active turn can prompt for a trusted answer without reopening admission.
+        slot.put("trusted answer")
+        self.assertEqual(slot.get_nowait(), "trusted answer")
+        busy = self._submit(self._command(request_id="during-prompt"))
+        self.assertEqual(busy["status"], "busy")
+        self.assertEqual(len(self.echoes), 1)
+        self.assertEqual(slot.qsize(), 0)
+
+        slot.begin_gameplay_read()
+        self.assertEqual(self._submit(self._command(request_id="next"))["status"], "accepted")
+
+    def test_dequeued_speaker_is_the_history_author_after_host_switch(self) -> None:
+        from core.ai.conversation_utils import build_active_pc_user_message
+
+        for case_name, members in PARTY_SIZES.items():
+            with self.subTest(party_size=case_name):
+                self._write_party(members, members[0], 0)
+                initial = pc_manager.commit_active_character(members[-1])
+                self.assertEqual(initial.active_character, members[-1])
+                slot = HostInputQueue()
+                slot.begin_gameplay_read()
+                self.gateway = self._make_gateway(runtime_queue=slot)
+                request = self._command(request_id=f"history-{case_name}", character_name=members[-1])
+                self.assertEqual(self._submit(request)["status"], "accepted")
+                switched = pc_manager.set_active_pc_checked(members[0], expected_revision=initial.revision)
+                self.assertEqual(switched.status, "updated" if len(members) > 1 else "unchanged")
+                line = slot.read(allow_player=True)
+                self.assertIsInstance(line, PlayerLine)
+                self.assertEqual(line.character_name, members[-1])
+                record = build_active_pc_user_message(
+                    line.text, pc_manager.get_party_tracker(), speaker=line.character_name,
+                )
+                self.assertEqual(record, {"role": "user", "content": "Move north", "active_pc": members[-1]})
+                self.assertEqual(pc_manager.read_active_pc_state(), (members[0], switched.revision))
+
+    def test_host_lock_contention_does_not_wait_or_echo(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        self.gateway = self._make_gateway(runtime_queue=slot)
+        with slot.mutex:
+            result = self._submit(self._command(request_id="host-lock"))
+        self.assertEqual(result["status"], "busy")
+        self.assertEqual(self.echoes, [])
+        self.assertEqual(slot.qsize(), 0)
+
+    def test_committed_input_survives_publication_failure_and_releases(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        echo = mock.Mock(side_effect=RuntimeError("synthetic publication failure"))
+        self.gateway = self._make_gateway(runtime_queue=slot, echo_input=echo)
+        with self.assertLogs("web.extensions.player.runtime_gateway", level="ERROR"):
+            result = self._submit(self._command(request_id="publish-failure"))
+        self.assertEqual(result["status"], "accepted")
+        echo.assert_called_once()
+        self.assertEqual(slot.get_nowait(), PlayerLine("Move north", "Acheron"))
+        self.assertTrue(slot.player_busy())
+        slot.finish()
+        slot.begin_gameplay_read()
+        self.assertFalse(slot.player_busy())
+
+    def test_player_delivery_waits_for_echo_without_holding_host_queue_lock(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        echoing, release_echo, reading = threading.Event(), threading.Event(), threading.Event()
+        original_wait = slot.not_empty.wait_for
+
+        def echo() -> None:
+            echoing.set()
+            self.assertTrue(release_echo.wait(2))
+
+        def wait_for_delivery(predicate):
+            reading.set()
+            return original_wait(predicate, timeout=2)
+
+        with (
+            mock.patch.object(slot.not_empty, "wait_for", side_effect=wait_for_delivery),
+            ThreadPoolExecutor(max_workers=2) as worker,
+        ):
+            offer = worker.submit(slot.offer_player, PlayerLine("ordinary gameplay", "Acheron"), echo)
+            try:
+                self.assertTrue(echoing.wait(1))
+                delivery = worker.submit(slot.read, allow_player=True)
+                self.assertTrue(reading.wait(1))
+                self.assertFalse(delivery.done())
+                with slot.host_intent():
+                    slot.put("trusted follow-up")
+                self.assertTrue(slot.player_busy())
+            finally:
+                release_echo.set()
+            self.assertTrue(offer.result(timeout=2))
+            self.assertEqual(delivery.result(timeout=2), PlayerLine("ordinary gameplay", "Acheron"))
+            self.assertEqual(slot.get_nowait(), "trusted follow-up")
+
+    def test_trusted_reads_preserve_pending_gameplay_in_the_same_loop(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        self.assertTrue(slot.offer_player(PlayerLine("ordinary gameplay", "Acheron"), lambda: None))
+        slot.put("trusted first")
+        slot.put("trusted second")
+
+        self.assertEqual(slot.read(allow_player=False), "trusted first")
+        slot.begin_gameplay_read(allow_player=False)
+        self.assertEqual(slot.read(allow_player=False), "trusted second")
+        self.assertEqual(slot.qsize(), 1)
+        slot.begin_gameplay_read()
+        self.assertEqual(slot.read(allow_player=True), PlayerLine("ordinary gameplay", "Acheron"))
+
+    def test_finish_cancels_only_pending_player_input_during_publication(self) -> None:
+        slot = HostInputQueue()
+        slot.begin_gameplay_read()
+        echoing, release_echo = threading.Event(), threading.Event()
+
+        def echo() -> None:
+            echoing.set()
+            self.assertTrue(release_echo.wait(2))
+
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            offer = worker.submit(slot.offer_player, PlayerLine("old gameplay", "Acheron"), echo)
+            try:
+                self.assertTrue(echoing.wait(1))
+                slot.put("trusted first")
+                slot.put("trusted second")
+                slot.finish()
+                self.assertEqual(slot.qsize(), 2)
+                self.assertEqual(slot.read(allow_player=False), "trusted first")
+                slot.begin_gameplay_read()
+                self.assertEqual(slot.read(allow_player=True), "trusted second")
+                slot.begin_gameplay_read()
+                self.assertTrue(slot.player_busy())
+            finally:
+                release_echo.set()
+            self.assertTrue(offer.result(timeout=2))
+
+        self.assertEqual(slot.qsize(), 0)
+        self.assertTrue(slot.offer_player(PlayerLine("new gameplay", "Acheron"), lambda: None))
+        self.assertEqual(slot.read(allow_player=True), PlayerLine("new gameplay", "Acheron"))
 
     def test_admission_has_no_provider_network_mechanics_or_persistence_calls(self) -> None:
         self._write_party(PARTY_SIZES["four_pc"], "Acheron", 0)

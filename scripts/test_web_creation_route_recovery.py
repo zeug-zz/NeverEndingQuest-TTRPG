@@ -8,12 +8,17 @@
 
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from utils.host_input import HostInputQueue, PlayerLine
 
 try:
     from flask import Flask
@@ -41,9 +46,9 @@ class TestWebCreationRouteRecovery(unittest.TestCase):
         if ROUTE_IMPORT_ERROR is not None:
             raise unittest.SkipTest(f"Route runtime dependencies unavailable: {ROUTE_IMPORT_ERROR}")
 
-    def _build_client(self, queue):
+    def _build_client(self, queue, reservation=nullcontext):
         app = Flask(__name__)
-        register_tabletop_party_routes(app, queue)
+        register_tabletop_party_routes(app, queue, creation_reservation=reservation)
         return app.test_client()
 
     def _party_tracker(self):
@@ -55,11 +60,17 @@ class TestWebCreationRouteRecovery(unittest.TestCase):
         }
 
     def test_create_player_marker_write_failure_fails_closed_without_abort(self) -> None:
-        queue = _RecordingQueue()
-        client = self._build_client(queue)
+        queue = HostInputQueue()
+        queue.begin_gameplay_read()
+        client = self._build_client(queue, lambda: queue.host_intent(wait_for_player=True))
+
+        def fail_marker(*args, **kwargs):
+            self.assertTrue(queue.player_busy())
+            self.assertFalse(queue.offer_player(PlayerLine("ordinary gameplay", "Guide"), lambda: self.fail("echoed")))
+            return False
 
         with patch("web.routes.tabletop_party_routes.backup_conversation_history", return_value=True), patch(
-            "web.routes.tabletop_party_routes.safe_write_json", return_value=False
+            "web.routes.tabletop_party_routes.safe_write_json", side_effect=fail_marker
         ), patch(
             "web.routes.tabletop_party_routes.pc_manager.get_party_tracker", return_value=self._party_tracker()
         ), patch(
@@ -71,8 +82,67 @@ class TestWebCreationRouteRecovery(unittest.TestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertIn("Failed to activate character creation mode", response.get_json().get("error", ""))
-        self.assertEqual(queue.items, [])
+        self.assertEqual(queue.qsize(), 0)
         abort_mock.assert_not_called()
+        self.assertFalse(queue.player_busy())
+
+    def test_activation_waits_through_player_dequeue_and_processing(self) -> None:
+        queue = HostInputQueue()
+        queue.begin_gameplay_read()
+        self.assertTrue(queue.offer_player(PlayerLine("ordinary gameplay", "Guide"), lambda: None))
+        client = self._build_client(queue, lambda: queue.host_intent(wait_for_player=True))
+        waiting = Event()
+        original_wait = queue.not_full.wait_for
+
+        def observe_wait(predicate, timeout=None):
+            waiting.set()
+            return original_wait(predicate, timeout=2)
+
+        with (
+            patch.object(queue.not_full, "wait_for", side_effect=observe_wait),
+            patch("web.routes.tabletop_party_routes.backup_conversation_history", return_value=True),
+            patch("web.routes.tabletop_party_routes.safe_write_json", return_value=True) as write,
+            patch("web.routes.tabletop_party_routes.pc_manager.get_party_tracker", return_value=self._party_tracker()),
+            patch("web.routes.tabletop_party_routes.pc_manager.get_character_creation_prompt", return_value="prompt"),
+            ThreadPoolExecutor(max_workers=1) as worker,
+        ):
+            response = worker.submit(
+                client.post, "/api/party/create_player", json={"name": "UnitTestWaitForPlayer"}
+            )
+            try:
+                self.assertTrue(waiting.wait(1))
+                self.assertTrue(queue.player_busy())
+                self.assertEqual(queue.get_nowait(), PlayerLine("ordinary gameplay", "Guide"))
+                self.assertTrue(queue.player_busy())
+                write.assert_not_called()
+            finally:
+                queue.begin_gameplay_read()
+            self.assertEqual(response.result(timeout=2).status_code, 200)
+            write.assert_called_once()
+            self.assertTrue(queue.player_busy())
+            self.assertEqual(queue.get_nowait(), "prompt")
+
+    def test_activation_keeps_host_first_slot_through_enqueue_and_dequeue(self) -> None:
+        queue = HostInputQueue()
+        queue.begin_gameplay_read()
+        client = self._build_client(queue, lambda: queue.host_intent(wait_for_player=True))
+
+        def write_marker(*args, **kwargs):
+            self.assertTrue(queue.player_busy())
+            self.assertFalse(queue.offer_player(PlayerLine("ordinary gameplay", "Guide"), lambda: self.fail("echoed")))
+            return True
+
+        with (
+            patch("web.routes.tabletop_party_routes.backup_conversation_history", return_value=True),
+            patch("web.routes.tabletop_party_routes.safe_write_json", side_effect=write_marker),
+            patch("web.routes.tabletop_party_routes.pc_manager.get_party_tracker", return_value=self._party_tracker()),
+            patch("web.routes.tabletop_party_routes.pc_manager.get_character_creation_prompt", return_value="prompt"),
+        ):
+            response = client.post("/api/party/create_player", json={"name": "UnitTestHostFirst"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(queue.player_busy())
+        self.assertEqual(queue.get_nowait(), "prompt")
+        self.assertTrue(queue.player_busy())
 
     def test_create_player_post_marker_failure_aborts_stale_session(self) -> None:
         queue = _RecordingQueue(fail_on_put=True)

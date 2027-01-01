@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compareHostAndPlayerParty } from "./party-coherence.mjs";
+import { compareHostAndPlayerParty, ensureN2Character } from "./party-coherence.mjs";
 
 const playerSnapshot = {
   projection: {
@@ -41,4 +41,24 @@ test("host party response must match player snapshot members and active PC", () 
   }, playerSnapshot, 4);
   assert.equal(wrongActiveCharacter.matches, false);
   assert.ok(wrongActiveCharacter.failures.includes("active-character-mismatch"));
+});
+
+test("fresh pages choose a roster member independently of host focus", async () => {
+  const makePage = (initial) => {
+    let value = initial;
+    return {
+      locator: (selector) => {
+        assert.equal(selector, "#active-pc");
+        return {
+          inputValue: async () => value,
+          selectOption: async (name) => { value = name; },
+        };
+      },
+    };
+  };
+  const fresh = makePage("");
+  const returning = makePage("Dara");
+  assert.equal(await ensureN2Character(fresh, playerSnapshot), "Aria");
+  assert.equal(await ensureN2Character(returning, playerSnapshot), "Dara");
+  assert.equal(playerSnapshot.projection.party.active_character, "Cato");
 });

@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const ASSET_ID_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
 export const MAX_ASSET_COUNT = 64;
 export const MAX_ASSET_BYTES = 8 * 1024 * 1024;
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const CONTENT_TYPES = Object.freeze({
   ".css": "text/css; charset=utf-8",
@@ -261,7 +261,7 @@ export async function writeManifest(distPath) {
   if (!/<meta\s+name=["']neq-client-build["']\s+content=["']__NEQ_CLIENT_BUILD_ID__["']\s*\/?\s*>/i.test(shell)) {
     throw new Error("Player shell build ID metadata is missing or invalid");
   }
-  if (!/<meta\s+name=["']neq-protocol-version["']\s+content=["']1["']\s*\/?\s*>/i.test(shell)) {
+  if (!new RegExp(`<meta\\s+name=["']neq-protocol-version["']\\s+content=["']${PROTOCOL_VERSION}["']\\s*\\/?\\s*>`, "i").test(shell)) {
     throw new Error("Player shell protocol version metadata is missing or invalid");
   }
   shell = shell.replace(BUILD_ID_PLACEHOLDER, clientBuildId);

@@ -878,8 +878,8 @@ class CombatBootstrapTests(unittest.TestCase):
                 return {"name": "PC2", "hitPoints": 19, "maxHitPoints": 25}
             return None
 
-        def read_input(prompt):
-            events.append(("input", prompt))
+        def read_input(prompt, host_prompt):
+            events.append(("input", prompt, host_prompt))
             if eof:
                 raise EOFError()
             return input_value
@@ -1724,6 +1724,22 @@ class CombatBootstrapTests(unittest.TestCase):
                     self.assertEqual(manager.current_pc_name, "PC4")
                 self.assertEqual(next(event for event in events if event[0] == "input")[1],
                                  f"[noon][HP:17/22][XP:0/0] {active_pc}: ")
+
+    def test_turn_iteration_reserves_roll_prompts_for_the_host(self):
+        for mode in ("one_pc_gameplay", "four_pc_gameplay", "initiative", "death_save"):
+            with self.subTest(mode=mode):
+                inputs, dependencies, events, manager, _, encounter, _ = self._turn_iteration_fakes(
+                    multipc=mode != "one_pc_gameplay", input_value="synthetic reply"
+                )
+                if mode == "initiative":
+                    encounter["awaitingPcGroupRoll"] = True
+                if mode == "death_save":
+                    manager.get_next_pending_death_save_pc = lambda: "PC2"
+                    manager.should_emit_death_save_prompt = lambda _: False
+                result = begin_combat_turn_iteration(inputs, dependencies)
+                self.assertEqual(result.user_input_text, "synthetic reply")
+                modes = [event[2] for event in events if event[0] == "input"]
+                self.assertEqual(modes, [mode in {"initiative", "death_save"}])
 
     def test_turn_iteration_eof_returns_structured_quit_at_the_original_input_point(self):
         inputs, dependencies, events, manager, party, encounter, history = self._turn_iteration_fakes(eof=True)

@@ -100,7 +100,7 @@ test("checks resolved file containment and serializes sorted ASCII JSON with new
 
   const manifest = {
     manifest_version: 1,
-    protocol_version: 1,
+    protocol_version: 2,
     client_build_id: "a".repeat(32),
     shell: {
       file: "index.html",

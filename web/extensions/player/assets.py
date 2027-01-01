@@ -18,6 +18,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping, NoReturn
 
+from .contracts import PROTOCOL_VERSION
+
 DEFAULT_PLAYER_BUILD_ROOT = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 MANIFEST_FILENAME = "player-manifest.json"
 SHELL_FILENAME = "index.html"
@@ -225,7 +227,7 @@ def _parse_manifest(manifest_bytes: bytes) -> dict[str, Any]:
         value.get("protocol_version")
     ) is not int:
         _raise_assets_error("invalid_manifest")
-    if value["manifest_version"] != 1 or value["protocol_version"] != 1:
+    if value["manifest_version"] != 1 or value["protocol_version"] != PROTOCOL_VERSION:
         _raise_assets_error("unsupported_version")
     return value
 
@@ -329,7 +331,7 @@ def _verify_manifest(
         shell_document=shell,
         shell_content_type=b"text/html; charset=utf-8",
         client_build_id=build_id,
-        protocol_version=1,
+        protocol_version=PROTOCOL_VERSION,
         assets=MappingProxyType(verified_assets),
     )
 
@@ -366,7 +368,7 @@ def _shell_metadata_matches(shell: bytes, build_id: str) -> bool:
     )
     protocol_pattern = re.compile(
         rb'<meta\s+name=["\']neq-protocol-version["\']\s+'
-        rb'content=["\']1["\']\s*/?>',
+        rb'content=["\']' + str(PROTOCOL_VERSION).encode("ascii") + rb'["\']\s*/?>',
         re.IGNORECASE,
     )
     return bool(build_pattern.search(shell) and protocol_pattern.search(shell))

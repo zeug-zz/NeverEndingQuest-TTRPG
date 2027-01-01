@@ -15,14 +15,14 @@ import type { PlayerClientVersion } from "./client-version";
 import {
   isPlayerCommand,
   isPlayerSnapshot,
-  type PlayerActivePCSelection,
+  PLAYER_PROTOCOL_VERSION,
   type PlayerCommand,
   type PlayerMember,
   type PlayerReceipt,
   type PlayerSnapshot,
   type PlayerSnapshotRequest,
 } from "./player-protocol";
-import { PlayerStore } from "./player-store";
+import { chosenCharacter, PlayerStore } from "./player-store";
 
 type PlayerAppProps = Readonly<{
   clientVersion: PlayerClientVersion;
@@ -31,23 +31,28 @@ type PlayerAppProps = Readonly<{
 }>;
 
 type SessionGrant = Readonly<{ csrf_token: string; expires_at: number }>;
-type DraftContext = Readonly<{ characterName: string; revision: number }>;
-
 const PRELOGIN_NONCE_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 const SESSION_CSRF_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+const CHOICE_KEY = "neq.player.character";
+
+function rememberedChoice(): string | null {
+  try {
+    return window.localStorage.getItem(CHOICE_KEY);
+  } catch {
+    return null; // Storage is optional; the store still retains the in-page choice.
+  }
+}
 
 export function App({
   clientVersion,
   preloginCsrfToken,
   fetcher,
 }: PlayerAppProps) {
-  const store = useMemo(() => new PlayerStore(), []);
+  const store = useMemo(() => new PlayerStore(rememberedChoice()), []);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const socketRef = useRef<Socket | null>(null);
   const [loginAttempted, setLoginAttempted] = useState(false);
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [draftContext, setDraftContext] = useState<DraftContext | null>(null);
   const [inputNotice, setInputNotice] = useState<string | null>(null);
   const readyForSocket = state.sessionCsrfToken !== null && state.snapshot !== null;
 
@@ -115,14 +120,6 @@ export function App({
       if (socketRef.current === socket) socketRef.current = null;
     };
   }, [clientVersion.clientBuildId, clientVersion.protocolVersion, readyForSocket, store]);
-
-  useEffect(() => {
-    if (state.lastReceipt?.status === "accepted") {
-      setDraft("");
-      setDraftContext(null);
-      setInputNotice(null);
-    }
-  }, [state.lastReceipt]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -226,47 +223,18 @@ export function App({
   }
 
   function handleActivePCChange(event: ChangeEvent<HTMLSelectElement>): void {
-    const current = store.getSnapshot();
-    const snapshot = current.snapshot;
-    const socket = socketRef.current;
     const characterName = event.currentTarget.value;
-    if (
-      current.status !== "connected" ||
-      snapshot === null ||
-      socket === null ||
-      !socket.connected ||
-      !snapshot.projection.party.members.some((member) => member.name === characterName)
-    ) {
-      return;
+    if (!store.chooseCharacter(characterName)) return;
+    try {
+      window.localStorage.setItem(CHOICE_KEY, characterName);
+    } catch {
+      // The choice is already available in this page.
     }
-    const selection: PlayerActivePCSelection = {
-      schema_version: 1,
-      instance_id: snapshot.instance_id,
-      session_epoch: snapshot.session_epoch,
-      character_name: characterName,
-      expected_revision: snapshot.projection.party.active_character_revision,
-    };
-    socket.emit("player.active_pc.select", selection);
   }
 
   function handleDraftChange(event: ChangeEvent<HTMLTextAreaElement>): void {
-    const value = event.currentTarget.value;
-    setDraft(value);
+    store.editDraft(event.currentTarget.value);
     setInputNotice(null);
-    if (value.length === 0) {
-      setDraftContext(null);
-      return;
-    }
-    if (draftContext === null) {
-      const snapshot = store.getSnapshot().snapshot;
-      const characterName = snapshot?.projection.party.active_character;
-      if (snapshot !== null && characterName !== null && characterName !== undefined) {
-        setDraftContext({
-          characterName,
-          revision: snapshot.projection.party.active_character_revision,
-        });
-      }
-    }
   }
 
   function handleInputSubmit(event: FormEvent<HTMLFormElement>): void {
@@ -274,25 +242,13 @@ export function App({
     const current = store.getSnapshot();
     const snapshot = current.snapshot;
     const socket = socketRef.current;
-    const characterName = snapshot?.projection.party.active_character;
-    const revision = snapshot?.projection.party.active_character_revision;
-    const staleDraft =
-      draft.length > 0 &&
-      draftContext !== null &&
-      (draftContext.characterName !== characterName || draftContext.revision !== revision);
+    const characterName = chosenCharacter(current);
     if (
-      current.status !== "connected" ||
       snapshot === null ||
       socket === null ||
       !socket.connected ||
       characterName === null ||
-      characterName === undefined ||
-      revision === undefined ||
-      snapshot.projection.busy === true ||
-      current.requiresResync ||
-      current.pendingInput?.status === "pending" ||
-      staleDraft ||
-      draft.trim().length === 0
+      current.draft?.characterName !== characterName
     ) {
       return;
     }
@@ -306,22 +262,18 @@ export function App({
     }
 
     const command: PlayerCommand = {
-      schema_version: 1,
+      schema_version: PLAYER_PROTOCOL_VERSION,
       instance_id: snapshot.instance_id,
       session_epoch: snapshot.session_epoch,
       request_id: requestId,
       character_name: characterName,
-      active_character_revision: revision,
-      text: draft,
+      text: current.draft.text,
     };
     if (!isPlayerCommand(command)) {
       setInputNotice("Input is invalid or exceeds the player text limit. Shorten it before submitting.");
       return;
     }
-    if (!store.beginInput(requestId, characterName, revision)) {
-      store.requestSnapshot(true);
-      return;
-    }
+    if (!store.beginInput(requestId, characterName)) return;
     setInputNotice(null);
     try {
       socket.emit("player.input.submit", command);
@@ -376,14 +328,10 @@ export function App({
 
   const snapshot: PlayerSnapshot | null = state.snapshot;
   const members = snapshot?.projection.party.members ?? [];
-  const activeCharacter = snapshot?.projection.party.active_character ?? null;
-  const activeCharacterRevision = snapshot?.projection.party.active_character_revision ?? null;
+  const activeCharacter = chosenCharacter(state);
+  const draft = state.draft?.text ?? "";
   const selectedMember = members.find((member) => member.name === activeCharacter) ?? null;
-  const staleDraft =
-    draft.length > 0 &&
-    draftContext !== null &&
-    (draftContext.characterName !== activeCharacter ||
-      draftContext.revision !== activeCharacterRevision);
+  const staleDraft = state.draft !== null && state.draft.characterName !== activeCharacter;
   const gameplayInputDisabled =
     state.status !== "connected" ||
     snapshot === null ||
@@ -416,14 +364,14 @@ export function App({
         <>
           <section aria-labelledby="party-heading">
             <h2 id="party-heading">Party</h2>
-            <label htmlFor="active-pc">Active PC</label>
+            <label htmlFor="active-pc">Your character</label>
             <select
               id="active-pc"
               value={activeCharacter ?? ""}
               onChange={handleActivePCChange}
-              disabled={state.status !== "connected" || members.length === 0}
+              disabled={members.length === 0}
             >
-              {activeCharacter === null && <option value="">No active PC selected</option>}
+              {activeCharacter === null && <option value="">Choose a character</option>}
               {members.map((member) => (
                 <option key={member.name} value={member.name}>{member.name}</option>
               ))}
@@ -453,7 +401,7 @@ export function App({
           <section aria-labelledby="sheet-heading">
             <h2 id="sheet-heading">Character sheet</h2>
             {selectedMember === null ? (
-              <p>No active PC sheet is available.</p>
+              <p>Choose a character to see their sheet.</p>
             ) : (
               <CharacterSheet member={selectedMember} />
             )}
@@ -495,7 +443,7 @@ export function App({
             )}
             {state.pendingInput?.status === "pending" && (
               <p role="status">
-                Sending input for {state.pendingInput.characterName} at revision {state.pendingInput.activeCharacterRevision}...
+                Sending input for {state.pendingInput.characterName}...
               </p>
             )}
             {state.pendingInput?.status === "uncertain" && (
@@ -517,19 +465,9 @@ export function App({
             {staleDraft && (
               <>
                 <p role="alert">
-                  The active PC or revision changed while you were composing. Review the refreshed state before continuing.
+                  This draft is for {state.draft?.characterName}. Return to that character or clear the draft.
                 </p>
-                {activeCharacter !== null && activeCharacterRevision !== null && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftContext({
-                      characterName: activeCharacter,
-                      revision: activeCharacterRevision,
-                    })}
-                  >
-                    Confirm refreshed state for {activeCharacter}
-                  </button>
-                )}
+                <button type="button" onClick={() => store.editDraft("")}>Clear draft</button>
               </>
             )}
             <form onSubmit={handleInputSubmit}>
@@ -541,7 +479,7 @@ export function App({
                 maxLength={4096}
                 value={draft}
                 onChange={handleDraftChange}
-                disabled={gameplayInputDisabled}
+                disabled={activeCharacter === null && state.draft === null}
               />
               <button
                 type="submit"
@@ -581,13 +519,13 @@ function connectionLabel(status: string): string {
 function receiptMessage(receipt: PlayerReceipt, requiresResync: boolean): string {
   switch (receipt.status) {
     case "accepted":
-      return "Input accepted for queue admission. This does not mean the action is complete.";
+      return "Message received. The game has not resolved the action yet.";
     case "busy":
       return "The game is busy. This input was not queued; review the state and submit again when ready.";
     case "stale":
       return requiresResync
-        ? "Input rejected as stale. Refreshing state; review the active PC and revision before submitting again."
-        : "Input rejected as stale. Review the refreshed active PC and revision before submitting again.";
+        ? "Input rejected as stale. Refreshing the game before you can send again."
+        : "Input rejected as stale. Review the refreshed game before sending again.";
     case "rejected":
       return receipt.code === undefined
         ? "Input rejected. Review the input and current state before trying again."
