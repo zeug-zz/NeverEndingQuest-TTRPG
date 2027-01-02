@@ -121,14 +121,14 @@ def _write_fixture_bundle(root: Path, javascript: str) -> None:
     shell = (
         '<!doctype html><html><head>'
         '<meta name="neq-client-build" content="%s">'
-        '<meta name="neq-protocol-version" content="1">'
+        '<meta name="neq-protocol-version" content="2">'
         '</head><body><script src="/static/player/%s"></script>%s'
         '</body></html>'
         % (build_id, asset_id, PRELOGIN_CSRF_PLACEHOLDER.decode("ascii"))
     ).encode("ascii")
     manifest = {
         "manifest_version": 1,
-        "protocol_version": 1,
+        "protocol_version": 2,
         "client_build_id": build_id,
         "shell": {
             "file": "index.html",

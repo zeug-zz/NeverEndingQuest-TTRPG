@@ -306,7 +306,6 @@ class PlayerSyncCoordinator:
                 PlayerInputCommand(
                     request_id=request_id,
                     character_name=getattr(command, "character_name"),
-                    active_character_revision=getattr(command, "active_character_revision"),
                     text=getattr(command, "text"),
                 )
             )

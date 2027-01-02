@@ -15,9 +15,10 @@ See LICENSE file for full terms.
 
 import os
 import json
+from contextlib import ExitStack, nullcontext
 from copy import deepcopy
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Callable, ContextManager, Dict, List
 
 from flask import Flask, jsonify, request
 
@@ -63,7 +64,10 @@ _PRONOUNS_VALIDATION_ERROR = (
 )
 
 
-def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
+def register_tabletop_party_routes(
+    app: Flask, user_input_queue: Any, *,
+    creation_reservation: Callable[[], ContextManager[None]] = nullcontext,
+) -> None:
     """Register TABLETOP MODE party and character creation API routes."""
 
     def _split_csv(value: Any) -> list[str]:
@@ -303,6 +307,7 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
     def create_party_player() -> Any:
         """Create a new player character with DM assistance."""
         creation_marker_written = False
+        reservation = ExitStack()
         try:
             data = request.get_json(silent=True) or {}
             name = data.get('name', '').strip()
@@ -319,6 +324,8 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
             if os.path.exists(char_path):
                 return jsonify({'error': f'Character file {char_filename} already exists!'}), 400
 
+            # TABLETOP MODE: Let admitted gameplay finish before changing its context.
+            reservation.enter_context(creation_reservation())
             party_tracker = pc_manager.get_party_tracker()
             if target_level is None:
                 target_level = get_party_level(party_tracker)
@@ -401,6 +408,8 @@ def register_tabletop_party_routes(app: Flask, user_input_queue: Any) -> None:
                     )
             error(f"TABLETOP: Failed to start player creation: {route_error}")
             return jsonify({'error': str(route_error)}), 500
+        finally:
+            reservation.close()
 
     @app.route('/api/party/finalize_creation', methods=['POST'])
     def finalize_character_creation() -> Any:

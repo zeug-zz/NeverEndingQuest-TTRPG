@@ -100,12 +100,12 @@ set_script_name("conversation_utils")
 
 
 def build_active_pc_user_message(
-    content: str, party_tracker_data: Dict[str, Any]
+    content: str, party_tracker_data: Dict[str, Any], *, speaker: str | None = None
 ) -> Dict[str, Any]:
     """Build a user-history entry with active-PC attribution at any party size."""
     # TABLETOP MODE: Active-PC attribution is not a party-size runtime gate.
     message = {"role": "user", "content": content}
-    active_pc = (
+    active_pc = speaker or (
         party_tracker_data.get("active_character")
         if isinstance(party_tracker_data, dict)
         else None

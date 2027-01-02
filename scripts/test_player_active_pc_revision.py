@@ -32,7 +32,7 @@ from core.combat.turn import PhaseGateIO, run_input_phase_gate
 from utils import pc_manager
 from utils import file_operations
 from utils.encoding_utils import safe_json_dump, safe_json_load
-from web.extensions.player.active_pc import select_player_active_pc
+from web.extensions.player.active_pc import is_current_party_member
 from web.extensions.player.gateway import PlayerInputCommand, PlayerSnapshot
 from web.extensions.player.projections import PlayerProjectionBuilder
 from web.extensions.player.runtime_gateway import PlayerRuntimeGateway
@@ -766,14 +766,14 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
                     any("Malformed active character revision" in line for line in captured.output)
                 )
 
-    def test_player_checked_selection_rejects_malformed_stored_revision(self) -> None:
+    def test_host_checked_selection_rejects_malformed_stored_revision(self) -> None:
         for malformed_revision in ("x", True, -3):
             with self.subTest(revision=malformed_revision):
                 self._write_party(
                     ["Acheron", "Merisiel"], "Acheron", malformed_revision
                 )
 
-                selection = select_player_active_pc("Merisiel", expected_revision=0)
+                selection = pc_manager.set_active_pc_checked("Merisiel", expected_revision=0)
 
                 self.assertEqual(selection.status, "rejected")
                 self.assertEqual(selection.reason, "invalid_revision")
@@ -783,7 +783,7 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
                     self._read_file()["active_character_revision"], malformed_revision
                 )
 
-    def test_host_then_player_selection_rejects_stale_revision(self) -> None:
+    def test_host_rejects_stale_write_and_player_membership_does_not_write(self) -> None:
         initial = self._write_party(
             ["Acheron", "Merisiel", "Kira", "Vitreol"], "Acheron", 0
         )
@@ -818,14 +818,9 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
             stale_host_response.get_json()["active_character_revision"], 1
         )
 
-        stale_player = select_player_active_pc("Acheron", expected_revision=0)
-        self.assertEqual(stale_player.status, "stale")
-        self.assertEqual(stale_player.revision, 1)
+        self.assertTrue(is_current_party_member("Acheron"))
+        self.assertTrue(is_current_party_member("Kira"))
         self.assertEqual(pc_manager.read_active_pc_state(), ("Merisiel", 1))
-
-        current_player = select_player_active_pc("Kira", expected_revision=1)
-        self.assertEqual(current_player.status, "selected")
-        self.assertEqual((current_player.active_character, current_player.revision), ("Kira", 2))
 
     def test_only_committed_changed_selection_publishes_notice(self) -> None:
         members = ["Acheron", "Merisiel", "Kira", "Vitreol"]
@@ -840,13 +835,13 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
             "utils.player_host_publication.submit_player_host_change",
             side_effect=record_notice,
         ):
-            selected = select_player_active_pc("Merisiel", expected_revision=5)
-            stale = select_player_active_pc("Kira", expected_revision=5)
-            rejected = select_player_active_pc("Outsider", expected_revision=6)
+            selected = pc_manager.set_active_pc_checked("Merisiel", expected_revision=5)
+            stale = pc_manager.set_active_pc_checked("Kira", expected_revision=5)
+            rejected = pc_manager.set_active_pc_checked("Outsider", expected_revision=6)
 
         self.assertEqual(
             (selected.status, selected.active_character, selected.revision),
-            ("selected", "Merisiel", 6),
+            ("updated", "Merisiel", 6),
         )
         self.assertEqual(
             (stale.status, stale.active_character, stale.revision),
@@ -887,17 +882,13 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
     def test_non_member_and_removed_member_are_rejected(self) -> None:
         self._write_party(["Acheron", "Merisiel"], "Acheron", 0)
 
-        outsider = select_player_active_pc("Blairen", expected_revision=0)
-        self.assertEqual(outsider.status, "rejected")
-        self.assertEqual(outsider.reason, "not_party_member")
+        self.assertFalse(is_current_party_member("Blairen"))
         self.assertEqual(pc_manager.read_active_pc_state(), ("Acheron", 0))
 
         self.assertTrue(pc_manager.remove_pc("Acheron"))
         after_removal = pc_manager.read_active_pc_state()
         self.assertEqual(after_removal, ("Merisiel", 1))
-        removed = select_player_active_pc("Acheron", expected_revision=1)
-        self.assertEqual(removed.status, "rejected")
-        self.assertEqual(removed.reason, "not_party_member")
+        self.assertFalse(is_current_party_member("Acheron"))
         self.assertEqual(pc_manager.read_active_pc_state(), ("Merisiel", 1))
 
     def test_checked_writes_are_serialized_and_revisions_are_not_lost(self) -> None:
@@ -948,10 +939,11 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
             snapshot_reader=lambda: PlayerSnapshot(0, {}),
         )
         old_input = gateway.admit_input(
-            PlayerInputCommand("old-revision", "Merisiel", 6, "I take a turn")
+            PlayerInputCommand("named-input", "Merisiel", "I take a turn")
         )
-        self.assertEqual(old_input.status, "stale")
-        self.assertEqual(runtime_queue.qsize(), 0)
+        self.assertEqual(old_input.status, "accepted")
+        self.assertEqual(runtime_queue.get_nowait(), "[Merisiel]: I take a turn")
+        self.assertEqual(pc_manager.read_active_pc_state(), ("Kira", 7))
 
     def test_concurrent_stale_write_and_selection_are_serialized_deterministically(self) -> None:
         self._write_party(["Merisiel", "Kira"], "Merisiel", 6)
@@ -1153,10 +1145,8 @@ class PlayerActivePCRevisionTests(unittest.TestCase):
         for members in parties:
             with self.subTest(party_size=len(members)):
                 self._write_party(members, members[0], 0)
-                selection = select_player_active_pc(members[-1], expected_revision=0)
-                self.assertEqual(selection.status, "selected")
-                self.assertEqual(selection.active_character, members[-1])
-                self.assertEqual(selection.revision, 0 if len(members) == 1 else 1)
+                self.assertTrue(is_current_party_member(members[-1]))
+                self.assertEqual(pc_manager.read_active_pc_state(), (members[0], 0))
 
     def test_party_schema_accepts_legacy_and_revisioned_files(self) -> None:
         import json

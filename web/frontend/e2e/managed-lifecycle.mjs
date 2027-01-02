@@ -21,6 +21,7 @@ import {
 import { FIREFOX_UNAVAILABLE_REASON, launchN2Browsers } from "./browser-contract.mjs";
 import { redactEvidenceText } from "./redaction.mjs";
 import { captureCredentialSafeScreenshot } from "./setup-evidence.mjs";
+import { ensureN2Character } from "./party-coherence.mjs";
 import {
   makeBlockedScenarioResult,
   N2_MANAGED_LIFECYCLE_IDS,
@@ -268,7 +269,7 @@ async function loginPlayer(page, password) {
   await page.getByRole("heading", { name: "Player login" }).waitFor({ state: "visible", timeout: 15_000 });
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Log in" }).click();
-  await page.getByRole("heading", { name: "NeverEndingQuest player" }).waitFor({ state: "visible", timeout: 15_000 });
+  await page.getByRole("heading", { name: "NeverEndingQuest" }).waitFor({ state: "visible", timeout: 15_000 });
   await page.getByText("Connected", { exact: true }).waitFor({ state: "visible", timeout: 15_000 });
 }
 
@@ -426,9 +427,10 @@ async function runServerInstanceScenario({ manager, playerContextOne, playerCont
   if (initialTwo && initialOne.instance_id !== initialTwo.instance_id) {
     throw new Error("Chrome and Firefox clients did not hydrate the same server instance.");
   }
+  const choice = await ensureN2Character(playerPageOne, initialOne);
   const marker = `N2_INSTANCE_CHANGE_${runId}`;
   await playerPageOne.locator("#gameplay-input").fill(marker);
-  await playerPageOne.getByRole("button", { name: "Submit input" }).click();
+  await playerPageOne.getByRole("button", { name: "Send" }).click();
   await waitFor(
     () => tracking.websocketRoutes > 0 && tracking.requestIds.length === 1 && tracking.acceptedReceiptsDropped === 1,
     20_000,
@@ -440,7 +442,7 @@ async function runServerInstanceScenario({ manager, playerContextOne, playerCont
     (await playerPageOne.locator(".transcript-message").filter({ hasText: marker }).count()) === 1,
   20_000,
   "The accepted instance-change probe did not appear exactly once in the player transcript.");
-  await playerPageOne.getByText(/Sending input for .* at revision \d+\.\.\./).waitFor({ state: "visible" });
+  await playerPageOne.getByText(`Sending your message as ${choice}...`, { exact: true }).waitFor({ state: "visible" });
 
   await manager.stop();
   await Promise.all([
@@ -451,6 +453,9 @@ async function runServerInstanceScenario({ manager, playerContextOne, playerCont
   ]);
   const uncertainNotice = playerPageOne.getByRole("alert").filter({ hasText: "The action may or may not have applied" });
   await uncertainNotice.waitFor({ state: "visible", timeout: 10_000 });
+  if ((await playerPageOne.locator("#gameplay-input").inputValue()) !== marker) {
+    throw new Error("The uncertain submission did not retain its draft on the open page.");
+  }
   const uncertainScreenshot = await captureScreenshot(
     playerPageOne,
     evidenceDirectory,
@@ -469,6 +474,9 @@ async function runServerInstanceScenario({ manager, playerContextOne, playerCont
   ]);
   const resynchronizedOne = await readSnapshot(playerPageOne);
   const resynchronizedTwo = playerPageTwo ? await readSnapshot(playerPageTwo) : null;
+  if ((await playerPageOne.locator("#active-pc").inputValue()) !== choice) {
+    throw new Error("The original browser choice was not restored after restart.");
+  }
   if (resynchronizedOne.instance_id === initialOne.instance_id ||
       (resynchronizedTwo && resynchronizedTwo.instance_id === initialTwo?.instance_id)) {
     throw new Error("The restarted player listener did not issue a new server instance ID.");

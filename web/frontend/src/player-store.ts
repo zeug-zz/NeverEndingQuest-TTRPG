@@ -6,6 +6,7 @@ import {
   isPlayerEvent,
   isPlayerReceipt,
   isPlayerSnapshot,
+  PLAYER_PROTOCOL_VERSION,
   type PlayerError,
   type PlayerReceipt,
   type PlayerSnapshot,
@@ -30,14 +31,26 @@ export type PlayerStoreState = Readonly<{
   lastReceipt: PlayerReceipt | null;
   pendingInput: PendingPlayerInput | null;
   requiresResync: boolean;
+  choice: string | null;
+  draft: Draft | null;
 }>;
+
+type Draft = Readonly<{ characterName: string; text: string }>;
 
 export type PendingPlayerInput = Readonly<{
   requestId: string;
   characterName: string;
-  activeCharacterRevision: number;
+  instanceId: string;
+  sessionEpoch: string;
+  draft: Draft;
   status: "pending" | "uncertain";
 }>;
+
+export function chosenCharacter(state: PlayerStoreState): string | null {
+  const members = state.snapshot?.projection.party.members ?? [];
+  if (members.some((member) => member.name === state.choice)) return state.choice;
+  return members.length === 1 ? members[0].name : null;
+}
 
 export type SnapshotRequester = (request: PlayerSnapshotRequest) => void;
 
@@ -51,7 +64,6 @@ const RESYNC_ERROR_CODES = new Set([
   "server_instance_changed",
   "session_epoch_changed",
   "session_epoch_mismatch",
-  "stale_context",
 ]);
 
 export class PlayerStore {
@@ -63,10 +75,16 @@ export class PlayerStore {
     lastReceipt: null,
     pendingInput: null,
     requiresResync: false,
+    choice: null,
+    draft: null,
   };
   private readonly listeners = new Set<() => void>();
   private snapshotRequester: SnapshotRequester | null = null;
   private snapshotRequestPending = false;
+
+  constructor(rememberedChoice: string | null = null) {
+    this.currentState = { ...this.currentState, choice: rememberedChoice };
+  }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -74,6 +92,19 @@ export class PlayerStore {
   };
 
   readonly getSnapshot = (): PlayerStoreState => this.currentState;
+
+  chooseCharacter(name: string): boolean {
+    if (!this.currentState.snapshot?.projection.party.members.some((member) => member.name === name)) {
+      return false;
+    }
+    this.update({ choice: name });
+    return true;
+  }
+
+  editDraft(text: string): void {
+    const characterName = this.currentState.draft?.characterName ?? chosenCharacter(this.currentState);
+    this.update({ draft: text && characterName !== null ? { characterName, text } : null });
+  }
 
   beginAuthentication(): void {
     this.update({ status: "authenticating", message: null });
@@ -167,6 +198,16 @@ export class PlayerStore {
     if (pendingInput === null || pendingInput.requestId !== payload.request_id) {
       return false;
     }
+    const snapshot = this.currentState.snapshot;
+    if (pendingInput.status === "uncertain" ||
+        payload.instance_id !== pendingInput.instanceId || payload.session_epoch !== pendingInput.sessionEpoch ||
+        snapshot?.instance_id !== pendingInput.instanceId || snapshot.session_epoch !== pendingInput.sessionEpoch) {
+      if (pendingInput.status === "pending") {
+        this.update({ pendingInput: { ...pendingInput, status: "uncertain" }, requiresResync: true });
+        this.requestSnapshot(true);
+      }
+      return false;
+    }
     const requiresResync =
       this.currentState.requiresResync ||
       payload.status === "stale" ||
@@ -175,6 +216,8 @@ export class PlayerStore {
       pendingInput: null,
       lastReceipt: payload,
       requiresResync,
+      draft: payload.status === "accepted" && pendingInput.draft === this.currentState.draft
+        ? null : this.currentState.draft,
     });
     if (payload.status === "stale" || payload.status === "uncertain") {
       this.requestSnapshot(true);
@@ -182,20 +225,18 @@ export class PlayerStore {
     return true;
   }
 
-  beginInput(
-    requestId: string,
-    characterName: string,
-    activeCharacterRevision: number,
-  ): boolean {
+  beginInput(requestId: string, characterName: string): boolean {
     const snapshot = this.currentState.snapshot;
     const existing = this.currentState.pendingInput;
+    const draft = this.currentState.draft;
     if (
       this.currentState.status !== "connected" ||
       snapshot === null ||
       this.currentState.requiresResync ||
       existing?.status === "pending" ||
-      snapshot.projection.party.active_character !== characterName ||
-      snapshot.projection.party.active_character_revision !== activeCharacterRevision
+      snapshot.projection.busy === true ||
+      chosenCharacter(this.currentState) !== characterName ||
+      draft?.characterName !== characterName || !draft.text.trim()
     ) {
       return false;
     }
@@ -203,7 +244,9 @@ export class PlayerStore {
       pendingInput: {
         requestId,
         characterName,
-        activeCharacterRevision,
+        instanceId: snapshot.instance_id,
+        sessionEpoch: snapshot.session_epoch,
+        draft,
         status: "pending",
       },
       lastReceipt: null,
@@ -234,11 +277,12 @@ export class PlayerStore {
 
   markConnected(): void {
     if (this.currentState.status === "reload-required") return;
-    this.update({ status: "connected", message: null });
+    const reconnecting = this.currentState.status === "disconnected";
+    this.update({ status: "connected", message: null, requiresResync: reconnecting || this.currentState.requiresResync });
     this.requestSnapshot(true);
   }
 
-  markDisconnected(message = "Disconnected. Reconnect to resynchronize."): void {
+  markDisconnected(message = "Disconnected. Reconnect to load the latest game."): void {
     if (
       this.currentState.status === "reload-required" ||
       this.currentState.status === "logged-out"
@@ -259,7 +303,7 @@ export class PlayerStore {
     this.update({ status, message });
   }
 
-  requireReload(message = "This player build is out of date. Reload this page to continue."): void {
+  requireReload(message = "This player page needs an update. Reload to continue."): void {
     this.snapshotRequestPending = false;
     const pendingInput = this.currentState.pendingInput;
     const inputWasPending = pendingInput?.status === "pending";
@@ -282,6 +326,8 @@ export class PlayerStore {
       lastReceipt: null,
       pendingInput: null,
       requiresResync: false,
+      choice: this.currentState.choice,
+      draft: null,
     };
     this.notify();
   }
@@ -290,7 +336,7 @@ export class PlayerStore {
     const snapshot = this.currentState.snapshot;
     if (snapshot === null || this.snapshotRequester === null) return;
     this.snapshotRequester({
-      schema_version: 1,
+      schema_version: PLAYER_PROTOCOL_VERSION,
       instance_id: snapshot.instance_id,
       session_epoch: snapshot.session_epoch,
     });
@@ -307,11 +353,8 @@ export class PlayerStore {
 }
 
 function messageForPlayerError(error: PlayerError): string | null {
-  if (error.code === "stale_context") {
-    return "The active-PC selection was stale. Reviewing the refreshed state.";
-  }
-  if (RESYNC_ERROR_CODES.has(error.code)) return "Resynchronizing player state...";
-  if (error.code === "rate_limited") return "Please wait before requesting another update.";
-  if (error.code === "snapshot_unavailable") return "The player snapshot is temporarily unavailable.";
+  if (RESYNC_ERROR_CODES.has(error.code)) return "The latest game changed. Checking it now...";
+  if (error.code === "rate_limited") return "Please wait before checking the game again.";
+  if (error.code === "snapshot_unavailable") return "The latest game is temporarily unavailable.";
   return null;
 }

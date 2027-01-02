@@ -73,7 +73,7 @@ def _make_bundle(root: Path) -> dict[str, Any]:
         "<!doctype html>\n"
         "<html lang=\"en\"><head>"
         f"<meta name=\"neq-client-build\" content=\"{build_id}\">"
-        "<meta name=\"neq-protocol-version\" content=\"1\">"
+        "<meta name=\"neq-protocol-version\" content=\"2\">"
         f"<link rel=\"stylesheet\" href=\"/static/player/{CSS_ASSET_ID}\">"
         f"<script type=\"module\" src=\"/static/player/{JS_ASSET_ID}\"></script>"
         "</head><body><main><h1>Player login</h1>"
@@ -87,7 +87,7 @@ def _make_bundle(root: Path) -> dict[str, Any]:
     (root / SHELL_NAME).write_bytes(shell)
     manifest: dict[str, Any] = {
         "manifest_version": 1,
-        "protocol_version": 1,
+        "protocol_version": 2,
         "client_build_id": build_id,
         "shell": {
             "file": SHELL_NAME,
@@ -268,7 +268,7 @@ class PlayerClientAssetsTests(unittest.TestCase):
         mutations = (
             ("extra field", lambda manifest: manifest.update({"unexpected": True})),
             ("manifest version", lambda manifest: manifest.update({"manifest_version": 2})),
-            ("protocol version", lambda manifest: manifest.update({"protocol_version": 2})),
+            ("protocol version", lambda manifest: manifest.update({"protocol_version": 1})),
             (
                 "bad asset ID",
                 lambda manifest: manifest["assets"].update(
@@ -374,11 +374,11 @@ class PlayerClientAssetsTests(unittest.TestCase):
         build_id = str(self.manifest["client_build_id"])
         current_version = [
             (b"x-neq-client-build", build_id.encode("ascii")),
-            (b"x-neq-protocol-version", b"1"),
+            (b"x-neq-protocol-version", b"2"),
         ]
         mismatch_cases = (
             ("stale build", [(b"x-neq-client-build", b"0" * 32), current_version[1]]),
-            ("unsupported protocol", [current_version[0], (b"x-neq-protocol-version", b"2")]),
+            ("unsupported protocol", [current_version[0], (b"x-neq-protocol-version", b"1")]),
             ("missing build", [current_version[1]]),
             ("missing protocol", [current_version[0]]),
             ("malformed build", [(b"x-neq-client-build", b"not-a-build"), current_version[1]]),
@@ -404,7 +404,7 @@ class PlayerClientAssetsTests(unittest.TestCase):
             "/api/player/snapshot",
             extra_headers=[
                 (b"x-neq-client-build", b"0" * 32),
-                (b"x-neq-protocol-version", b"1"),
+                (b"x-neq-protocol-version", b"2"),
             ],
         )
         self.assertEqual(unauthenticated_status, 404)
@@ -418,7 +418,7 @@ class PlayerClientAssetsTests(unittest.TestCase):
             origin="http://attacker.invalid",
             extra_headers=[
                 (b"x-neq-client-build", b"0" * 32),
-                (b"x-neq-protocol-version", b"1"),
+                (b"x-neq-protocol-version", b"2"),
             ],
         )
         self.assertEqual(bad_origin_status, 403)

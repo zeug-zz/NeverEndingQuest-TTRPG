@@ -24,7 +24,6 @@ class PlayerInputCommand:
 
     request_id: str
     character_name: str
-    active_character_revision: int
     text: str
 
 

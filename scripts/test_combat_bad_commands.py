@@ -14,7 +14,8 @@ from core.combat.commands import FastCommandIO, run_fast_commands_stage
 from core.combat.display_tags import display_combatant_names
 from core.combat.multi_pc import manager as manager_module
 from core.combat.multi_pc.manager import MultiPCCombatManager
-from core.combat.turn import CombatNormalTurnInputs, prepare_combat_normal_turn
+from core.combat.turn import CombatNormalTurnInputs, prepare_combat_normal_turn, run_input_phase_gate
+from utils.host_input import PlayerLine
 from web.extensions.player.projections import _project_combatant
 
 PARTIES = (["Acheron"], ["Acheron", "Merisiel", "Vitreol", "Sable"])
@@ -78,6 +79,62 @@ def _turn(manager, encounter, text, *, parse_natural=False):
 
 
 class BadCommandTest(unittest.TestCase):
+    def test_remote_named_speaker_does_not_switch_the_combat_actor(self):
+        for party in PARTIES:
+            for remains_in_party in (True, False):
+                with self.subTest(size=len(party), remains_in_party=remains_in_party):
+                    manager, encounter = _fight(party)
+                    pending_speaker = party[-1]
+                    manager.set_current_pc(party[0])
+                    roster = party if remains_in_party else party[:-1]
+                    history = []
+                    with (
+                        patch("core.combat.turn.last_player_line",
+                              return_value=PlayerLine("Move north", pending_speaker)),
+                        patch("core.combat.turn.get_party_tracker", return_value={"partyMembers": roster}),
+                        patch("core.combat.turn.commit_active_character") as write_focus,
+                    ):
+                        result = run_input_phase_gate(
+                            "[Display name]: Move north", encounter_data=encounter,
+                            multi_pc_manager=manager, party_tracker_data={"partyMembers": party},
+                            json_file_path="", conversation_history=history,
+                            conversation_history_file="", io=_io(), initiative_gate=MagicMock(),
+                        )
+                    self.assertEqual(result.control_action, "proceed" if remains_in_party else "continue")
+                    self.assertEqual(result.input_actor_name, pending_speaker)
+                    self.assertEqual(result.clean_input, "Move north")
+                    self.assertEqual((manager.current_pc_name, manager.combat_phase), (party[0], "PC_PHASE"))
+                    self.assertEqual(history, [])
+                    write_focus.assert_not_called()
+
+    def test_facilitator_dispatch_requires_trusted_origin(self):
+        for player_origin in (True, False):
+            with self.subTest(player_origin=player_origin):
+                io = _io()
+                history = []
+                initiative = MagicMock()
+                with (
+                    patch("core.combat.turn.last_player_line",
+                          return_value=PlayerLine("Move north", "Acheron") if player_origin else None),
+                    patch("core.combat.turn.get_party_tracker", return_value={"partyMembers": ["Acheron"]}),
+                    patch("core.combat.turn.is_facilitator_command", return_value=True),
+                    patch("core.combat.turn.handle_pronouns", return_value="Synthetic host response") as dispatch,
+                ):
+                    result = run_input_phase_gate(
+                        "Move north", encounter_data={}, multi_pc_manager=None,
+                        party_tracker_data={}, json_file_path="", conversation_history=history,
+                        conversation_history_file="", io=io, initiative_gate=initiative,
+                    )
+                self.assertEqual(result.control_action, "continue")
+                self.assertEqual(history, [])
+                initiative.assert_not_called()
+                if player_origin:
+                    dispatch.assert_not_called()
+                    io.emit.assert_not_called()
+                else:
+                    dispatch.assert_called_once_with("Move north")
+                    io.emit.assert_called_once_with("Dungeon Master: Synthetic host response")
+
     def test_bad_commands_say_so_and_nothing_else(self):
         cases = {
             "/att 17": "Usage: /att",

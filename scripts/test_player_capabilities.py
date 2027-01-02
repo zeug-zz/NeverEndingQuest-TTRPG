@@ -291,7 +291,7 @@ def _dispatch_http(
                 shell_document=b"",
                 shell_content_type=b"text/html; charset=utf-8",
                 client_build_id=TEST_CLIENT_BUILD_ID,
-                protocol_version=1,
+                protocol_version=2,
                 assets={},
             )
             app._client_assets = assets
@@ -876,9 +876,13 @@ class PlayerCapabilitiesTests(unittest.TestCase):
         self.assertNotIn(session_id, snapshot_text)
 
     def test_public_login_shell_assets_are_unauthenticated_and_game_data_free(self) -> None:
+        from scripts.test_player_client_assets import _make_bundle
+
         root = self._temporary_directory()
         _builder, _names, canaries = _make_canonical_fixture(root, 1)
-        app = create_app(security=PlayerSecurity(lambda: None))
+        bundle = root / "bundle"
+        _make_bundle(bundle)
+        app = create_app(security=PlayerSecurity(lambda: None), build_root=bundle)
 
         shell_status, shell_headers, shell_body = _dispatch_http(app, "GET", "/")
         self.assertEqual(shell_status, 200)

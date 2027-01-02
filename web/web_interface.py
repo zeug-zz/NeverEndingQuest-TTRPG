@@ -67,7 +67,8 @@ from datetime import datetime
 from collections import deque
 import io
 import zipfile
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
+from collections.abc import Iterator
 from PIL import Image
 from pathlib import Path  # TABLETOP MODE: Import Path for module preflight validation
 from utils.media_paths import is_safe_media_request, resolve_media_file
@@ -80,6 +81,7 @@ from utils.repo_paths import (
 )
 from utils.web_boundary import resolve_socketio_origins, resolve_web_host
 from utils.player_lines import speaker_name  # TABLETOP MODE
+from utils.host_input import HostInputQueue, PlayerLine  # TABLETOP MODE
 INSTALL_ROOT = repository_root()
 
 from openai import OpenAI
@@ -475,7 +477,7 @@ from web.shared_state import module_progress_queue
 # Global variables for managing output
 game_output_queue = queue.Queue()
 debug_output_queue = queue.Queue()
-user_input_queue = queue.Queue()
+user_input_queue = HostInputQueue()  # TABLETOP MODE
 # module_progress_queue imported from shared_state
 game_thread = None
 startup_in_progress = False
@@ -1047,10 +1049,25 @@ class WebOutputCapture:
 
 class WebInput:
     """Handles input from the web interface"""
-    def __init__(self, queue):
-        self.queue = queue
+    def __init__(self, input_queue: HostInputQueue) -> None:
+        self.queue = input_queue
+        self._gameplay = False
+        self.player_line: PlayerLine | None = None
+
+    @property
+    def last_input_was_player(self) -> bool:
+        return self.player_line is not None
+
+    @contextmanager
+    def gameplay_read(self) -> Iterator[None]:
+        """Allow a player line only for this explicitly ordinary gameplay read."""
+        self._gameplay = True
+        try:
+            yield
+        finally:
+            self._gameplay = False
     
-    def readline(self):
+    def readline(self) -> str:
         # Signal that we're ready for input (with error handling)
         try:
             from config import DEBUG_STATUS_SYNC
@@ -1075,9 +1092,18 @@ class WebInput:
             pass
         
         # TABLETOP MODE: Block on real web input instead of synthesizing empty turns.
+        allow_player = False
+        if self._gameplay:
+            from utils.character_creator import is_creation_mode_active
+
+            allow_player = not is_creation_mode_active()
+            self.queue.begin_gameplay_read(allow_player=allow_player)
         while True:
             try:
-                user_input = self.queue.get()
+                user_input = self.queue.read(allow_player=allow_player)
+                self.player_line = user_input if isinstance(user_input, PlayerLine) else None
+                if isinstance(user_input, PlayerLine):
+                    return f"[{speaker_name(user_input.character_name)}]: {user_input.text}\n"
                 # Ensure input is a string and handle encoding issues
                 if isinstance(user_input, str):
                     return user_input + '\n'
@@ -3517,10 +3543,10 @@ def handle_user_input(data):
     # TABLETOP MODE: Echo player input before queueing it so combat command
     # feedback/system responses cannot overtake the originating user message
     # in the GUI chat feed.
-    emit('game_output', message)
-    add_to_message_cache(message)
-
-    user_input_queue.put(queued_input)
+    with user_input_queue.host_intent():
+        emit('game_output', message)
+        add_to_message_cache(message)
+        user_input_queue.put(queued_input)
     
     # TABLETOP MODE: Log user input for AI assistant real-time monitoring
     log_chat_event('user_input', user_input, character_name, metadata={
@@ -4059,7 +4085,10 @@ def handle_party_data_request():
 # ============================================================================
 # TABLETOP MODE API ENDPOINTS
 # ============================================================================
-register_tabletop_party_routes(app, user_input_queue)
+register_tabletop_party_routes(
+    app, user_input_queue,
+    creation_reservation=lambda: user_input_queue.host_intent(wait_for_player=True),
+)
 
 
 # TABLETOP MODE: Construct sharing only when an explicit local route or startup reconciliation needs it.
@@ -4739,6 +4768,7 @@ def run_game_loop():
         except Exception:
             pass
     finally:
+        user_input_queue.finish()  # TABLETOP MODE: release failed or completed turns.
         with startup_guard_lock:
             game_thread = None
         # Restore original streams safely
@@ -7397,16 +7427,6 @@ def create_player_runtime_gateway():
     def player_runtime_is_busy():
         return status_manager.get_status()[1]
 
-    def read_party_state():
-        party_tracker = pc_manager.get_party_tracker()
-        active_character, revision = pc_manager.read_active_pc_state()
-        if not isinstance(party_tracker, dict):
-            return party_tracker
-        state = dict(party_tracker)
-        state['active_character'] = active_character
-        state['active_character_revision'] = revision
-        return state
-
     def read_active_encounter(encounter_id):
         return _read_active_encounter(encounter_id)
 
@@ -7430,12 +7450,13 @@ def create_player_runtime_gateway():
 
     return PlayerRuntimeGateway(
         user_input_queue,
-        read_party_state=read_party_state,
+        read_party_state=pc_manager.get_party_tracker,
         canonical_state_lock=pc_manager._party_tracker_lock,
-        busy_probe=player_runtime_is_busy,
+        busy_probe=user_input_queue.player_busy,
         echo_input=echo_player_input,
         snapshot_reader=read_player_snapshot,
         ack_cut_consumer=consume_armed_ack_cut,
+        offer_player=user_input_queue.offer_player,
     )
 
 

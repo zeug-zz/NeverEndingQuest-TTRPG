@@ -3,7 +3,7 @@
 
 /** Strict browser-side mirrors of the server's version-1 player envelopes. */
 
-export const PLAYER_PROTOCOL_VERSION = 1 as const;
+export const PLAYER_PROTOCOL_VERSION = 2 as const;
 
 export type PlayerTranscriptMessage = Readonly<{
   id: string;
@@ -64,7 +64,7 @@ export type PlayerProjection = Readonly<{
 }>;
 
 export type PlayerSnapshot = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   instance_id: string;
   session_epoch: string;
   revision: number;
@@ -73,7 +73,7 @@ export type PlayerSnapshot = Readonly<{
 }>;
 
 export type PlayerEvent = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   instance_id: string;
   session_epoch: string;
   event_id: number;
@@ -83,31 +83,29 @@ export type PlayerEvent = Readonly<{
 }>;
 
 export type PlayerSnapshotRequest = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   instance_id: string;
   session_epoch: string;
 }>;
 
 export type PlayerActivePCSelection = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   instance_id: string;
   session_epoch: string;
   character_name: string;
-  expected_revision: number;
 }>;
 
 export type PlayerCommand = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   instance_id: string;
   session_epoch: string;
   request_id: string;
   character_name: string;
-  active_character_revision: number;
   text: string;
 }>;
 
 export type PlayerReceipt = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   instance_id: string;
   session_epoch: string;
   request_id: string;
@@ -116,13 +114,13 @@ export type PlayerReceipt = Readonly<{
 }>;
 
 export type PlayerError = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   code: string;
   request_id?: string;
 }>;
 
 export type PlayerReplay = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   kind: "replay";
   instance_id: string;
   session_epoch: string;
@@ -132,7 +130,7 @@ export type PlayerReplay = Readonly<{
 }>;
 
 export type PlayerResync = Readonly<{
-  schema_version: 1;
+  schema_version: typeof PLAYER_PROTOCOL_VERSION;
   kind: "resync_required";
   reason:
     | "cursor_expired"
@@ -299,13 +297,11 @@ export function isPlayerActivePCSelection(value: unknown): value is PlayerActive
       "instance_id",
       "session_epoch",
       "character_name",
-      "expected_revision",
     ]) &&
     value.schema_version === PLAYER_PROTOCOL_VERSION &&
     isIdentity(value.instance_id) &&
     isIdentity(value.session_epoch) &&
     isCharacterName(value.character_name) &&
-    isNonnegativeInteger(value.expected_revision) &&
     isWithinJsonBytes(value, MAX_EVENT_BYTES)
   );
 }
@@ -318,7 +314,6 @@ export function isPlayerCommand(value: unknown): value is PlayerCommand {
       "session_epoch",
       "request_id",
       "character_name",
-      "active_character_revision",
       "text",
     ]) &&
     value.schema_version === PLAYER_PROTOCOL_VERSION &&
@@ -326,7 +321,6 @@ export function isPlayerCommand(value: unknown): value is PlayerCommand {
     isIdentity(value.session_epoch) &&
     isRequestId(value.request_id) &&
     isCharacterName(value.character_name) &&
-    isNonnegativeInteger(value.active_character_revision) &&
     isBoundedString(value.text, 4 * 1024) &&
     value.text.trim().length > 0 &&
     !value.text.includes("\0") &&

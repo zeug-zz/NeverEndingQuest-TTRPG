@@ -16,12 +16,12 @@ it("exports the build and protocol values from the shell metadata", () => {
 
   const protocolTag = document.createElement("meta");
   protocolTag.name = "neq-protocol-version";
-  protocolTag.content = "1";
+  protocolTag.content = "2";
   document.head.append(protocolTag);
 
   expect(readPlayerClientVersion()).toEqual({
     clientBuildId: "0123456789abcdef0123456789abcdef",
-    protocolVersion: 1,
+    protocolVersion: 2,
   });
 });
 
@@ -34,7 +34,7 @@ it("rejects missing or malformed shell metadata", () => {
   document.head.append(buildTag);
   const protocolTag = document.createElement("meta");
   protocolTag.name = "neq-protocol-version";
-  protocolTag.content = "2";
+  protocolTag.content = "1";
   document.head.append(protocolTag);
 
   expect(() => readPlayerClientVersion()).toThrow("build metadata");

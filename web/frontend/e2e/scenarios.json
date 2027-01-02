@@ -17,10 +17,10 @@
   },
   {
     "id": "active-pc-sync-switch-race",
-    "description": "Chrome Player A validates the active-PC selection; the independent Firefox client and cross-client revision race are covered when Firefox is requested.",
+    "description": "Chrome Player A chooses a party member locally; when Firefox is requested the clients retain different choices through concurrent read-only v2 selection requests.",
     "checks": [
-      { "id": "chrome-active-pc-selection", "description": "Chrome Player A can select only a canonical party member and reflects the authoritative revision.", "requires_firefox": false },
-      { "id": "firefox-cross-browser-active-pc-and-race", "description": "Firefox receives the canonical active-PC selection and, for a four-PC party, independent clients converge on a same-revision selection race.", "requires_firefox": true }
+      { "id": "chrome-active-pc-selection", "description": "Chrome Player A chooses a current member without changing host focus or its revision.", "requires_firefox": false },
+      { "id": "firefox-cross-browser-active-pc-and-race", "description": "For a four-PC party, the two browsers keep their own choices during concurrent read-only selection requests; for one PC both use the sole member.", "requires_firefox": true }
     ]
   },
   {

@@ -25,7 +25,7 @@ from web.extensions.player.auth import PLAYER_SESSION_COOKIE, PlayerSecurity, ma
 
 
 CLIENT_BUILD_ID = "0123456789abcdef0123456789abcdef"
-CLIENT_AUTH = {"client_build_id": CLIENT_BUILD_ID, "protocol_version": 1}
+CLIENT_AUTH = {"client_build_id": CLIENT_BUILD_ID, "protocol_version": 2}
 EXPECTED_HOST = f"{PLAYER_HOST}:{PLAYER_PORT}"
 EXPECTED_ORIGIN = f"http://{EXPECTED_HOST}"
 ASGI_TIMEOUT_SECONDS = 5
@@ -43,7 +43,7 @@ def make_app() -> tuple[Any, str]:
         shell_document=b"",
         shell_content_type=b"text/html; charset=utf-8",
         client_build_id=CLIENT_BUILD_ID,
-        protocol_version=1,
+        protocol_version=2,
         assets={},
     )
     return app, grant.cookie_value

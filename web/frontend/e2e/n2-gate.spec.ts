@@ -20,7 +20,15 @@ import {
   parseN2BrowserSet,
 } from "./browser-contract.mjs";
 import { waitForTextOnAnyPage } from "./page-locator-waits.mjs";
-import { compareHostAndPlayerParty } from "./party-coherence.mjs";
+import { compareHostAndPlayerParty, ensureN2Character } from "./party-coherence.mjs";
+import {
+  isPlayerSnapshot,
+  PLAYER_PROTOCOL_VERSION,
+  type PlayerActivePCSelection,
+  type PlayerCommand,
+  type PlayerSnapshot,
+  type PlayerTranscriptMessage,
+} from "../src/player-protocol";
 import { hitPointsLabel } from "./sheet-locator.mjs";
 import { loginPlayer, readPlayerVersion, type PlayerVersion } from "./login-player.mjs";
 import { SocketRequestDiagnosticsCollector } from "./request-diagnostics.mjs";
@@ -56,41 +64,6 @@ import {
   writeSocketRequestDiagnostic,
   writeScenarioEvidence,
 } from "./evidence";
-
-type TranscriptMessage = Readonly<{
-  id: string;
-  sequence: number;
-  role: "user" | "assistant";
-  text: string;
-  author?: string;
-}>;
-
-type PlayerSnapshot = Readonly<{
-  schema_version: 1;
-  instance_id: string;
-  session_epoch: string;
-  revision: number;
-  event_cursor: number;
-  projection: Readonly<{
-    party: Readonly<{
-      members: readonly Readonly<{ name: string }>[];
-      active_character: string | null;
-      active_character_revision: number;
-    }>;
-    transcript?: Readonly<{
-      available: boolean;
-      messages: readonly TranscriptMessage[];
-    }>;
-    combat?: Readonly<{
-      available: boolean;
-      active: boolean;
-      round: number | null;
-      phase: string | null;
-      turn_order: readonly Readonly<{ name: string; initiative: number }>[];
-    }>;
-    busy?: boolean;
-  }>;
-}>;
 
 type SocketPacket = Readonly<{ event: string; payload: unknown }>;
 type BrowserSocketRequest = Readonly<{
@@ -242,6 +215,7 @@ test.beforeAll(async () => {
 
     setupStage = "client_metadata";
     await withSetupStage("client_metadata", async () => {
+      expect(firstVersion.protocolVersion).toBe(PLAYER_PROTOCOL_VERSION);
       if (playerTwo && firefoxInstance) {
         if (secondVersion === undefined) throw new SetupStageError("client_metadata");
         expect(secondVersion).toEqual(firstVersion);
@@ -491,13 +465,12 @@ test("repeated-request-id: identical command returns its original receipt once",
   const snapshot = await readPlayerSnapshot(playerOne);
   const marker = `N2_REPEATED_REQUEST_${RUN_ID}`;
   const requestId = `n2-${RUN_ID.replace(/[^A-Za-z0-9_-]/g, "-")}`.slice(0, 120);
-  const command = {
-    schema_version: 1,
+  const command: PlayerCommand = {
+    schema_version: PLAYER_PROTOCOL_VERSION,
     instance_id: snapshot.instance_id,
     session_epoch: snapshot.session_epoch,
     request_id: requestId,
-    character_name: snapshot.projection.party.active_character,
-    active_character_revision: snapshot.projection.party.active_character_revision,
+    character_name: await ensureN2Character(playerOne, snapshot),
     text: marker,
   };
   const version = await readPlayerVersion(playerOne);
@@ -514,6 +487,7 @@ test("repeated-request-id: identical command returns its original receipt once",
     .map((message) => message.payload as { status?: string });
   expect(receipts).toHaveLength(2);
   expect(receipts.map((receipt) => receipt.status)).toEqual(["accepted", "accepted"]);
+  expect(receipts[1]).toEqual(receipts[0]);
   await expect(playerOne.locator(".transcript-message").filter({ hasText: marker })).toHaveCount(1);
   recordCheck(testInfo, "chrome-request-id-dedup", "PASS", {
     receipt_statuses: receipts.map((receipt) => receipt.status),
@@ -532,7 +506,7 @@ test("repeated-request-id: identical command returns its original receipt once",
   scenarioObservation(testInfo, {
     receipt_statuses: receipts.map((receipt) => receipt.status),
     transcript_echo_count: 1,
-    pending_queue_item: true,
+    accepted_receipt_observed: true,
   });
 });
 
@@ -593,18 +567,18 @@ test("host-transcript-ordering: host UI commit reaches both clients in sequence"
   });
 });
 
-test("active-pc-sync-switch-race: synchronized selection and revision race", async ({}, testInfo) => {
+test("active-pc-sync-switch-race: independent choices and read-only selection race", async ({}, testInfo) => {
   activeScenarioId = "active-pc-sync-switch-race";
   scenarioAnnotation(testInfo, activeScenarioId, {
     party_size: PARTY_SIZE,
-    expected_final_revision_delta_for_competing_four_pc_selections: PARTY_SIZE === 4 ? 1 : "not applicable",
+    expected_host_revision_delta: 0,
     firefox_player_requested: FIREFOX_REQUESTED,
   });
 
   const initial = await readPlayerSnapshot(playerOne);
   const names = initial.projection.party.members.map((member) => member.name);
-  await expect(playerOne.locator("#active-pc option")).toHaveCount(PARTY_SIZE);
-  if (playerTwo) await expect(playerTwo.locator("#active-pc option")).toHaveCount(PARTY_SIZE);
+  await expect(playerOne.locator('#active-pc option:not([value=""])')).toHaveCount(PARTY_SIZE);
+  if (playerTwo) await expect(playerTwo.locator('#active-pc option:not([value=""])')).toHaveCount(PARTY_SIZE);
   if (PARTY_SIZE === 1) {
     expect(names).toHaveLength(1);
     await expect(playerOne.locator("#active-pc")).toHaveValue(names[0]);
@@ -629,38 +603,40 @@ test("active-pc-sync-switch-race: synchronized selection and revision race", asy
     return;
   }
 
-  const current = initial.projection.party.active_character;
-  const sequentialTarget = names.find((name) => name !== current);
-  expect(sequentialTarget).toBeTruthy();
-  await playerOne.locator("#active-pc").selectOption(sequentialTarget as string);
-  await expect(playerOne.locator("#active-pc")).toHaveValue(sequentialTarget as string);
-  const synchronized = await readPlayerSnapshot(playerOne);
-  expect(synchronized.projection.party.active_character).toBe(sequentialTarget);
+  const hostBefore = await readHostPartyData();
+  expect(compareHostAndPlayerParty(hostBefore, initial, PARTY_SIZE).matches).toBe(true);
+  const raceTargets = names.filter((name) => name !== hostBefore.active_character);
+  expect(raceTargets).toHaveLength(3);
+  const [chromeChoice, firefoxChoice, thirdMember] = raceTargets;
+  if (playerTwo) await playerTwo.locator("#active-pc").selectOption(firefoxChoice);
+  await playerOne.locator("#active-pc").selectOption(chromeChoice);
+  await expect(playerOne.locator("#active-pc")).toHaveValue(chromeChoice);
+  await expect(playerOne.locator('article[aria-label$=" read-only sheet"]'))
+    .toHaveAttribute("aria-label", `${chromeChoice} read-only sheet`);
+  if (playerTwo) await expect(playerTwo.locator("#active-pc")).toHaveValue(firefoxChoice);
+  const afterLocalChoice = await readPlayerSnapshot(playerOne);
+  expect(runtimeFocus(afterLocalChoice)).toEqual(runtimeFocus(initial));
+  expect(await readHostPartyData()).toEqual(hostBefore);
   recordCheck(testInfo, "chrome-active-pc-selection", "PASS", {
-    selected_character: sequentialTarget,
-    active_character_revision: synchronized.projection.party.active_character_revision,
+    selected_character: chromeChoice,
+    host_active_character: hostBefore.active_character,
+    revision_delta: 0,
   });
 
   if (!playerTwo) {
     recordFirefoxBlocked(testInfo, "firefox-cross-browser-active-pc-and-race");
     scenarioObservation(testInfo, {
-      sequential_sync: "Chrome Player A authoritative selection verified",
-      cross_client_revision_race: "BLOCKED: firefox-unavailable-in-sandbox",
-      active_character: synchronized.projection.party.active_character,
+      local_selection: chromeChoice,
+      cross_client_selection_race: "BLOCKED: firefox-unavailable-in-sandbox",
+      host_active_character: hostBefore.active_character,
     });
     return;
   }
-  await expect(playerTwo.locator("#active-pc")).toHaveValue(sequentialTarget as string);
-
-  const raceTargets = synchronized.projection.party.members
-    .map((member) => member.name)
-    .filter((name) => name !== synchronized.projection.party.active_character)
-    .slice(0, 2);
-  expect(raceTargets).toHaveLength(2);
   const [one, two] = await Promise.all([
     readPlayerSnapshot(playerOne),
     readPlayerSnapshot(playerTwo),
   ]);
+  expect(two.session_epoch).not.toBe(one.session_epoch);
   expect(two.projection.party.active_character_revision).toBe(one.projection.party.active_character_revision);
   const sendAtEpochMs = Date.now() + 3000;
   const version = await readPlayerVersion(playerOne);
@@ -668,7 +644,7 @@ test("active-pc-sync-switch-race: synchronized selection and revision race", asy
     exchangePlayerSocket(playerOne, version, {
       events: [{
         name: "player.active_pc.select",
-        payload: activePcEnvelope(one, raceTargets[0]),
+        payload: activePcEnvelope(one, thirdMember),
       }],
       expectedEventCounts: { "player.snapshot": 1 },
       timeoutMs: 12_000,
@@ -677,36 +653,39 @@ test("active-pc-sync-switch-race: synchronized selection and revision race", asy
     exchangePlayerSocket(playerTwo, version, {
       events: [{
         name: "player.active_pc.select",
-        payload: activePcEnvelope(two, raceTargets[1]),
+        payload: activePcEnvelope(two, chromeChoice),
       }],
       expectedEventCounts: { "player.snapshot": 1 },
       timeoutMs: 12_000,
       sendAtEpochMs,
     }),
   ]);
-  expect(raceOne.some((message) => message.event === "player.snapshot")).toBe(true);
-  expect(raceTwo.some((message) => message.event === "player.snapshot")).toBe(true);
+  for (const [packets, before] of [[raceOne, one], [raceTwo, two]] as const) {
+    expect(packets.some((message) => message.event === "player.error")).toBe(false);
+    const selectionSnapshot = packets.find((message) => message.event === "player.snapshot")?.payload;
+    if (!isPlayerSnapshot(selectionSnapshot)) throw new Error("Missing v2 selection snapshot.");
+    expect(selectionSnapshot.session_epoch).toBe(before.session_epoch);
+    expect(runtimeFocus(selectionSnapshot)).toEqual(runtimeFocus(initial));
+  }
 
   const finalOne = await readPlayerSnapshot(playerOne);
   const finalTwo = await readPlayerSnapshot(playerTwo);
-  await expect(playerOne.locator("#active-pc")).toHaveValue(finalOne.projection.party.active_character ?? "");
-  await expect(playerTwo.locator("#active-pc")).toHaveValue(finalOne.projection.party.active_character ?? "");
-  expect(finalTwo.projection.party.active_character).toBe(finalOne.projection.party.active_character);
-  expect(finalOne.projection.party.active_character_revision).toBe(
-    one.projection.party.active_character_revision + 1,
-  );
-  expect(raceTargets).toContain(finalOne.projection.party.active_character);
+  await expect(playerOne.locator("#active-pc")).toHaveValue(chromeChoice);
+  await expect(playerTwo.locator("#active-pc")).toHaveValue(firefoxChoice);
+  expect(runtimeFocus(finalOne)).toEqual(runtimeFocus(initial));
+  expect(runtimeFocus(finalTwo)).toEqual(runtimeFocus(initial));
+  expect(await readHostPartyData()).toEqual(hostBefore);
 
   scenarioObservation(testInfo, {
-    sequential_sync: true,
-    same_revision_race_targets: 2,
-    final_active_pc: finalOne.projection.party.active_character,
-    revision_delta: finalOne.projection.party.active_character_revision - one.projection.party.active_character_revision,
+    independent_choices: [chromeChoice, firefoxChoice],
+    simultaneous_selection_requests: 2,
+    host_active_character: hostBefore.active_character,
+    revision_delta: 0,
   });
   recordCheck(testInfo, "firefox-cross-browser-active-pc-and-race", "PASS", {
-    firefox_selection_synchronized: true,
-    final_active_pc: finalOne.projection.party.active_character,
-    revision_delta: finalOne.projection.party.active_character_revision - one.projection.party.active_character_revision,
+    firefox_selected_character: firefoxChoice,
+    host_active_character: hostBefore.active_character,
+    revision_delta: 0,
   });
 });
 
@@ -721,11 +700,10 @@ test("sheets-initiative-combat-busy-state: safe projection matches the visible U
   const pages: Page[] = [playerOne, ...(playerTwo ? [playerTwo] : [])];
   for (const page of pages) {
     const snapshot = await readPlayerSnapshot(page);
-    const activeName = snapshot.projection.party.active_character;
-    expect(activeName).toBeTruthy();
+    const selectedName = await ensureN2Character(page, snapshot);
     const sheet = page.locator('article[aria-label$=" read-only sheet"]');
     await expect(sheet).toBeVisible();
-    await expect(sheet.getByRole("heading", { name: activeName as string })).toBeVisible();
+    await expect(sheet.getByRole("heading", { name: selectedName })).toBeVisible();
     await expect(hitPointsLabel(sheet)).toHaveCount(1);
     expect(snapshot.projection.combat?.available).toBe(true);
     expect(snapshot.projection.combat?.active).toBe(true);
@@ -737,7 +715,7 @@ test("sheets-initiative-combat-busy-state: safe projection matches the visible U
     if (snapshot.projection.busy) {
       await expect(page.getByText("The game is busy. Please wait before submitting input.", { exact: true })).toBeVisible();
     } else {
-      await expect(page.getByText("The game is ready for input.", { exact: true })).toBeVisible();
+      await expect(page.getByText("The game is ready. Send when you are.", { exact: true })).toBeVisible();
     }
   }
 
@@ -780,16 +758,17 @@ test("busy-input: concurrent player inputs surface a busy receipt without append
     `N2_BUSY_INPUT_ONE_${RUN_ID}`,
     `N2_BUSY_INPUT_TWO_${RUN_ID}`,
   ] as const;
-  const busyNotice = /This input was not queued/;
+  const busyNotice = /Your message was not sent/;
   let busyCount = 0;
   let rejectedMarker = markers[1];
   if (playerTwo) {
     const pages = [playerOne, playerTwo] as const;
     for (const page of pages) {
-      await expect(page.getByText("The game is ready for input.", { exact: true })).toBeVisible();
+      await expect(page.getByText("The game is ready. Send when you are.", { exact: true })).toBeVisible();
+      await ensureN2Character(page, await readPlayerSnapshot(page));
     }
     await Promise.all(pages.map((page, index) => page.locator("#gameplay-input").fill(markers[index])));
-    await Promise.all(pages.map((page) => page.getByRole("button", { name: "Submit input" }).click()));
+    await Promise.all(pages.map((page) => page.getByRole("button", { name: "Send" }).click()));
 
     const busyPages = await waitForTextOnAnyPage(pages, busyNotice, expect, { timeout: 15_000 });
     busyCount = busyPages.filter(Boolean).length;
@@ -843,10 +822,11 @@ test("busy-input: concurrent player inputs surface a busy receipt without append
     });
     await playerOne.reload({ waitUntil: "domcontentloaded" });
     await loginPlayer(playerOne, { playerUrl: PLAYER_URL, password: PLAYER_PASSWORD, expect, withSetupStage });
-    await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest player" })).toBeVisible();
+    await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest" })).toBeVisible();
     await expect(playerOne.getByText("Connected", { exact: true })).toBeVisible();
+    await ensureN2Character(playerOne, await readPlayerSnapshot(playerOne));
     await playerOne.locator("#gameplay-input").fill(markers[0]);
-    await playerOne.getByRole("button", { name: "Submit input" }).click();
+    await playerOne.getByRole("button", { name: "Send" }).click();
     await expect(playerOne.getByText(busyNotice)).toBeVisible({ timeout: 10_000 });
     expect(injectedAdmissionRequest).toBe(true);
     await expect(playerOne.locator(".transcript-message").filter({ hasText: markers[0] })).toHaveCount(0);
@@ -893,16 +873,19 @@ test("refresh-reconnect: refresh and network reconnect never replay a draft", as
   });
 
   const marker = `N2_UNSENT_DRAFT_${RUN_ID}`;
+  const chromeChoice = await ensureN2Character(playerOne, await readPlayerSnapshot(playerOne));
   await playerOne.locator("#gameplay-input").fill(marker);
   await playerOne.reload({ waitUntil: "domcontentloaded" });
   await loginPlayer(playerOne, { playerUrl: PLAYER_URL, password: PLAYER_PASSWORD, expect, withSetupStage });
-  await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest player" })).toBeVisible();
+  await expect(playerOne.getByRole("heading", { name: "NeverEndingQuest" })).toBeVisible();
   await expect(playerOne.getByText("Connected", { exact: true })).toBeVisible();
   await expect(playerOne.locator("#gameplay-input")).toHaveValue("");
+  await expect(playerOne.locator("#active-pc")).toHaveValue(chromeChoice);
   expect((await readPlayerSnapshot(playerOne)).projection.transcript?.messages.some(
     (message) => message.text.includes(marker),
   )).toBe(false);
 
+  await playerOne.locator("#gameplay-input").fill(marker);
   await playerContextOne.setOffline(true);
   await expect(playerOne.getByText("Disconnected", { exact: true })).toBeVisible({ timeout: 15_000 });
   await playerContextOne.setOffline(false);
@@ -910,6 +893,10 @@ test("refresh-reconnect: refresh and network reconnect never replay a draft", as
   const refreshed = await readPlayerSnapshot(playerOne);
   expect(refreshed.projection.party.members).toHaveLength(PARTY_SIZE);
   expect(refreshed.projection.party.active_character).toBeTruthy();
+  await expect(playerOne.locator("#active-pc")).toHaveValue(chromeChoice);
+  await expect(playerOne.locator("#gameplay-input")).toHaveValue(marker);
+  expect(refreshed.projection.transcript?.messages.some((message) => message.text.includes(marker))).toBe(false);
+  await playerOne.locator("#gameplay-input").fill("");
   recordCheck(testInfo, "chrome-refresh-reconnect-no-replay", "PASS", {
     refresh_party_size: refreshed.projection.party.members.length,
     reconnect_status: "Connected",
@@ -918,21 +905,28 @@ test("refresh-reconnect: refresh and network reconnect never replay a draft", as
 
   if (playerTwo) {
     const firefoxMarker = `${marker}_FIREFOX`;
+    const firefoxChoice = await ensureN2Character(playerTwo, await readPlayerSnapshot(playerTwo));
     await playerTwo.locator("#gameplay-input").fill(firefoxMarker);
     await playerTwo.reload({ waitUntil: "domcontentloaded" });
     await loginPlayer(playerTwo, { playerUrl: PLAYER_URL, password: PLAYER_PASSWORD, expect, withSetupStage });
-    await expect(playerTwo.getByRole("heading", { name: "NeverEndingQuest player" })).toBeVisible();
+    await expect(playerTwo.getByRole("heading", { name: "NeverEndingQuest" })).toBeVisible();
     await expect(playerTwo.getByText("Connected", { exact: true })).toBeVisible();
     await expect(playerTwo.locator("#gameplay-input")).toHaveValue("");
+    await expect(playerTwo.locator("#active-pc")).toHaveValue(firefoxChoice);
     expect((await readPlayerSnapshot(playerTwo)).projection.transcript?.messages.some(
       (message) => message.text.includes(firefoxMarker),
     )).toBe(false);
+    await playerTwo.locator("#gameplay-input").fill(firefoxMarker);
     await playerContextTwo?.setOffline(true);
     await expect(playerTwo.getByText("Disconnected", { exact: true })).toBeVisible({ timeout: 15_000 });
     await playerContextTwo?.setOffline(false);
     await expect(playerTwo.getByText("Connected", { exact: true })).toBeVisible({ timeout: 20_000 });
     const firefoxRefreshed = await readPlayerSnapshot(playerTwo);
     expect(firefoxRefreshed.projection.party.members).toHaveLength(PARTY_SIZE);
+    await expect(playerTwo.locator("#active-pc")).toHaveValue(firefoxChoice);
+    await expect(playerTwo.locator("#gameplay-input")).toHaveValue(firefoxMarker);
+    expect(firefoxRefreshed.projection.transcript?.messages.some((message) => message.text.includes(firefoxMarker))).toBe(false);
+    await playerTwo.locator("#gameplay-input").fill("");
     recordCheck(testInfo, "firefox-refresh-reconnect-no-replay", "PASS", {
       refresh_party_size: firefoxRefreshed.projection.party.members.length,
       reconnect_status: "Connected",
@@ -1077,7 +1071,7 @@ async function observePageSetupState(
       const connected = document.querySelector("[role='status']")?.textContent?.trim();
       const connectionState = connected === "Connected"
         ? "connected"
-        : connected === "Connecting..." || connected === "Loading player snapshot..."
+        : connected === "Connecting..." || connected === "Loading your game..."
           ? "connecting"
           : connected === "Disconnected"
             ? "disconnected"
@@ -1085,7 +1079,7 @@ async function observePageSetupState(
       const build = document.querySelector<HTMLMetaElement>('meta[name="neq-client-build"]')?.content;
       return {
         connection_state: pageRole.startsWith("player-") ? connectionState : "unknown",
-        shell_loaded: pageRole.startsWith("player-") && document.querySelector("h1")?.textContent?.trim() === "NeverEndingQuest player",
+        shell_loaded: pageRole.startsWith("player-") && document.querySelector("h1")?.textContent?.trim() === "NeverEndingQuest",
         host_ui_loaded: pageRole === "host-ui-chrome-context" &&
           Boolean(document.querySelector("#game-output") && document.querySelector("#user-input")),
         client_build_id: typeof build === "string" ? build : null,
@@ -1133,7 +1127,7 @@ function attachConsoleEvidence(page: Page, contextName: string): void {
 }
 
 async function readPlayerSnapshot(page: Page): Promise<PlayerSnapshot> {
-  return page.evaluate(async () => {
+  const snapshot = await page.evaluate(async (): Promise<unknown> => {
     const version = await (async () => {
       const buildMeta = document.querySelector<HTMLMetaElement>('meta[name="neq-client-build"]');
       const protocolMeta = document.querySelector<HTMLMetaElement>('meta[name="neq-protocol-version"]');
@@ -1150,11 +1144,13 @@ async function readPlayerSnapshot(page: Page): Promise<PlayerSnapshot> {
       },
     });
     if (!response.ok) throw new Error(`Player snapshot request failed with HTTP ${response.status}.`);
-    return await response.json() as PlayerSnapshot;
+    return await response.json();
   });
+  if (!isPlayerSnapshot(snapshot)) throw new Error("Player snapshot does not match protocol v2.");
+  return snapshot;
 }
 
-function expectTranscriptOrder(messages: readonly TranscriptMessage[]): void {
+function expectTranscriptOrder(messages: readonly PlayerTranscriptMessage[]): void {
   for (let index = 1; index < messages.length; index += 1) {
     expect(messages[index].sequence).toBeGreaterThan(messages[index - 1].sequence);
   }
@@ -1265,14 +1261,17 @@ async function readHostPartyData(): Promise<{
   });
 }
 
-function activePcEnvelope(snapshot: PlayerSnapshot, characterName: string) {
+function activePcEnvelope(snapshot: PlayerSnapshot, characterName: string): PlayerActivePCSelection {
   return {
-    schema_version: 1,
+    schema_version: PLAYER_PROTOCOL_VERSION,
     instance_id: snapshot.instance_id,
     session_epoch: snapshot.session_epoch,
     character_name: characterName,
-    expected_revision: snapshot.projection.party.active_character_revision,
   };
+}
+
+function runtimeFocus({ projection: { party } }: PlayerSnapshot) {
+  return [party.active_character, party.active_character_revision] as const;
 }
 
 async function exchangePlayerSocket(

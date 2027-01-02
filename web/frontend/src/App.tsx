@@ -15,14 +15,14 @@ import type { PlayerClientVersion } from "./client-version";
 import {
   isPlayerCommand,
   isPlayerSnapshot,
-  type PlayerActivePCSelection,
+  PLAYER_PROTOCOL_VERSION,
   type PlayerCommand,
   type PlayerMember,
   type PlayerReceipt,
   type PlayerSnapshot,
   type PlayerSnapshotRequest,
 } from "./player-protocol";
-import { PlayerStore } from "./player-store";
+import { chosenCharacter, PlayerStore } from "./player-store";
 
 type PlayerAppProps = Readonly<{
   clientVersion: PlayerClientVersion;
@@ -31,24 +31,30 @@ type PlayerAppProps = Readonly<{
 }>;
 
 type SessionGrant = Readonly<{ csrf_token: string; expires_at: number }>;
-type DraftContext = Readonly<{ characterName: string; revision: number }>;
-
 const PRELOGIN_NONCE_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 const SESSION_CSRF_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+const CHOICE_KEY = "neq.player.character";
+
+function rememberedChoice(): string | null {
+  try {
+    return window.localStorage.getItem(CHOICE_KEY);
+  } catch {
+    return null; // Storage is optional; the store still retains the in-page choice.
+  }
+}
 
 export function App({
   clientVersion,
   preloginCsrfToken,
   fetcher,
 }: PlayerAppProps) {
-  const store = useMemo(() => new PlayerStore(), []);
+  const store = useMemo(() => new PlayerStore(rememberedChoice()), []);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const socketRef = useRef<Socket | null>(null);
   const [loginAttempted, setLoginAttempted] = useState(false);
   const [loginMessage, setLoginMessage] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [draftContext, setDraftContext] = useState<DraftContext | null>(null);
   const [inputNotice, setInputNotice] = useState<string | null>(null);
+  const storyPanelRef = useRef<HTMLElement | null>(null);
   const readyForSocket = state.sessionCsrfToken !== null && state.snapshot !== null;
 
   useEffect(() => {
@@ -73,7 +79,7 @@ export function App({
         store.requireReload();
         socket.disconnect();
       } else {
-        store.markDisconnected("Connection failed. Reconnecting will resynchronize player state.");
+        store.markDisconnected("Connection failed. Reconnect to load the latest game.");
       }
     };
     const onSnapshot = (payload: unknown): void => {
@@ -115,14 +121,6 @@ export function App({
       if (socketRef.current === socket) socketRef.current = null;
     };
   }, [clientVersion.clientBuildId, clientVersion.protocolVersion, readyForSocket, store]);
-
-  useEffect(() => {
-    if (state.lastReceipt?.status === "accepted") {
-      setDraft("");
-      setDraftContext(null);
-      setInputNotice(null);
-    }
-  }, [state.lastReceipt]);
 
   async function handleLogin(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -189,7 +187,7 @@ export function App({
       }
       const snapshot: unknown = await snapshotResponse.json();
       if (!isPlayerSnapshot(snapshot)) {
-        store.requireReload("The player snapshot was invalid. Reload this page to continue.");
+        store.requireReload("The game could not be checked. Reload this page to continue.");
         return;
       }
       store.acceptSnapshot(snapshot);
@@ -226,47 +224,18 @@ export function App({
   }
 
   function handleActivePCChange(event: ChangeEvent<HTMLSelectElement>): void {
-    const current = store.getSnapshot();
-    const snapshot = current.snapshot;
-    const socket = socketRef.current;
     const characterName = event.currentTarget.value;
-    if (
-      current.status !== "connected" ||
-      snapshot === null ||
-      socket === null ||
-      !socket.connected ||
-      !snapshot.projection.party.members.some((member) => member.name === characterName)
-    ) {
-      return;
+    if (!store.chooseCharacter(characterName)) return;
+    try {
+      window.localStorage.setItem(CHOICE_KEY, characterName);
+    } catch {
+      // The choice is already available in this page.
     }
-    const selection: PlayerActivePCSelection = {
-      schema_version: 1,
-      instance_id: snapshot.instance_id,
-      session_epoch: snapshot.session_epoch,
-      character_name: characterName,
-      expected_revision: snapshot.projection.party.active_character_revision,
-    };
-    socket.emit("player.active_pc.select", selection);
   }
 
   function handleDraftChange(event: ChangeEvent<HTMLTextAreaElement>): void {
-    const value = event.currentTarget.value;
-    setDraft(value);
+    store.editDraft(event.currentTarget.value);
     setInputNotice(null);
-    if (value.length === 0) {
-      setDraftContext(null);
-      return;
-    }
-    if (draftContext === null) {
-      const snapshot = store.getSnapshot().snapshot;
-      const characterName = snapshot?.projection.party.active_character;
-      if (snapshot !== null && characterName !== null && characterName !== undefined) {
-        setDraftContext({
-          characterName,
-          revision: snapshot.projection.party.active_character_revision,
-        });
-      }
-    }
   }
 
   function handleInputSubmit(event: FormEvent<HTMLFormElement>): void {
@@ -274,25 +243,13 @@ export function App({
     const current = store.getSnapshot();
     const snapshot = current.snapshot;
     const socket = socketRef.current;
-    const characterName = snapshot?.projection.party.active_character;
-    const revision = snapshot?.projection.party.active_character_revision;
-    const staleDraft =
-      draft.length > 0 &&
-      draftContext !== null &&
-      (draftContext.characterName !== characterName || draftContext.revision !== revision);
+    const characterName = chosenCharacter(current);
     if (
-      current.status !== "connected" ||
       snapshot === null ||
       socket === null ||
       !socket.connected ||
       characterName === null ||
-      characterName === undefined ||
-      revision === undefined ||
-      snapshot.projection.busy === true ||
-      current.requiresResync ||
-      current.pendingInput?.status === "pending" ||
-      staleDraft ||
-      draft.trim().length === 0
+      current.draft?.characterName !== characterName
     ) {
       return;
     }
@@ -301,42 +258,43 @@ export function App({
     try {
       requestId = createRequestId();
     } catch {
-      setInputNotice("A secure request ID could not be created. Reload the player page to try again.");
+      setInputNotice("Your message could not be sent securely. Reload the page to try again.");
       return;
     }
 
     const command: PlayerCommand = {
-      schema_version: 1,
+      schema_version: PLAYER_PROTOCOL_VERSION,
       instance_id: snapshot.instance_id,
       session_epoch: snapshot.session_epoch,
       request_id: requestId,
       character_name: characterName,
-      active_character_revision: revision,
-      text: draft,
+      text: current.draft.text,
     };
     if (!isPlayerCommand(command)) {
-      setInputNotice("Input is invalid or exceeds the player text limit. Shorten it before submitting.");
+      setInputNotice("Your message is too long or incomplete. Shorten it and try again.");
       return;
     }
-    if (!store.beginInput(requestId, characterName, revision)) {
-      store.requestSnapshot(true);
-      return;
-    }
+    if (!store.beginInput(requestId, characterName)) return;
     setInputNotice(null);
     try {
       socket.emit("player.input.submit", command);
     } catch {
-      store.markDisconnected("The input connection ended before confirmation. Its result is uncertain.");
+      store.markDisconnected("The connection ended before we could confirm your message. Check the story before deciding what to do next.");
     }
   }
+
+  useEffect(() => {
+    const panel = storyPanelRef.current;
+    if (panel !== null) panel.scrollTop = panel.scrollHeight;
+  }, [state.snapshot?.projection.transcript?.messages.at(-1)?.id]);
 
   if (state.sessionCsrfToken === null) {
     if (state.status === "reload-required") {
       return (
         <main>
-          <h1>Player reload required</h1>
+          <h1>Player page needs an update</h1>
           <p role="status">{state.message}</p>
-          <button type="button" onClick={reloadPage}>Reload</button>
+          <button type="button" onClick={reloadPage}>Reload page</button>
         </main>
       );
     }
@@ -376,14 +334,16 @@ export function App({
 
   const snapshot: PlayerSnapshot | null = state.snapshot;
   const members = snapshot?.projection.party.members ?? [];
-  const activeCharacter = snapshot?.projection.party.active_character ?? null;
-  const activeCharacterRevision = snapshot?.projection.party.active_character_revision ?? null;
+  const activeCharacter = chosenCharacter(state);
+  const draft = state.draft?.text ?? "";
   const selectedMember = members.find((member) => member.name === activeCharacter) ?? null;
-  const staleDraft =
-    draft.length > 0 &&
-    draftContext !== null &&
-    (draftContext.characterName !== activeCharacter ||
-      draftContext.revision !== activeCharacterRevision);
+  const world = snapshot?.projection.party.world ?? {};
+  const hasPlaceTime = [world.currentLocation, world.currentArea, world.time]
+    .some((value) => typeof value === "string" && value.trim().length > 0);
+  const combat = snapshot?.projection.combat;
+  const transcript = snapshot?.projection.transcript;
+  const storyMessages = transcript?.available ? transcript.messages : [];
+  const staleDraft = state.draft !== null && state.draft.characterName !== activeCharacter;
   const gameplayInputDisabled =
     state.status !== "connected" ||
     snapshot === null ||
@@ -393,9 +353,22 @@ export function App({
     activeCharacter === null ||
     staleDraft;
   return (
-    <main>
-      <header>
-        <h1>NeverEndingQuest player</h1>
+    <main className="player-page">
+      <header className="player-header">
+        <h1>Never<span>Ending</span>Quest</h1>
+        {hasPlaceTime && (
+          <div className="location-info" aria-label="Place and time">
+            {typeof world.currentLocation === "string" && world.currentLocation.trim() !== "" && (
+              <div className="location-name">{world.currentLocation}</div>
+            )}
+            {typeof world.currentArea === "string" && world.currentArea.trim() !== "" && (
+              <div>{world.currentArea}</div>
+            )}
+            {typeof world.time === "string" && world.time.trim() !== "" && (
+              <div className="location-details">{world.time}</div>
+            )}
+          </div>
+        )}
         <button type="button" onClick={() => void handleLogout()} disabled={state.status === "logging-out"}>
           Log out
         </button>
@@ -408,149 +381,127 @@ export function App({
         </button>
       )}
       {state.status === "reload-required" && (
-        <button type="button" onClick={reloadPage}>Reload</button>
+        <button type="button" onClick={reloadPage}>Reload page</button>
       )}
       {snapshot === null ? (
-        <p>Loading player snapshot...</p>
+        <p>Loading your game...</p>
       ) : (
         <>
-          <section aria-labelledby="party-heading">
-            <h2 id="party-heading">Party</h2>
-            <label htmlFor="active-pc">Active PC</label>
-            <select
-              id="active-pc"
-              value={activeCharacter ?? ""}
-              onChange={handleActivePCChange}
-              disabled={state.status !== "connected" || members.length === 0}
-            >
-              {activeCharacter === null && <option value="">No active PC selected</option>}
-              {members.map((member) => (
-                <option key={member.name} value={member.name}>{member.name}</option>
-              ))}
-            </select>
-            <p>Active PC: {snapshot.projection.party.active_character ?? "None selected"}</p>
-          </section>
-          <section aria-labelledby="transcript-heading">
-            <h2 id="transcript-heading">Shared transcript</h2>
-            {snapshot.projection.transcript === undefined ||
-            !snapshot.projection.transcript.available ? (
-              <p>Transcript unavailable.</p>
-            ) : snapshot.projection.transcript.messages.length === 0 ? (
-              <p>No transcript yet.</p>
-            ) : (
-              <ol className="transcript-list">
-                {snapshot.projection.transcript.messages.map((message) => (
-                  <li key={message.id}>
-                    <article>
-                      <h3>{message.author ?? (message.role === "assistant" ? "Narrator" : "Player")}</h3>
-                      <p className="transcript-message">{message.text}</p>
-                    </article>
-                  </li>
-                ))}
+          {combat?.available && combat.active ? (
+            combat.turn_order.length > 0 && (
+              <section className="party-strip" aria-label="Initiative">
+                <strong>COMBAT · ROUND {combat.round ?? "?"}</strong>
+                <ol aria-label="Initiative order">
+                  {combat.turn_order.map((combatant, index) => (
+                    <li key={`${index}-${combatant.name}`} data-combatant={combatant.name}>
+                      {combatant.name} · {combatant.initiative}
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )
+          ) : members.length > 0 && (
+            <section className="party-strip" aria-label="Party">
+              <ol aria-label="Party">
+                {members.map((member) => <li key={member.name}>{member.name}</li>)}
               </ol>
-            )}
-          </section>
-          <section aria-labelledby="sheet-heading">
-            <h2 id="sheet-heading">Character sheet</h2>
-            {selectedMember === null ? (
-              <p>No active PC sheet is available.</p>
-            ) : (
-              <CharacterSheet member={selectedMember} />
-            )}
-          </section>
-          <section aria-labelledby="combat-heading">
-            <h2 id="combat-heading">Initiative and combat</h2>
-            {snapshot.projection.combat === undefined ||
-            !snapshot.projection.combat.available ? (
-              <p>Combat information unavailable.</p>
-            ) : !snapshot.projection.combat.active ? (
-              <p>No active combat.</p>
-            ) : (
-              <>
-                <p>
-                  Round {snapshot.projection.combat.round ?? "unknown"}; phase {snapshot.projection.combat.phase ?? "unknown"}
-                </p>
-                {snapshot.projection.combat.turn_order.length === 0 ? (
-                  <p>No initiative entries.</p>
+            </section>
+          )}
+          <div className="game-layout">
+            <div className="story-column">
+              <section ref={storyPanelRef} className="story-panel" aria-labelledby="transcript-heading">
+                <h2 id="transcript-heading">Story</h2>
+                {!transcript?.available ? (
+                  <p>The story is not available right now.</p>
+                ) : storyMessages.length === 0 ? (
+                  <p>The story is quiet for now.</p>
                 ) : (
-                  <ol aria-label="Initiative order">
-                    {snapshot.projection.combat.turn_order.map((combatant, index) => (
-                      <li key={`${index}-${combatant.name}`} data-combatant={combatant.name}>
-                        {combatant.name} ({combatant.kind}) - initiative {combatant.initiative} - {combatant.status}
+                  <ol className="transcript-list" aria-live="polite">
+                    {storyMessages.map((message) => (
+                      <li key={message.id}>
+                        <article>
+                          <h3>{message.author || (message.role === "assistant" ? "Narrator" : "Player")}</h3>
+                          <p className="transcript-message">{message.text}</p>
+                        </article>
                       </li>
                     ))}
                   </ol>
                 )}
-              </>
-            )}
-          </section>
-          <section aria-labelledby="input-heading">
-            <h2 id="input-heading">Gameplay input</h2>
-            {snapshot.projection.busy === undefined ? (
-              <p role="status">Busy status unavailable.</p>
-            ) : snapshot.projection.busy ? (
-              <p role="status">The game is busy. Please wait before submitting input.</p>
-            ) : (
-              <p role="status">The game is ready for input.</p>
-            )}
-            {state.pendingInput?.status === "pending" && (
-              <p role="status">
-                Sending input for {state.pendingInput.characterName} at revision {state.pendingInput.activeCharacterRevision}...
-              </p>
-            )}
-            {state.pendingInput?.status === "uncertain" && (
-              <p role="alert">
-                The connection ended while this input was pending. The action may or may not have applied. {state.requiresResync
-                  ? "Resynchronize before deciding what to do; it will not be resubmitted."
-                  : "Player state has been refreshed. Decide manually what to do next; it was not resubmitted."}
-              </p>
-            )}
-            {state.lastReceipt !== null && (
-              <p role={state.lastReceipt.status === "rejected" ? "alert" : "status"}>
-                {receiptMessage(state.lastReceipt, state.requiresResync)}
-              </p>
-            )}
-            {state.requiresResync && state.lastReceipt?.status !== "stale" && state.lastReceipt?.status !== "uncertain" && state.pendingInput?.status !== "uncertain" && (
-              <p role="status">Resynchronizing player state before more input can be submitted.</p>
-            )}
-            {inputNotice !== null && <p role="alert">{inputNotice}</p>}
-            {staleDraft && (
-              <>
-                <p role="alert">
-                  The active PC or revision changed while you were composing. Review the refreshed state before continuing.
-                </p>
-                {activeCharacter !== null && activeCharacterRevision !== null && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftContext({
-                      characterName: activeCharacter,
-                      revision: activeCharacterRevision,
-                    })}
-                  >
-                    Confirm refreshed state for {activeCharacter}
-                  </button>
+              </section>
+              <section className="input-panel" aria-labelledby="input-heading">
+                <h2 id="input-heading">Your turn</h2>
+                <label htmlFor="active-pc">Character</label>
+                <select
+                  id="active-pc"
+                  value={activeCharacter ?? ""}
+                  onChange={handleActivePCChange}
+                  disabled={members.length === 0}
+                >
+                  {activeCharacter === null && <option value="">Choose a character</option>}
+                  {members.map((member) => <option key={member.name} value={member.name}>{member.name}</option>)}
+                </select>
+                {snapshot.projection.busy === true && (
+                  <p role="status">The game is busy. The Narrator is writing; you can keep writing and Send when ready.</p>
                 )}
-              </>
-            )}
-            <form onSubmit={handleInputSubmit}>
-              <label htmlFor="gameplay-input">Your action or message</label>
-              <textarea
-                id="gameplay-input"
-                name="text"
-                rows={4}
-                maxLength={4096}
-                value={draft}
-                onChange={handleDraftChange}
-                disabled={gameplayInputDisabled}
-              />
-              <button
-                type="submit"
-                disabled={gameplayInputDisabled || draft.trim().length === 0}
-              >
-                Submit input
-              </button>
-            </form>
-          </section>
+                {snapshot.projection.busy === false && (
+                  <p role="status">The game is ready. Send when you are.</p>
+                )}
+                {state.pendingInput?.status === "pending" && (
+                  <p role="status">
+                    Sending your message as {state.pendingInput.characterName}...
+                  </p>
+                )}
+                {state.pendingInput?.status === "uncertain" && (
+                  <p role="alert">
+                    We could not confirm whether your message went through. {state.requiresResync
+                      ? "Check the latest story before deciding what to do. It will not be sent again automatically."
+                      : "Check the updated story and decide what to do next. It was not sent again."}
+                  </p>
+                )}
+                {state.lastReceipt !== null && (
+                  <p role={state.lastReceipt.status === "rejected" ? "alert" : "status"}>
+                    {receiptMessage(state.lastReceipt, state.requiresResync)}
+                  </p>
+                )}
+                {state.requiresResync && state.lastReceipt?.status !== "stale" && state.lastReceipt?.status !== "uncertain" && state.pendingInput?.status !== "uncertain" && (
+                  <p role="status">Checking the latest game before you can send again.</p>
+                )}
+                {inputNotice !== null && <p role="alert">{inputNotice}</p>}
+                {staleDraft && (
+                  <>
+                    <p role="alert">
+                      This draft is for {state.draft?.characterName}. Return to that character or clear the draft.
+                    </p>
+                    <button type="button" onClick={() => store.editDraft("")}>Clear draft</button>
+                  </>
+                )}
+                <form onSubmit={handleInputSubmit}>
+                  <label htmlFor="gameplay-input">Your action or message</label>
+                  <textarea
+                    id="gameplay-input"
+                    name="text"
+                    rows={4}
+                    maxLength={4096}
+                    value={draft}
+                    onChange={handleDraftChange}
+                    disabled={activeCharacter === null && state.draft === null}
+                  />
+                  <button
+                    type="submit"
+                    disabled={gameplayInputDisabled || draft.trim().length === 0}
+                  >
+                    Send
+                  </button>
+                </form>
+              </section>
+            </div>
+            <section className="character-panel" aria-labelledby="sheet-heading">
+              <h2 id="sheet-heading">Character</h2>
+              {selectedMember === null ? <p>Choose a character to see their sheet.</p> : (
+                <CharacterSheet member={selectedMember} />
+              )}
+            </section>
+          </div>
         </>
       )}
     </main>
@@ -562,7 +513,7 @@ function connectionLabel(status: string): string {
     case "authenticating":
       return "Logging in...";
     case "hydrating":
-      return "Loading player snapshot...";
+      return "Loading your game...";
     case "connecting":
       return "Connecting...";
     case "connected":
@@ -572,7 +523,7 @@ function connectionLabel(status: string): string {
     case "logging-out":
       return "Logging out...";
     case "reload-required":
-      return "Reload required";
+      return "Page update needed";
     default:
       return "Not connected";
   }
@@ -581,23 +532,21 @@ function connectionLabel(status: string): string {
 function receiptMessage(receipt: PlayerReceipt, requiresResync: boolean): string {
   switch (receipt.status) {
     case "accepted":
-      return "Input accepted for queue admission. This does not mean the action is complete.";
+      return "Your message was received. The Narrator has not answered yet.";
     case "busy":
-      return "The game is busy. This input was not queued; review the state and submit again when ready.";
+      return "The game is busy. Your message was not sent. Try again when it is ready.";
     case "stale":
       return requiresResync
-        ? "Input rejected as stale. Refreshing state; review the active PC and revision before submitting again."
-        : "Input rejected as stale. Review the refreshed active PC and revision before submitting again.";
+        ? "The game changed before your message was sent. Check the latest story before trying again."
+        : "The game changed before your message was sent. Review the latest story and try again.";
     case "rejected":
-      return receipt.code === undefined
-        ? "Input rejected. Review the input and current state before trying again."
-        : `Input rejected (${receipt.code}). Review the input and current state before trying again.`;
+      return "The game could not accept your message. Check your character and the current story before trying again.";
     case "uncertain":
       return requiresResync
-        ? "The action may or may not have applied. Resynchronize before deciding what to do; this input will never be automatically resubmitted."
-        : "The action may or may not have applied. State has been refreshed; decide manually what to do next. This input was not resubmitted.";
+        ? "We could not confirm whether your message went through. Check the latest story before deciding what to do; it will not be sent again automatically."
+        : "We could not confirm whether your message went through. Check the updated story and decide what to do next; it was not sent again.";
     case "duplicate":
-      return "This request was already received. No second action was sent.";
+      return "Your message was already received. It was not sent twice.";
   }
 }
 
@@ -768,9 +717,9 @@ function loginErrorMessage(code: string | null, status: number): string {
 
 function snapshotErrorMessage(code: string | null, status: number): string {
   if (code === "rate_limited" || status === 429) {
-    return "Snapshot requests are temporarily rate limited. Reload the page to continue.";
+    return "The game is temporarily unavailable. Reload the page to try again.";
   }
-  return "The player snapshot could not be loaded. Reload this page to continue.";
+  return "The latest game could not be loaded. Reload this page to continue.";
 }
 
 function logoutErrorMessage(code: string | null, status: number): string {

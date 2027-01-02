@@ -29,3 +29,14 @@ export function compareHostAndPlayerParty(hostParty, playerSnapshot, expectedPar
     player_active_character: playerActiveCharacter,
   };
 }
+
+/** Explicitly choose a member on a fresh page; never infer choice from host focus. */
+export async function ensureN2Character(page, snapshot) {
+  const names = snapshot.projection.party.members.map(({ name }) => name);
+  const selector = page.locator("#active-pc");
+  const selected = await selector.inputValue();
+  if (names.includes(selected)) return selected;
+  if (!names[0]) throw new Error("The player snapshot has no selectable member.");
+  await selector.selectOption(names[0]);
+  return names[0];
+}

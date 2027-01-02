@@ -49,11 +49,16 @@ def pronoun_sentence(tracker: Optional[dict] = None) -> str:
         parts.append(f"{name} is {value}{caution}")
     return f"{'; '.join(parts)}, whatever older text says." if parts else ""
 
+def match_pronoun_command(command_text: str) -> Optional[re.Match[str]]:
+    """Recognize a pronoun command without reading or writing character state."""
+    return re.fullmatch(r"/pronouns(?:\s+(.*))?|my pronouns are(?:\s+(.*?))?[.!]?", command_text, re.I)
+
+
 def handle_pronouns(raw_input: str) -> Optional[str]:  # TABLETOP MODE: Store stated pronouns only.
     text = raw_input.strip()
     tag = re.match(r"^\[([^\]\n]*)\]:\s*", text)
     command_text = text[tag.end():] if tag else text
-    match = re.fullmatch(r"/pronouns(?:\s+(.*))?|my pronouns are(?:\s+(.*?))?[.!]?", command_text, re.I)
+    match = match_pronoun_command(command_text)
     if not match: return None
     raw_value = match.group(1) if match.group(1) is not None else match.group(2)
     try: value = normalize_pronouns(raw_value or "")

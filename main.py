@@ -98,6 +98,7 @@ from utils.combat_summary_history import build_historical_combat_summary_message
 from utils.combat_phase_integrity_precheck import drop_settled_hp_changes  # TABLETOP MODE
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
 from utils.player_lines import is_dm_note, party_name, player_line, speaker_name  # TABLETOP MODE
+from utils.host_input import gameplay_prompt, last_player_line  # TABLETOP MODE
 from utils.combat_latency_trace import trace_combat_exit_complete
 
 # Import token tracking
@@ -6729,13 +6730,21 @@ def main_game_loop():
             stats_display = f"{LIGHT_OFF_GREEN}[{time_display}][HP:{current_hp}/{max_hp}][XP:{current_xp}/{next_level_xp}]{RESET_COLOR}"
             player_name_display = f"{SOLID_GREEN}{player_name_actual}{RESET_COLOR}"
             _refresh_after_move_history(conversation_history)
-            with after_move.input_pause():
+            with after_move.input_pause(), gameplay_prompt():
                 user_input_text = input(f"{stats_display} {player_name_display}: ")
         else:
             _refresh_after_move_history(conversation_history)
-            with after_move.input_pause():
+            with after_move.input_pause(), gameplay_prompt():
                 user_input_text = input("User: ")
         _refresh_after_move_history(conversation_history)
+
+        # TABLETOP MODE: Keep the admitted speaker independent of facilitator focus.
+        player_line = last_player_line()
+        speaker = player_line.character_name if player_line else None
+        if speaker:
+            members = pc_manager.get_party_tracker().get("partyMembers")
+            if not isinstance(members, list) or speaker not in members:
+                continue
 
         # Skip processing if input is empty or only whitespace
         if not user_input_text or not user_input_text.strip():
@@ -6775,7 +6784,8 @@ def main_game_loop():
                 )
 
             # Check for local commands
-            if handle_local_command(user_input_text):
+            # TABLETOP MODE: Speaker tags are attribution, not input authority.
+            if player_line is None and handle_local_command(user_input_text):
                 continue
 
             # TABLETOP MODE: C2 - Combat-only command routing guards
@@ -6820,9 +6830,11 @@ def main_game_loop():
         # TABLETOP MODE: Deterministic possession-query handling.
         # Explicit inventory-check turns are answered from committed character
         # state before narration flow can drift.
+        # TABLETOP MODE: A read-only turn view, never passed to a state writer.
+        speaker_party = dict(party_tracker_data, active_character=speaker) if speaker else party_tracker_data
         possession_query_decision = evaluate_tracked_item_possession_query(
-            user_utterance=user_input_text,
-            party_tracker_data=party_tracker_data,
+            user_utterance=player_line.text if player_line else user_input_text,
+            party_tracker_data=speaker_party,
         )
         if possession_query_decision.get("handled"):
             possession_response = str(
@@ -6835,7 +6847,7 @@ def main_game_loop():
 
             # Record deterministic inventory response in history.
             conversation_history.append(
-                build_active_pc_user_message(user_input_text, party_tracker_data)
+                build_active_pc_user_message(user_input_text, party_tracker_data, speaker=speaker)
             )
             conversation_history.append(
                 {
@@ -7350,7 +7362,7 @@ def main_game_loop():
                 # Use enhanced multi-PC DM Note with [>] marker and sections
 
                 dm_note = build_multi_pc_dm_note(
-                    party_tracker_data=party_tracker_data,
+                    party_tracker_data=speaker_party,
                     location_data=location_data,
                     world_conditions=world_conditions,
                     date_time_str=date_time_str,
@@ -7458,14 +7470,14 @@ def main_game_loop():
             dm_note,
             user_input_text,
             None,  # character_data not available at this scope
-            party_tracker_data,
+            speaker_party,
             None,  # characters_data not available at this scope
             in_combat=False,  # Always use general context for main conversation
         )
 
         # TABLETOP MODE: Tag applicable history regardless of party size.
         typed_message = build_active_pc_user_message(
-            user_input_with_note, party_tracker_data
+            user_input_with_note, party_tracker_data, speaker=speaker
         )
         conversation_history.append(typed_message)
         save_conversation_history(conversation_history)

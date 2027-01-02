@@ -42,7 +42,7 @@ from .auth import (
 )
 from .constants import PLAYER_NAMESPACE, PLAYER_PORT
 from .gateway import PlayerGateway, UnavailablePlayerGateway
-from .active_pc import PlayerActivePCSelection, select_player_active_pc
+from .active_pc import is_current_party_member
 from .media import MediaRegistry
 from .limiters import PlayerLimiters
 from .limits import (
@@ -657,7 +657,7 @@ class PlayerApplication:
         await self._emit_player_snapshot(sid, identity, read_admitted=True)
 
     async def _handle_player_active_pc_select(self, sid: str, payload: object) -> None:
-        """Commit one revision-checked selection and refresh only its requester."""
+        """Check exact membership without writing the facilitator's selection."""
         identity = self._authorized_socket_identity(sid)
         if identity is None:
             return
@@ -684,35 +684,12 @@ class PlayerApplication:
             await self._emit_player_snapshot(sid, identity, read_admitted=True)
             return
 
-        selection = await asyncio.to_thread(
-            select_player_active_pc,
-            request.character_name,
-            request.expected_revision,
-        )
-        if not self.security.authorize_socket_event(sid):
+        member = await asyncio.to_thread(is_current_party_member, request.character_name)
+        if self._authorized_socket_identity(sid) != identity:
             return
-        if selection.status == "selected":
-            if selection.changed:
-                self._active_pc_selection_committed(selection)
-        else:
-            error_code = (
-                "stale_context"
-                if selection.status == "stale"
-                else "not_party_member"
-                if selection.reason == "not_party_member"
-                else "selection_rejected"
-            )
-            await self._emit_player_error(sid, error_code)
+        if not member:
+            await self._emit_player_error(sid, "not_party_member")
         await self._emit_player_snapshot(sid, identity, read_admitted=True)
-
-    def _active_pc_selection_committed(
-        self,
-        selection: PlayerActivePCSelection,
-    ) -> None:
-        """Retain the checked-writer seam after an active-PC commit."""
-        # TABLETOP MODE: The canonical active-PC writer submits the typed host
-        # notice only after its persisted revision is confirmed.
-        del selection
 
     def _authorized_socket_identity(
         self,

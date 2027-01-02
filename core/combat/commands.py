@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
 from utils.character_state_hygiene import apply_hp_delta, normalize_life_state_fields
+from utils.pronouns import match_pronoun_command
 from core.combat.enemy_turn import stage_pc_attack
 from core.combat.display_tags import (
     display_combatant_names,
@@ -108,6 +109,13 @@ def split_end_combat(line: str) -> Optional[str]:
     quoted = before.count('"') % 2 or before.count("\u201c") > before.count("\u201d")
     sentence = re.split(r"[.!?;]+", before)[-1].strip()
     return None if quoted or _ASKING_BEFORE.match(sentence) else before
+
+
+def is_facilitator_command(line: str) -> bool:
+    """TABLETOP MODE: Classify host controls on an untagged line without dispatch."""
+    text = line.strip()
+    return (text.startswith(("/", "\\")) or text.lower() in {"exit combat", "end turn", "end"}
+            or split_end_combat(text) is not None or match_pronoun_command(text) is not None)
 
 
 def format_usage_report(router_stats: Any, session_stats: Any) -> str:

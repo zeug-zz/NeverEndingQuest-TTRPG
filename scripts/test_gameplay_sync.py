@@ -22,6 +22,7 @@ from unittest import mock
 from socketio.exceptions import ConnectionRefusedError as SocketConnectionRefusedError
 
 from utils import file_operations, pc_manager
+from utils.host_input import HostInputQueue, PlayerLine
 
 from web.extensions.player import (
     PLAYER_HOST,
@@ -199,7 +200,6 @@ def _command(
         "session_epoch": session_epoch,
         "request_id": request_id,
         "character_name": character_name,
-        "active_character_revision": 0,
         "text": text,
     }
 
@@ -271,6 +271,20 @@ def _dispatch_http(
 
 
 class GameplaySyncEnvelopeTests(unittest.TestCase):
+    def test_v2_requires_exact_named_input_without_revision(self) -> None:
+        identity = _identity()
+        command = {
+            "schema_version": 2, "instance_id": identity, "session_epoch": identity,
+            "request_id": "v2-input", "character_name": "Acheron", "text": "Move north",
+        }
+        self.assertEqual(validate_command_envelope(command).as_dict(), command)
+        for invalid in (
+            {**command, "schema_version": 1},
+            {**command, "active_character_revision": 0},
+        ):
+            with self.assertRaises(EnvelopeValidationError):
+                validate_command_envelope(invalid)
+
     def setUp(self) -> None:
         self.instance_id = _identity()
         self.session_epoch = _identity()
@@ -306,7 +320,7 @@ class GameplaySyncEnvelopeTests(unittest.TestCase):
 
     def test_unknown_fields_wrong_versions_and_bad_types_are_rejected(self) -> None:
         bad_command = dict(self.command, host_action="reset")
-        wrong_command_version = dict(self.command, schema_version=2)
+        wrong_command_version = dict(self.command, schema_version=1)
         bool_revision = dict(self.command, active_character_revision=True)
         bad_text = dict(self.command, text=["not", "text"])
         for value in (bad_command, wrong_command_version, bool_revision, bad_text):
@@ -335,7 +349,7 @@ class GameplaySyncEnvelopeTests(unittest.TestCase):
 
         for value in (
             dict(self.receipt, extra="field"),
-            dict(self.receipt, schema_version=2),
+            dict(self.receipt, schema_version=1),
             dict(self.receipt, status="success"),
             dict(self.receipt, request_id=7),
         ):
@@ -343,7 +357,7 @@ class GameplaySyncEnvelopeTests(unittest.TestCase):
                 with self.assertRaises(EnvelopeValidationError):
                     validate_receipt_envelope(value)
 
-    def test_socket_snapshot_and_active_pc_requests_are_strict_v1_envelopes(self) -> None:
+    def test_socket_snapshot_and_active_pc_requests_are_strict_v2_envelopes(self) -> None:
         snapshot_request = {
             "schema_version": PROTOCOL_VERSION,
             "instance_id": self.instance_id,
@@ -356,15 +370,13 @@ class GameplaySyncEnvelopeTests(unittest.TestCase):
         selection = {
             **snapshot_request,
             "character_name": "Merisiel",
-            "expected_revision": 4,
         }
         parsed_selection = validate_active_pc_selection_envelope(selection)
         self.assertEqual(parsed_selection.character_name, "Merisiel")
-        self.assertEqual(parsed_selection.expected_revision, 4)
 
         malformed_requests = (
             dict(snapshot_request, unexpected=True),
-            dict(snapshot_request, schema_version=2),
+            dict(snapshot_request, schema_version=1),
             dict(selection, unexpected=True),
             dict(selection, expected_revision=True),
             dict(selection, character_name=" Merisiel"),
@@ -922,7 +934,7 @@ class GameplaySyncApplicationTests(unittest.TestCase):
         mismatches = (
             None,
             {"client_build_id": "0" * 32, "protocol_version": 1},
-            {"client_build_id": assets.client_build_id, "protocol_version": 2},
+            {"client_build_id": assets.client_build_id, "protocol_version": 1},
             {**valid_auth, "unexpected": True},
             {"client_build_id": assets.client_build_id, "protocol_version": "1"},
         )
@@ -1191,12 +1203,10 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
     def _selection_payload(
         self,
         character_name: str,
-        expected_revision: int,
     ) -> dict[str, object]:
         return {
             **self._identity_payload(),
             "character_name": character_name,
-            "expected_revision": expected_revision,
         }
 
     def test_unregistered_socket_cannot_read_or_mutate_player_state(self) -> None:
@@ -1211,7 +1221,7 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
         asyncio.run(
             selection_handler(
                 "unregistered",
-                self._selection_payload("Merisiel", 0),
+                self._selection_payload("Merisiel"),
             )
         )
 
@@ -1256,11 +1266,9 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
         self.assertTrue(all(item[1].get("to") == "snapshot-requester" for item in self.emitted))
         self.assertEqual(self.gateway.snapshot_reads, 2)
 
-    def test_active_pc_selection_success_and_identical_replay_are_cas_safe(self) -> None:
+    def test_two_sockets_can_check_different_members_without_writes_or_broadcast(self) -> None:
         self.assertTrue(self._register("selection-requester"))
         self.assertTrue(self._register("selection-other"))
-        hook = mock.Mock()
-        self.app._active_pc_selection_committed = hook
         notices: list[tuple[object, object]] = []
 
         def record_notice(kind: object, revision: object = None) -> bool:
@@ -1270,7 +1278,7 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
         handler = self.app.socket_server.handlers[PLAYER_NAMESPACE][
             "player.active_pc.select"
         ]
-        selection = self._selection_payload("Merisiel", 0)
+        selection = self._selection_payload("Merisiel")
 
         with mock.patch(
             "utils.player_host_publication.submit_player_host_change",
@@ -1278,7 +1286,7 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
         ):
             asyncio.run(handler("selection-requester", selection))
 
-        self.assertEqual(pc_manager.read_active_pc_state(), ("Merisiel", 1))
+        self.assertEqual(pc_manager.read_active_pc_state(), (PC_NAMES[0], 0))
         self.assertEqual(len(self.emitted), 1)
         args, kwargs = self.emitted[0]
         self.assertEqual(args[0], "player.snapshot")
@@ -1286,14 +1294,13 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
         first_snapshot = args[1]
         self.assertEqual(
             first_snapshot["projection"]["party"]["active_character"],
-            "Merisiel",
+            PC_NAMES[0],
         )
         self.assertEqual(
             first_snapshot["projection"]["party"]["active_character_revision"],
-            1,
+            0,
         )
-        hook.assert_called_once()
-        self.assertEqual(notices, [("active_pc", 1)])
+        self.assertEqual(notices, [])
         self.assertNotIn("player.event", [item[0][0] for item in self.emitted])
 
         self.emitted.clear()
@@ -1302,18 +1309,17 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
             side_effect=record_notice,
         ):
             asyncio.run(handler("selection-requester", selection))
+            asyncio.run(handler("selection-other", self._selection_payload("Kira")))
 
-        self.assertEqual(pc_manager.read_active_pc_state(), ("Merisiel", 1))
-        self.assertEqual([item[0][0] for item in self.emitted], ["player.error", "player.snapshot"])
-        self.assertEqual(self.emitted[0][0][1]["code"], "stale_context")
+        self.assertEqual(pc_manager.read_active_pc_state(), (PC_NAMES[0], 0))
+        self.assertEqual([item[0][0] for item in self.emitted], ["player.snapshot", "player.snapshot"])
         replay_snapshot = self.emitted[1][0][1]
         self.assertEqual(
             replay_snapshot["projection"]["party"]["active_character_revision"],
-            1,
+            0,
         )
-        self.assertTrue(all(item[1].get("to") == "selection-requester" for item in self.emitted))
-        hook.assert_called_once()
-        self.assertEqual(notices, [("active_pc", 1)])
+        self.assertEqual([item[1].get("to") for item in self.emitted], ["selection-requester", "selection-other"])
+        self.assertEqual(notices, [])
 
     def test_stale_nonmember_and_malformed_selections_error_then_refresh(self) -> None:
         self.assertTrue(self._register("selection-requester"))
@@ -1322,15 +1328,15 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
             "player.active_pc.select"
         ]
         rejected_requests = (
-            (self._selection_payload("Kira", 4), "stale_context"),
-            (self._selection_payload("Outsider", 0), "not_party_member"),
+            (dict(self._selection_payload("Kira"), expected_revision=4), "invalid_command"),
+            (self._selection_payload("Outsider"), "not_party_member"),
             (
-                dict(self._selection_payload("Merisiel", 0), unknown=True),
+                dict(self._selection_payload("Merisiel"), unknown=True),
                 "invalid_command",
             ),
             (
                 dict(
-                    self._selection_payload("Merisiel", 0),
+                    self._selection_payload("Merisiel"),
                     extra="x" * MAX_SOCKETIO_EVENT_BYTES,
                 ),
                 "invalid_command",
@@ -1374,8 +1380,6 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
 
     def test_active_pc_selection_supports_one_and_four_pc_parties(self) -> None:
         self.assertTrue(self._register("selection-requester"))
-        committed = mock.Mock()
-        self.app._active_pc_selection_committed = committed
         notices: list[tuple[object, object]] = []
 
         def record_notice(kind: object, revision: object = None) -> bool:
@@ -1389,14 +1393,14 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
             "utils.player_host_publication.submit_player_host_change",
             side_effect=record_notice,
         ):
-            for members, selected_name, expected_revision in (
-                ([PC_NAMES[0]], PC_NAMES[0], 0),
-                (list(PC_NAMES), PC_NAMES[1], 1),
+            for members, selected_name in (
+                ([PC_NAMES[0]], PC_NAMES[0]),
+                (list(PC_NAMES), PC_NAMES[1]),
             ):
                 with self.subTest(party_size=len(members)):
                     self._write_party(members)
                     self.emitted.clear()
-                    payload = self._selection_payload(selected_name, 0)
+                    payload = self._selection_payload(selected_name)
                     asyncio.run(handler("selection-requester", payload))
                     self.assertEqual(len(self.emitted), 1)
                     args, kwargs = self.emitted[0]
@@ -1404,15 +1408,14 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
                     self.assertEqual(kwargs.get("to"), "selection-requester")
                     party_projection = args[1]["projection"]["party"]
                     self.assertEqual(len(party_projection["members"]), len(members))
-                    self.assertEqual(party_projection["active_character"], selected_name)
+                    self.assertEqual(party_projection["active_character"], members[0])
                     self.assertEqual(
                         party_projection["active_character_revision"],
-                        expected_revision,
+                        0,
                     )
                     self.assertNotIn("player.event", [item[0][0] for item in self.emitted])
-        self.assertEqual(pc_manager.read_active_pc_state(), (PC_NAMES[1], 1))
-        committed.assert_called_once()
-        self.assertEqual(notices, [("active_pc", 1)])
+        self.assertEqual(pc_manager.read_active_pc_state(), (PC_NAMES[0], 0))
+        self.assertEqual(notices, [])
 
     def test_active_pc_switch_race_keeps_submitted_input_bound_to_old_context(self) -> None:
         self.assertTrue(self._register("race-sid"))
@@ -1479,18 +1482,61 @@ class PlayerSocketCommandHandlerTests(unittest.TestCase):
         self.assertEqual(pc_manager.read_active_pc_state(), (PC_NAMES[1], 1))
         self.assertIsNone(barrier_gateway.admission_error)
         self.assertEqual(len(selection_result), 1)
-        self.assertEqual(runtime_queue.qsize(), 0)
-        self.assertEqual(echoes, [])
+        self.assertEqual(runtime_queue.get_nowait(), "[Acheron]: Move north")
+        self.assertEqual([entry["author"] for entry in echoes], [PC_NAMES[0]])
         self.assertEqual(notices, [("active_pc", 1)])
         emitted_names = [item[0][0] for item in self.emitted]
         self.assertEqual(emitted_names, ["player.input.receipt"])
-        stale_receipt = next(
+        receipt = next(
             item[0][1]
             for item in self.emitted
             if item[0][0] == "player.input.receipt"
         )
-        self.assertEqual(stale_receipt["status"], "stale")
+        self.assertEqual(receipt["status"], "accepted")
         self.assertNotIn("player.event", emitted_names)
+
+    def test_two_authenticated_sessions_admit_their_exact_members_in_one_runtime(self) -> None:
+        second = self.security.create_session()
+        self.assertIsNotNone(second)
+        assert second is not None and self.grant is not None
+        self.assertTrue(self._register("named-one"))
+        self.assertTrue(self.security.register_socket(
+            "named-two", second.cookie_value, f"{PLAYER_HOST}:{PLAYER_PORT}",
+            f"http://{PLAYER_HOST}:{PLAYER_PORT}",
+        ))
+        slot = HostInputQueue()
+        echoes = []
+        self.app.gateway = PlayerRuntimeGateway(
+            slot, read_party_state=pc_manager.get_party_tracker,
+            canonical_state_lock=pc_manager._party_tracker_lock, busy_probe=slot.player_busy,
+            echo_input=echoes.append, snapshot_reader=self.gateway.read_snapshot,
+            offer_player=slot.offer_player,
+        )
+        handler = self.app.socket_server.handlers[PLAYER_NAMESPACE]["player.input.submit"]
+        for size in (1, 4):
+            members = list(PC_NAMES[:size])
+            self._write_party(members)
+            for sid, grant, name in (
+                ("named-one", self.grant, members[0]), ("named-two", second, members[-1]),
+            ):
+                with self.subTest(size=size, sid=sid):
+                    slot.begin_gameplay_read()
+                    asyncio.run(handler(sid, _command(
+                        self.security.server_instance_id, grant.session_epoch,
+                        request_id=f"case-{size}", character_name=name,
+                    )))
+                    self.assertEqual(self.emitted[-1][0][1]["status"], "accepted")
+                    self.assertEqual(self.emitted[-1][1]["to"], sid)
+                    self.assertEqual(slot.get_nowait(), PlayerLine("Move north", name))
+                    self.assertEqual(echoes[-1]["author"], name)
+                    self.assertEqual(pc_manager.read_active_pc_state(), (members[0], 0))
+        slot.begin_gameplay_read()
+        self.assertIsNotNone(self.security.revoke_session(second.cookie_value, second.csrf_token))
+        count = len(self.emitted)
+        asyncio.run(handler("named-two", _command(
+            self.security.server_instance_id, second.session_epoch, request_id="revoked",
+        )))
+        self.assertEqual((len(self.emitted), slot.qsize(), len(echoes)), (count, 0, 4))
 
 
 if __name__ == "__main__":

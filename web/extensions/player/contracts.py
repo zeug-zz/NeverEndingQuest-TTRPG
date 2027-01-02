@@ -21,7 +21,7 @@ from .projections import (
     sanitize_player_projection,
 )
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_IDENTITY_BYTES = 128
 MAX_REQUEST_ID_BYTES = 128
 MAX_CHARACTER_NAME_BYTES = 128
@@ -47,7 +47,6 @@ COMMAND_FIELDS = frozenset(
         "session_epoch",
         "request_id",
         "character_name",
-        "active_character_revision",
         "text",
     }
 )
@@ -90,7 +89,6 @@ ACTIVE_PC_SELECTION_FIELDS = frozenset(
         "instance_id",
         "session_epoch",
         "character_name",
-        "expected_revision",
     }
 )
 REPLAY_FIELDS = frozenset(
@@ -129,7 +127,6 @@ class CommandEnvelope:
     session_epoch: str
     request_id: str
     character_name: str
-    active_character_revision: int
     text: str
 
     def as_dict(self) -> dict[str, object]:
@@ -139,7 +136,6 @@ class CommandEnvelope:
             "session_epoch": self.session_epoch,
             "request_id": self.request_id,
             "character_name": self.character_name,
-            "active_character_revision": self.active_character_revision,
             "text": self.text,
         }
 
@@ -157,7 +153,6 @@ class ActivePCSelectionEnvelope:
     instance_id: str
     session_epoch: str
     character_name: str
-    expected_revision: int
 
 
 def canonical_json_bytes(value: object, max_bytes: int) -> bytes:
@@ -200,7 +195,6 @@ def validate_command_envelope(value: object) -> CommandEnvelope:
     session_epoch = _identity(raw.get("session_epoch"), "session_epoch")
     request_id = _request_id(raw.get("request_id"))
     character_name = _character_name(raw.get("character_name"))
-    revision = _nonnegative_integer(raw.get("active_character_revision"))
     text = raw.get("text")
     if not isinstance(text, str) or not text.strip() or "\x00" in text:
         raise EnvelopeValidationError("text must be a non-empty string")
@@ -218,7 +212,6 @@ def validate_command_envelope(value: object) -> CommandEnvelope:
         session_epoch=session_epoch,
         request_id=request_id,
         character_name=character_name,
-        active_character_revision=revision,
         text=text,
     )
     canonical_json_bytes(command.as_dict(), MAX_SOCKETIO_EVENT_BYTES)
@@ -237,7 +230,7 @@ def validate_snapshot_request_envelope(value: object) -> SnapshotRequestEnvelope
 
 
 def validate_active_pc_selection_envelope(value: object) -> ActivePCSelectionEnvelope:
-    """Validate an identity-bound CAS selection without an input command ID."""
+    """Validate an identity-bound request to check a party member."""
     raw = _require_mapping(
         value,
         ACTIVE_PC_SELECTION_FIELDS,
@@ -249,7 +242,6 @@ def validate_active_pc_selection_envelope(value: object) -> ActivePCSelectionEnv
         instance_id=_identity(raw.get("instance_id"), "instance_id"),
         session_epoch=_identity(raw.get("session_epoch"), "session_epoch"),
         character_name=_character_name(raw.get("character_name")),
-        expected_revision=_nonnegative_integer(raw.get("expected_revision")),
     )
 
 

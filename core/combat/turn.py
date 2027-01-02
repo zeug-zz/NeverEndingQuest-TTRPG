@@ -23,6 +23,7 @@ from core.combat.enemy_turn import check_enemy_reply, stage_pc_attack
 from core.combat.request_context import with_combat_context
 import core.combat.validation as combat_validation
 from utils.encoding_utils import safe_json_load
+from utils.host_input import last_player_line
 from utils.combat_latency_trace import (
     build_work_unit_trace_context,
     trace_combat_observation,
@@ -31,10 +32,11 @@ from utils.combat_latency_trace import (
 from utils.pc_manager import (
     ActivePCWriteResult,
     commit_active_character,
+    get_party_tracker,
     sync_active_pc_fields,
 )
 from utils.pronouns import handle_pronouns
-from core.combat.commands import FastCommandResult, is_usage_command_input, split_end_combat
+from core.combat.commands import FastCommandResult, is_facilitator_command, is_usage_command_input, split_end_combat
 from core.combat.display_tags import (
     display_combatant_names,
     strip_already_applied_for_display,
@@ -270,7 +272,7 @@ class CombatTurnIterationDependencies:
     filter_encounter: Callable[..., Any]
     filter_dynamic_fields: Callable[[Any], Any]
     save_json: Callable[[str, Any], Any]
-    read_input: Callable[[str], str]
+    read_input: Callable[[str, bool], str]
     flush: Callable[[], Any]
 
 
@@ -393,6 +395,7 @@ def prepare_combat_normal_turn(
     party_tracker_data = state.party_tracker_data
     conversation_history = state.conversation_history
     user_input_text = state.user_input_text or ""
+    remote_line = last_player_line()  # TABLETOP MODE: Keep attribution separate from combat focus.
 
     raw_input = user_input_text.strip()
     clean_input = raw_input
@@ -583,6 +586,9 @@ def prepare_combat_normal_turn(
         clean_input=clean_input,
         cmd=cmd,
     )
+    if remote_line is not None and parser_eligible:
+        # TABLETOP MODE: Only the current combat actor may make a deterministic move.
+        parser_eligible = input_actor_name == multi_pc_manager.current_pc_name
     decision_started_at = dependencies.perf_counter() if parser_eligible else 0.0
     parser_actor = resolve_pc_action_actor(
         input_actor_name,
@@ -625,7 +631,9 @@ def prepare_combat_normal_turn(
             # TABLETOP MODE: Keep the shown words with the result.
             record = {"role": "user",
                       "content": with_told_narration(log_message, spoken_narration), **stay}
-            if is_tagged(typed):
+            if remote_line is not None:
+                record["player_lines"] = [f"{remote_line.character_name}: {clean_input}"]
+            elif is_tagged(typed):
                 record["player_lines"] = [attributed(typed)]
             conversation_history.append(record)
             dependencies.save_json(inputs.conversation_history_file, conversation_history)
@@ -673,7 +681,10 @@ def prepare_combat_normal_turn(
     conversation_history = dependencies.clean_combat_state_blocks(conversation_history)
     session.bind_history(conversation_history)
     # TABLETOP MODE: Keep the accepted input's durable identity outside prompt bytes.
-    conversation_history.append({**build_accepted_input_record(context_result.user_prompt), **stay})
+    record = {**build_accepted_input_record(context_result.user_prompt), **stay}
+    if remote_line is not None:
+        record["player_lines"] = [f"{remote_line.character_name}: {clean_input}"]
+    conversation_history.append(record)
     dependencies.save_json(inputs.conversation_history_file, conversation_history)
     return CombatNormalTurnResult(
         "proceed", session, context_result.encounter_data, party_tracker_data,
@@ -817,6 +828,7 @@ def begin_combat_turn_iteration(
             break
     dependencies.save_json(inputs.conversation_history_file, conversation_history)
 
+    pending_death_pc = None  # TABLETOP MODE: Reserve the read even if the prompt was already shown.
     if multi_pc_manager and multi_pc_manager.combat_phase == "PC_PHASE":
         pending_death_pc = multi_pc_manager.get_next_pending_death_save_pc()
         if pending_death_pc and multi_pc_manager.should_emit_death_save_prompt(pending_death_pc):
@@ -835,8 +847,9 @@ def begin_combat_turn_iteration(
     stats_display = f"[{current_time_str}][HP:{current_hp}/{max_hp}][XP:{current_xp}/{next_level_xp}]"
     dependencies.emit("DEBUG: [COMBAT_LOOP] About to request player input")
     dependencies.debug("COMBAT_LOOP: Requesting player input", category="combat_events")
+    host_prompt = bool(pending_death_pc or (multi_pc_manager and encounter_data.get("awaitingPcGroupRoll")))
     try:
-        user_input_text = dependencies.read_input(f"{stats_display} {player_name_display}: ")
+        user_input_text = dependencies.read_input(f"{stats_display} {player_name_display}: ", host_prompt)
         dependencies.emit(
             f"DEBUG: [COMBAT_LOOP] Got player input: {user_input_text[:50]}..."
             if len(user_input_text) > 50 else f"DEBUG: [COMBAT_LOOP] Got player input: {user_input_text}"
@@ -1358,13 +1371,24 @@ def run_input_phase_gate(
     raw_input = (user_input_text or "").strip()
     clean_input = raw_input
     input_actor_name = None
-    if raw_input.startswith("[") and "]:" in raw_input:
+    player_line = last_player_line()
+    if player_line is not None:
+        input_actor_name = player_line.character_name
+        clean_input = player_line.text.strip()
+        members = get_party_tracker().get("partyMembers")
+        if not isinstance(members, list) or input_actor_name not in members:
+            return InputPhaseGateResult("continue", raw_input, clean_input, input_actor_name)
+    elif raw_input.startswith("[") and "]:" in raw_input:
         parts = raw_input.split("]:", 1)
         if len(parts) == 2:
             # TABLETOP MODE: Tags carry sheet names; combat keeps the tracker's.
             input_actor_name = party_name(
                 parts[0][1:].strip(), party_tracker_data.get("partyMembers", []))
             clean_input = parts[1].strip()
+
+    # TABLETOP MODE: A formatted speaker tag does not grant host command authority.
+    if player_line is not None and is_facilitator_command(clean_input):
+        return InputPhaseGateResult("continue", raw_input, clean_input, input_actor_name)
 
     # The usage report is observational. Bypass death-save, PC-focus, initiative,
     # and other phase handling before any of those paths can mutate combat state.
@@ -1427,7 +1451,7 @@ def run_input_phase_gate(
                 io.flush()
                 return InputPhaseGateResult("continue", raw_input, clean_input, input_actor_name, pending_death_pc)
 
-    if multi_pc_manager and input_actor_name:
+    if player_line is None and multi_pc_manager and input_actor_name:
         current_active = multi_pc_manager.current_pc_name
         if current_active and input_actor_name.lower() != current_active.lower():
             io.debug(

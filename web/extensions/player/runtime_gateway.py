@@ -20,6 +20,8 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Protocol
 
+from core.combat.commands import is_facilitator_command
+from utils.host_input import PlayerLine
 from utils.player_lines import speaker_name  # TABLETOP MODE
 
 from .gateway import PlayerInputAdmission, PlayerInputCommand, PlayerSnapshot
@@ -54,11 +56,10 @@ _SPEAKER_TAG_LINE = re.compile(
 
 
 class PlayerRuntimeGateway:
-    """Admit only the currently selected party member to a shared host queue.
+    """Admit ordinary input as an exact current member to the shared host queue.
 
     The caller supplies canonical state access, synchronization, transcript
-    echo, and the optional safe snapshot reader. No host, Flask, mechanics,
-    provider, or persistence modules are imported by this boundary.
+    echo, and safe snapshot reading. Command recognition does not dispatch.
     """
 
     def __init__(
@@ -71,6 +72,7 @@ class PlayerRuntimeGateway:
         echo_input: Callable[[Mapping[str, object]], None],
         snapshot_reader: Callable[[], PlayerSnapshot],
         ack_cut_consumer: Callable[[], bool] | None = None,
+        offer_player: Callable[[PlayerLine, Callable[[], None]], bool] | None = None,
     ) -> None:
         self._runtime_queue = runtime_queue
         self._read_party_state = read_party_state
@@ -79,6 +81,7 @@ class PlayerRuntimeGateway:
         self._echo_input = echo_input
         self._snapshot_reader = snapshot_reader
         self._ack_cut_consumer = ack_cut_consumer
+        self._offer_player = offer_player
         self._admission_lock = threading.Lock()
 
     # TABLETOP MODE: The host may inject its guarded, one-shot S6 test seam.
@@ -100,6 +103,8 @@ class PlayerRuntimeGateway:
             return PlayerInputAdmission(command.request_id, "rejected")
         if _SPEAKER_TAG_LINE.search(command.text) is not None:
             return PlayerInputAdmission(command.request_id, "rejected")
+        if is_facilitator_command(command.text):
+            return PlayerInputAdmission(command.request_id, "rejected")
 
         if not self._admission_lock.acquire(blocking=False):
             return PlayerInputAdmission(command.request_id, "busy")
@@ -113,18 +118,10 @@ class PlayerRuntimeGateway:
             if processing:
                 return PlayerInputAdmission(command.request_id, "busy")
 
-            try:
-                pending_count = self._runtime_queue.qsize()
-            except Exception:
-                return PlayerInputAdmission(command.request_id, "rejected")
-            if (
-                not isinstance(pending_count, int)
-                or isinstance(pending_count, bool)
-                or pending_count < 0
-            ):
-                return PlayerInputAdmission(command.request_id, "rejected")
-            if pending_count >= MAX_PENDING_RUNTIME_INPUTS:
-                return PlayerInputAdmission(command.request_id, "busy")
+            if self._offer_player is None:
+                queue_status = self._queue_status()
+                if queue_status is not None:
+                    return PlayerInputAdmission(command.request_id, queue_status)
 
             if not self._canonical_state_lock.acquire(blocking=False):
                 return PlayerInputAdmission(command.request_id, "busy")
@@ -137,31 +134,43 @@ class PlayerRuntimeGateway:
                 if admission_status is not None:
                     return PlayerInputAdmission(command.request_id, admission_status)
 
-                queued_input = f"[{speaker_name(command.character_name)}]: {command.text}"
                 message = {
                     "type": "user-input",
                     "content": command.text,
                     "author": command.character_name,
                 }
-                try:
-                    self._echo_input(message)
-                except Exception:
-                    _LOGGER.exception("player transcript echo failed before runtime enqueue")
-                    return PlayerInputAdmission(command.request_id, "rejected")
-
+                if self._offer_player is not None:
+                    line = PlayerLine(command.text, command.character_name)
+                    accepted = self._offer_player(line, lambda: self._echo_committed(message))
+                    return PlayerInputAdmission(command.request_id, "accepted" if accepted else "busy")
+                queued_input = f"[{speaker_name(command.character_name)}]: {command.text}"
                 try:
                     self._runtime_queue.put_nowait(queued_input)
                 except queue.Full:
-                    # A completed transcript echo without an enqueue is possible
-                    # only for this Full path. The qsize bound and the unbounded
-                    # host queue should make it unreachable in normal host use.
                     return PlayerInputAdmission(command.request_id, "busy")
+                self._echo_committed(message)
             finally:
                 self._canonical_state_lock.release()
 
             return PlayerInputAdmission(command.request_id, "accepted")
         finally:
             self._admission_lock.release()
+
+    def _echo_committed(self, message: Mapping[str, object]) -> None:
+        # Once committed, publication failure must not turn into a failed admission.
+        try:
+            self._echo_input(message)
+        except Exception:
+            _LOGGER.exception("player transcript echo failed after runtime admission")
+
+    def _queue_status(self) -> str | None:
+        try:
+            count = self._runtime_queue.qsize()
+        except Exception:
+            return "rejected"
+        if type(count) is not int or count < 0:
+            return "rejected"
+        return "busy" if count >= MAX_PENDING_RUNTIME_INPUTS else None
 
     def read_snapshot(self) -> PlayerSnapshot:
         """Delegate safe player projections to the injected canonical reader."""
@@ -197,20 +206,7 @@ class PlayerRuntimeGateway:
         if not isinstance(startup_incomplete, bool) or startup_incomplete:
             return "rejected"
 
-        active_character = party_state.get("active_character")
         revision = party_state.get("active_character_revision", 0)
-        if (
-            not isinstance(active_character, str)
-            or not active_character
-            or active_character not in members
-            or not isinstance(revision, int)
-            or isinstance(revision, bool)
-            or revision < 0
-        ):
+        if type(revision) is not int or revision < 0:
             return "rejected"
-        if (
-            command.character_name != active_character
-            or command.active_character_revision != revision
-        ):
-            return "stale"
         return None
